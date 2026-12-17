@@ -196,7 +196,7 @@ Toute la chaîne (écriture double, copie, vérification, bascule, retour arriè
 
 ## Socle backend livré (17/12/2026)
 
-- **ORM : Drizzle au lieu de Prisma.** Prisma 7 télécharge un moteur binaire (`binaries.prisma.sh`) pour les migrations : bloqué dans l'environnement de développement et source de fragilité dans les builds Docker. Drizzle est 100 % TypeScript (aucun binaire), génère des migrations SQL lisibles et versionnées, et reste typé de bout en bout. Même base PostgreSQL, mêmes principes (migrations uniquement, pas de SQL à la main).
+- **ORM : Drizzle au lieu de Prisma — confirmé par Marouane le 17/12/2026** après comparaison (avantages/inconvénients présentés). Règle retenue : **tout choix technique de ce type est soumis à Marouane avant d'être appliqué.** Prisma 7 télécharge un moteur binaire (`binaries.prisma.sh`) pour les migrations : bloqué dans l'environnement de développement et source de fragilité dans les builds Docker. Drizzle est 100 % TypeScript (aucun binaire), génère des migrations SQL lisibles et versionnées, et reste typé de bout en bout. Même base PostgreSQL, mêmes principes (migrations uniquement, pas de SQL à la main).
 - **Sessions** : jeton d'accès JWT 15 min (cookie httpOnly) + jeton de renouvellement opaque 30 jours (cookie httpOnly limité à `/api/auth`), haché en base, en rotation à chaque usage ; réutilisation d'un ancien jeton = révocation de toute la famille + audit. Chaque requête vérifie la session en base : déconnexion et désactivation immédiates.
 - **Inscription** : réponse identique que l'email existe ou non ; code OTP 6 chiffres par email, haché (HMAC + secret serveur), 10 min, 5 essais, délai de 60 s entre deux envois ; crédits de bienvenue et de parrainage versés à la confirmation de l'email (idempotent).
 - **Mots de passe** : Argon2id (paramètres OWASP), 10 caractères min. avec lettre et chiffre ; temps de réponse identique pour un email inconnu.
@@ -227,6 +227,13 @@ Toute la chaîne (écriture double, copie, vérification, bascule, retour arriè
 - **Recherche** : ville, quartier, transaction, type, prix, surface, ascenseur, parking, texte ; tri récent/prix/surface ; « À la une » toujours en tête (activé par l'équipe Wisal, paiement en ligne à brancher).
 - **Baromètre** : médiane du prix au m² par ville et transaction, publiée à partir de 5 annonces ; en attendant, références publiques citées (Mubawab, Agenz, IPAI de Bank Al-Maghrib).
 - **Modération** unique pour toutes les rubriques + file des signalements.
+
+## Design : nouvelle approche (17/12/2026)
+
+- Les 3 premières pistes (Atlas, Zellige, Clinique) sont **écartées** : jugées trop classiques, pas assez « produit », look trop IA et générique.
+- Nouvelle approche : partir d'une **vraie bibliothèque de composants** (gratuite, MIT) et montrer de vrais écrans produit. Marouane s'intéresse aux trois : **Untitled UI React, HeroUI v3, Mantine**.
+- Même écran (recherche Immo avec carte) décliné dans les trois styles : https://claude.ai/artifact/F8shWdNQjaSz2hv1XWkFBX — en attente du choix.
+- Piste à proposer : site public sur Untitled UI ou HeroUI, admin/CRM sur Mantine (le plus complet pour les tableaux, dates, graphiques), avec les mêmes couleurs et polices partout.
 
 ## Questions ouvertes
 
