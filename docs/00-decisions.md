@@ -293,10 +293,10 @@ Toute la chaîne (écriture double, copie, vérification, bascule, retour arriè
 
 ## Crédits, Google, publicité (17/12/2026, réponses de Marouane)
 
-- **Usage des crédits** : débloquer des **CV** (Career). Coût réglable (1 crédit par défaut). Autres usages recommandés à valider (voir réponse dans le chat).
+- **Usage des crédits** : uniquement débloquer des **CV** (Career), coût réglable (1 crédit par défaut). Quand les crédits sont épuisés, l'utilisateur **demande des crédits supplémentaires** (pack au choix) → lead « demande_credits » pour l'équipe Wisal (une demande ouverte à la fois).
 - **Attribution par l'équipe** sur demande (téléphone, email, **chat**, virement reçu, geste commercial) : canal et motif obligatoires, packs de crédits (Découverte 10, Pro 50, Cabinet 150 ; prix à définir), notification à l'utilisateur, audit. Le solde ne peut jamais devenir négatif ; une dépense est verrouillée (pas de double débit en parallèle) et idempotente.
-- **Chat** : à prévoir (demande de Marouane) — périmètre à valider.
-- **Connexion Google** : aucun identifiant OAuth « Wisal » dans la console Google vérifiée (projets Flowify, Maps…). Recommandation : un projet Google Cloud dédié « Wisal » (écran de consentement au nom de Wisal), créé quand le domaine existe ; code prêt à recevoir `GOOGLE_CLIENT_ID`.
+- **Chat** : **utilisateur ↔ équipe Wisal** uniquement (pas entre utilisateurs). Conversations dans l'espace utilisateur et dans l'admin, liées si besoin à une demande (attribuées au commercial qui la suit), attribuées automatiquement à qui répond, compteurs de non-lus, notifications et emails des deux côtés, 10 conversations ouvertes max par utilisateur ; un membre de l'équipe sans rôle commercial ne voit que ses conversations. Temps réel : rafraîchissement périodique (`?since=`), notifications en direct plus tard si besoin.
+- **Connexion Google** : code livré et testé (vérification de la signature Google, de l'audience, de l'email vérifié ; première connexion = profil à compléter ; rattachement d'un compte existant par email ; refusée pour l'équipe Wisal). Marouane fournira l'identifiant client (`GOOGLE_CLIENT_ID`, à mettre dans `.env`) ; recommandation : un projet Google Cloud dédié « Wisal ».
 - **Publicité** : entièrement gérée par l'équipe Wisal (pas de tarification publique ni de libre-service annonceur).
 
 ## Questions ouvertes

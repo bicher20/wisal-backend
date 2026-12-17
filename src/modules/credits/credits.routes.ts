@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../../db/client.js';
-import { users } from '../../db/schema.js';
+import { leads, leadStages, users } from '../../db/schema.js';
+import { createLead } from '../leads/leads.service.js';
 import { requireAuth } from '../../shared/middlewares/auth.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
@@ -22,6 +23,29 @@ creditsRouter.get('/', requireAuth, async (req, res) => {
     packs: await getSetting(db, 'credits.packs'),
     costs: await getSetting(db, 'credits.costs'),
   });
+});
+
+/** Crédits épuisés : demande de crédits supplémentaires → lead pour l'équipe Wisal (une demande ouverte à la fois). */
+creditsRouter.post('/request', requireAuth, validate({ body: z.strictObject({ packKey: z.string().max(30).optional(), message: z.string().trim().max(1000).optional() }) }), async (req, res) => {
+  const userId = req.auth!.userId;
+  const open = await db
+    .select({ id: leads.id })
+    .from(leads)
+    .innerJoin(leadStages, eq(leadStages.id, leads.stageId))
+    .where(and(eq(leads.requesterId, userId), eq(leads.type, 'demande_credits'), eq(leadStages.kind, 'open')));
+  if (open.length) throw AppError.conflict('REQUEST_PENDING', 'Une demande de crédits est déjà en cours : l’équipe Wisal vous recontacte.');
+  const packs = await getSetting(db, 'credits.packs');
+  const pack = req.body.packKey ? packs.find((p) => p.key === req.body.packKey) : undefined;
+  if (req.body.packKey && !pack) throw AppError.badRequest('INVALID_PACK', 'Pack inconnu.');
+  const lead = await createLead(db, userId, {
+    rubric: 'career',
+    type: 'demande_credits',
+    message: req.body.message,
+    data: { balance: await getBalance(db, userId), pack: pack ?? null },
+    source: {},
+    partnerConsent: false,
+  });
+  res.status(201).json({ reference: lead.reference });
 });
 
 /** Équipe Wisal : attribution ou retrait de crédits sur demande (téléphone, email, chat, virement reçu, geste commercial). */

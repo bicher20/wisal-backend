@@ -9,3 +9,4 @@ process.env.TOKEN_PEPPER = 'test-pepper-test-pepper-test-pepper-test-pepper';
 process.env.RESEND_API_KEY = '';
 process.env.MEDIA_PUBLIC_URL ??= 'http://localhost:4000/media';
 process.env.STORAGE_LOCAL_ROOT = './storage-test';
+process.env.GOOGLE_CLIENT_ID = 'wisal-test.apps.googleusercontent.com';

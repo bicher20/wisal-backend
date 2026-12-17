@@ -75,3 +75,20 @@ export const resetSchema = z.strictObject({ email, code: otpCode, password });
 export type RegisterInput = z.infer<typeof registerSchema>;
 
 export const secondStepSchema = z.strictObject({ code: z.string().trim().min(6).max(20) });
+
+export const googleSchema = z.strictObject({ credential: z.string().min(20).max(5000) });
+export const googleCompleteSchema = z
+  .strictObject({
+    token: z.string().min(20).max(2000),
+    firstName: z.string().trim().min(1).max(80).optional(),
+    lastName: z.string().trim().min(1).max(80).optional(),
+    phone: moroccanPhone,
+    accountType: z.enum(PUBLIC_ACCOUNT_TYPES),
+    organizationName: z.string().trim().min(2).max(160).optional(),
+    city: z.string().trim().min(2).max(80).optional(),
+    referralCode: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{8}$/).optional(),
+    acceptTerms: z.literal(true, { message: 'Vous devez accepter les conditions d’utilisation.' }),
+  })
+  .superRefine((v, ctx) => {
+    if (v.accountType in ORG_FOR_ACCOUNT && !v.organizationName) ctx.addIssue({ code: 'custom', path: ['organizationName'], message: 'Nom de la structure obligatoire.' });
+  });

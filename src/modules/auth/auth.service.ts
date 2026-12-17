@@ -1,10 +1,11 @@
 import { eq, sql } from 'drizzle-orm';
-import type { Db } from '../../db/client.js';
+import type { Db, DbOrTx } from '../../db/client.js';
 import { memberships, organizations, users, type User } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
 import { loginOtpEmail, otpEmail } from '../../shared/email/templates.js';
 import { AppError } from '../../shared/utils/AppError.js';
-import { generateReferralCode } from '../../shared/utils/crypto.js';
+import { generateReferralCode, generateToken } from '../../shared/utils/crypto.js';
+import type { GoogleProfile } from './google.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
 import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
@@ -36,6 +37,71 @@ async function sendOtpMail(user: Pick<User, 'email' | 'firstName'>, code: string
   await sendMail({ to: user.email, ...mail, tag: purpose });
 }
 
+type NewAccount = {
+  email: string;
+  passwordHash: string;
+  firstName: string;
+  lastName: string;
+  phone: string;
+  accountType: RegisterInput['accountType'];
+  organizationName?: string | undefined;
+  city?: string | undefined;
+  referralCode?: string | undefined;
+  status?: 'pending_email' | 'active';
+  googleSub?: string;
+};
+
+/** Crée le compte, son parrain éventuel et sa structure (cabinet, agence…) avec les droits OpenFGA. */
+async function insertUserWithOrg(tx: DbOrTx, input: NewAccount, ctx: Ctx): Promise<User> {
+  let referredById: string | null = null;
+  if (input.referralCode) {
+    const [sponsor] = await tx.select({ id: users.id }).from(users).where(eq(users.referralCode, input.referralCode));
+    referredById = sponsor?.id ?? null;
+  }
+  const [user] = await tx
+    .insert(users)
+    .values({
+      email: input.email,
+      passwordHash: input.passwordHash,
+      firstName: input.firstName,
+      lastName: input.lastName,
+      phone: input.phone,
+      accountType: input.accountType,
+      referralCode: generateReferralCode(),
+      referredById,
+      status: input.status ?? 'pending_email',
+      emailVerifiedAt: input.status === 'active' ? new Date() : null,
+      googleSub: input.googleSub ?? null,
+    })
+    .returning();
+  const u = user!;
+  const orgType = ORG_FOR_ACCOUNT[input.accountType as keyof typeof ORG_FOR_ACCOUNT];
+  if (orgType && input.organizationName) {
+    const [org] = await tx.insert(organizations).values({ type: orgType, name: input.organizationName, city: input.city ?? null }).returning({ id: organizations.id });
+    await tx.insert(memberships).values({ userId: u.id, organizationId: org!.id, role: 'owner' });
+    await enqueueTuples(tx, {
+      writes: [
+        { user: PLATFORM, relation: 'platform', object: orgRef(org!.id) },
+        { user: userRef(u.id), relation: 'owner', object: orgRef(org!.id) },
+      ],
+    });
+  }
+  await audit(tx, { actorId: u.id, action: 'auth.register', targetType: 'user', targetId: u.id, ip: ctx.ip, meta: { accountType: input.accountType, google: Boolean(input.googleSub) } });
+  return u;
+}
+
+/** Crédits de bienvenue et de parrainage, versés une seule fois quand l'email est prouvé. */
+async function rewardNewAccount(tx: DbOrTx, user: Pick<User, 'id' | 'referredById'>) {
+  const welcome = await getSetting(tx, 'credits.welcome');
+  await addCredits(tx, { userId: user.id, amount: welcome, reason: 'welcome', referenceId: 'welcome' });
+  if (user.referredById) {
+    const sponsorAmount = await getSetting(tx, 'credits.referral.sponsor');
+    const refereeAmount = await getSetting(tx, 'credits.referral.referee');
+    await addCredits(tx, { userId: user.referredById, amount: sponsorAmount, reason: 'referral_sponsor', referenceId: user.id });
+    await addCredits(tx, { userId: user.id, amount: refereeAmount, reason: 'referral_referee', referenceId: user.referredById });
+  }
+}
+
 export async function register(db: Db, input: RegisterInput, ctx: Ctx) {
   const existing = await findByEmail(db, input.email);
   if (existing) {
@@ -50,43 +116,7 @@ export async function register(db: Db, input: RegisterInput, ctx: Ctx) {
 
   const passwordHash = await hashPassword(input.password);
   const code = await db.transaction(async (tx) => {
-    let referredById: string | null = null;
-    if (input.referralCode) {
-      const [sponsor] = await tx.select({ id: users.id }).from(users).where(eq(users.referralCode, input.referralCode));
-      referredById = sponsor?.id ?? null;
-    }
-
-    const [user] = await tx
-      .insert(users)
-      .values({
-        email: input.email,
-        passwordHash,
-        firstName: input.firstName,
-        lastName: input.lastName,
-        phone: input.phone,
-        accountType: input.accountType,
-        referralCode: generateReferralCode(),
-        referredById,
-      })
-      .returning();
-    const u = user!;
-
-    const orgType = ORG_FOR_ACCOUNT[input.accountType as keyof typeof ORG_FOR_ACCOUNT];
-    if (orgType && input.organizationName) {
-      const [org] = await tx
-        .insert(organizations)
-        .values({ type: orgType, name: input.organizationName, city: input.city ?? null })
-        .returning({ id: organizations.id });
-      await tx.insert(memberships).values({ userId: u.id, organizationId: org!.id, role: 'owner' });
-      await enqueueTuples(tx, {
-        writes: [
-          { user: PLATFORM, relation: 'platform', object: orgRef(org!.id) },
-          { user: userRef(u.id), relation: 'owner', object: orgRef(org!.id) },
-        ],
-      });
-    }
-
-    await audit(tx, { actorId: u.id, action: 'auth.register', targetType: 'user', targetId: u.id, ip: ctx.ip, meta: { accountType: input.accountType } });
+    const u = await insertUserWithOrg(tx, { ...input, passwordHash }, ctx);
     return { user: u, code: await issueOtp(tx, u.id, 'verify_email') };
   });
 
@@ -120,15 +150,7 @@ export async function verifyEmail(db: Db, email: string, code: string, ctx: Ctx)
       .where(eq(users.id, user.id))
       .returning();
 
-    const welcome = await getSetting(tx, 'credits.welcome');
-    await addCredits(tx, { userId: user.id, amount: welcome, reason: 'welcome', referenceId: 'welcome' });
-
-    if (user.referredById) {
-      const sponsorAmount = await getSetting(tx, 'credits.referral.sponsor');
-      const refereeAmount = await getSetting(tx, 'credits.referral.referee');
-      await addCredits(tx, { userId: user.referredById, amount: sponsorAmount, reason: 'referral_sponsor', referenceId: user.id });
-      await addCredits(tx, { userId: user.id, amount: refereeAmount, reason: 'referral_referee', referenceId: user.referredById });
-    }
+    await rewardNewAccount(tx, user);
 
     await audit(tx, { actorId: user.id, action: 'auth.email_verified', targetType: 'user', targetId: user.id, ip: ctx.ip });
     const tokens = await createSession(tx, active!, ctx);
@@ -268,4 +290,55 @@ export function publicUser(u: User) {
     professionalVerification: u.professionalVerification,
     createdAt: u.createdAt,
   };
+}
+
+// ------------------------------------------------------------------ Connexion Google
+
+export type GoogleResult =
+  | { kind: 'session'; user: User; tokens: Tokens; deviceToken: string }
+  | { kind: 'complete_profile'; profile: GoogleProfile };
+
+/**
+ * « Continuer avec Google » (praticiens et autres comptes, jamais l'équipe Wisal).
+ * Google prouve l'adresse email : compte en attente activé, appareil de confiance.
+ */
+export async function loginWithGoogle(db: Db, profile: GoogleProfile, ctx: Ctx): Promise<GoogleResult> {
+  const [bySub] = await db.select().from(users).where(eq(users.googleSub, profile.sub));
+  const user = bySub ?? (await findByEmail(db, profile.email));
+  if (!user) return { kind: 'complete_profile', profile };
+  if (user.kind === 'staff') throw new AppError(403, 'GOOGLE_NOT_FOR_STAFF', 'L’équipe Wisal se connecte avec son mot de passe et la double authentification.');
+  if (user.status === 'disabled') throw new AppError(403, 'ACCOUNT_DISABLED', 'Ce compte est désactivé. Contactez l’équipe Wisal.');
+  return db.transaction(async (tx) => {
+    const wasPending = user.status === 'pending_email';
+    const [u] = await tx
+      .update(users)
+      .set({ googleSub: profile.sub, lastLoginAt: new Date(), ...(wasPending ? { status: 'active' as const, emailVerifiedAt: new Date() } : {}) })
+      .where(eq(users.id, user.id))
+      .returning();
+    if (wasPending) await rewardNewAccount(tx, user);
+    await audit(tx, { actorId: user.id, action: 'auth.login_google', targetType: 'user', targetId: user.id, ip: ctx.ip });
+    const tokens = await createSession(tx, u!, ctx);
+    return { kind: 'session' as const, user: u!, tokens, deviceToken: await trustDevice(tx, user.id, ctx.userAgent) };
+  });
+}
+
+/** Première connexion Google : le praticien complète son type de compte, téléphone et structure. */
+export async function completeGoogleSignup(
+  db: Db,
+  profile: GoogleProfile,
+  input: Omit<RegisterInput, 'email' | 'password' | 'firstName' | 'lastName'> & { firstName?: string | undefined; lastName?: string | undefined },
+  ctx: Ctx,
+) {
+  if (await findByEmail(db, profile.email)) throw AppError.conflict('ACCOUNT_EXISTS', 'Un compte existe déjà : reconnectez-vous avec Google.');
+  const passwordHash = await hashPassword(generateToken(32));
+  return db.transaction(async (tx) => {
+    const u = await insertUserWithOrg(
+      tx,
+      { ...input, email: profile.email, firstName: input.firstName ?? profile.givenName ?? 'Praticien', lastName: input.lastName ?? profile.familyName ?? '', passwordHash, status: 'active', googleSub: profile.sub },
+      ctx,
+    );
+    await rewardNewAccount(tx, u);
+    const tokens = await createSession(tx, u, ctx);
+    return { user: u, tokens, deviceToken: await trustDevice(tx, u.id, ctx.userAgent) };
+  });
 }

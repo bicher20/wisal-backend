@@ -7,6 +7,8 @@ import { OpenFgaClient } from '@openfga/sdk';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
+import http from 'node:http';
+import { exportJWK, exportPKCS8, generateKeyPair } from 'jose';
 
 /**
  * Prépare un environnement de test réel :
@@ -15,6 +17,7 @@ import pg from 'pg';
  * Si OPENFGA_API_URL est déjà fourni (CI avec conteneur), il est utilisé tel quel.
  */
 let fgaProcess: ChildProcess | undefined;
+let jwksServer: http.Server | undefined;
 
 async function freePort(): Promise<number> {
   return new Promise((resolve) => {
@@ -60,6 +63,18 @@ export async function setup() {
   const store = await new OpenFgaClient({ apiUrl }).createStore({ name: `wisal-test-${Date.now()}` });
   const res = await new OpenFgaClient({ apiUrl, storeId: store.id }).writeAuthorizationModel(model);
 
+  // Faux fournisseur Google : clés publiques servies localement, clé privée transmise aux tests
+  const { publicKey, privateKey } = await generateKeyPair('RS256', { extractable: true });
+  const jwk = { ...(await exportJWK(publicKey)), kid: 'test-key', alg: 'RS256', use: 'sig' };
+  const jwksPort = await freePort();
+  jwksServer = http.createServer((_req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ keys: [jwk] }));
+  });
+  await new Promise<void>((r) => jwksServer!.listen(jwksPort, '127.0.0.1', () => r()));
+  process.env.GOOGLE_JWKS_URL = `http://127.0.0.1:${jwksPort}/certs`;
+  process.env.TEST_GOOGLE_PRIVATE_KEY = await exportPKCS8(privateKey);
+
   process.env.OPENFGA_API_URL = apiUrl;
   process.env.OPENFGA_STORE_ID = store.id;
   process.env.OPENFGA_MODEL_ID = res.authorization_model_id;
@@ -67,4 +82,5 @@ export async function setup() {
 
 export async function teardown() {
   fgaProcess?.kill('SIGTERM');
+  jwksServer?.close();
 }

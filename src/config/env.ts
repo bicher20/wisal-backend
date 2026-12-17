@@ -30,6 +30,9 @@ const schema = z
     /** Antivirus ClamAV (démon clamd, port 3310). Obligatoire en production pour les documents privés. */
     CLAMAV_HOST: z.string().optional().transform((v) => (v ? v : undefined)),
     CLAMAV_PORT: z.coerce.number().int().default(3310),
+    /** Connexion Google : identifiant client OAuth (public). Sans lui, le bouton Google est désactivé. */
+    GOOGLE_CLIENT_ID: z.string().optional().transform((v) => (v ? v : undefined)),
+    GOOGLE_JWKS_URL: z.url().default('https://www.googleapis.com/oauth2/v3/certs'),
     STORAGE_DRIVER: z.enum(['local']).default('local'),
     STORAGE_LOCAL_ROOT: z.string().default('./storage'),
     MEDIA_PUBLIC_URL: z.url(),

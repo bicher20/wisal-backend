@@ -22,6 +22,7 @@ import { accountRouter, adminVerificationsRouter } from './modules/account/accou
 import { adminCmsRouter, cmsRouter } from './modules/cms/cms.routes.js';
 import { adminRouter } from './modules/admin/admin.routes.js';
 import { adminCreditsRouter, creditsRouter } from './modules/credits/credits.routes.js';
+import { adminChatRouter, chatRouter } from './modules/chat/chat.routes.js';
 import { csrfProtection } from './shared/middlewares/csrf.js';
 import { errorHandler, notFound } from './shared/middlewares/errorHandler.js';
 import { globalLimiter } from './shared/middlewares/rateLimit.js';
@@ -80,6 +81,8 @@ export function createApp() {
   api.use('/admin/cms', adminCmsRouter);
   api.use('/credits', creditsRouter);
   api.use('/admin/credits', adminCreditsRouter);
+  api.use('/chat', chatRouter);
+  api.use('/admin/chat', adminChatRouter);
   api.use('/admin', adminRouter);
   app.use('/api', api);
 

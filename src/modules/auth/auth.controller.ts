@@ -5,6 +5,7 @@ import * as service from './auth.service.js';
 import { CHALLENGE_COOKIE, clearAuthCookies, clearChallengeCookie, DEVICE_COOKIE, REFRESH_COOKIE, setAuthCookies, setChallengeCookie, setCsrfCookie, setDeviceCookie } from './cookies.js';
 import { signLoginChallenge, verifyLoginChallenge, markSessionMfa } from './session.service.js';
 import { enableTotp, setupTotp } from '../mfa/mfa.service.js';
+import { signGoogleSignup, verifyGoogleCredential, verifyGoogleSignup } from './google.js';
 import { revokeAllSessions, revokeSession, revokeSessionByRefresh, rotateSession } from './session.service.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
@@ -117,4 +118,25 @@ export async function resetPassword(req: Request, res: Response) {
 
 export async function me(req: Request, res: Response) {
   res.json(await service.getProfile(db, req.auth!.userId));
+}
+
+export async function google(req: Request, res: Response) {
+  const profile = await verifyGoogleCredential(req.body.credential);
+  const result = await service.loginWithGoogle(db, profile, ctx(req));
+  if (result.kind === 'complete_profile') {
+    res.status(202).json({ step: 'complete_profile', token: await signGoogleSignup(profile), profile: { email: profile.email, firstName: profile.givenName ?? null, lastName: profile.familyName ?? null } });
+    return;
+  }
+  setAuthCookies(res, result.tokens.accessToken, result.tokens.refreshToken);
+  setDeviceCookie(res, result.deviceToken);
+  res.json({ user: service.publicUser(result.user) });
+}
+
+export async function googleComplete(req: Request, res: Response) {
+  const { token, ...rest } = req.body;
+  const profile = await verifyGoogleSignup(token);
+  const { user, tokens, deviceToken } = await service.completeGoogleSignup(db, profile, rest, ctx(req));
+  setAuthCookies(res, tokens.accessToken, tokens.refreshToken);
+  setDeviceCookie(res, deviceToken);
+  res.status(201).json({ user: service.publicUser(user) });
 }

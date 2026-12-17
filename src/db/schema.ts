@@ -67,12 +67,15 @@ export const users = pgTable(
     professionalNumber: text('professional_number'),
     professionalVerifiedAt: timestamp('professional_verified_at', { withTimezone: true }),
     deletionRequestedAt: timestamp('deletion_requested_at', { withTimezone: true }),
+    /** Identifiant Google (connexion « Continuer avec Google »). */
+    googleSub: text('google_sub'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [
     uniqueIndex('users_email_uq').on(sql`lower(${t.email})`),
     uniqueIndex('users_referral_code_uq').on(t.referralCode),
+    uniqueIndex('users_google_sub_uq').on(t.googleSub).where(sql`${t.googleSub} is not null`),
   ],
 );
 
@@ -813,4 +816,42 @@ export const staffGrants = pgTable(
     createdAt: createdAt(),
   },
   (t) => [primaryKey({ columns: [t.userId, t.relation] })],
+);
+
+// ---------------------------------------------------------------- Chat utilisateur ↔ équipe Wisal
+
+export const conversationStatus = pgEnum('conversation_status', ['open', 'closed']);
+
+export const conversations = pgTable(
+  'conversations',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    subject: text('subject').notNull(),
+    status: conversationStatus('status').notNull().default('open'),
+    assigneeId: uuid('assignee_id').references(() => users.id),
+    leadId: uuid('lead_id').references(() => leads.id),
+    userUnread: integer('user_unread').notNull().default(0),
+    staffUnread: integer('staff_unread').notNull().default(0),
+    lastMessageAt: timestamp('last_message_at', { withTimezone: true }).notNull().defaultNow(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('conversations_user_idx').on(t.userId, t.lastMessageAt), index('conversations_staff_idx').on(t.status, t.assigneeId, t.lastMessageAt)],
+);
+
+export const messages = pgTable(
+  'messages',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    conversationId: uuid('conversation_id')
+      .notNull()
+      .references(() => conversations.id, { onDelete: 'cascade' }),
+    authorId: uuid('author_id').notNull(),
+    fromStaff: boolean('from_staff').notNull(),
+    body: text('body').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('messages_conversation_idx').on(t.conversationId, t.createdAt)],
 );
