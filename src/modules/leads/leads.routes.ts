@@ -14,6 +14,7 @@ import {
   assignSchema,
   createLeadSchema,
   lostReasonUpsertSchema,
+  routingRulePatchSchema,
   routingRuleSchema,
   stageChangeSchema,
   stageUpsertSchema,
@@ -127,7 +128,7 @@ config.post('/routing-rules', validate({ body: routingRuleSchema }), async (req,
   await audit(db, { actorId: req.auth!.userId, action: 'crm.routing_rule_created', targetType: 'routing_rule', targetId: row!.id, meta: req.body });
   res.status(201).json(row);
 });
-config.patch('/routing-rules/:id', validate({ params: idParams, body: routingRuleSchema.partial() }), async (req, res) => {
+config.patch('/routing-rules/:id', validate({ params: idParams, body: routingRulePatchSchema }), async (req, res) => {
   if (req.body.assigneeIds && !(await svc.staffIdsExist(db, req.body.assigneeIds))) throw AppError.badRequest('INVALID_ASSIGNEE', 'Chaque personne doit faire partie de l’équipe Wisal.');
   const [row] = await db.update(leadRoutingRules).set(req.body).where(eq(leadRoutingRules.id, String(req.params.id))).returning();
   if (!row) throw AppError.notFound();

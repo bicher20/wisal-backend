@@ -1,0 +1,163 @@
+import { rm } from 'node:fs/promises';
+import sharp from 'sharp';
+import { eq } from 'drizzle-orm';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { db } from '../src/db/client.js';
+import { equipCategories, leads, products } from '../src/db/schema.js';
+import { setSetting } from '../src/modules/settings/settings.service.js';
+import { agent, registeredAgent, resetDb, staffAgent } from './helpers.js';
+
+beforeEach(resetDb);
+afterAll(() => rm('./storage-test', { recursive: true, force: true }));
+
+const jpeg = () => sharp({ create: { width: 900, height: 700, channels: 3, background: { r: 230, g: 230, b: 235 } } }).jpeg().toBuffer();
+const catId = async (slug: string) => (await db.select().from(equipCategories).where(eq(equipCategories.slug, slug)))[0]!.id;
+
+async function catalogue() {
+  const sales = await staffAgent('karim@wisal.ma', 'sales');
+  const fauteuils = await catId('fauteuils');
+  const mk = async (body: Record<string, unknown>) => {
+    const r = await sales.post('/api/admin/equip/products', { categoryId: fauteuils, ...body });
+    expect(r.status).toBe(201);
+    await sales.post(`/api/admin/equip/products/${r.body.id}/status`, { status: 'published' }).expect(200);
+    return r.body as { id: string; slug: string };
+  };
+  const a = await mk({ name: 'Fauteuil X5', brand: 'Alpha', priceMode: 'shown', basePrice: 100_000, specs: { Éclairage: 'LED', Garantie: '2 ans', Commande: 'Pédale' }, services: ['installation', 'financing'] });
+  const b = await mk({ name: 'Fauteuil Z3', brand: 'Beta', priceMode: 'from', basePrice: 80_000, specs: { Éclairage: 'LED', Garantie: '3 ans' } });
+  const c = await mk({ name: 'Fauteuil Premium', brand: 'Gamma', priceMode: 'quote' });
+  return { sales, a, b, c, fauteuils };
+}
+
+describe('catalogue et prix', () => {
+  it('applique les coefficients (produit > catégorie > global) et l’arrondi', async () => {
+    const { sales, a, b, fauteuils } = await catalogue();
+    const { a: pub } = await agent();
+    let list = await pub.get('/api/equip/products?category=fauteuils&sort=price_asc');
+    expect(list.body.items.map((i: { price: number | null }) => i.price)).toEqual([80_000, 100_000, null]);
+
+    await setSetting(db, 'equip.pricing', { globalCoefficient: 1.2, roundTo: 100 }, sales.id);
+    await sales.a.patch(`/api/admin/equip/categories/${fauteuils}`).set('X-CSRF-Token', sales.csrf).send({ slug: 'fauteuils', name: 'Fauteuils et units', coefficient: 1.1, parentId: null, position: 10 }).expect(200);
+    await sales.a.patch(`/api/admin/equip/products/${a.id}`).set('X-CSRF-Token', sales.csrf).send({ coefficient: 0.95 }).expect(200);
+    list = await pub.get('/api/equip/products?category=fauteuils&sort=price_asc');
+    const prices = Object.fromEntries(list.body.items.map((i: { id: string; price: number | null }) => [i.id, i.price]));
+    expect(prices[a.id]).toBe(95_000); // coefficient produit
+    expect(prices[b.id]).toBe(88_000); // coefficient catégorie 1,1
+    expect(list.body.brands).toEqual(['Alpha', 'Beta', 'Gamma']);
+
+    const filtered = await pub.get('/api/equip/products?maxPrice=90000');
+    expect(filtered.body.items.map((i: { id: string }) => i.id)).toEqual([b.id]);
+  });
+
+  it('les sous-catégories sont incluses dans la catégorie parente', async () => {
+    const sales = await staffAgent('karim@wisal.ma', 'sales');
+    const sub = await catId('radiologie-capteurs');
+    const r = await sales.post('/api/admin/equip/products', { categoryId: sub, name: 'Capteur intra-oral T2', priceMode: 'quote' });
+    await sales.post(`/api/admin/equip/products/${r.body.id}/status`, { status: 'published' });
+    const { a } = await agent();
+    expect((await a.get('/api/equip/products?category=radiologie')).body.total).toBe(1);
+    const detail = await a.get(`/api/equip/products/${r.body.slug}`);
+    expect(detail.body.breadcrumb.map((b: { slug: string }) => b.slug)).toEqual(['radiologie', 'radiologie-capteurs']);
+    expect(detail.body).not.toHaveProperty('basePrice');
+  });
+
+  it('catalogue All Medical Dental masqué tant que l’interrupteur est désactivé', async () => {
+    const { sales, a } = await catalogue();
+    await db.update(products).set({ source: 'all_medical_dental' }).where(eq(products.id, a.id));
+    const { a: pub } = await agent();
+    expect((await pub.get('/api/equip/products')).body.total).toBe(2);
+    expect((await pub.get(`/api/equip/products/${a.slug}`)).status).toBe(404);
+    await setSetting(db, 'equip.allMedicalDental', { enabled: true }, sales.id);
+    expect((await pub.get('/api/equip/products')).body.total).toBe(3);
+  });
+
+  it('seule l’équipe catalogue gère les produits ; deux niveaux de catégories maximum', async () => {
+    const dr = await registeredAgent();
+    expect((await dr.post('/api/admin/equip/products', { categoryId: await catId('fauteuils'), name: 'Test' })).status).toBe(403);
+    const sales = await staffAgent('karim@wisal.ma', 'sales');
+    const deep = await sales.post('/api/admin/equip/categories', { slug: 'test-trop-profond', name: 'Trop profond', parentId: await catId('radiologie-capteurs') });
+    expect(deep.body.code).toBe('TOO_DEEP');
+    const ok = await sales.post('/api/admin/equip/categories', { slug: 'test-loupes', name: 'Loupes', parentId: await catId('mobilier') });
+    expect(ok.status).toBe(201);
+  });
+});
+
+describe('comparateur et demandes', () => {
+  it('aligne les caractéristiques et signale les différences', async () => {
+    const { a, b } = await catalogue();
+    const ag = await agent();
+    const res = await ag.post('/api/equip/compare', { ids: [a.id, b.id] });
+    const row = (k: string) => res.body.rows.find((r: { key: string }) => r.key === k);
+    expect(row('Éclairage')).toMatchObject({ values: ['LED', 'LED'], differs: false });
+    expect(row('Commande')).toMatchObject({ values: ['Pédale', '—'], differs: true });
+    expect(row('Prix').values).toEqual(['100000 MAD', 'À partir de 80000 MAD']);
+  });
+
+  it('demande de devis → lead Equip avec les produits, sans nommer de fournisseur', async () => {
+    const { a, b } = await catalogue();
+    const dr = await registeredAgent();
+    const res = await dr.post('/api/equip/requests', { productIds: [a.id, b.id], action: 'demo', preferredSlots: ['Samedi matin'], wantsFinancing: true, city: 'Tanger' });
+    expect(res.status).toBe(201);
+    const [lead] = await db.select().from(leads);
+    expect(lead?.type).toBe('demande_demo');
+    expect((lead?.data as { products: unknown[] }).products).toHaveLength(2);
+  });
+});
+
+describe('revente par un praticien', () => {
+  it('soumission avec 2 photos minimum, vérification Wisal, tag « Vérifié »', async () => {
+    const dr = await registeredAgent();
+    const mod = await staffAgent('nadia@wisal.ma', 'moderator');
+    const owner = await registeredAgent({ email: 'proprio@example.ma', accountType: 'owner', organizationName: undefined });
+    const body = { categoryId: await catId('sterilisation-autoclaves'), name: 'Autoclave classe B 18 L', description: 'Autoclave entretenu chaque année, carnet de maintenance disponible, cause changement de cabinet.', condition: 'used', basePrice: 22_000, yearOfPurchase: 2021 };
+    expect((await owner.post('/api/equip/my-resales', body)).status).toBe(403);
+    const created = await dr.post('/api/equip/my-resales', body);
+    expect(created.status).toBe(201);
+    await dr.a.post(`/api/equip/my-resales/${created.body.id}/photos`).set('X-CSRF-Token', dr.csrf).attach('photos', await jpeg(), 'a.jpg');
+    expect((await dr.post(`/api/equip/my-resales/${created.body.id}/submit`)).body.code).toBe('PHOTO_REQUIRED');
+    await dr.a.post(`/api/equip/my-resales/${created.body.id}/photos`).set('X-CSRF-Token', dr.csrf).attach('photos', await jpeg(), 'b.jpg');
+    await dr.post(`/api/equip/my-resales/${created.body.id}/submit`).expect(200);
+
+    const { a: pub } = await agent();
+    expect((await pub.get('/api/equip/products?seller=practitioner')).body.total).toBe(0);
+    expect((await mod.post(`/api/admin/equip/resales/${created.body.id}/verify`, { decision: 'reject' })).body.code).toBe('REASON_REQUIRED');
+    await mod.post(`/api/admin/equip/resales/${created.body.id}/verify`, { decision: 'approve' }).expect(200);
+
+    const list = await pub.get('/api/equip/products?seller=practitioner');
+    expect(list.body.items[0]).toMatchObject({ price: 22_000, verifiedByWisal: true, condition: 'used' });
+    const detail = await pub.get(`/api/equip/products/${created.body.slug}`);
+    expect(detail.body.specs['Année d’achat']).toBe('2021');
+  });
+});
+
+describe('import du catalogue', () => {
+  const csv = (rows: string[]) => Buffer.from(['reference;nom;marque;modele;categorie;etat;garantie_mois;mode_prix;prix_base;coefficient;services;caracteristiques;description', ...rows].join('\n'));
+
+  it('simulation puis import, mise à jour par référence, tout ou rien en cas d’erreur', async () => {
+    const sales = await staffAgent('karim@wisal.ma', 'sales');
+    const tpl = await sales.get('/api/admin/equip/import/template.csv');
+    expect(tpl.text).toContain('reference;nom;marque');
+
+    const good = csv(['FAU-1;Fauteuil A;Alpha;A1;fauteuils;neuf;24;à partir de;120 000;;installation|formation;Éclairage: LED | Têtière: double;Desc', 'AUT-1;Autoclave B;Beta;;sterilisation-autoclaves;reconditionné;12;affiché;30000;;;;']);
+    const dry = await sales.a.post('/api/admin/equip/import').set('X-CSRF-Token', sales.csrf).attach('file', good, 'catalogue.csv');
+    expect(dry.body).toMatchObject({ dryRun: true, total: 2, created: 2, updated: 0, errors: [] });
+    expect(await db.select().from(products)).toHaveLength(0);
+
+    const real = await sales.a.post('/api/admin/equip/import?dryRun=false').set('X-CSRF-Token', sales.csrf).attach('file', good, 'catalogue.csv');
+    expect(real.body).toMatchObject({ dryRun: false, created: 2 });
+    const [fa] = await db.select().from(products).where(eq(products.sku, 'FAU-1'));
+    expect(fa).toMatchObject({ basePrice: 120_000, priceMode: 'from', condition: 'new', status: 'draft', services: ['installation', 'training'] });
+    expect(fa?.specs).toEqual({ Éclairage: 'LED', Têtière: 'double' });
+
+    const update = csv(['FAU-1;Fauteuil A;Alpha;A1;fauteuils;neuf;24;affiché;115000;;;;', 'BAD-1;Inconnu;;;categorie-inexistante;neuf;;devis;;;;;']);
+    const withError = await sales.a.post('/api/admin/equip/import?dryRun=false').set('X-CSRF-Token', sales.csrf).attach('file', update, 'maj.csv');
+    expect(withError.body.dryRun).toBe(true);
+    expect(withError.body.errors[0]).toMatchObject({ line: 3, reference: 'BAD-1' });
+    expect((await db.select().from(products).where(eq(products.sku, 'FAU-1')))[0]?.basePrice).toBe(120_000); // rien appliqué
+  });
+
+  it('refuse un fichier qui n’est ni CSV ni Excel', async () => {
+    const sales = await staffAgent('karim@wisal.ma', 'sales');
+    const res = await sales.a.post('/api/admin/equip/import').set('X-CSRF-Token', sales.csrf).attach('file', await jpeg(), 'catalogue.csv');
+    expect(res.body.code).toBe('UNSUPPORTED_FILE');
+  });
+});

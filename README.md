@@ -4,7 +4,7 @@ API de la plateforme Wisal : Express 5, TypeScript strict, PostgreSQL + Drizzle 
 La documentation de référence du projet est dans [docs/](docs/README.md). Pour toute IA ou tout développeur qui reprend le projet : commencer par [AGENTS.md](AGENTS.md).
 
 ## État (17/12/2026)
-Socle, moteur de leads/CRM et rubrique Immo en place et testés (66 tests). Socle :
+API de la phase 1 en place et testée (90 tests) : socle, moteur de leads/CRM, Immo, Transfer, Finance, Equip. Socle :
 - comptes : inscription par type de compte, confirmation de l'email par code OTP, connexion, mot de passe oublié ;
 - sessions : jeton d'accès 15 min + jeton de renouvellement 30 jours en rotation, détection de réutilisation, révocation immédiate ;
 - sécurité : CSRF (double soumission), CORS restreint, helmet, limites de tentatives (Redis), Argon2id, codes OTP hachés à usage unique, journal d'audit ;
@@ -59,6 +59,11 @@ Toutes les requêtes qui modifient des données envoient l'en-tête `X-CSRF-Toke
 | POST | `/api/immo/listings/:id/contact` · `/favorite` · `/report` · GET `/phone` | Contact (lead), favoris, signalement, téléphone si contact direct |
 | GET/POST/PATCH | `/api/immo/my-listings…` (photos, submit, renew, archive) | Espace annonceur |
 | GET/POST | `/api/admin/moderation/listings…` · `/reports…` | Modération et signalements |
+| GET/POST | `/api/transfer/…` · `/api/admin/transfer/access-requests…` | Cessions anonymes, NDA, pré-qualification, data room, estimation, financement |
+| GET | `/api/files/:token` | Téléchargement d'un document privé (lien signé 5 min) |
+| GET/POST | `/api/finance/meta` · `/simulate` · `/capacity` · `/requests…` | Simulateur, capacité, demandes et pièces |
+| GET/POST | `/api/equip/meta` · `/products` · `/compare` · `/requests` · `/my-resales…` | Catalogue, comparateur, demandes, revente praticien |
+| GET/POST/PATCH | `/api/admin/equip/categories…` · `/products…` · `/import` · `/resales/:id/verify` | Gestion du catalogue, import, vérification |
 | GET | `/health` · `/health/live` | Santé |
 
 Erreurs : toujours `{ code, message, details? }`, message en français.

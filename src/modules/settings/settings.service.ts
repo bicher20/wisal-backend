@@ -67,6 +67,13 @@ export const SETTINGS = {
       student: ['Pièce d’identité', 'Attestation de scolarité ou diplôme', 'Devis de l’équipement ou du projet'],
     } as Record<'installed' | 'installing' | 'student', string[]>,
   },
+  /** Prix Equip : coefficient global appliqué au prix de base (marge/remise), arrondi. */
+  'equip.pricing': {
+    schema: z.object({ globalCoefficient: z.number().min(0.1).max(10), roundTo: z.number().int().min(1).max(10_000) }),
+    default: { globalCoefficient: 1, roundTo: 10 },
+  },
+  /** Catalogue All Medical Dental : prévu techniquement, désactivé par défaut. */
+  'equip.allMedicalDental': { schema: z.object({ enabled: z.boolean() }), default: { enabled: false } },
   /** Délai de premier contact (minutes ouvrées) par rubrique. */
   'leads.slaMinutes': {
     schema: z.record(z.string(), z.number().int().min(5).max(10_080)),

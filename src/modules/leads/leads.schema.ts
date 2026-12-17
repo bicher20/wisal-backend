@@ -83,10 +83,18 @@ export const lostReasonUpsertSchema = z.strictObject({
   active: z.boolean().default(true),
 });
 
-export const routingRuleSchema = z.strictObject({
+const routingFields = {
   rubric: z.enum(RUBRICS),
-  city: z.string().trim().min(2).max(80).nullable().default(null),
+  city: z.string().trim().min(2).max(80).nullable(),
   assigneeIds: z.array(z.uuid()).min(1).max(50),
-  priority: z.number().int().min(0).max(1000).default(100),
-  active: z.boolean().default(true),
+  priority: z.number().int().min(0).max(1000),
+  active: z.boolean(),
+};
+export const routingRuleSchema = z.strictObject({
+  ...routingFields,
+  city: routingFields.city.default(null),
+  priority: routingFields.priority.default(100),
+  active: routingFields.active.default(true),
 });
+/** Modification partielle : aucun champ absent n'est réinitialisé. */
+export const routingRulePatchSchema = z.strictObject(routingFields).partial();

@@ -154,3 +154,14 @@ describe('outils', () => {
     expect(nda.body.text).toContain('ENGAGEMENT DE CONFIDENTIALITÉ');
   });
 });
+
+describe('modification partielle', () => {
+  it('ne réinitialise pas les champs absents (prix visible conservé)', async () => {
+    const seller = await registeredAgent({ email: 'c2@example.ma' });
+    const created = await seller.post('/api/transfer/my-listings', sale({ details: { priceVisible: true, chairs: 3 } }));
+    await seller.a.patch(`/api/transfer/my-listings/${created.body.id}`).set('X-CSRF-Token', seller.csrf).send({ details: { staffCount: 4 } }).expect(200);
+    const { listings } = await import('../src/db/schema.js');
+    const [row] = await db.select().from(listings).where(eq(listings.id, created.body.id));
+    expect(row?.details).toMatchObject({ priceVisible: true, chairs: 3, staffCount: 4 });
+  });
+});

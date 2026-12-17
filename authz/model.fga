@@ -23,6 +23,7 @@ type platform
     define can_moderate: moderator
     define can_manage_leads: sales
     define can_edit_content: editor
+    define can_manage_catalog: editor or sales
 
 # Cabinet, agence, fournisseur, laboratoire, organisme de formation, annonceur…
 type organization

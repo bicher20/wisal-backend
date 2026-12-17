@@ -211,3 +211,12 @@ describe('réglages', () => {
     expect((await nouveau.get('/api/auth/me')).body.credits).toBe(10);
   });
 });
+
+describe('règles d’attribution', () => {
+  it('une modification partielle conserve la priorité et la ville', async () => {
+    const sales = await staffAgent('karim@wisal.ma', 'sales');
+    const rule = await sales.post('/api/admin/crm/config/routing-rules', { rubric: 'immo', city: 'Rabat', assigneeIds: [sales.id], priority: 5 });
+    const patched = await sales.a.patch(`/api/admin/crm/config/routing-rules/${rule.body.id}`).set('X-CSRF-Token', sales.csrf).send({ active: false });
+    expect(patched.body).toMatchObject({ city: 'Rabat', priority: 5, active: false });
+  });
+});

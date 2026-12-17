@@ -575,3 +575,89 @@ export const documentAccessLogs = pgTable(
   },
   (t) => [index('document_access_document_idx').on(t.documentId, t.createdAt)],
 );
+
+// ---------------------------------------------------------------- Equip : catalogue
+
+/** Catégories et sous-catégories (arbre à deux niveaux), gérées par l'équipe Wisal. */
+export const equipCategories = pgTable(
+  'equip_categories',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    parentId: uuid('parent_id'),
+    slug: text('slug').notNull(),
+    name: text('name').notNull(),
+    description: text('description'),
+    position: integer('position').notNull().default(0),
+    /** Coefficient appliqué au prix de base des produits de la catégorie (null = coefficient global). */
+    coefficient: doublePrecision('coefficient'),
+    active: boolean('active').notNull().default(true),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex('equip_categories_slug_uq').on(t.slug), index('equip_categories_parent_idx').on(t.parentId)],
+);
+
+export const productCondition = pgEnum('product_condition', ['new', 'demo', 'refurbished', 'used']);
+export const priceMode = pgEnum('price_mode', ['shown', 'from', 'quote']);
+export const productStatus = pgEnum('product_status', ['draft', 'pending_review', 'published', 'rejected', 'archived']);
+export const sellerType = pgEnum('seller_type', ['wisal', 'practitioner']);
+export const productSource = pgEnum('product_source', ['wisal', 'all_medical_dental']);
+
+export const products = pgTable(
+  'products',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    sku: text('sku'),
+    categoryId: uuid('category_id')
+      .notNull()
+      .references(() => equipCategories.id),
+    slug: text('slug').notNull(),
+    name: text('name').notNull(),
+    brand: text('brand'),
+    model: text('model'),
+    description: text('description').notNull().default(''),
+    /** Caractéristiques comparables : { « Puissance » : « 1 200 W », … }. */
+    specs: jsonb('specs').notNull().default({}),
+    condition: productCondition('condition').notNull().default('new'),
+    warrantyMonths: integer('warranty_months'),
+    priceMode: priceMode('price_mode').notNull().default('quote'),
+    /** Prix de base en MAD (avant coefficient). */
+    basePrice: bigint('base_price', { mode: 'number' }),
+    coefficient: doublePrecision('coefficient'),
+    services: text('services').array().notNull().default(sql`'{}'::text[]`),
+    status: productStatus('status').notNull().default('draft'),
+    sellerType: sellerType('seller_type').notNull().default('wisal'),
+    sellerId: uuid('seller_id').references(() => users.id),
+    verifiedByWisal: boolean('verified_by_wisal').notNull().default(false),
+    rejectionReason: text('rejection_reason'),
+    source: productSource('source').notNull().default('wisal'),
+    externalId: text('external_id'),
+    featured: boolean('featured').notNull().default(false),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex('products_slug_uq').on(t.slug),
+    uniqueIndex('products_sku_uq').on(t.sku).where(sql`${t.sku} is not null`),
+    index('products_catalog_idx').on(t.status, t.categoryId),
+    index('products_seller_idx').on(t.sellerId),
+  ],
+);
+
+export const productPhotos = pgTable(
+  'product_photos',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    productId: uuid('product_id')
+      .notNull()
+      .references(() => products.id, { onDelete: 'cascade' }),
+    storageKey: text('storage_key').notNull(),
+    width: integer('width').notNull(),
+    height: integer('height').notNull(),
+    position: integer('position').notNull().default(0),
+    createdAt: createdAt(),
+  },
+  (t) => [index('product_photos_product_idx').on(t.productId, t.position)],
+);
+
+export type Product = typeof products.$inferSelect;

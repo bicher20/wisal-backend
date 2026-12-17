@@ -36,6 +36,20 @@
       "when": 1797514408040,
       "tag": "0004_transfer",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797515511837,
+      "tag": "0005_equip",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797515541360,
+      "tag": "0006_equip_categories_defaults",
+      "breakpoints": true
     }
   ]
 }

@@ -54,14 +54,14 @@ const listingCore = {
   price: z.number().int().min(0).max(10_000_000_000).optional(),
   priceUnit: z.enum(Object.keys(PRICE_UNITS) as [keyof typeof PRICE_UNITS]).optional(),
   surfaceM2: z.number().int().min(5).max(100_000),
-  details: immoDetailsSchema.default({ dentalSuitable: true }),
+  details: immoDetailsSchema,
 };
 
-export const createImmoSchema = z.strictObject(listingCore).superRefine((v, ctx) => {
+export const createImmoSchema = z.strictObject({ ...listingCore, details: immoDetailsSchema.default({ dentalSuitable: true }) }).superRefine((v, ctx) => {
   if (v.price !== undefined && !v.priceUnit) ctx.addIssue({ code: 'custom', path: ['priceUnit'], message: 'Précisez l’unité du prix.' });
   if (v.transaction === 'sale' && v.priceUnit && v.priceUnit !== 'total') ctx.addIssue({ code: 'custom', path: ['priceUnit'], message: 'Une vente s’affiche en prix total.' });
 });
-export const updateImmoSchema = z.strictObject(listingCore).partial();
+export const updateImmoSchema = z.strictObject({ ...listingCore, details: immoDetailsSchema.extend({ dentalSuitable: z.boolean().optional() }) }).partial();
 export type CreateImmoInput = z.infer<typeof createImmoSchema>;
 
 export const searchImmoQuery = z.object({

@@ -17,6 +17,7 @@ import { favoritesRouter } from './modules/listings/favorites.routes.js';
 import { adminTransferRouter, transferRouter } from './modules/transfer/transfer.routes.js';
 import { filesRouter } from './modules/documents/files.routes.js';
 import { financeRouter } from './modules/finance/finance.routes.js';
+import { adminEquipRouter, equipRouter } from './modules/equip/equip.routes.js';
 import { csrfProtection } from './shared/middlewares/csrf.js';
 import { errorHandler, notFound } from './shared/middlewares/errorHandler.js';
 import { globalLimiter } from './shared/middlewares/rateLimit.js';
@@ -67,6 +68,8 @@ export function createApp() {
   api.use('/admin/transfer', adminTransferRouter);
   api.use('/files', filesRouter);
   api.use('/finance', financeRouter);
+  api.use('/equip', equipRouter);
+  api.use('/admin/equip', adminEquipRouter);
   app.use('/api', api);
 
   app.use(notFound);

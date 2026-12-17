@@ -1,0 +1,309 @@
+import { randomUUID } from 'node:crypto';
+import { and, asc, count, desc, eq, ilike, inArray, ne, or, sql, type SQL } from 'drizzle-orm';
+import type { Db, DbOrTx } from '../../db/client.js';
+import { equipCategories, productPhotos, products, users, type Product } from '../../db/schema.js';
+import { storage } from '../../shared/storage/storage.js';
+import { AppError } from '../../shared/utils/AppError.js';
+import { uniqueSlug } from '../../shared/utils/slug.js';
+import { audit } from '../audit/audit.service.js';
+import { createLead } from '../leads/leads.service.js';
+import { notify } from '../notifications/notifications.service.js';
+import { getSetting } from '../settings/settings.service.js';
+import { processImage } from '../uploads/images.js';
+
+export const MAX_PRODUCT_PHOTOS = 12;
+
+// ------------------------------------------------------------------ Prix
+
+type PricingCtx = { globalCoefficient: number; roundTo: number; categoryCoefficients: Map<string, number | null> };
+
+async function pricingCtx(db: DbOrTx): Promise<PricingCtx> {
+  const p = await getSetting(db, 'equip.pricing');
+  const cats = await db.select({ id: equipCategories.id, parentId: equipCategories.parentId, c: equipCategories.coefficient }).from(equipCategories);
+  const byId = new Map(cats.map((c) => [c.id, c]));
+  // Une sous-catégorie sans coefficient hérite de celui de sa catégorie parente
+  const map = new Map<string, number | null>();
+  for (const c of cats) map.set(c.id, c.c ?? (c.parentId ? (byId.get(c.parentId)?.c ?? null) : null));
+  return { globalCoefficient: p.globalCoefficient, roundTo: p.roundTo, categoryCoefficients: map };
+}
+
+/** Prix affiché = prix de base × coefficient (produit, sinon catégorie, sinon global), arrondi. Revente praticien : prix du vendeur. */
+export function displayPrice(p: Pick<Product, 'basePrice' | 'coefficient' | 'categoryId' | 'priceMode' | 'sellerType'>, ctx: PricingCtx): number | null {
+  if (p.priceMode === 'quote' || p.basePrice === null) return null;
+  if (p.sellerType === 'practitioner') return p.basePrice;
+  const coef = p.coefficient ?? ctx.categoryCoefficients.get(p.categoryId) ?? ctx.globalCoefficient;
+  return Math.round((p.basePrice * coef) / ctx.roundTo) * ctx.roundTo;
+}
+
+// ------------------------------------------------------------------ Catégories
+
+export async function categoryTree(db: Db, includeInactive = false) {
+  const rows = await db
+    .select()
+    .from(equipCategories)
+    .where(includeInactive ? undefined : eq(equipCategories.active, true))
+    .orderBy(asc(equipCategories.position), asc(equipCategories.name));
+  const roots = rows.filter((r) => !r.parentId);
+  return roots.map((r) => ({ ...r, children: rows.filter((c) => c.parentId === r.id) }));
+}
+
+export async function upsertCategory(db: Db, input: { parentId: string | null; slug: string; name: string; description?: string | undefined; position: number; coefficient: number | null; active: boolean }, actorId: string, id?: string) {
+  if (input.parentId) {
+    const [parent] = await db.select().from(equipCategories).where(eq(equipCategories.id, input.parentId));
+    if (!parent) throw AppError.badRequest('UNKNOWN_PARENT', 'Catégorie parente introuvable.');
+    if (parent.parentId) throw AppError.badRequest('TOO_DEEP', 'Deux niveaux maximum : catégorie et sous-catégorie.');
+    if (id && input.parentId === id) throw AppError.badRequest('INVALID_PARENT', 'Une catégorie ne peut pas être sa propre parente.');
+  }
+  const values = { ...input, description: input.description ?? null };
+  const [row] = id
+    ? await db.update(equipCategories).set(values).where(eq(equipCategories.id, id)).returning()
+    : await db.insert(equipCategories).values(values).returning();
+  if (!row) throw AppError.notFound('Catégorie introuvable.');
+  await audit(db, { actorId, action: id ? 'equip.category_updated' : 'equip.category_created', targetType: 'equip_category', targetId: row.id, meta: input });
+  return row;
+}
+
+// ------------------------------------------------------------------ Produits
+
+async function photosFor(db: DbOrTx, ids: string[]) {
+  const map = new Map<string, { id: string; large: string; small: string }[]>();
+  if (ids.length === 0) return map;
+  const rows = await db.select().from(productPhotos).where(inArray(productPhotos.productId, ids)).orderBy(asc(productPhotos.position));
+  for (const r of rows) {
+    const list = map.get(r.productId) ?? [];
+    list.push({ id: r.id, large: storage.publicUrl(`${r.storageKey}-lg.webp`), small: storage.publicUrl(`${r.storageKey}-sm.webp`) });
+    map.set(r.productId, list);
+  }
+  return map;
+}
+
+function card(p: Product, ctx: PricingCtx, photos: { small: string }[] = []) {
+  return {
+    id: p.id,
+    slug: p.slug,
+    name: p.name,
+    brand: p.brand,
+    model: p.model,
+    condition: p.condition,
+    priceMode: p.priceMode,
+    price: displayPrice(p, ctx),
+    sellerType: p.sellerType,
+    verifiedByWisal: p.verifiedByWisal,
+    featured: p.featured,
+    photo: photos[0]?.small ?? null,
+  };
+}
+
+/** Le catalogue All Medical Dental n'apparaît que si l'équipe Wisal l'a activé. */
+async function sourceFilter(db: DbOrTx): Promise<SQL | undefined> {
+  const amd = await getSetting(db, 'equip.allMedicalDental');
+  return amd.enabled ? undefined : ne(products.source, 'all_medical_dental');
+}
+
+export async function searchCatalog(
+  db: Db,
+  f: { category?: string | undefined; brand?: string | undefined; condition?: string | undefined; seller?: string | undefined; minPrice?: number | undefined; maxPrice?: number | undefined; q?: string | undefined; sort: string; page: number; perPage: number },
+) {
+  const where: (SQL | undefined)[] = [eq(products.status, 'published'), await sourceFilter(db)];
+  if (f.category) {
+    const [cat] = await db.select().from(equipCategories).where(eq(equipCategories.slug, f.category));
+    if (!cat) return { items: [], total: 0, page: f.page, perPage: f.perPage, pages: 0, brands: [] };
+    const children = await db.select({ id: equipCategories.id }).from(equipCategories).where(eq(equipCategories.parentId, cat.id));
+    where.push(inArray(products.categoryId, [cat.id, ...children.map((c) => c.id)]));
+  }
+  if (f.brand) where.push(sql`lower(${products.brand}) = ${f.brand.toLowerCase()}`);
+  if (f.condition) where.push(eq(products.condition, f.condition as Product['condition']));
+  if (f.seller) where.push(eq(products.sellerType, f.seller as Product['sellerType']));
+  if (f.q) {
+    const like = `%${f.q.replace(/[%_\\]/g, '')}%`;
+    where.push(or(ilike(products.name, like), ilike(products.brand, like), ilike(products.model, like), ilike(products.description, like)));
+  }
+  const ctx = await pricingCtx(db);
+  // Filtre et tri sur le prix affiché (coefficients compris) : calcul en mémoire sur le lot filtré
+  const rows = await db.select().from(products).where(and(...where)).limit(2000);
+  let items = rows.map((p) => ({ p, price: displayPrice(p, ctx) }));
+  if (f.minPrice !== undefined) items = items.filter((i) => i.price !== null && i.price >= f.minPrice!);
+  if (f.maxPrice !== undefined) items = items.filter((i) => i.price !== null && i.price <= f.maxPrice!);
+  if (f.sort === 'price_asc') items.sort((a, b) => (a.price ?? Number.MAX_SAFE_INTEGER) - (b.price ?? Number.MAX_SAFE_INTEGER));
+  else if (f.sort === 'price_desc') items.sort((a, b) => (b.price ?? -1) - (a.price ?? -1));
+  else if (f.sort === 'recent') items.sort((a, b) => b.p.createdAt.getTime() - a.p.createdAt.getTime());
+  else items.sort((a, b) => Number(b.p.featured) - Number(a.p.featured) || b.p.createdAt.getTime() - a.p.createdAt.getTime());
+  const total = items.length;
+  const pageItems = items.slice((f.page - 1) * f.perPage, f.page * f.perPage);
+  const photos = await photosFor(db, pageItems.map((i) => i.p.id));
+  const brands = [...new Set(rows.map((r) => r.brand).filter(Boolean))].sort() as string[];
+  return { items: pageItems.map((i) => card(i.p, ctx, photos.get(i.p.id))), total, page: f.page, perPage: f.perPage, pages: Math.ceil(total / f.perPage), brands };
+}
+
+export async function getProduct(db: Db, slug: string, viewer?: { id: string; canManage: boolean }) {
+  const [p] = await db.select().from(products).where(eq(products.slug, slug));
+  const visible = p && (p.status === 'published' || viewer?.canManage || (viewer && p.sellerId === viewer.id));
+  if (!p || !visible) throw AppError.notFound('Produit introuvable.');
+  if (p.status === 'published' && p.source === 'all_medical_dental' && !(await getSetting(db, 'equip.allMedicalDental')).enabled) throw AppError.notFound('Produit introuvable.');
+  const ctx = await pricingCtx(db);
+  const [cat] = await db.select().from(equipCategories).where(eq(equipCategories.id, p.categoryId));
+  const parent = cat?.parentId ? (await db.select().from(equipCategories).where(eq(equipCategories.id, cat.parentId)))[0] : undefined;
+  const photos = (await photosFor(db, [p.id])).get(p.id) ?? [];
+  const related = await db
+    .select()
+    .from(products)
+    .where(and(eq(products.categoryId, p.categoryId), eq(products.status, 'published'), ne(products.id, p.id)))
+    .limit(4);
+  const relPhotos = await photosFor(db, related.map((r) => r.id));
+  return {
+    ...card(p, ctx, photos),
+    description: p.description,
+    specs: p.specs,
+    warrantyMonths: p.warrantyMonths,
+    services: p.services,
+    photos,
+    breadcrumb: [parent, cat].filter(Boolean).map((c) => ({ slug: c!.slug, name: c!.name })),
+    related: related.map((r) => card(r, ctx, relPhotos.get(r.id))),
+    ...(viewer?.canManage ? { status: p.status, basePrice: p.basePrice, coefficient: p.coefficient, sku: p.sku, source: p.source } : {}),
+  };
+}
+
+/** Comparateur : 2 à 4 produits d'une même catégorie, caractéristiques alignées, différences signalées. */
+export async function compare(db: Db, ids: string[]) {
+  const rows = await db.select().from(products).where(and(inArray(products.id, ids), eq(products.status, 'published')));
+  if (rows.length !== new Set(ids).size) throw AppError.badRequest('UNKNOWN_PRODUCT', 'Produit introuvable dans la sélection.');
+  if (new Set(rows.map((r) => r.categoryId)).size > 1) throw AppError.badRequest('MIXED_CATEGORIES', 'Comparez des produits d’une même catégorie.');
+  const ctx = await pricingCtx(db);
+  const ordered = ids.map((id) => rows.find((r) => r.id === id)!);
+  const keys = [...new Set(ordered.flatMap((p) => Object.keys(p.specs as Record<string, string>)))];
+  const base = [
+    { key: 'Marque', values: ordered.map((p) => p.brand ?? '—') },
+    { key: 'État', values: ordered.map((p) => p.condition) },
+    { key: 'Garantie', values: ordered.map((p) => (p.warrantyMonths ? `${p.warrantyMonths} mois` : '—')) },
+    { key: 'Prix', values: ordered.map((p) => { const v = displayPrice(p, ctx); return v === null ? 'Sur devis' : `${p.priceMode === 'from' ? 'À partir de ' : ''}${v} MAD`; }) },
+  ];
+  const specRows = keys.map((k) => ({ key: k, values: ordered.map((p) => (p.specs as Record<string, string>)[k] ?? '—') }));
+  return {
+    products: ordered.map((p) => ({ id: p.id, slug: p.slug, name: p.name })),
+    rows: [...base, ...specRows].map((r) => ({ ...r, differs: new Set(r.values).size > 1 })),
+  };
+}
+
+/** Demande de devis, de démonstration ou de rappel : lead Equip traité par l'équipe Wisal (fournisseurs jamais nommés). */
+export async function requestQuote(
+  db: Db,
+  userId: string,
+  input: { productIds: string[]; action: 'quote' | 'demo' | 'callback'; message?: string | undefined; city?: string | undefined; preferredSlots: string[]; wantsFinancing: boolean; partnerConsent: boolean; source: Record<string, string> },
+) {
+  const rows = await db.select().from(products).where(and(inArray(products.id, input.productIds), eq(products.status, 'published')));
+  if (rows.length !== new Set(input.productIds).size) throw AppError.badRequest('UNKNOWN_PRODUCT', 'Produit introuvable dans la sélection.');
+  const type = { quote: 'demande_devis', demo: 'demande_demo', callback: 'demande_rappel' }[input.action];
+  return createLead(db, userId, {
+    rubric: 'equip',
+    type,
+    subjectType: 'product',
+    subjectId: rows.length === 1 ? rows[0]!.id : undefined,
+    city: input.city,
+    message: input.message,
+    data: {
+      products: rows.map((r) => ({ id: r.id, name: r.name, brand: r.brand, sellerType: r.sellerType, sellerId: r.sellerId })),
+      preferredSlots: input.preferredSlots,
+      wantsFinancing: input.wantsFinancing,
+    },
+    source: input.source,
+    partnerConsent: input.partnerConsent,
+  });
+}
+
+// ------------------------------------------------------------------ Gestion (équipe Wisal) et revente praticien
+
+type ProductData = Partial<Omit<typeof products.$inferInsert, 'id' | 'slug' | 'createdAt' | 'updatedAt'>>;
+
+export async function createProduct(db: Db, data: ProductData & { name: string; categoryId: string }, actorId: string) {
+  await assertCategory(db, data.categoryId);
+  const [p] = await db.insert(products).values({ ...data, slug: uniqueSlug(`${data.brand ?? ''} ${data.name}`) }).returning();
+  await audit(db, { actorId, action: 'equip.product_created', targetType: 'product', targetId: p!.id });
+  return p!;
+}
+
+export async function updateProduct(db: Db, id: string, data: ProductData, actorId: string) {
+  if (data.categoryId) await assertCategory(db, data.categoryId);
+  const [p] = await db.update(products).set(data).where(eq(products.id, id)).returning();
+  if (!p) throw AppError.notFound('Produit introuvable.');
+  await audit(db, { actorId, action: 'equip.product_updated', targetType: 'product', targetId: id, meta: { fields: Object.keys(data) } });
+  return p;
+}
+
+async function assertCategory(db: DbOrTx, id: string) {
+  const [c] = await db.select({ id: equipCategories.id }).from(equipCategories).where(eq(equipCategories.id, id));
+  if (!c) throw AppError.badRequest('UNKNOWN_CATEGORY', 'Catégorie introuvable.');
+}
+
+export async function getProductOr404(db: DbOrTx, id: string): Promise<Product> {
+  const [p] = await db.select().from(products).where(eq(products.id, id));
+  if (!p) throw AppError.notFound('Produit introuvable.');
+  return p;
+}
+
+export async function addProductPhotos(db: Db, product: Product, files: Buffer[]) {
+  const [{ n }] = (await db.select({ n: count() }).from(productPhotos).where(eq(productPhotos.productId, product.id))) as [{ n: number }];
+  if (n + files.length > MAX_PRODUCT_PHOTOS) throw AppError.badRequest('TOO_MANY_PHOTOS', `${MAX_PRODUCT_PHOTOS} photos maximum par produit.`);
+  const processed = await Promise.all(files.map(processImage));
+  const rows = [];
+  for (const [i, img] of processed.entries()) {
+    const key = `products/${product.id}/${randomUUID()}`;
+    await storage.put('public', `${key}-lg.webp`, img.large, 'image/webp');
+    await storage.put('public', `${key}-sm.webp`, img.small, 'image/webp');
+    rows.push({ productId: product.id, storageKey: key, width: img.width, height: img.height, position: n + i });
+  }
+  return db.insert(productPhotos).values(rows).returning();
+}
+
+export async function myResales(db: Db, sellerId: string) {
+  const rows = await db.select().from(products).where(eq(products.sellerId, sellerId)).orderBy(desc(products.updatedAt));
+  const ctx = await pricingCtx(db);
+  const photos = await photosFor(db, rows.map((r) => r.id));
+  return rows.map((p) => ({ ...card(p, ctx, photos.get(p.id)), status: p.status, rejectionReason: p.rejectionReason }));
+}
+
+export async function submitResale(db: Db, product: Product, actorId: string) {
+  if (!['draft', 'rejected'].includes(product.status)) throw AppError.conflict('INVALID_STATUS', 'Ce produit ne peut pas être soumis.');
+  const [{ n }] = (await db.select({ n: count() }).from(productPhotos).where(eq(productPhotos.productId, product.id))) as [{ n: number }];
+  if (n < 2) throw AppError.badRequest('PHOTO_REQUIRED', 'Ajoutez au moins 2 photos pour la vérification par l’équipe Wisal.');
+  const [p] = await db.update(products).set({ status: 'pending_review' }).where(eq(products.id, product.id)).returning();
+  await audit(db, { actorId, action: 'equip.resale_submitted', targetType: 'product', targetId: product.id });
+  return p!;
+}
+
+/** Vérification de la qualité par l'équipe Wisal : publié avec le tag « Vérifié par Wisal », ou refusé avec motif. */
+export async function verifyResale(db: Db, productId: string, decision: 'approve' | 'reject', reason: string | undefined, actorId: string) {
+  const p = await getProductOr404(db, productId);
+  if (p.sellerType !== 'practitioner' || p.status !== 'pending_review') throw AppError.conflict('INVALID_STATUS', 'Ce produit n’est pas en attente de vérification.');
+  if (decision === 'reject' && !reason) throw AppError.badRequest('REASON_REQUIRED', 'Indiquez la raison du refus.');
+  const [u] = await db
+    .update(products)
+    .set(decision === 'approve' ? { status: 'published', verifiedByWisal: true, rejectionReason: null } : { status: 'rejected', rejectionReason: reason })
+    .where(eq(products.id, p.id))
+    .returning();
+  await notify(db, {
+    userId: p.sellerId!,
+    type: decision === 'approve' ? 'equip.resale_published' : 'equip.resale_rejected',
+    title: decision === 'approve' ? 'Votre matériel est en ligne, vérifié par Wisal' : 'Votre matériel doit être complété',
+    body: decision === 'approve' ? p.name : reason,
+  });
+  await audit(db, { actorId, action: `equip.resale_${decision === 'approve' ? 'verified' : 'rejected'}`, targetType: 'product', targetId: p.id });
+  return u!;
+}
+
+export async function adminListProducts(db: Db, f: { status?: string | undefined; seller?: string | undefined; q?: string | undefined; limit: number; offset: number }) {
+  const where: (SQL | undefined)[] = [];
+  if (f.status) where.push(eq(products.status, f.status as Product['status']));
+  if (f.seller) where.push(eq(products.sellerType, f.seller as Product['sellerType']));
+  if (f.q) where.push(or(ilike(products.name, `%${f.q}%`), ilike(products.sku, `%${f.q}%`)));
+  const ctx = await pricingCtx(db);
+  const rows = await db
+    .select({ p: products, sellerName: sql<string | null>`${users.firstName} || ' ' || ${users.lastName}` })
+    .from(products)
+    .leftJoin(users, eq(users.id, products.sellerId))
+    .where(and(...where))
+    .orderBy(desc(products.updatedAt))
+    .limit(f.limit)
+    .offset(f.offset);
+  return rows.map((r) => ({ ...card(r.p, ctx), sku: r.p.sku, status: r.p.status, basePrice: r.p.basePrice, coefficient: r.p.coefficient, source: r.p.source, sellerName: r.sellerName }));
+}
+

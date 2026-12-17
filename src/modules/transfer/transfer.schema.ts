@@ -53,11 +53,11 @@ const core = {
   city: z.string().trim().min(2).max(80),
   district: z.string().trim().min(2).max(80).optional(),
   price: z.number().int().min(0).max(1_000_000_000).optional(),
-  details: transferDetailsSchema.default({ priceVisible: false }),
+  details: transferDetailsSchema,
 };
 
-export const createTransferSchema = z.strictObject(core).transform((v) => ({ ...v, priceUnit: v.price !== undefined ? 'total' : undefined }));
-export const updateTransferSchema = z.strictObject(core).partial();
+export const createTransferSchema = z.strictObject({ ...core, details: transferDetailsSchema.default({ priceVisible: false }) }).transform((v) => ({ ...v, priceUnit: v.price !== undefined ? 'total' : undefined }));
+export const updateTransferSchema = z.strictObject({ ...core, details: transferDetailsSchema.extend({ priceVisible: z.boolean().optional() }) }).partial();
 
 export const searchTransferQuery = z.object({
   city: z.string().trim().max(80).optional(),

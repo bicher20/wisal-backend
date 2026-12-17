@@ -251,6 +251,18 @@ Toute la chaîne (écriture double, copie, vérification, bascule, retour arriè
 - Conformément aux décisions : rémunération éventuelle par les banques non affichée ; Wisal intermédiaire, sauf l'équipement vendu directement par le client.
 - Déploiement : service ClamAV ajouté au Docker Compose (antivirus des documents).
 
+## Rubrique Equip livrée côté API (17/12/2026)
+
+- **Catalogue** : catégories et sous-catégories (2 niveaux) gérées par l'équipe Wisal ; 7 catégories et 11 sous-catégories par défaut (fauteuils, radiologie, stérilisation, aspiration/compresseurs, numérique/CFAO, instruments rotatifs, mobilier). Marque affichée, fournisseur jamais nommé.
+- **États** : neuf, démonstration, reconditionné, occasion, avec garantie. **Prix** : affiché, « à partir de » ou « sur devis ». **Coefficients automatiques** : produit, sinon catégorie (héritée par les sous-catégories), sinon global, avec arrondi réglable ; le prix affiché est recalculé partout dès qu'un coefficient change.
+- **Import / mise à jour en masse** : CSV (modèle téléchargeable, point-virgule, accents) ou Excel .xlsx ; clé = référence ; **simulation par défaut** avec rapport ligne par ligne ; un fichier avec une seule erreur n'est jamais appliqué partiellement. Bibliothèque `exceljs` écartée (dépendances vulnérables) au profit de `read-excel-file` + `csv-parse` (0 vulnérabilité en production).
+- **Comparateur** 2 à 4 produits d'une même catégorie, caractéristiques alignées, différences signalées.
+- **Demandes** devis, démonstration ou rappel (plusieurs produits, créneaux, besoin de financement) → lead Equip traité par l'équipe Wisal.
+- **Revente par les praticiens** : occasion ou reconditionné, 2 photos minimum, vérification de la qualité par un modérateur → publié avec le tag « Vérifié par Wisal ».
+- **Catalogue All Medical Dental** : prévu (source et identifiant externe par produit), masqué tant que l'interrupteur de l'admin est désactivé (par défaut). Le branchement automatique se fera quand l'accès au catalogue sera fourni.
+- Droits : nouvelle relation OpenFGA `can_manage_catalog` (éditeurs et commerciaux).
+- Correctif transversal : les modifications partielles (annonces Transfer, règles d'attribution, produits) ne réinitialisent plus les champs absents (tests de non-régression ajoutés).
+
 ## Questions ouvertes
 
 Questions posées le 17/12/2026 pour la phase 1, à cocher une fois tranchées.

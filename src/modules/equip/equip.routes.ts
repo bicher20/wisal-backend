@@ -1,0 +1,156 @@
+import { Router } from 'express';
+import multer from 'multer';
+import { z } from 'zod';
+import { db } from '../../db/client.js';
+import { optionalAuth, requireAuth } from '../../shared/middlewares/auth.js';
+import { validate } from '../../shared/middlewares/validate.js';
+import { AppError } from '../../shared/utils/AppError.js';
+import { check, PLATFORM, requireRelation } from '../authz/authz.service.js';
+import { MAX_IMAGE_BYTES } from '../uploads/images.js';
+import { importCatalog, templateCsv } from './equip.import.js';
+import {
+  catalogQuery,
+  categoryInput,
+  compareSchema,
+  CONDITIONS,
+  createProductSchema,
+  PRICE_MODES,
+  quoteSchema,
+  resaleSchema,
+  SERVICES,
+  updateProductSchema,
+} from './equip.schema.js';
+import * as svc from './equip.service.js';
+
+const idParams = z.object({ id: z.uuid() });
+const photoUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_IMAGE_BYTES, files: 10, fields: 5 } });
+const importUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1, fields: 5 } });
+
+// ------------------------------------------------------------ Public
+export const equipRouter = Router();
+
+equipRouter.get('/meta', async (_req, res) => {
+  res.json({ conditions: CONDITIONS, priceModes: PRICE_MODES, services: SERVICES, categories: await svc.categoryTree(db) });
+});
+
+equipRouter.get('/products', validate({ query: catalogQuery }), async (req, res) => {
+  res.set('Cache-Control', 'public, max-age=60');
+  res.json(await svc.searchCatalog(db, req.validatedQuery as z.infer<typeof catalogQuery>));
+});
+
+equipRouter.get('/products/:slug', optionalAuth, validate({ params: z.object({ slug: z.string().regex(/^[a-z0-9-]{2,200}$/) }) }), async (req, res) => {
+  const viewer = req.auth ? { id: req.auth.userId, canManage: await check(req.auth.userId, 'can_manage_catalog', PLATFORM) } : undefined;
+  res.json(await svc.getProduct(db, String(req.params.slug), viewer));
+});
+
+equipRouter.post('/compare', validate({ body: compareSchema }), async (req, res) => {
+  res.json(await svc.compare(db, req.body.ids));
+});
+
+equipRouter.post('/requests', requireAuth, validate({ body: quoteSchema }), async (req, res) => {
+  const lead = await svc.requestQuote(db, req.auth!.userId, req.body);
+  res.status(201).json({ reference: lead.reference });
+});
+
+// ------------------------------------------------------------ Revente par un praticien (vérifiée par Wisal)
+equipRouter.get('/my-resales', requireAuth, async (req, res) => {
+  res.json({ items: await svc.myResales(db, req.auth!.userId) });
+});
+
+equipRouter.post('/my-resales', requireAuth, validate({ body: resaleSchema }), async (req, res) => {
+  const [me] = await db.query.users.findMany({ where: (u, { eq }) => eq(u.id, req.auth!.userId), columns: { accountType: true } });
+  if (me?.accountType !== 'practitioner') throw AppError.forbidden('La revente de matériel est réservée aux praticiens.');
+  const { yearOfPurchase, ...rest } = req.body as z.infer<typeof resaleSchema>;
+  const p = await svc.createProduct(
+    db,
+    { ...rest, specs: { ...rest.specs, ...(yearOfPurchase ? { 'Année d’achat': String(yearOfPurchase) } : {}) }, priceMode: 'shown', sellerType: 'practitioner', sellerId: req.auth!.userId, status: 'draft' },
+    req.auth!.userId,
+  );
+  res.status(201).json({ id: p.id, slug: p.slug, status: p.status });
+});
+
+async function loadResale(id: string, userId: string) {
+  const p = await svc.getProductOr404(db, id);
+  if (p.sellerId !== userId) throw AppError.forbidden();
+  return p;
+}
+
+equipRouter.post('/my-resales/:id/photos', requireAuth, validate({ params: idParams }), photoUpload.array('photos', 10), async (req, res) => {
+  const p = await loadResale(String(req.params.id), req.auth!.userId);
+  const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+  if (files.length === 0) throw AppError.badRequest('NO_FILE', 'Aucune photo reçue.');
+  res.status(201).json({ items: (await svc.addProductPhotos(db, p, files.map((f) => f.buffer))).map((x) => ({ id: x.id })) });
+});
+
+equipRouter.post('/my-resales/:id/submit', requireAuth, validate({ params: idParams }), async (req, res) => {
+  const p = await loadResale(String(req.params.id), req.auth!.userId);
+  const u = await svc.submitResale(db, p, req.auth!.userId);
+  res.json({ id: u.id, status: u.status });
+});
+
+// ------------------------------------------------------------ Catalogue (équipe Wisal)
+export const adminEquipRouter = Router();
+adminEquipRouter.use(requireAuth);
+const catalog = requireRelation('can_manage_catalog', () => PLATFORM);
+
+adminEquipRouter.get('/categories', catalog, async (_req, res) => {
+  res.json({ items: await svc.categoryTree(db, true) });
+});
+adminEquipRouter.post('/categories', catalog, validate({ body: categoryInput }), async (req, res) => {
+  res.status(201).json(await svc.upsertCategory(db, req.body, req.auth!.userId));
+});
+adminEquipRouter.patch('/categories/:id', catalog, validate({ params: idParams, body: categoryInput }), async (req, res) => {
+  res.json(await svc.upsertCategory(db, req.body, req.auth!.userId, String(req.params.id)));
+});
+
+const adminList = z.object({
+  status: z.enum(['draft', 'pending_review', 'published', 'rejected', 'archived']).optional(),
+  seller: z.enum(['wisal', 'practitioner']).optional(),
+  q: z.string().trim().max(100).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+adminEquipRouter.get('/products', catalog, validate({ query: adminList }), async (req, res) => {
+  res.json({ items: await svc.adminListProducts(db, req.validatedQuery as z.infer<typeof adminList>) });
+});
+adminEquipRouter.post('/products', catalog, validate({ body: createProductSchema }), async (req, res) => {
+  const p = await svc.createProduct(db, { ...req.body, sellerType: 'wisal', status: 'draft' }, req.auth!.userId);
+  res.status(201).json({ id: p.id, slug: p.slug, status: p.status });
+});
+adminEquipRouter.patch('/products/:id', catalog, validate({ params: idParams, body: updateProductSchema }), async (req, res) => {
+  const p = await svc.updateProduct(db, String(req.params.id), req.body, req.auth!.userId);
+  res.json({ id: p.id, status: p.status });
+});
+adminEquipRouter.post('/products/:id/status', catalog, validate({ params: idParams, body: z.strictObject({ status: z.enum(['draft', 'published', 'archived']) }) }), async (req, res) => {
+  const current = await svc.getProductOr404(db, String(req.params.id));
+  if (current.sellerType === 'practitioner') throw AppError.badRequest('USE_VERIFICATION', 'Utilisez la vérification pour les produits de praticiens.');
+  const p = await svc.updateProduct(db, current.id, { status: req.body.status }, req.auth!.userId);
+  res.json({ id: p.id, status: p.status });
+});
+adminEquipRouter.post('/products/:id/photos', catalog, validate({ params: idParams }), photoUpload.array('photos', 10), async (req, res) => {
+  const p = await svc.getProductOr404(db, String(req.params.id));
+  const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+  if (files.length === 0) throw AppError.badRequest('NO_FILE', 'Aucune photo reçue.');
+  res.status(201).json({ items: (await svc.addProductPhotos(db, p, files.map((f) => f.buffer))).map((x) => ({ id: x.id })) });
+});
+
+adminEquipRouter.get('/import/template.csv', catalog, (_req, res) => {
+  res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="modele-catalogue-wisal.csv"' });
+  res.send(templateCsv());
+});
+adminEquipRouter.post('/import', catalog, importUpload.single('file'), async (req, res) => {
+  if (!req.file) throw AppError.badRequest('NO_FILE', 'Aucun fichier reçu.');
+  const dryRun = req.query.dryRun !== 'false';
+  res.json(await importCatalog(db, req.file.buffer, dryRun, req.auth!.userId));
+});
+
+// Vérification des reventes de praticiens par les modérateurs
+adminEquipRouter.post(
+  '/resales/:id/verify',
+  requireRelation('can_moderate', () => PLATFORM),
+  validate({ params: idParams, body: z.strictObject({ decision: z.enum(['approve', 'reject']), reason: z.string().trim().min(3).max(500).optional() }) }),
+  async (req, res) => {
+    const p = await svc.verifyResale(db, String(req.params.id), req.body.decision, req.body.reason, req.auth!.userId);
+    res.json({ id: p.id, status: p.status, verifiedByWisal: p.verifiedByWisal });
+  },
+);
