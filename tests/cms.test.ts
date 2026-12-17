@@ -111,7 +111,7 @@ describe('SEO', () => {
     await editor.post(`/api/admin/cms/pages/${p.body.id}/publication`, { action: 'publish' });
     const { a } = await agent();
     const sitemap = await a.get('/api/cms/sitemap');
-    expect(sitemap.body.items.map((i: { path: string }) => i.path)).toContain('/guides/louer-un-local-pour-cabinet-dentaire');
+    expect(sitemap.body.items.map((i: { path: string }) => i.path)).toContain('/media/guides/louer-un-local-pour-cabinet-dentaire');
     const cities = await a.get('/api/cms/city-pages');
     expect(cities.body.minListings).toBe(5);
   });

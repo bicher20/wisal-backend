@@ -99,6 +99,20 @@
       "when": 1797520341801,
       "tag": "0013_guest_leads",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797523373610,
+      "tag": "0014_media",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1797523382856,
+      "tag": "0015_media_default_categories",
+      "breakpoints": true
     }
   ]
 }

@@ -21,6 +21,7 @@ import { financeRouter } from './modules/finance/finance.routes.js';
 import { adminEquipRouter, equipRouter } from './modules/equip/equip.routes.js';
 import { accountRouter, adminVerificationsRouter } from './modules/account/account.routes.js';
 import { adminCmsRouter, cmsRouter } from './modules/cms/cms.routes.js';
+import { adminMediaRouter, mediaRouter } from './modules/media/media.routes.js';
 import { adminRouter } from './modules/admin/admin.routes.js';
 import { adminCreditsRouter, creditsRouter } from './modules/credits/credits.routes.js';
 import { adminChatRouter, chatRouter } from './modules/chat/chat.routes.js';
@@ -92,6 +93,8 @@ export function createApp() {
   api.use('/admin/verifications', adminVerificationsRouter);
   api.use('/cms', cmsRouter);
   api.use('/admin/cms', adminCmsRouter);
+  api.use('/media', mediaRouter);
+  api.use('/admin/media', adminMediaRouter);
   api.use('/credits', creditsRouter);
   api.use('/admin/credits', adminCreditsRouter);
   api.use('/chat', chatRouter);
