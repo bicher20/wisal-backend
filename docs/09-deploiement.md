@@ -15,58 +15,69 @@ Ce guide part d'un VPS vierge et va jusqu'à la mise en ligne. Tout tourne dans 
 
 Adresses publiques : `https://wisal.ma` (adresse canonique, `www.wisal.ma` y redirige), `https://api.wisal.ma`, `https://media.wisal.ma` (photos publiques, domaine sans cookies), `https://admin.wisal.ma` (réservé à l'admin, page d'attente pour l'instant).
 
-## 1. Choisir le VPS
+## 1. Le serveur : netcup (décision du 17/12/2026)
 
-**Recommandation : 4 vCPU, 8 Go de RAM, 80 Go de SSD NVMe, Ubuntu 24.04 LTS.**
+> **Marouane a choisi netcup** (hébergeur allemand, netcup GmbH) pour le serveur de production. Ce choix **remplace** le VPS SSD - M de Capconnect envisagé plus tôt. Le domaine wisal.ma reste enregistré chez Capconnect : seuls ses enregistrements DNS pointeront vers netcup.
 
-Pourquoi 8 Go : l'antivirus ClamAV garde environ 1,2 Go de signatures en mémoire et monte jusqu'à 2,5 Go pendant sa mise à jour quotidienne ; PostgreSQL (~1 Go), l'API, le worker, le site et OpenFGA (~1,5 Go ensemble) ; et la construction de l'image du site sur le VPS demande ~2 Go ponctuellement. Avec 4 Go, le serveur swapperait ou tuerait l'antivirus. Les limites mémoire de chaque service sont fixées dans le compose.
+### Offres VPS x86 (relevé du 17/12/2026, contrat 12 mois, prix mensuels HT ; TTC à 19 % de TVA allemande)
 
-Disque : 80 Go couvrent le système, les images Docker, la base et plusieurs milliers d'annonces avec photos. Au-delà, on passe au stockage externe S3 (procédure de migration prévue, voir `docs/00-decisions.md`).
+| Offre | vCPU | RAM | Disque | € HT/mois | € TTC/mois |
+|---|---|---|---|---|---|
+| VPS 1000 G12.5 | 4 | 8 Go | 128 Go | 14,50 | 16,68 |
+| VPS 2000 G12.5 | 8 | 16 Go | 256 Go | 26,92 | 30,96 |
+| VPS 4000 G12.5 | 12 | 32 Go | 512 Go | 45,36 | 52,16 |
 
-> **Décision du 17/12/2026 (Marouane) : VPS SSD - M chez Capconnect** — 6 vCPU, 12 Go de RAM, 200 Go SSD, port 300 Mbit/s, datacenter dans l'Union européenne, avec la **sauvegarde automatique Capconnect** activée (copie hors serveur ; confirmer avec Capconnect qu'elle est stockée ailleurs que sur le serveur lui-même).
-> Ce choix couvre largement le minimum ci-dessus (marge pour l'antivirus, la construction du site et la croissance) et regroupe domaine et serveur chez le même fournisseur.
-> **Conséquence légale :** les données personnelles sont hébergées hors du Maroc. Le client doit faire sa déclaration CNDP (loi 09-08) en y déclarant le transfert vers l'Union européenne (procédure « demande de transfert à l'étranger » sur cndp.ma) ; à faire confirmer par son conseil. Le site ne promet pas d'hébergement au Maroc.
+Source : [netcup — VPS](https://www.netcup.com/en/server/vps). Durées proposées : 1, 12 ou 24 mois (12 mois ≈ −13 %, 24 mois ≈ −26 % d'après la même page). Une société marocaine facturée depuis l'Allemagne ne paie normalement pas la TVA allemande : **à vérifier à la commande** (numéro d'identification de la société).
+
+**Recommandation : VPS 2000 G12.5 (8 vCPU, 16 Go, 256 Go).** Besoins mesurés ou estimés de la pile :
+- ClamAV : 1,2 Go de signatures en mémoire, jusqu'à 2,5 Go pendant la mise à jour quotidienne ;
+- PostgreSQL + PostGIS (~1 Go), Redis, OpenFGA, API, worker, site, admin, Caddy (~2 Go ensemble) ;
+- construction des images du site et de l'admin sur le serveur : ~2 Go chacune, ponctuellement ;
+- **carte de secours hébergée** (fichier PMTiles du Maroc servi par Caddy : disque surtout, taille à mesurer) et **Photon** pour les adresses (2 à 4 Go de RAM d'après sa documentation, index à mesurer) — utilisés quand le quota gratuit Google approche.
+Avec 16 Go et 256 Go, tout tient avec de la marge.
+
+**VPS 1000 G12.5 (8 Go) : possible au lancement** si Photon reste arrêté tant que Google Places est dans son quota gratuit (on l'active plus tard en passant au VPS 2000 — netcup permet de monter en gamme ; vérifier les conditions dans le panneau client). Avec 8 Go, ne jamais construire les images pendant les heures de trafic.
+
+**Emplacement : Amsterdam (AMS) ou Nuremberg (NUE)** — les emplacements proposés sont Vienne, Nuremberg, Amsterdam, Manassas (États-Unis) et Singapour, et **l'emplacement ne peut plus être changé après la commande** ([netcup — VPS](https://www.netcup.com/en/server/vps), [emplacements](https://www.netcup.com/en/about-netcup/server-locations)). Pour des utilisateurs au Maroc, éviter Manassas et Singapour. Entre les trois sites européens, l'écart de latence vers le Maroc n'a pas été mesuré ici : **choisir Nuremberg par défaut** (site historique de netcup) ou Amsterdam ; ne pas choisir « No preference » pour garder un emplacement connu (utile pour la déclaration CNDP).
+
+Ce qui est inclus ou disponible (sources : [configuration réseau](https://www.netcup.com/en/helpcenter/documentation/server/network-configuration), [pare-feu netcup](https://www.netcup.com/en/blog/webhosting/new-netcup-firewall)) :
+- **une IPv4 fixe et un sous-réseau IPv6 /64** (option réseau par défaut « IPv4 and IPv6 connectivity ») ;
+- **pare-feu réseau gratuit** dans le Server Control Panel (SCP), activé par défaut sur les nouvelles commandes depuis le 9/12/2025 ; **le port 25 sortant y est bloqué par défaut** (sans conséquence : les emails partent par l'API Resend en HTTPS). netcup précise qu'il ne remplace pas un pare-feu local : **ufw reste obligatoire** (section 2) ;
+- **instantanés (snapshots)** et console distante ; trafic « inclus » sans quota précisé sur la page (politique d'usage raisonnable : **à vérifier** dans les conditions de netcup) ;
+- reverse DNS, système de secours (rescue), langues du support : **non vérifiés** ici, à consulter dans le SCP / l'aide netcup.
+
+### Commander et installer
+
+1. Commander le **VPS 2000 G12.5** (ou 1000) sur netcup.com, durée 12 mois, emplacement **Nuremberg** (ou Amsterdam), option réseau **IPv4 + IPv6**.
+2. Dans le **SCP** (Server Control Panel) → *Media* / *Images* : installer **Ubuntu 24.04 LTS** (« minimal » si proposé), et **déposer votre clé SSH publique** pendant l'installation. Ne pas utiliser de mot de passe root.
+3. Dans le SCP → *Firewall* : vérifier qu'une politique n'autorise en entrée que **22/tcp, 80/tcp, 443/tcp et 443/udp** (HTTP/3).
+4. Faire un **instantané** juste après l'installation (point de retour propre).
+5. Envoyer à l'intégrateur l'**adresse IPv4** et l'**IPv6** du serveur (jamais de mot de passe ni de clé privée).
+6. **Reverse DNS** : facultatif. Wisal envoie ses emails via Resend (leurs serveurs, leur réputation) : le rDNS du VPS n'intervient pas. Si un jour le serveur envoie lui-même des emails, régler le rDNS sur `wisal.ma` dans le SCP.
+
+> **Conséquence légale :** les données personnelles sont hébergées en **Allemagne (Union européenne), chez netcup GmbH**. Le client doit faire sa déclaration CNDP (loi 09-08) en déclarant ce transfert hors du Maroc (procédure « demande de transfert à l'étranger » sur cndp.ma) ; à faire confirmer par son conseil. Le site ne promet pas d'hébergement au Maroc.
 
 ## 2. Préparer le serveur
 
-Connecté en `root` sur le VPS neuf :
+Tout le durcissement initial est dans **`deploy/bootstrap-ubuntu.sh`** (idempotent : on peut le relancer). Connecté en `root` (par clé SSH) sur le VPS neuf :
 
 ```bash
-# Mises à jour et utilisateur dédié
-apt update && apt -y upgrade
-adduser --disabled-password --gecos "" wisal
-usermod -aG sudo wisal
-mkdir -p /home/wisal/.ssh && cp ~/.ssh/authorized_keys /home/wisal/.ssh/ && chown -R wisal:wisal /home/wisal/.ssh
-
-# Pare-feu : SSH, HTTP, HTTPS uniquement
-ufw default deny incoming
-ufw default allow outgoing
-ufw allow 22/tcp
-ufw allow 80/tcp
-ufw allow 443/tcp
-ufw allow 443/udp
-ufw --force enable
-
-# SSH par clé uniquement
-sed -i 's/^#\?PasswordAuthentication .*/PasswordAuthentication no/; s/^#\?PermitRootLogin .*/PermitRootLogin no/' /etc/ssh/sshd_config
-systemctl restart ssh
-
-# Mises à jour de sécurité automatiques
-apt -y install unattended-upgrades fail2ban
-dpkg-reconfigure -f noninteractive unattended-upgrades
-
-# Docker (dépôt officiel) + plugin Compose
-curl -fsSL https://get.docker.com | sh
-usermod -aG docker wisal
+# Copier le script depuis votre poste : scp deploy/bootstrap-ubuntu.sh root@IP_DU_VPS:/root/
+bash /root/bootstrap-ubuntu.sh --dry-run     # affiche ce qui serait fait
+bash /root/bootstrap-ubuntu.sh               # applique
 ```
 
-> Docker publie les ports sans passer par `ufw` : c'est pourquoi le compose n'expose **que** Caddy (80/443). Ne jamais ajouter de `ports:` sur les autres services.
+Il crée l'utilisateur `wisal` (sudo, clé SSH copiée depuis root), interdit la connexion par mot de passe et la connexion root, active ufw (22, 80, 443, 443/udp), fail2ban, les mises à jour de sécurité automatiques, installe Docker Engine + le plugin Compose depuis le dépôt officiel Docker, crée un fichier d'échange (swap) proportionné à la RAM et limite la taille des journaux système. **Le serveur reste en UTC** (les dates sont stockées en UTC et l'application affiche l'heure de Casablanca) : ne pas changer le fuseau du système.
+
+Avant de fermer la session root, **ouvrir une seconde session** `ssh wisal@IP_DU_VPS` pour vérifier que l'accès fonctionne.
+
+> Docker publie les ports sans passer par `ufw` : c'est pourquoi le compose n'expose **que** Caddy (80/443). Ne jamais ajouter de `ports:` sur les autres services. Le pare-feu réseau netcup bloque de toute façon le reste en amont.
 
 ## 3. Enregistrements DNS chez Capconnect
 
-Le domaine **wisal.ma** est chez Capconnect. **Il est actuellement suspendu : le réactiver d'abord** (email du titulaire à confirmer, renouvellement ou pièces `.ma` à fournir, depuis l'espace client ou le support Capconnect). Tant qu'il est suspendu, rien ne répond et Let's Encrypt ne peut pas délivrer les certificats.
+Le domaine **wisal.ma** est chez Capconnect. **Il est actuellement suspendu : le réactiver d'abord.** Cause constatée le 17/12/2026 dans l'espace client Capconnect : « Identité ANRT à compléter » — le titulaire enregistré doit téléverser une pièce d'identité à son nom exact (Mes domaines → bandeau sous WISAL.MA). Tant qu'il est suspendu, rien ne répond et Let's Encrypt ne peut pas délivrer les certificats.
 
-Dans la zone DNS de wisal.ma, remplacer `IP_DU_VPS` (et `IPV6_DU_VPS` si le VPS en a une) :
+Dans la zone DNS de wisal.ma (chez Capconnect), remplacer `IP_DU_VPS` par l'IPv4 du serveur netcup et `IPV6_DU_VPS` par une adresse de son sous-réseau IPv6 /64 (par exemple `préfixe::1`, configurée sur le serveur) :
 
 | Type | Nom | Valeur | TTL |
 |---|---|---|---|
@@ -78,7 +89,7 @@ Dans la zone DNS de wisal.ma, remplacer `IP_DU_VPS` (et `IPV6_DU_VPS` si le VPS 
 | AAAA | `@`, `www`, `api`, `media`, `admin` | IPV6_DU_VPS (facultatif) | 3600 |
 | CAA | `@` | `0 issue "letsencrypt.org"` | 3600 |
 
-N'ajouter les AAAA que si l'IPv6 du VPS fonctionne réellement : une IPv6 fausse fait échouer les certificats.
+netcup fournit un /64 IPv6 : ajouter les AAAA **après avoir vérifié** depuis l'extérieur que l'adresse répond (`curl -6 http://[IPV6]`) ; une IPv6 fausse fait échouer les certificats.
 
 **Emails (Resend)**, expéditeur `noreply@mail.wisal.ma` : dans Resend → *Domains* → *Add domain* → `mail.wisal.ma`. Resend affiche les valeurs exactes à recopier chez Capconnect ; elles ont cette forme :
 
@@ -170,7 +181,10 @@ crontab -e
 # 30 3 * * * cd /opt/wisal/wisal-backend && ./deploy/backup.sh >> /var/log/wisal-backup.log 2>&1
 ```
 
-Une sauvegarde qui reste sur le VPS ne protège pas d'une panne du VPS : la **sauvegarde automatique Capconnect** (choisie le 17/12/2026) sert de copie externe ; vérifier avant la mise en ligne qu'elle est conservée hors du serveur et tester une restauration. `RCLONE_REMOTE` reste disponible pour une seconde copie.
+Une sauvegarde qui reste sur le VPS ne protège pas d'une panne du VPS, et les **instantanés netcup ne sont pas une sauvegarde externe** (ils vivent avec le serveur). La sauvegarde automatique Capconnect ne s'applique plus depuis le choix de netcup. **Question ouverte (Marouane) : où envoyer la copie externe ?**
+- **netcup Storage Space** : 250 Go à 5,00 €/mois (500 Go à 8,00 €, 1 To à 15,00 €), stockage redondant monté en **NFS** depuis le serveur ([netcup — Storage Space](https://netcup.com/en/server/storage-space)). Simple, même cadre légal (Allemagne), mais même fournisseur : une suspension du compte toucherait serveur et sauvegardes.
+- **Un autre fournisseur** via `RCLONE_REMOTE` (Backblaze B2, Scaleway, OVH Object Storage…) : indépendant de netcup ; vérifier le pays de stockage pour la CNDP.
+Recommandation : Storage Space 250 Go pour démarrer (les sauvegardes compressées de 14 jours tiennent largement), et une seconde copie chez un autre fournisseur quand l'activité le justifie. Dans tous les cas : **faire un instantané netcup avant chaque mise à jour** (section 9) et tester une restauration avant la mise en ligne.
 
 Restauration (à tester une fois par mois sur un serveur de test) :
 
@@ -192,6 +206,7 @@ $DC up -d
 Chaque push sur `main` de wisal-backend publie l'image `ghcr.io/bicher20/wisal-backend:<sha>` une fois la CI verte.
 
 ```bash
+# 1. Instantané netcup depuis le SCP (retour arrière complet en quelques minutes)
 cd /opt/wisal/wisal-backend && git pull
 ./deploy/backup.sh                                  # toujours avant une mise à jour
 # mettre WISAL_VERSION=<nouveau sha> dans .env
@@ -210,7 +225,9 @@ git -C ../wisal-front pull && $DC build front && $DC up -d front
 ## 11. Checklist de mise en ligne
 
 - [ ] Domaine wisal.ma réactivé chez Capconnect, enregistrements A (+ CAA) en place et propagés
-- [ ] VPS SSD - M Capconnect commandé, sauvegarde automatique active ; déclaration CNDP avec transfert vers l'UE déposée
+- [ ] VPS netcup commandé (VPS 2000 G12.5 conseillé, Nuremberg ou Amsterdam, Ubuntu 24.04, clé SSH), pare-feu SCP vérifié, `deploy/bootstrap-ubuntu.sh` passé, instantané initial fait
+- [ ] Copie externe des sauvegardes choisie et testée (netcup Storage Space ou autre fournisseur)
+- [ ] Déclaration CNDP déposée, avec le transfert vers l'Allemagne (netcup GmbH)
 - [ ] `.env` complet, en `chmod 600`, secrets uniques générés avec `openssl rand -hex 32`
 - [ ] `$DC config -q` et `caddy validate` sans erreur ; tous les services « healthy »
 - [ ] Certificats HTTPS délivrés pour wisal.ma, www, api, media, admin
