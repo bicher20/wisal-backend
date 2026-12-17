@@ -283,6 +283,14 @@ Toute la chaîne (écriture double, copie, vérification, bascule, retour arriè
 - **Menus** d'en-tête et de pied de page, **médias** (images traitées comme les photos d'annonces), **emails automatiques modifiables** (accusé de réception de demande, rappel d'expiration, codes de confirmation et de connexion) avec variables échappées ; retour au texte par défaut en un clic.
 - **SEO technique** : données du plan du site (pages, annonces, produits, pages ville) et liste des pages ville rubrique × ville, indexables à partir de 5 annonces actives (sinon noindex).
 
+## Administration livrée côté API (17/12/2026)
+
+- **Équipe Wisal** : invitation par email (code pour choisir son mot de passe), puis code sur nouvel appareil et activation obligatoire de la double authentification avant tout accès à l'espace équipe.
+- **Rôles** : rôles système (super admin, modérateur, commercial, rédacteur, équipe) attribués individuellement, et **rôles personnalisés** créés depuis l'admin (ex. « Modération Immo ») dont les membres héritent des droits via OpenFGA (`role#assignee`) ; le rôle super admin ne s'attribue qu'individuellement ; un super admin ne peut ni se retirer ses droits ni se désactiver. Droits miroirs en base (`staff_grants`) pour l'affichage et la réconciliation.
+- **Utilisateurs** : recherche, désactivation (sessions coupées immédiatement, motif tracé), réinitialisation de la 2FA d'un membre de l'équipe.
+- **Journal d'audit** consultable (filtres par auteur, action, cible, période).
+- **Page d'accueil admin** : leads du jour / 7 jours, ouverts, non attribués, en retard ; files à traiter (annonces, reventes, structures, praticiens, demandes de dossier, signalements) ; utilisateurs ; annonces en ligne.
+
 ## Questions ouvertes
 
 Questions posées le 17/12/2026 pour la phase 1, à cocher une fois tranchées.

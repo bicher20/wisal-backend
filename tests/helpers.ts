@@ -25,7 +25,7 @@ export async function agent() {
 }
 
 export async function resetDb() {
-  await db.execute(sql`truncate table cms_page_versions, cms_pages, cms_menus, email_templates, trusted_devices, recovery_codes, product_photos, products, document_access_logs, documents, access_requests, reports, favorites, listing_photos, listings, notifications, lead_events, leads, lead_routing_rules, audit_logs, credit_transactions, memberships, organizations, otp_codes, sessions, settings, outbox, users restart identity cascade`);
+  await db.execute(sql`truncate table staff_role_members, staff_roles, staff_grants, cms_page_versions, cms_pages, cms_menus, email_templates, trusted_devices, recovery_codes, product_photos, products, document_access_logs, documents, access_requests, reports, favorites, listing_photos, listings, notifications, lead_events, leads, lead_routing_rules, audit_logs, credit_transactions, memberships, organizations, otp_codes, sessions, settings, outbox, users restart identity cascade`);
   await db.execute(sql`delete from lead_stages where is_system = false`);
   await db.execute(sql`delete from lead_lost_reasons where is_system = false`);
   await db.execute(sql`delete from equip_categories where slug like 'test-%'`);
@@ -93,6 +93,8 @@ export async function staffAgent(email: string, relation: string) {
   const setup = await ag.post('/api/auth/mfa/setup');
   const enabled = await ag.post('/api/auth/mfa/enable', { code: totpCode(setup.body.secret) });
   if (enabled.status !== 200) throw new Error(`Activation 2FA impossible : ${JSON.stringify(enabled.body)}`);
+  const { staffGrants } = await import('../src/db/schema.js');
+  await db.insert(staffGrants).values({ userId: u!.id, relation }).onConflictDoNothing();
   await enqueueTuples(db, { writes: [{ user: userRef(u!.id), relation, object: PLATFORM }] });
   await flushOutbox();
   return { ...ag, id: u!.id, totpSecret: setup.body.secret as string, recoveryCodes: enabled.body.recoveryCodes as string[] };

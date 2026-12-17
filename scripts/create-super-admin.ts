@@ -6,7 +6,7 @@
 import { createInterface } from 'node:readline/promises';
 import { sql } from 'drizzle-orm';
 import { db, pool } from '../src/db/client.js';
-import { users } from '../src/db/schema.js';
+import { staffGrants, users } from '../src/db/schema.js';
 import { hashPassword } from '../src/modules/auth/password.js';
 import { enqueueTuples, PLATFORM, userRef } from '../src/modules/authz/authz.service.js';
 import { audit } from '../src/modules/audit/audit.service.js';
@@ -46,6 +46,7 @@ await db.transaction(async (tx) => {
         .returning()
     )[0]!;
   if (existing) await tx.update(users).set({ kind: 'staff', status: 'active', passwordHash }).where(sql`${users.id} = ${user.id}`);
+  await tx.insert(staffGrants).values({ userId: user.id, relation: 'super_admin' }).onConflictDoNothing();
   await enqueueTuples(tx, { writes: [{ user: userRef(user.id), relation: 'super_admin', object: PLATFORM }] });
   await audit(tx, { action: 'staff.super_admin_created', targetType: 'user', targetId: user.id });
   process.stdout.write(`Super admin prêt : ${email} (droits appliqués par le worker)\n`);

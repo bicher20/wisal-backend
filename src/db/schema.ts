@@ -767,3 +767,48 @@ export const emailTemplates = pgTable('email_templates', {
   updatedById: uuid('updated_by_id'),
   updatedAt: updatedAt(),
 });
+
+// ---------------------------------------------------------------- Rôles personnalisés de l'équipe
+
+/** Rôle créé depuis l'admin (ex. « Commercial Casablanca ») : un ensemble de relations sur la plateforme. */
+export const staffRoles = pgTable(
+  'staff_roles',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    key: text('key').notNull(),
+    name: text('name').notNull(),
+    description: text('description'),
+    relations: text('relations').array().notNull(),
+    createdById: uuid('created_by_id'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex('staff_roles_key_uq').on(t.key)],
+);
+
+export const staffRoleMembers = pgTable(
+  'staff_role_members',
+  {
+    roleId: uuid('role_id')
+      .notNull()
+      .references(() => staffRoles.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.roleId, t.userId] })],
+);
+
+/** Relations directes de chaque membre de l'équipe sur la plateforme (miroir en base des tuples OpenFGA). */
+export const staffGrants = pgTable(
+  'staff_grants',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    relation: text('relation').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.relation] })],
+);

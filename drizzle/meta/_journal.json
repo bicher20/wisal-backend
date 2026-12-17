@@ -64,6 +64,13 @@
       "when": 1797516313728,
       "tag": "0008_cms",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797516512169,
+      "tag": "0009_staff_roles",
+      "breakpoints": true
     }
   ]
 }
