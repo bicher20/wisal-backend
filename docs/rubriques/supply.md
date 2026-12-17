@@ -43,6 +43,20 @@ Décisions de Marouane (17/12/2026, voir aussi `/home/claude/swarm/DECISIONS.md`
 - Paiements : `GET /api/payments/status/:reference?email=`.
 - Admin (`/api/admin/supply`, catalogue : `can_manage_catalog` = éditeur ou commercial ; commandes : `can_manage_orders` = commercial) : catégories, produits, variantes (+ paliers), images, codes promo, ventes flash, villes de livraison, avis, commandes (`POST /orders/:code/status` : pending → confirmed → shipped → delivered, ou cancelled). Admin paiements : `GET /api/admin/payments`, `GET /:id/events`, `POST /:id/refund` (super administrateur).
 
+## Site (wisal-front)
+
+- `/supply` : catalogue rendu côté serveur (cache 1 min, repli vide si l'API ne répond pas), puces de catégories, filtres dans l'URL (recherche, catégorie, marque, prix max, en stock, en promotion), tri, pagination.
+- `/supply/[slug]` : galerie, déclinaisons, tableau des prix dégressifs (palier en cours surligné), stock bas, ajout au panier, liste d'envies, avis (formulaire seulement pour un acheteur livré), JSON-LD `Product` + `AggregateOffer`.
+- Panier en tiroir latéral, partagé par toute la rubrique ; jeton visiteur dans `localStorage`, envoyé en en-tête `X-Cart-Token` (jamais dans l'URL), fusionné à la connexion.
+- `/supply/panier` : panier + commande sur une seule page (benchmark Dentaltix / Henry Schein), totaux toujours recalculés par l'API, ville → frais, code promo, paiement à la livraison ou carte, CGV obligatoires, devis PDF pour un client connecté.
+- Carte : le formulaire signé renvoyé par l'API est posté vers la page du CMI ; `/paiement/ok` et `/paiement/echec` lisent le statut dans `GET /api/payments/status/:ref` (avec interrogation courte tant que le rappel serveur n'est pas arrivé) ; l'adresse de retour ne prouve rien.
+- `/supply/commande/[code]` (titulaire ou email de la commande), `/supply/suivi`, `/espace/commandes` (commandes, liste d'envies, devis).
+
+## Tests de bout en bout
+
+- `/home/claude/tools/fake-cmi.mjs` : fausse passerelle 3D Pay Hosting qui vérifie la signature du formulaire, poste un rappel signé (hash ver3) puis renvoie le navigateur vers okUrl / failUrl.
+- `/home/claude/tools/e2e-supply.mjs` : catalogue → fiche → panier → commande sans compte (COD, promo, livraison) → suivi par code + email (mauvais email refusé) → carte acceptée → carte refusée puis nouvel essai → panier visiteur fusionné à la connexion → espace Commandes. Passe en 390 et 1440 px.
+
 ## Choix structurants à valider
 
 - **pdfkit** pour les reçus et devis (JavaScript pur, sans navigateur sans tête, maintenu, 0 vulnérabilité) plutôt que Puppeteer (lourd en mémoire sur le VPS) ou @react-pdf (plus lent, dépendances React côté API).
