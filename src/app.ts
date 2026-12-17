@@ -33,6 +33,7 @@ import { academyRouter, adminAcademyRouter } from './modules/academy/academy.rou
 import { csrfProtection } from './shared/middlewares/csrf.js';
 import { adminTeamNotificationsRouter } from './modules/team-notifications/team-notifications.routes.js';
 import { adminPromotionsRouter, promotionEventsRouter } from './modules/promotions/promotions.routes.js';
+import { labRouter } from './modules/lab/lab.routes.js';
 import { errorHandler, notFound } from './shared/middlewares/errorHandler.js';
 import { globalLimiter } from './shared/middlewares/rateLimit.js';
 import { logger } from './shared/utils/logger.js';
@@ -117,6 +118,7 @@ export function createApp() {
   api.use('/admin/campus', adminCampusRouter);
   api.use('/academy', academyRouter);
   api.use('/admin/academy', adminAcademyRouter);
+  api.use('/lab', labRouter);
   api.use('/admin', adminRouter);
   app.use('/api', api);
 

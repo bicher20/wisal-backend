@@ -936,3 +936,4 @@ export * from './schema/career.js';
 
 export * from './schema/academy.js';
 export * from './schema/media.js';
+export * from './schema/lab.js';

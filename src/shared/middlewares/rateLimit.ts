@@ -59,3 +59,15 @@ export const guestContactEmailLimiter = rateLimit({
   store: store('guest-email'),
   keyGenerator: (req) => (typeof req.body?.email === 'string' ? req.body.email.toLowerCase().trim().slice(0, 254) : 'sans-email'),
 });
+
+/** Wisal Lab : 30 bons de travail par heure et par compte (évite les envois en rafale). */
+export const labOrderLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: isTest ? 5 : 30,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message,
+  store: store('lab-order'),
+  skipFailedRequests: true,
+  keyGenerator: (req) => (req as { auth?: { userId: string } }).auth?.userId ?? ipKeyGenerator(req.ip ?? ''),
+});

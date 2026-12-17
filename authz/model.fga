@@ -79,3 +79,13 @@ type lead
     define assignee: [user]
     define can_view: requester or assignee or sales from platform
     define can_manage: assignee or sales from platform
+
+# Bon de travail Wisal Lab : le praticien qui l'envoie, le laboratoire destinataire, l'équipe Wisal (lecture)
+type lab_order
+  relations
+    define platform: [platform]
+    define lab: [organization]
+    define dentist: [user]
+    define can_work: member from lab
+    define can_participate: dentist or member from lab
+    define can_view: can_participate or staff from platform

@@ -148,6 +148,13 @@
       "when": 1797551662361,
       "tag": "0020_media_default_categories",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797551948850,
+      "tag": "0021_lab",
+      "breakpoints": true
     }
   ]
 }
