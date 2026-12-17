@@ -23,7 +23,8 @@
     "authz:transform": "fga model transform --file authz/model.fga > authz/model.json",
     "admin:create": "tsx scripts/create-super-admin.ts",
     "seed:demo": "tsx scripts/seed-demo.ts",
-    "seed:legal": "tsx scripts/seed-legal.ts"
+    "seed:legal": "tsx scripts/seed-legal.ts",
+    "seed:media": "tsx scripts/seed-media.ts"
   },
   "dependencies": {
     "@node-rs/argon2": "^2.2.2",

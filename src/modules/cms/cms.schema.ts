@@ -12,6 +12,9 @@ export function cleanHtml(html: string): string {
   });
 }
 
+/** Adresses déjà prises par des pages du site sous /media. */
+export const RESERVED_SLUGS = new Set(['guides', 'categorie', 'recherche', 'rss']);
+
 const href = z.string().trim().max(500).refine((v) => v.startsWith('/') || /^https:\/\//.test(v) || /^mailto:|^tel:/.test(v), 'Lien interne (/…) ou https:// attendu.');
 const text = (max: number) => z.string().trim().max(max);
 const mediaKey = z.string().regex(/^cms\/[a-z0-9-]+$/);
@@ -46,7 +49,13 @@ export type Locale = (typeof LOCALES)[number];
 
 const pageFields = {
   type: z.enum(['page', 'article', 'guide', 'faq', 'city', 'legal']),
-  slug: z.string().trim().regex(/^[a-z0-9]+(-[a-z0-9]+)*(\/[a-z0-9]+(-[a-z0-9]+)*)?$/, 'Adresse en minuscules sans accents, mots séparés par des tirets.').max(120),
+  slug: z
+    .string()
+    .trim()
+    .regex(/^[a-z0-9]+(-[a-z0-9]+)*(\/[a-z0-9]+(-[a-z0-9]+)*)?$/, 'Adresse en minuscules sans accents, mots séparés par des tirets.')
+    .max(120)
+    // Adresses réservées par les pages de Wisal Media (/media/guides, /media/categorie, /media/recherche)
+    .refine((v) => !RESERVED_SLUGS.has(v), 'Cette adresse est réservée par le site.'),
   locale: z.enum(LOCALES),
   title: text(160).min(3),
   excerpt: text(300).nullable(),

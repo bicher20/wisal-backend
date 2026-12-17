@@ -6,6 +6,7 @@ import { storage } from '../../shared/storage/storage.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
 import { processImage } from '../uploads/images.js';
+import { articlePath, listCategories as mediaCategories } from '../media/media.service.js';
 import { cleanHtml, type Locale } from './cms.schema.js';
 
 const MAX_VERSIONS = 30;
@@ -206,14 +207,17 @@ export async function cityPages(db: Db) {
 export async function sitemapEntries(db: Db) {
   const pages = await db.select({ type: cmsPages.type, slug: cmsPages.slug, locale: cmsPages.locale, updatedAt: cmsPages.updatedAt, seo: cmsPages.seo }).from(cmsPages).where(eq(cmsPages.status, 'published'));
   // Pages légales à la racine (/mentions-legales, /confidentialite…) ; autres langues que le français préfixées (/ar/…)
-  const prefix: Record<string, string> = { page: '', article: '/blog/', guide: '/guides/', faq: '/faq/', city: '/villes/', legal: '/' };
+  // Articles et guides : adresses de Wisal Media (/media/…, /media/guides/…)
+  const prefix: Record<string, string> = { page: '', faq: '/faq/', city: '/villes/', legal: '/' };
   const lang = (l: string) => (l === 'fr' ? '' : `/${l}`);
+  const pagePath = (type: string, slug: string) => (type === 'article' || type === 'guide' ? articlePath(type, slug) : `${prefix[type]}${slug}`);
   const live = await db.select({ rubric: listings.rubric, slug: listings.slug, updatedAt: listings.updatedAt }).from(listings).where(and(eq(listings.status, 'published'), sql`${listings.expiresAt} > now()`));
   const prods = await db.select({ slug: products.slug, updatedAt: products.updatedAt }).from(products).where(eq(products.status, 'published'));
   const cities = (await cityPages(db)).filter((c) => c.indexable);
   const citySlug = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-');
   return [
-    ...pages.filter((p) => !(p.seo as { noindex?: boolean }).noindex).map((p) => ({ path: p.type === 'page' && p.slug === 'accueil' ? lang(p.locale) || '/' : `${lang(p.locale)}${prefix[p.type]}${p.slug}`, lastmod: p.updatedAt, locale: p.locale })),
+    ...pages.filter((p) => !(p.seo as { noindex?: boolean }).noindex).map((p) => ({ path: p.type === 'page' && p.slug === 'accueil' ? lang(p.locale) || '/' : `${lang(p.locale)}${pagePath(p.type, p.slug)}`, lastmod: p.updatedAt, locale: p.locale })),
+    ...(await mediaCategories(db)).filter((c) => c.count > 0).map((c) => ({ path: `/media/categorie/${c.slug}`, lastmod: null })),
     ...live.map((l) => ({ path: `/${l.rubric}/annonce/${l.slug}`, lastmod: l.updatedAt })),
     ...prods.map((p) => ({ path: `/equip/produit/${p.slug}`, lastmod: p.updatedAt })),
     ...cities.map((c) => ({ path: `/${c.rubric}/${citySlug(c.city)}`, lastmod: null })),

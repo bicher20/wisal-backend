@@ -935,3 +935,4 @@ export * from './schema/notif.js';
 export * from './schema/career.js';
 
 export * from './schema/academy.js';
+export * from './schema/media.js';

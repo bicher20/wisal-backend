@@ -30,6 +30,7 @@ export async function resetDb() {
   await db.execute(sql`delete from lead_lost_reasons where is_system = false`);
   await db.execute(sql`delete from equip_categories where slug like 'test-%'`);
   await db.execute(sql`update equip_categories set coefficient = null`);
+  await db.execute(sql`delete from media_categories where slug like 'test-%'`);
   devOutbox.length = 0;
 }
 
