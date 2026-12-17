@@ -165,14 +165,15 @@ Source : `06-questionnaire.md`. Règle : une case « Ta réponse » vide = ma re
 - Point d'entrée unique dans le backend : `authz.check(user, relation, objet)` et `authz.listObjects(...)` pour filtrer les listes ; refus par défaut si OpenFGA ne répond pas.
 - Chaque changement de droits est tracé dans le journal d'audit.
 
-### Stockage des fichiers : stockage objet S3 (remplace la décision K3 précédente)
-- **Cloudflare R2** (compatible S3, pas de frais de sortie, DNS déjà chez Cloudflare). Alternative si tout doit rester chez OVH : OVHcloud Object Storage, même code (SDK S3).
-- Deux buckets séparés :
-  - `wisal-public` : photos d'annonces, produits, blog, logos — servies via un sous-domaine CDN sans cookies (ex. `media.wisal.ma`) ;
-  - `wisal-private` : data rooms, NDA signés, pièces de vérification, CV, documents Finance — jamais publics, accessibles seulement par **URL signée de courte durée** (5 min) délivrée après `authz.check`.
-- Envoi : le navigateur reçoit une URL d'envoi pré-signée (taille et type limités), le fichier arrive dans une zone de quarantaine ; un worker vérifie le vrai type (octets magiques), passe un **antivirus ClamAV**, réencode les images avec sharp (WebP/AVIF, plusieurs tailles, métadonnées EXIF supprimées, donc pas de GPS), puis publie. SVG refusés.
-- Clés d'accès limitées par bucket, versionnage activé sur le bucket privé, copie de sauvegarde vers un second fournisseur, règles de cycle de vie (purge de la quarantaine, des brouillons abandonnés).
-- Couche `storage` unique dans le backend : changer de fournisseur ne touche pas le code métier.
+### Stockage des fichiers : sur le serveur au lancement, stockage externe au-delà d'un seuil (décision de Marouane, remplace K3)
+- Au lancement : fichiers sur le disque du VPS, dans un volume Docker dédié, en dehors du code.
+- Dès le départ, une couche `storage` unique dans le backend (pilote « disque local » maintenant, pilote « S3 » prêt) : passer à Cloudflare R2 ou OVHcloud Object Storage = changer de pilote + script de migration, sans toucher au code métier.
+- Deux zones séparées sur le disque :
+  - `public/` : photos d'annonces, produits, blog, logos — servies par Caddy sur un sous-domaine sans cookies (ex. `media.wisal.ma`), avec `X-Content-Type-Options: nosniff` et cache long ;
+  - `private/` : data rooms, NDA, pièces de vérification, CV, documents Finance — jamais servies directement ; téléchargement uniquement via le backend après `authz.check` OpenFGA, par lien signé de courte durée (5 min).
+- Envoi : quarantaine, vérification du vrai type (octets magiques), antivirus ClamAV, réencodage des images avec sharp (WebP/AVIF, plusieurs tailles, EXIF/GPS supprimés), noms aléatoires, SVG refusés, tailles limitées.
+- Sauvegarde quotidienne chiffrée des fichiers **hors du VPS**, avec la base ; test de restauration mensuel.
+- Seuils qui déclenchent le passage au stockage externe (alerte dans la supervision) : disque occupé à plus de 70 %, fichiers au-delà d'environ 100 Go, ou besoin d'un deuxième serveur applicatif.
 
 ## Questions ouvertes
 
