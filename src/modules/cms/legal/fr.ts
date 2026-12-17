@@ -9,7 +9,7 @@ import type { LegalDraft } from './types.js';
 export const BANNER_FR =
   '<blockquote><p><strong>Projet préliminaire — à faire valider par un conseil juridique avant publication.</strong> Ce texte est un premier jet rédigé à partir du fonctionnement de la plateforme ; il ne constitue pas un avis juridique et ne garantit pas la conformité à la réglementation.</p></blockquote>';
 
-const EDITEUR = '[À COMPLÉTER : raison sociale de la société éditrice]';
+const EDITEUR = 'ALL MEDICAL SARL AU';
 
 export const LEGAL_FR: LegalDraft[] = [
   {
@@ -21,23 +21,23 @@ export const LEGAL_FR: LegalDraft[] = [
 <p>La plateforme Wisal.ma — « L’écosystème dentaire au Maroc », accessible à l'adresse wisal.ma et sur ses sous-domaines (ci-après « la Plateforme »), est éditée par :</p>
 <ul>
 <li>Raison sociale : ${EDITEUR}</li>
-<li>Forme juridique et capital social : [À COMPLÉTER : forme juridique, montant du capital]</li>
-<li>Siège social : [À COMPLÉTER : adresse complète du siège]</li>
-<li>Registre du commerce : [À COMPLÉTER : ville et numéro RC]</li>
+<li>Forme juridique et capital social : société à responsabilité limitée à associé unique (SARL AU) au capital de 100 000 MAD</li>
+<li>Siège social : Rue 13 n° C4, Hay Moulay Ismail RCD, Meknès, Maroc</li>
+<li>Registre du commerce : Meknès, n° 39985 (Tribunal de première instance de Meknès)</li>
 <li>Identifiant commun de l'entreprise (ICE) : [À COMPLÉTER]</li>
 <li>Identifiant fiscal (IF) : [À COMPLÉTER]</li>
 <li>Téléphone : [À COMPLÉTER] — Email : [À COMPLÉTER : adresse de contact, par exemple contact@wisal.ma]</li>
-<li>Directeur de la publication : [À COMPLÉTER : nom et qualité]</li>
+<li>Directeur de la publication : M. Mouhsine Chbiki, gérant [À COMPLÉTER : à confirmer par le client]</li>
 </ul>
 
 <h2>2. Hébergement</h2>
-<p>La Plateforme est hébergée sur un serveur privé virtuel fourni par Cap Connect, situé dans un centre de données de l'Union européenne.</p>
+<p>La Plateforme est hébergée sur un serveur privé virtuel fourni par netcup GmbH, dans un centre de données situé dans l'Union européenne.</p>
 <ul>
-<li>Hébergeur : [À COMPLÉTER : dénomination exacte et forme juridique de Cap Connect]</li>
-<li>Adresse : [À COMPLÉTER : adresse de l'hébergeur]</li>
-<li>Localisation des serveurs : [À COMPLÉTER : pays du centre de données, à confirmer par Cap Connect]</li>
+<li>Hébergeur : netcup GmbH (société à responsabilité limitée de droit allemand), immatriculée au registre du commerce de Mannheim sous le n° HRB 705547</li>
+<li>Adresse : Emmy-Noether-Straße 10, 76131 Karlsruhe, Allemagne</li>
+<li>Localisation des serveurs : [À COMPLÉTER : centre de données choisi à la commande, prévu à Nuremberg (Allemagne)]</li>
 </ul>
-<p>Les fonds de carte (données OpenStreetMap, © les contributeurs OpenStreetMap, licence ODbL) et le service de recherche d'adresses (Photon, à partir des données OpenStreetMap) sont hébergés sur le même serveur que la Plateforme : aucun service tiers n'intervient pour l'affichage des cartes ni pour la recherche d'adresses.</p>
+<p>L'affichage des cartes et la recherche d'adresses utilisent Google Maps Platform (Google). Lorsque le quota gratuit de Google est atteint, la Plateforme bascule sur des cartes et une recherche d'adresses hébergées sur son propre serveur (données OpenStreetMap, © les contributeurs OpenStreetMap, licence ODbL ; recherche d'adresses Photon).</p>
 
 <h2>3. Objet de la Plateforme</h2>
 <p>Wisal est une plateforme numérique dédiée au secteur dentaire au Maroc. Elle met en relation des praticiens, étudiants, propriétaires, agences immobilières, fournisseurs et partenaires, notamment pour la recherche de locaux, la cession de cabinets, le financement et l'équipement. L'éditeur agit comme intermédiaire : il n'est pas partie aux contrats conclus entre les utilisateurs ou avec ses partenaires, sauf mention contraire.</p>
@@ -122,10 +122,10 @@ export const LEGAL_FR: LegalDraft[] = [
 <li>Les partenaires financiers, fournisseurs ou prestataires, uniquement avec votre accord et pour la demande concernée.</li>
 <li>Nos sous-traitants techniques, tenus à la confidentialité :
 <ul>
-<li>Cap Connect — hébergement du serveur (centre de données dans l'Union européenne) ;</li>
+<li>netcup GmbH — hébergement du serveur (Allemagne, Union européenne) ;</li>
 <li>Resend — envoi des emails transactionnels [À COMPLÉTER : localisation du traitement, à vérifier] ;</li>
 <li>Google — connexion avec un compte Google, si vous choisissez cette option ;</li>
-<li>Cartes et recherche d'adresses : hébergées sur le serveur de la Plateforme (données OpenStreetMap), sans transmission à un tiers.</li>
+<li>Google — affichage des cartes et suggestions d'adresses (Google Maps Platform) : votre navigateur échange directement avec Google (adresse IP, texte saisi dans la recherche d'adresse) [À COMPLÉTER : conditions de transfert et garanties, à valider par le conseil] ; en secours, cartes et recherche d'adresses hébergées sur le serveur de la Plateforme (données OpenStreetMap), sans transmission à un tiers.</li>
 </ul></li>
 <li>Les autorités, sur réquisition légale.</li>
 </ul>
@@ -257,7 +257,7 @@ export const LEGAL_FR: LegalDraft[] = [
 <h2>3. Services tiers</h2>
 <ul>
 <li><strong>Connexion avec Google</strong> : si vous utilisez le bouton « Continuer avec Google », Google peut déposer ses propres cookies sur son domaine, selon sa politique de confidentialité.</li>
-<li><strong>Cartes</strong> : les fonds de carte sont servis par le serveur de la Plateforme (données OpenStreetMap), sans aucun cookie.</li>
+<li><strong>Cartes</strong> : les cartes Google Maps sont chargées depuis les serveurs de Google, qui peut utiliser ses propres traceurs selon ses règles [À COMPLÉTER : à vérifier par le conseil — consentement éventuel avant l'affichage d'une carte Google] ; la carte de secours est servie par le serveur de la Plateforme (données OpenStreetMap), sans aucun cookie.</li>
 </ul>
 
 <h2>4. Consentement</h2>

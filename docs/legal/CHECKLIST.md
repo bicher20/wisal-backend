@@ -11,7 +11,8 @@
 - [ ] ICE et identifiant fiscal (IF)
 - [ ] Téléphone et email de contact ; email dédié aux données personnelles (ex. donnees@wisal.ma) ; email de signalement ; adresse du service client (CGV)
 - [ ] Directeur de la publication (nom et qualité)
-- [ ] Hébergeur : dénomination exacte et adresse de Cap Connect ; pays exact du centre de données du VPS SSD-M (à demander à Cap Connect)
+- [x] Hébergeur : netcup GmbH, Emmy-Noether-Straße 10, 76131 Karlsruhe (Allemagne), HRB 705547 Amtsgericht Mannheim (mentions légales netcup, consultées le 17/12/2026)
+- [ ] Centre de données choisi à la commande (prévu : Nuremberg) — à confirmer après la commande
 - [ ] Numéro de dépôt de la marque Wisal à l'OMPIC (si existant)
 - [ ] Numéros de récépissé / autorisation CNDP : déclaration du traitement **et** transfert de données vers l'étranger
 - [ ] Juridiction compétente (mentions, CGU, CGV)
@@ -37,7 +38,7 @@
    - remboursement des crédits non utilisés, durée de validité des crédits ;
    - délai de réponse aux réclamations ; mentions de facturation.
 9. **Âge minimum** des utilisateurs.
-10. **Sauvegardes hors serveur** (sauvegarde automatique Cap Connect) : sont-elles chiffrées et où sont-elles stockées ? À indiquer dans la section sécurité.
+10. **Sauvegardes hors serveur** (proposition : netcup Storage Space, Allemagne) : chiffrement et lieu de stockage à confirmer ; à indiquer dans la section sécurité.
 11. **Traduction arabe** : relecture par un juriste arabophone ; en cas de divergence entre versions, laquelle prévaut ? (clause à ajouter si besoin).
 
 ## C. Avant publication
@@ -50,8 +51,17 @@
 - [ ] Vérifier sur le site : /mentions-legales, /confidentialite, /conditions, /cookies, /cgv et leurs équivalents /ar/…
 
 ## Mise à jour du 17/12/2026 (soir)
-- Hébergement retenu : VPS SSD-M de Cap Connect, centre de données dans l'Union européenne → la déclaration CNDP doit mentionner le transfert vers l'UE (procédure « demande de transfert à l'étranger » sur cndp.ma). À confirmer par le conseil : formalité exacte et garanties contractuelles avec Cap Connect.
-- [ ] Pays exact du centre de données Cap Connect (à demander par écrit à Cap Connect).
-- [ ] Cap Connect : la sauvegarde automatique est-elle stockée dans le même centre de données ou ailleurs (pays) ?
+- Hébergement retenu (17/12/2026) : VPS netcup GmbH, Allemagne (Union européenne) → la déclaration CNDP doit mentionner le transfert vers l'UE (procédure « demande de transfert à l'étranger » sur cndp.ma). À confirmer par le conseil : formalité exacte et garanties contractuelles avec netcup (contrat de sous-traitance / DPA).
+- Cartes et adresses : Google Maps Platform (Google) en premier, secours hébergé sur le serveur → transfert de données (IP, saisie d'adresse) vers Google à déclarer et éventuel consentement avant affichage d'une carte Google : à valider par le conseil.
 - Cartes : auto-hébergées (fichier PMTiles OpenStreetMap servi par le serveur Wisal) — plus de Cloudflare R2. Recherche d'adresses : Photon auto-hébergé (OpenStreetMap). Obligation : afficher l'attribution « © les contributeurs OpenStreetMap » (licence ODbL).
 - [ ] Traduction arabe du slogan « L’écosystème dentaire au Maroc » à valider par le client (proposition utilisée : « المنظومة المتكاملة لطب الأسنان بالمغرب »).
+
+## Société éditrice (complété le 17/12/2026 d'après l'extrait du registre du commerce du 11/03/2026 fourni par Marouane)
+- [x] Raison sociale : ALL MEDICAL — SARL à associé unique, capital 100 000 MAD
+- [x] RC : Meknès n° 39985 (Tribunal de première instance de Meknès), immatriculée le 14/10/2015
+- [x] Siège : Rue 13 n° C4, Hay Moulay Ismail RCD, Meknès
+- [x] Gérant : M. Mouhsine Chbiki (directeur de la publication proposé — à confirmer ; orthographe arabe du nom à confirmer)
+- [ ] ICE : champ vide sur l'extrait fourni → à demander au client
+- [ ] IF, téléphone et email de contact, email dédié aux données personnelles
+- [ ] Confirmer que la plateforme Wisal.ma est bien éditée par ALL MEDICAL (et non par une autre entité)
+- Note : l'extrait contient le numéro de CIN et la date de naissance du gérant : ces informations ne doivent figurer dans aucune page publique ni dans le code.
