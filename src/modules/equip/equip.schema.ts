@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { email, moroccanPhone } from '../auth/auth.schema.js';
 
 export const CONDITIONS = { new: 'Neuf', demo: 'Démonstration', refurbished: 'Reconditionné', used: 'Occasion' } as const;
 export const PRICE_MODES = { shown: 'Prix affiché', from: 'À partir de', quote: 'Sur devis' } as const;
@@ -91,4 +92,12 @@ export const quoteSchema = z.strictObject({
   wantsFinancing: z.boolean().default(false),
   partnerConsent: z.boolean().default(false),
   source: z.record(z.string(), z.string().max(500)).default({}),
+});
+
+/** Devis sans compte : coordonnées obligatoires ; `website` est un champ piège invisible (anti-robots). */
+export const guestQuoteSchema = quoteSchema.extend({
+  name: z.string().trim().min(2, 'Indiquez votre nom.').max(120),
+  email,
+  phone: moroccanPhone,
+  website: z.string().max(200).optional(),
 });

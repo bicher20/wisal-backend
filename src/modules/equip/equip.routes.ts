@@ -1,8 +1,10 @@
-import { Router } from 'express';
+import { randomBytes } from 'node:crypto';
+import { Router, type RequestHandler } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
 import { db } from '../../db/client.js';
 import { optionalAuth, requireAuth } from '../../shared/middlewares/auth.js';
+import { guestContactEmailLimiter, guestContactIpLimiter } from '../../shared/middlewares/rateLimit.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { check, PLATFORM, requireRelation } from '../authz/authz.service.js';
@@ -14,6 +16,7 @@ import {
   compareSchema,
   CONDITIONS,
   createProductSchema,
+  guestQuoteSchema,
   PRICE_MODES,
   quoteSchema,
   resaleSchema,
@@ -47,10 +50,34 @@ equipRouter.post('/compare', validate({ body: compareSchema }), async (req, res)
   res.json(await svc.compare(db, req.body.ids));
 });
 
-equipRouter.post('/requests', requireAuth, validate({ body: quoteSchema }), async (req, res) => {
-  const lead = await svc.requestQuote(db, req.auth!.userId, req.body);
-  res.status(201).json({ reference: lead.reference });
-});
+const guestOnly =
+  (mw: RequestHandler): RequestHandler =>
+  (req, res, next) =>
+    req.auth ? next() : mw(req, res, next);
+
+/** Devis, démo ou rappel — avec ou sans compte (visiteur : nom, email, téléphone ; limité par IP et par email). */
+equipRouter.post(
+  '/requests',
+  optionalAuth,
+  guestOnly(guestContactIpLimiter),
+  (req, res, next) => validate({ body: req.auth ? quoteSchema : guestQuoteSchema })(req, res, next),
+  guestOnly(guestContactEmailLimiter),
+  async (req, res) => {
+    if (req.auth) {
+      const lead = await svc.requestQuote(db, req.auth.userId, req.body);
+      res.status(201).json({ reference: lead.reference });
+      return;
+    }
+    const { name, email, phone, website, ...input } = req.body as z.infer<typeof guestQuoteSchema>;
+    if (website) {
+      // Robot : même réponse qu'un succès, rien n'est créé
+      res.status(202).json({ reference: `WSL-${new Date().getFullYear()}-${randomBytes(3).toString('hex').toUpperCase()}` });
+      return;
+    }
+    const lead = await svc.requestQuote(db, { name, email, phone }, input);
+    res.status(201).json({ reference: lead.reference });
+  },
+);
 
 // ------------------------------------------------------------ Revente par un praticien (vérifiée par Wisal)
 equipRouter.get('/my-resales', requireAuth, async (req, res) => {

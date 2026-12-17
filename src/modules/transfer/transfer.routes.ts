@@ -67,6 +67,11 @@ transferRouter.get('/listings/:slug', optionalAuth, validate({ params: z.object(
 });
 
 // ------------------------------------------------------------ Repreneur
+transferRouter.get('/my-requests', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  res.json({ items: await svc.myRequests(db, req.auth!.userId) });
+});
+
 transferRouter.post('/listings/:id/access', requireAuth, validate({ params: idParams, body: accessRequestSchema }), async (req, res) => {
   const r = await svc.requestAccess(db, { listingId: String(req.params.id), buyerId: req.auth!.userId, message: req.body.message, ndaVersion: req.body.ndaVersion, ip: req.ip, userAgent: req.get('user-agent') });
   res.status(201).json({ id: r.id, status: r.status });

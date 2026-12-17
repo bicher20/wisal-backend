@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, ilike, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../../db/client.js';
 import { listings, reports } from '../../db/schema.js';
@@ -19,16 +19,24 @@ const idParams = z.object({ id: z.uuid() });
 const listQuery = z.object({
   status: z.enum(['pending_review', 'published', 'rejected', 'expired', 'archived', 'draft']).default('pending_review'),
   rubric: z.enum(RUBRICS).optional(),
+  /** Recherche : titre, ville, quartier, slug, ou identifiant exact. */
+  q: z.string().trim().max(100).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
   offset: z.coerce.number().int().min(0).default(0),
 });
 
 moderationRouter.get('/listings', validate({ query: listQuery }), async (req, res) => {
   const q = req.validatedQuery as z.infer<typeof listQuery>;
+  let search;
+  if (q.q) {
+    const like = `%${q.q.replace(/[%_\\]/g, '')}%`;
+    const isUuid = z.uuid().safeParse(q.q).success;
+    search = or(ilike(listings.title, like), ilike(listings.city, like), ilike(listings.district, like), ilike(listings.slug, like), isUuid ? sql`${listings.id} = ${q.q}::uuid` : undefined);
+  }
   const items = await db
     .select()
     .from(listings)
-    .where(and(eq(listings.status, q.status), q.rubric ? eq(listings.rubric, q.rubric) : undefined))
+    .where(and(eq(listings.status, q.status), q.rubric ? eq(listings.rubric, q.rubric) : undefined, search))
     .orderBy(desc(listings.updatedAt))
     .limit(q.limit)
     .offset(q.offset);

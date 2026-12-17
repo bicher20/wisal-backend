@@ -161,3 +161,25 @@ describe('import du catalogue', () => {
     expect(res.body.code).toBe('UNSUPPORTED_FILE');
   });
 });
+
+describe('catalogue : carte et devis sans compte', () => {
+  it('la carte porte la catégorie et le libellé de l’état', async () => {
+    await catalogue();
+    const res = await (await agent()).get('/api/equip/products');
+    expect(res.body.items[0].category).toEqual({ slug: 'fauteuils', name: expect.any(String) });
+    expect(res.body.items[0].conditionLabel).toBe('Neuf');
+  });
+
+  it('invité : devis avec coordonnées ; champ piège → 202 sans lead ; sans coordonnées → 400', async () => {
+    const { a } = await catalogue();
+    const ag = await agent();
+    const body = { productIds: [a.id], action: 'quote', name: 'Samir Bennani', email: 'samir@example.ma', phone: '0661223344' };
+    expect((await ag.post('/api/equip/requests', { productIds: [a.id], action: 'quote' })).status).toBe(400);
+    expect((await ag.post('/api/equip/requests', { ...body, website: 'http://spam' })).status).toBe(202);
+    expect(await db.select().from(leads)).toHaveLength(0);
+    const ok = await ag.post('/api/equip/requests', body);
+    expect(ok.status).toBe(201);
+    const [lead] = await db.select().from(leads);
+    expect(lead).toMatchObject({ type: 'demande_devis', guestEmail: 'samir@example.ma', requesterId: null });
+  });
+});

@@ -110,6 +110,25 @@ export async function assertRoomAccess(db: Db, listing: Listing, userId: string)
   throw AppError.forbidden('Accès au dossier réservé aux repreneurs approuvés.');
 }
 
+/** Demandes d'accès au dossier du repreneur connecté (espace personnel). */
+export async function myRequests(db: Db, buyerId: string) {
+  return db
+    .select({
+      id: accessRequests.id,
+      listingId: accessRequests.listingId,
+      listingSlug: listings.slug,
+      listingTitle: listings.title,
+      status: accessRequests.status,
+      ndaVersion: accessRequests.ndaVersion,
+      createdAt: accessRequests.createdAt,
+    })
+    .from(accessRequests)
+    .innerJoin(listings, eq(listings.id, accessRequests.listingId))
+    .where(eq(accessRequests.buyerId, buyerId))
+    .orderBy(desc(accessRequests.createdAt))
+    .limit(200);
+}
+
 export async function listRequests(db: Db, where: { listingId?: string; status?: 'requested' | 'prequalified' | 'approved' | 'declined' }) {
   return db
     .select({

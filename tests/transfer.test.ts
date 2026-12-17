@@ -5,7 +5,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/db/client.js';
 import { accessRequests, auditLogs, documentAccessLogs, leads } from '../src/db/schema.js';
 import { NDA_VERSION } from '../src/modules/transfer/transfer.nda.js';
-import { flushOutbox, registeredAgent, resetDb, staffAgent } from './helpers.js';
+import { agent as agentFresh, flushOutbox, registeredAgent, resetDb, staffAgent } from './helpers.js';
 
 beforeEach(resetDb);
 afterAll(() => rm('./storage-test', { recursive: true, force: true }));
@@ -163,5 +163,54 @@ describe('modification partielle', () => {
     const { listings } = await import('../src/db/schema.js');
     const [row] = await db.select().from(listings).where(eq(listings.id, created.body.id));
     expect(row?.details).toMatchObject({ priceVisible: true, chairs: 3, staffCount: 4 });
+  });
+});
+
+describe('cession : chiffres clés, filtres, mes demandes, cédant invité', () => {
+  it('la carte montre les chiffres clés ; filtres tranche de CA, fauteuils, prix max (prix masqué exclu)', async () => {
+    const { buyer, listing } = await setup();
+    const list = await buyer.a.get('/api/transfer/listings');
+    expect(list.body.items[0].keyFigures).toEqual({ revenueRange: '1m_2m', chairs: 2, yearsActive: 18 });
+    const n = async (qs: string) => (await buyer.a.get(`/api/transfer/listings?${qs}`)).body.items.length;
+    expect(await n('revenueRange=1m_2m')).toBe(1);
+    expect(await n('revenueRange=gt_4m')).toBe(0);
+    expect(await n('minChairs=2')).toBe(1);
+    expect(await n('minChairs=3')).toBe(0);
+    // Prix masqué : le filtre ne doit pas le révéler
+    expect(await n('maxPrice=2000000')).toBe(0);
+    expect((await buyer.a.get('/api/transfer/listings?revenueRange=nope')).status).toBe(400);
+    expect(listing.slug).toBeTruthy();
+  });
+
+  it('le repreneur retrouve ses demandes d’accès au dossier', async () => {
+    const { buyer, listing } = await setup();
+    await buyer.post(`/api/transfer/listings/${listing.id}/access`, { message: 'Je suis praticien installé à Rabat, je cherche à reprendre un cabinet.', acceptNda: true, ndaVersion: NDA_VERSION }).expect(201);
+    const res = await buyer.a.get('/api/transfer/my-requests');
+    expect(res.status).toBe(200);
+    expect(res.body.items).toEqual([expect.objectContaining({ listingId: listing.id, listingSlug: listing.slug, status: 'requested', ndaVersion: NDA_VERSION })]);
+    expect((await (await agentFresh()).get('/api/transfer/my-requests')).status).toBe(401);
+  });
+
+  it('cédant sans compte : demande cession_cabinet ; autres types refusés aux invités', async () => {
+    const ag = await agentFresh();
+    const guest = { rubric: 'transfer', type: 'cession_cabinet', city: 'Fès', message: 'Je souhaite céder mon cabinet.', name: 'Dr Amine', email: 'amine@example.ma', phone: '0661223344' };
+    expect((await ag.post('/api/leads', { ...guest, type: 'demande_financement', rubric: 'finance' })).status).toBe(400);
+    expect((await ag.post('/api/leads', { ...guest, website: 'x' })).status).toBe(202);
+    const ok = await ag.post('/api/leads', guest);
+    expect(ok.status).toBe(201);
+    const rows = await db.select().from(leads).where(eq(leads.type, 'cession_cabinet'));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ rubric: 'transfer', guestEmail: 'amine@example.ma', requesterId: null });
+  });
+});
+
+describe('modération : recherche', () => {
+  it('filtre les annonces par texte (titre, ville) et par identifiant', async () => {
+    const { mod, listing } = await setup();
+    const n = async (q: string) => (await mod.get(`/api/admin/moderation/listings?status=published&q=${encodeURIComponent(q)}`)).body.items.length;
+    expect(await n('omnipratique')).toBe(1);
+    expect(await n('rabat')).toBe(1);
+    expect(await n('introuvable')).toBe(0);
+    expect(await n(listing.id)).toBe(1);
   });
 });

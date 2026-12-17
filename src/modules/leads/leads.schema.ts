@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { email, moroccanPhone } from '../auth/auth.schema.js';
 
 export const RUBRICS = [
   'immo', 'transfer', 'finance', 'equip', 'career', 'academy',
@@ -37,6 +38,32 @@ export const createLeadSchema = z.strictObject({
   partnerConsent: z.boolean().default(false),
 });
 export type CreateLeadInput = z.infer<typeof createLeadSchema>;
+
+/** Types de demande ouverts aux visiteurs sans compte via POST /api/leads (rubrique imposée). */
+export const GUEST_LEAD_TYPES = { cession_cabinet: 'transfer' } as const satisfies Record<string, Rubric>;
+
+/** Demande sans compte : coordonnées obligatoires ; `website` est un champ piège invisible (anti-robots). */
+export const guestLeadSchema = createLeadSchema
+  .extend({
+    name: z.string().trim().min(2, 'Indiquez votre nom.').max(120),
+    email,
+    phone: moroccanPhone,
+    website: z.string().max(200).optional(),
+  })
+  .refine((v) => (GUEST_LEAD_TYPES as Record<string, string>)[v.type] === v.rubric, { path: ['type'], message: 'Ce type de demande nécessite un compte.' });
+
+/** Intitulés lisibles des demandes (espace personnel). */
+export const LEAD_TYPE_LABELS: Record<string, string> = {
+  contact_annonce: 'Contact d’une annonce',
+  demande_dossier: 'Accès au dossier de cession',
+  financement_reprise: 'Financement d’une reprise',
+  demande_financement: 'Demande de financement',
+  demande_credits: 'Achat de crédits',
+  demande_devis: 'Demande de devis',
+  demande_demo: 'Demande de démonstration',
+  demande_rappel: 'Demande de rappel',
+  cession_cabinet: 'Cession de cabinet',
+};
 
 export const adminListQuery = z.object({
   stage: z.string().max(40).optional(),
