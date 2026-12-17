@@ -166,6 +166,8 @@ export const organizationType = pgEnum('organization_type', [
   'lab',
   'training_org',
   'advertiser',
+  'design_firm', // architecte / agence de conception (Wisal Design)
+  'contractor', // entreprise de travaux (Wisal Build)
 ]);
 export const memberRole = pgEnum('member_role', ['owner', 'admin', 'member']);
 
@@ -928,3 +930,5 @@ export const adCampaigns = pgTable(
   },
   (t) => [index('ad_campaigns_serving_idx').on(t.placement, t.active, t.startsAt, t.endsAt)],
 );
+
+export * from './schema/designbuild.js';

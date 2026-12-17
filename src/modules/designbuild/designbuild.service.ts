@@ -1,0 +1,791 @@
+import { randomUUID } from 'node:crypto';
+import { and, arrayContains, asc, count, desc, eq, ilike, inArray, or, sql, type SQL } from 'drizzle-orm';
+import type { Db, DbOrTx } from '../../db/client.js';
+import {
+  documents,
+  inspirations,
+  leadEvents,
+  leads,
+  listings,
+  memberships,
+  organizations,
+  proPhotos,
+  proProfiles,
+  projectEvents,
+  projectForwards,
+  projectQuotes,
+  projectRequests,
+  users,
+} from '../../db/schema.js';
+import { sendMail } from '../../shared/email/mailer.js';
+import { escape, layout } from '../../shared/email/templates.js';
+import { storage } from '../../shared/storage/storage.js';
+import { AppError } from '../../shared/utils/AppError.js';
+import { slugify, uniqueSlug } from '../../shared/utils/slug.js';
+import { env } from '../../config/env.js';
+import { audit } from '../audit/audit.service.js';
+import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
+import { createLead, type GuestContact } from '../leads/leads.service.js';
+import { notify } from '../notifications/notifications.service.js';
+import { getSetting } from '../settings/settings.service.js';
+import { processImage } from '../uploads/images.js';
+import { BUILD_TRADES, DESIGN_SERVICES, type CreateProjectInput } from './designbuild.schema.js';
+
+type Profile = typeof proProfiles.$inferSelect;
+export type Rubric = 'design' | 'build';
+
+export const MAX_PORTFOLIO_PHOTOS = 20;
+export const PRO_ORG_TYPES = ['design_firm', 'contractor'] as const;
+const LEAD_TYPES: Record<Rubric, string> = { design: 'brief_conception', build: 'devis_travaux' };
+export const RUBRIC_NAMES: Record<Rubric, string> = { design: 'Wisal Design', build: 'Wisal Build' };
+
+const photoUrls = (key: string) => ({ large: storage.publicUrl(`${key}-lg.webp`), small: storage.publicUrl(`${key}-sm.webp`) });
+
+// ================================================================ Fiches professionnelles (public)
+
+async function photosFor(db: DbOrTx, profileIds: string[]) {
+  const map = new Map<string, { id: string; caption: string | null; large: string; small: string; width: number; height: number }[]>();
+  if (profileIds.length === 0) return map;
+  const rows = await db.select().from(proPhotos).where(inArray(proPhotos.profileId, profileIds)).orderBy(asc(proPhotos.position), asc(proPhotos.createdAt));
+  for (const r of rows) {
+    const list = map.get(r.profileId) ?? [];
+    list.push({ id: r.id, caption: r.caption, ...photoUrls(r.storageKey), width: r.width, height: r.height });
+    map.set(r.profileId, list);
+  }
+  return map;
+}
+
+function publicProfile(p: Profile, org: { name: string; verificationStatus: string }, photos: { id: string; caption: string | null; large: string; small: string; width: number; height: number }[]) {
+  return {
+    id: p.id,
+    slug: p.slug,
+    name: org.name,
+    verified: org.verificationStatus === 'approved',
+    rubrics: p.rubrics,
+    headline: p.headline,
+    services: p.services,
+    cities: p.cities,
+    priceMinMad: p.priceMinMad,
+    priceMaxMad: p.priceMaxMad,
+    priceUnit: p.priceUnit,
+    yearsExperience: p.yearsExperience,
+    dentalProjectsCount: p.dentalProjectsCount,
+    cover: photos[0]?.small ?? null,
+    photosCount: photos.length,
+  };
+}
+
+export async function searchPros(
+  db: Db,
+  f: { rubric?: Rubric | undefined; city?: string | undefined; service?: string | undefined; verified?: 'true' | undefined; q?: string | undefined; page: number; perPage: number },
+) {
+  const where: SQL[] = [eq(proProfiles.status, 'published')];
+  if (f.rubric) where.push(arrayContains(proProfiles.rubrics, [f.rubric]));
+  if (f.city) where.push(sql`exists (select 1 from unnest(${proProfiles.cities}) c where lower(c) = lower(${f.city}))`);
+  if (f.service) where.push(arrayContains(proProfiles.services, [f.service]));
+  if (f.verified) where.push(eq(organizations.verificationStatus, 'approved'));
+  if (f.q) {
+    const like = `%${f.q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
+    where.push(or(ilike(organizations.name, like), ilike(proProfiles.headline, like), ilike(proProfiles.description, like))!);
+  }
+  const cond = and(...where);
+  const [{ total }] = (await db.select({ total: count() }).from(proProfiles).innerJoin(organizations, eq(organizations.id, proProfiles.organizationId)).where(cond)) as [{ total: number }];
+  const rows = await db
+    .select({ p: proProfiles, name: organizations.name, verificationStatus: organizations.verificationStatus })
+    .from(proProfiles)
+    .innerJoin(organizations, eq(organizations.id, proProfiles.organizationId))
+    .where(cond)
+    // Vérifiés d'abord, puis les fiches les plus récemment publiées
+    .orderBy(sql`(${organizations.verificationStatus} = 'approved') desc`, desc(proProfiles.publishedAt))
+    .limit(f.perPage)
+    .offset((f.page - 1) * f.perPage);
+  const photos = await photosFor(db, rows.map((r) => r.p.id));
+  return {
+    items: rows.map((r) => publicProfile(r.p, r, photos.get(r.p.id) ?? [])),
+    total,
+    page: f.page,
+    perPage: f.perPage,
+    pages: Math.max(1, Math.ceil(total / f.perPage)),
+  };
+}
+
+export async function getPublicPro(db: Db, slug: string) {
+  const [row] = await db
+    .select({ p: proProfiles, name: organizations.name, verificationStatus: organizations.verificationStatus, city: organizations.city })
+    .from(proProfiles)
+    .innerJoin(organizations, eq(organizations.id, proProfiles.organizationId))
+    .where(and(eq(proProfiles.slug, slug), eq(proProfiles.status, 'published')));
+  if (!row) throw AppError.notFound('Professionnel introuvable.');
+  const photos = (await photosFor(db, [row.p.id])).get(row.p.id) ?? [];
+  return { ...publicProfile(row.p, row, photos), description: row.p.description, website: row.p.website, photos, publishedAt: row.p.publishedAt };
+}
+
+// ================================================================ Espace professionnel
+
+/** Organisations professionnelles dont l'utilisateur est membre (rôle inclus). Source de vérité : la table memberships. */
+async function proMemberships(db: DbOrTx, userId: string) {
+  return db
+    .select({ organizationId: memberships.organizationId, role: memberships.role, type: organizations.type, name: organizations.name })
+    .from(memberships)
+    .innerJoin(organizations, eq(organizations.id, memberships.organizationId))
+    .where(eq(memberships.userId, userId));
+}
+
+/** Fiche dont l'utilisateur est membre ; `manage` exige propriétaire ou administrateur de la structure. */
+async function profileForMember(db: DbOrTx, userId: string, profileId: string, manage: boolean) {
+  const [row] = await db
+    .select({ p: proProfiles, role: memberships.role })
+    .from(proProfiles)
+    .innerJoin(memberships, and(eq(memberships.organizationId, proProfiles.organizationId), eq(memberships.userId, userId)))
+    .where(eq(proProfiles.id, profileId));
+  // Même réponse que « introuvable » pour un non-membre : pas de fuite d'existence
+  if (!row) throw AppError.notFound('Fiche introuvable.');
+  if (manage && row.role === 'member') throw AppError.forbidden('Réservé aux administrateurs de la structure.');
+  return row.p;
+}
+
+export async function myProfiles(db: Db, userId: string) {
+  const rows = await db
+    .select({ p: proProfiles, role: memberships.role, name: organizations.name, verificationStatus: organizations.verificationStatus })
+    .from(proProfiles)
+    .innerJoin(memberships, and(eq(memberships.organizationId, proProfiles.organizationId), eq(memberships.userId, userId)))
+    .innerJoin(organizations, eq(organizations.id, proProfiles.organizationId))
+    .orderBy(desc(proProfiles.createdAt));
+  const photos = await photosFor(db, rows.map((r) => r.p.id));
+  return rows.map((r) => ({
+    ...r.p,
+    organizationName: r.name,
+    verified: r.verificationStatus === 'approved',
+    verificationStatus: r.verificationStatus,
+    role: r.role,
+    photos: photos.get(r.p.id) ?? [],
+  }));
+}
+
+type ProfileInput = {
+  organizationId?: string | undefined;
+  organizationName?: string | undefined;
+  rubrics: Rubric[];
+  headline: string;
+  description: string;
+  services: string[];
+  cities: string[];
+  priceMinMad?: number | undefined;
+  priceMaxMad?: number | undefined;
+  priceUnit?: 'per_m2' | 'per_project' | 'per_day' | undefined;
+  yearsExperience?: number | undefined;
+  dentalProjectsCount?: number | undefined;
+  website?: string | undefined;
+};
+
+function checkServicesMatchRubrics(rubrics: Rubric[], services: string[]) {
+  const allowed = new Set<string>([...(rubrics.includes('design') ? Object.keys(DESIGN_SERVICES) : []), ...(rubrics.includes('build') ? Object.keys(BUILD_TRADES) : [])]);
+  const bad = services.filter((s) => !allowed.has(s));
+  if (bad.length) throw AppError.badRequest('INVALID_SERVICES', 'Certains services ne correspondent pas aux rubriques choisies.', { services: bad });
+}
+
+/** Crée la fiche (et, si besoin, la structure professionnelle). Une fiche par structure. */
+export async function createProfile(db: Db, userId: string, input: ProfileInput) {
+  const [u] = await db.select({ kind: users.kind }).from(users).where(eq(users.id, userId));
+  if (!u) throw AppError.unauthorized();
+  if (u.kind === 'staff') throw AppError.forbidden('Un compte de l’équipe Wisal ne peut pas créer de fiche professionnelle.');
+  checkServicesMatchRubrics(input.rubrics, input.services);
+  const { organizationId, organizationName, ...fields } = input;
+
+  return db.transaction(async (tx) => {
+    let orgId = organizationId;
+    if (orgId) {
+      const m = (await proMemberships(tx, userId)).find((x) => x.organizationId === orgId);
+      if (!m) throw AppError.notFound('Structure introuvable.');
+      if (m.role === 'member') throw AppError.forbidden('Réservé aux administrateurs de la structure.');
+      if (!(PRO_ORG_TYPES as readonly string[]).includes(m.type)) throw AppError.badRequest('ORG_TYPE', 'Cette structure n’est pas un cabinet de conception ni une entreprise de travaux.');
+    } else {
+      const type = input.rubrics.includes('design') ? 'design_firm' : 'contractor';
+      const [org] = await tx.insert(organizations).values({ type, name: organizationName!, city: input.cities[0] ?? null }).returning();
+      orgId = org!.id;
+      await tx.insert(memberships).values({ userId, organizationId: orgId, role: 'owner' });
+      await enqueueTuples(tx, {
+        writes: [
+          { user: PLATFORM, relation: 'platform', object: orgRef(orgId) },
+          { user: userRef(userId), relation: 'owner', object: orgRef(orgId) },
+        ],
+      });
+      await audit(tx, { actorId: userId, action: 'organization.created', targetType: 'organization', targetId: orgId });
+    }
+    const [existing] = await tx.select({ id: proProfiles.id }).from(proProfiles).where(eq(proProfiles.organizationId, orgId));
+    if (existing) throw AppError.conflict('PROFILE_EXISTS', 'Cette structure a déjà une fiche professionnelle.');
+    const [org] = await tx.select({ name: organizations.name }).from(organizations).where(eq(organizations.id, orgId));
+    const [profile] = await tx
+      .insert(proProfiles)
+      .values({ ...fields, organizationId: orgId, slug: uniqueSlug(org!.name) })
+      .returning();
+    await audit(tx, { actorId: userId, action: 'pro_profile.created', targetType: 'pro_profile', targetId: profile!.id });
+    return profile!;
+  });
+}
+
+export async function updateProfile(db: Db, userId: string, profileId: string, data: Record<string, unknown>) {
+  const p = await profileForMember(db, userId, profileId, true);
+  const rubrics = (data.rubrics as Rubric[] | undefined) ?? (p.rubrics as Rubric[]);
+  const services = (data.services as string[] | undefined) ?? p.services;
+  checkServicesMatchRubrics(rubrics, services);
+  const min = data.priceMinMad === undefined ? p.priceMinMad : (data.priceMinMad as number | null);
+  const max = data.priceMaxMad === undefined ? p.priceMaxMad : (data.priceMaxMad as number | null);
+  if (min !== null && max !== null && min > max) throw AppError.badRequest('INVALID_PRICE', 'Le prix maximum doit être supérieur au minimum.');
+  // Une fiche publiée modifiée repasse en modération (le contenu public doit avoir été relu)
+  const status = p.status === 'published' || p.status === 'rejected' ? 'pending' : p.status;
+  const [updated] = await db
+    .update(proProfiles)
+    .set({ ...data, status, submittedAt: status === 'pending' ? new Date() : p.submittedAt })
+    .where(eq(proProfiles.id, p.id))
+    .returning();
+  await audit(db, { actorId: userId, action: 'pro_profile.updated', targetType: 'pro_profile', targetId: p.id, meta: { fields: Object.keys(data) } });
+  return updated!;
+}
+
+export async function submitProfile(db: Db, userId: string, profileId: string) {
+  const p = await profileForMember(db, userId, profileId, true);
+  if (p.status === 'suspended') throw AppError.forbidden('Fiche suspendue : contactez l’équipe Wisal.');
+  if (p.status === 'pending' || p.status === 'published') return p;
+  const [updated] = await db.update(proProfiles).set({ status: 'pending', submittedAt: new Date(), rejectionReason: null }).where(eq(proProfiles.id, p.id)).returning();
+  return updated!;
+}
+
+export async function addProPhotos(db: Db, userId: string, profileId: string, files: { buffer: Buffer; caption?: string | undefined }[]) {
+  const p = await profileForMember(db, userId, profileId, true);
+  const [{ n }] = (await db.select({ n: count() }).from(proPhotos).where(eq(proPhotos.profileId, p.id))) as [{ n: number }];
+  if (n + files.length > MAX_PORTFOLIO_PHOTOS) throw AppError.badRequest('TOO_MANY_PHOTOS', `${MAX_PORTFOLIO_PHOTOS} photos maximum.`);
+  const processed = await Promise.all(files.map((f) => processImage(f.buffer)));
+  const rows = [];
+  for (const [i, img] of processed.entries()) {
+    const key = `pros/${p.id}/${randomUUID()}`;
+    await storage.put('public', `${key}-lg.webp`, img.large, 'image/webp');
+    await storage.put('public', `${key}-sm.webp`, img.small, 'image/webp');
+    rows.push({ profileId: p.id, caption: files[i]!.caption ?? null, storageKey: key, width: img.width, height: img.height, position: n + i });
+  }
+  const inserted = await db.insert(proPhotos).values(rows).returning();
+  return inserted.map((r) => ({ id: r.id, caption: r.caption, ...photoUrls(r.storageKey), width: r.width, height: r.height }));
+}
+
+export async function deleteProPhoto(db: Db, userId: string, profileId: string, photoId: string) {
+  const p = await profileForMember(db, userId, profileId, true);
+  const [row] = await db.delete(proPhotos).where(and(eq(proPhotos.id, photoId), eq(proPhotos.profileId, p.id))).returning();
+  if (!row) throw AppError.notFound('Photo introuvable.');
+  await storage.delete('public', `${row.storageKey}-lg.webp`);
+  await storage.delete('public', `${row.storageKey}-sm.webp`);
+}
+
+// ================================================================ Demandes de projet (praticien)
+
+async function addEvent(db: DbOrTx, requestId: string, type: string, actorId: string | null, note?: string | null) {
+  await db.insert(projectEvents).values({ requestId, type, actorId, note: note ?? null });
+}
+
+export async function createProject(db: Db, who: string | GuestContact, input: CreateProjectInput) {
+  if (input.listingId) {
+    const [l] = await db.select({ id: listings.id, rubric: listings.rubric }).from(listings).where(eq(listings.id, input.listingId));
+    if (!l || l.rubric !== 'immo') throw AppError.badRequest('INVALID_LISTING', 'Annonce Immo introuvable.');
+  }
+  let wished: string[] = [];
+  if (input.wishedProfileIds.length) {
+    const rows = await db
+      .select({ id: proProfiles.id })
+      .from(proProfiles)
+      .where(and(inArray(proProfiles.id, input.wishedProfileIds), eq(proProfiles.status, 'published'), arrayContains(proProfiles.rubrics, [input.rubric])));
+    wished = rows.map((r) => r.id);
+  }
+  const lead = await createLead(db, who, {
+    rubric: input.rubric,
+    type: LEAD_TYPES[input.rubric],
+    subjectType: 'project_request',
+    city: input.city,
+    message: input.message,
+    data: { details: input.details, listingId: input.listingId ?? null, wishedProfileIds: wished },
+    source: input.source,
+    partnerConsent: input.partnerConsent,
+  });
+  const [req] = await db
+    .insert(projectRequests)
+    .values({ leadId: lead.id, rubric: input.rubric, details: input.details, city: input.city, listingId: input.listingId ?? null, wishedProfileIds: wished })
+    .returning();
+  await db.update(leads).set({ subjectId: req!.id }).where(eq(leads.id, lead.id));
+  await addEvent(db, req!.id, 'received', typeof who === 'string' ? who : null, 'Demande reçue par l’équipe Wisal.');
+  return { id: req!.id, reference: lead.reference, leadId: lead.id };
+}
+
+/** Demande + lead associé ; le demandeur (compte) est celui du lead. */
+async function requestWithLead(db: DbOrTx, requestId: string) {
+  const [row] = await db
+    .select({ r: projectRequests, requesterId: leads.requesterId, reference: leads.reference, partnerConsentAt: leads.partnerConsentAt, message: leads.message, guestName: leads.guestName, guestEmail: leads.guestEmail, guestPhone: leads.guestPhone })
+    .from(projectRequests)
+    .innerJoin(leads, eq(leads.id, projectRequests.leadId))
+    .where(eq(projectRequests.id, requestId));
+  if (!row) throw AppError.notFound('Demande introuvable.');
+  return row;
+}
+
+async function quotesFor(db: DbOrTx, requestIds: string[]) {
+  if (requestIds.length === 0) return [];
+  return db
+    .select({
+      requestId: projectForwards.requestId,
+      forwardId: projectForwards.id,
+      forwardStatus: projectForwards.status,
+      profileSlug: proProfiles.slug,
+      proName: organizations.name,
+      verified: sql<boolean>`${organizations.verificationStatus} = 'approved'`,
+      quoteId: projectQuotes.id,
+      amountMad: projectQuotes.amountMad,
+      delayWeeks: projectQuotes.delayWeeks,
+      message: projectQuotes.message,
+      validUntil: projectQuotes.validUntil,
+      documentId: projectQuotes.documentId,
+      quotedAt: projectQuotes.createdAt,
+    })
+    .from(projectForwards)
+    .innerJoin(proProfiles, eq(proProfiles.id, projectForwards.profileId))
+    .innerJoin(organizations, eq(organizations.id, proProfiles.organizationId))
+    .leftJoin(projectQuotes, eq(projectQuotes.forwardId, projectForwards.id))
+    .where(inArray(projectForwards.requestId, requestIds))
+    .orderBy(asc(projectForwards.createdAt));
+}
+
+export async function listMyProjects(db: Db, userId: string) {
+  const rows = await db
+    .select({ r: projectRequests, reference: leads.reference })
+    .from(projectRequests)
+    .innerJoin(leads, eq(leads.id, projectRequests.leadId))
+    .where(eq(leads.requesterId, userId))
+    .orderBy(desc(projectRequests.createdAt));
+  const quotes = await quotesFor(db, rows.map((r) => r.r.id));
+  return rows.map(({ r, reference }) => ({
+    id: r.id,
+    reference,
+    rubric: r.rubric,
+    city: r.city,
+    status: r.status,
+    details: r.details,
+    createdAt: r.createdAt,
+    forwardsCount: quotes.filter((q) => q.requestId === r.id).length,
+    quotesCount: quotes.filter((q) => q.requestId === r.id && q.quoteId).length,
+  }));
+}
+
+export async function getMyProject(db: Db, userId: string, requestId: string) {
+  const row = await requestWithLead(db, requestId);
+  if (row.requesterId !== userId) throw AppError.notFound('Demande introuvable.');
+  const [events, quotes, docs] = await Promise.all([
+    db.select({ type: projectEvents.type, note: projectEvents.note, createdAt: projectEvents.createdAt }).from(projectEvents).where(eq(projectEvents.requestId, requestId)).orderBy(asc(projectEvents.createdAt)),
+    quotesFor(db, [requestId]),
+    db.select({ id: documents.id, filename: documents.filename, mime: documents.mime, sizeBytes: documents.sizeBytes, createdAt: documents.createdAt }).from(documents).where(and(eq(documents.contextType, 'project_request'), eq(documents.contextId, requestId))).orderBy(desc(documents.createdAt)),
+  ]);
+  return {
+    id: row.r.id,
+    reference: row.reference,
+    rubric: row.r.rubric,
+    city: row.r.city,
+    status: row.r.status,
+    details: row.r.details,
+    message: row.message,
+    listingId: row.r.listingId,
+    partnerConsent: !!row.partnerConsentAt,
+    createdAt: row.r.createdAt,
+    timeline: events,
+    // Le praticien voit les professionnels sollicités seulement une fois qu'ils ont répondu (devis), pas les refus
+    quotes: quotes.filter((q) => q.quoteId).map(({ requestId: _r, forwardStatus: _s, ...q }) => q),
+    documents: docs,
+  };
+}
+
+export async function cancelMyProject(db: Db, userId: string, requestId: string) {
+  const row = await requestWithLead(db, requestId);
+  if (row.requesterId !== userId) throw AppError.notFound('Demande introuvable.');
+  if (row.r.status === 'completed' || row.r.status === 'cancelled') throw AppError.badRequest('CLOSED', 'Cette demande est déjà clôturée.');
+  await db.update(projectRequests).set({ status: 'cancelled' }).where(eq(projectRequests.id, requestId));
+  await addEvent(db, requestId, 'cancelled', userId, 'Demande annulée par vos soins.');
+}
+
+/** Dépôt de pièces (plans, photos du local) : réservé au demandeur connecté. */
+export async function assertRequester(db: DbOrTx, userId: string, requestId: string) {
+  const row = await requestWithLead(db, requestId);
+  if (row.requesterId !== userId) throw AppError.notFound('Demande introuvable.');
+  if (row.r.status === 'cancelled' || row.r.status === 'completed') throw AppError.badRequest('CLOSED', 'Cette demande est clôturée.');
+  return row;
+}
+
+// ================================================================ Professionnels : demandes transmises
+
+/** Transmission visible par un membre de la structure du professionnel destinataire. */
+async function forwardForMember(db: DbOrTx, userId: string, forwardId: string) {
+  const [row] = await db
+    .select({ f: projectForwards, role: memberships.role })
+    .from(projectForwards)
+    .innerJoin(proProfiles, eq(proProfiles.id, projectForwards.profileId))
+    .innerJoin(memberships, and(eq(memberships.organizationId, proProfiles.organizationId), eq(memberships.userId, userId)))
+    .where(eq(projectForwards.id, forwardId));
+  if (!row) throw AppError.notFound('Demande introuvable.');
+  return row;
+}
+
+export async function listProRequests(db: Db, userId: string) {
+  const rows = await db
+    .select({ f: projectForwards, r: projectRequests, reference: leads.reference, profileName: organizations.name, quoteId: projectQuotes.id })
+    .from(projectForwards)
+    .innerJoin(proProfiles, eq(proProfiles.id, projectForwards.profileId))
+    .innerJoin(organizations, eq(organizations.id, proProfiles.organizationId))
+    .innerJoin(memberships, and(eq(memberships.organizationId, proProfiles.organizationId), eq(memberships.userId, userId)))
+    .innerJoin(projectRequests, eq(projectRequests.id, projectForwards.requestId))
+    .innerJoin(leads, eq(leads.id, projectRequests.leadId))
+    .leftJoin(projectQuotes, eq(projectQuotes.forwardId, projectForwards.id))
+    .orderBy(desc(projectForwards.createdAt));
+  return rows.map((x) => ({
+    forwardId: x.f.id,
+    reference: x.reference,
+    rubric: x.r.rubric,
+    city: x.r.city,
+    details: x.r.details,
+    projectStatus: x.r.status,
+    status: x.f.status,
+    profileName: x.profileName,
+    hasQuote: !!x.quoteId,
+    forwardedAt: x.f.createdAt,
+  }));
+}
+
+export async function getProRequest(db: Db, userId: string, forwardId: string) {
+  const { f } = await forwardForMember(db, userId, forwardId);
+  const row = await requestWithLead(db, f.requestId);
+  if (f.status === 'sent') {
+    await db.update(projectForwards).set({ status: 'viewed', viewedAt: new Date() }).where(eq(projectForwards.id, f.id));
+  }
+  // Coordonnées : seulement si le praticien a consenti au partage avec les partenaires ET que l'équipe l'a autorisé
+  let contact: { name: string; email: string | null; phone: string | null } | null = null;
+  if (f.contactShared && row.partnerConsentAt) {
+    if (row.requesterId) {
+      const [u] = await db.select({ firstName: users.firstName, lastName: users.lastName, email: users.email, phone: users.phone }).from(users).where(eq(users.id, row.requesterId));
+      if (u) contact = { name: `${u.firstName} ${u.lastName}`.trim(), email: u.email, phone: u.phone };
+    } else if (row.guestName) {
+      contact = { name: row.guestName, email: row.guestEmail, phone: row.guestPhone };
+    }
+  }
+  const [quote] = await db.select().from(projectQuotes).where(eq(projectQuotes.forwardId, f.id));
+  const docs = await db
+    .select({ id: documents.id, filename: documents.filename, mime: documents.mime, sizeBytes: documents.sizeBytes, createdAt: documents.createdAt })
+    .from(documents)
+    .where(and(eq(documents.contextType, 'project_request'), eq(documents.contextId, f.requestId)))
+    .orderBy(desc(documents.createdAt));
+  return {
+    forwardId: f.id,
+    reference: row.reference,
+    rubric: row.r.rubric,
+    city: row.r.city,
+    details: row.r.details,
+    message: row.message,
+    noteFromWisal: f.noteToPro,
+    status: f.status === 'sent' ? 'viewed' : f.status,
+    projectStatus: row.r.status,
+    contact,
+    documents: docs,
+    quote: quote ?? null,
+    forwardedAt: f.createdAt,
+  };
+}
+
+export async function submitQuote(
+  db: Db,
+  userId: string,
+  forwardId: string,
+  input: { amountMad?: number | undefined; delayWeeks?: number | undefined; message: string; validUntil?: Date | undefined },
+  storeFile?: (requestId: string) => Promise<string | null>,
+) {
+  const { f, role } = await forwardForMember(db, userId, forwardId);
+  if (role === 'member') throw AppError.forbidden('Réservé aux administrateurs de la structure.');
+  if (f.status === 'declined') throw AppError.badRequest('DECLINED', 'Vous avez décliné cette demande.');
+  const row = await requestWithLead(db, f.requestId);
+  if (row.r.status === 'cancelled' || row.r.status === 'completed') throw AppError.badRequest('CLOSED', 'Cette demande est clôturée.');
+  const [already] = await db.select({ id: projectQuotes.id }).from(projectQuotes).where(eq(projectQuotes.forwardId, f.id));
+  if (already) throw AppError.conflict('QUOTE_EXISTS', 'Un devis a déjà été envoyé pour cette demande.');
+  const documentId = storeFile ? await storeFile(f.requestId) : null;
+  const quote = await db.transaction(async (tx) => {
+    const [q] = await tx
+      .insert(projectQuotes)
+      .values({ forwardId: f.id, amountMad: input.amountMad ?? null, delayWeeks: input.delayWeeks ?? null, message: input.message, validUntil: input.validUntil ?? null, documentId, createdById: userId })
+      .returning();
+    await tx.update(projectForwards).set({ status: 'quoted', respondedAt: new Date() }).where(eq(projectForwards.id, f.id));
+    if (row.r.status === 'received' || row.r.status === 'forwarded') await tx.update(projectRequests).set({ status: 'quoted' }).where(eq(projectRequests.id, f.requestId));
+    await addEvent(tx, f.requestId, 'quote_received', userId, 'Un professionnel vous a envoyé un devis.');
+    await tx.insert(leadEvents).values({ leadId: row.r.leadId, type: 'note', actorId: userId, meta: { kind: 'pro_quote', forwardId: f.id, amountMad: input.amountMad ?? null } });
+    if (row.requesterId) {
+      await notify(tx, { userId: row.requesterId, type: 'project.quote', title: 'Nouveau devis reçu', body: `${RUBRIC_NAMES[row.r.rubric as Rubric]} · ${row.reference}`, link: `/espace/projets/${f.requestId}` });
+    }
+    return q!;
+  });
+  const to = row.requesterId ? (await db.select({ email: users.email, firstName: users.firstName }).from(users).where(eq(users.id, row.requesterId)))[0] : row.guestEmail ? { email: row.guestEmail, firstName: row.guestName ?? '' } : undefined;
+  if (to) {
+    const link = row.requesterId ? `${env.WEB_URL}/espace/projets/${f.requestId}` : `${env.WEB_URL}/inscription`;
+    const subject = `Nouveau devis pour votre demande ${row.reference}`;
+    const html = layout(subject, `<p>Bonjour ${escape(to.firstName)},</p><p>Un professionnel sélectionné par l’équipe Wisal a répondu à votre demande <strong>${escape(row.reference)}</strong>.</p><p><a href="${link}">${row.requesterId ? 'Voir le devis' : 'Créer un compte pour suivre votre demande'}</a></p>`);
+    await sendMail({ to: to.email, subject, html, text: `Bonjour ${to.firstName},\n\nUn professionnel a répondu à votre demande ${row.reference}.\n${link}`, tag: 'project_quote' });
+  }
+  return quote;
+}
+
+export async function declineRequest(db: Db, userId: string, forwardId: string, reason: string) {
+  const { f, role } = await forwardForMember(db, userId, forwardId);
+  if (role === 'member') throw AppError.forbidden('Réservé aux administrateurs de la structure.');
+  if (f.status === 'quoted') throw AppError.badRequest('QUOTED', 'Un devis a déjà été envoyé.');
+  const row = await requestWithLead(db, f.requestId);
+  await db.update(projectForwards).set({ status: 'declined', declineReason: reason, respondedAt: new Date() }).where(eq(projectForwards.id, f.id));
+  await db.insert(leadEvents).values({ leadId: row.r.leadId, type: 'note', actorId: userId, meta: { kind: 'pro_declined', forwardId: f.id, reason } });
+}
+
+// ================================================================ Accès aux documents (pièces du projet, devis PDF)
+
+/**
+ * Qui peut lire une pièce :
+ * - pièce du projet (`project_request`) : le demandeur, l'équipe commerciale, les professionnels à qui la demande a été transmise ;
+ * - devis PDF (`project_quote`) : le demandeur, l'équipe, la structure qui l'a émis.
+ */
+export async function canReadProjectDocument(db: Db, userId: string, doc: { contextType: string; contextId: string }, isSales: boolean): Promise<boolean> {
+  if (doc.contextType === 'project_request') {
+    const row = await requestWithLead(db, doc.contextId).catch(() => null);
+    if (!row) return false;
+    if (row.requesterId === userId || isSales) return true;
+    const [f] = await db
+      .select({ id: projectForwards.id })
+      .from(projectForwards)
+      .innerJoin(proProfiles, eq(proProfiles.id, projectForwards.profileId))
+      .innerJoin(memberships, and(eq(memberships.organizationId, proProfiles.organizationId), eq(memberships.userId, userId)))
+      .where(eq(projectForwards.requestId, doc.contextId));
+    return !!f;
+  }
+  if (doc.contextType === 'project_quote') {
+    // contextId = forwardId
+    const [row] = await db
+      .select({ requestId: projectForwards.requestId, orgId: proProfiles.organizationId })
+      .from(projectForwards)
+      .innerJoin(proProfiles, eq(proProfiles.id, projectForwards.profileId))
+      .where(eq(projectForwards.id, doc.contextId));
+    if (!row) return false;
+    if (isSales) return true;
+    const req = await requestWithLead(db, row.requestId);
+    if (req.requesterId === userId) return true;
+    const [m] = await db.select({ u: memberships.userId }).from(memberships).where(and(eq(memberships.organizationId, row.orgId), eq(memberships.userId, userId)));
+    return !!m;
+  }
+  return false;
+}
+
+// ================================================================ Équipe Wisal
+
+export async function adminListProjects(db: Db, f: { rubric?: Rubric | undefined; status?: string | undefined; page: number; perPage: number }) {
+  const where: SQL[] = [];
+  if (f.rubric) where.push(eq(projectRequests.rubric, f.rubric));
+  if (f.status) where.push(eq(projectRequests.status, f.status as 'received'));
+  const cond = where.length ? and(...where) : undefined;
+  const [{ total }] = (await db.select({ total: count() }).from(projectRequests).where(cond)) as [{ total: number }];
+  const rows = await db
+    .select({ r: projectRequests, reference: leads.reference, leadId: leads.id })
+    .from(projectRequests)
+    .innerJoin(leads, eq(leads.id, projectRequests.leadId))
+    .where(cond)
+    .orderBy(desc(projectRequests.createdAt))
+    .limit(f.perPage)
+    .offset((f.page - 1) * f.perPage);
+  return { items: rows.map((x) => ({ ...x.r, reference: x.reference })), total, page: f.page, perPage: f.perPage };
+}
+
+export async function adminGetProject(db: Db, requestId: string) {
+  const row = await requestWithLead(db, requestId);
+  const [events, quotes, docs] = await Promise.all([
+    db.select().from(projectEvents).where(eq(projectEvents.requestId, requestId)).orderBy(asc(projectEvents.createdAt)),
+    quotesFor(db, [requestId]),
+    db.select({ id: documents.id, filename: documents.filename, mime: documents.mime, sizeBytes: documents.sizeBytes }).from(documents).where(and(eq(documents.contextType, 'project_request'), eq(documents.contextId, requestId))),
+  ]);
+  return { ...row.r, reference: row.reference, partnerConsent: !!row.partnerConsentAt, events, forwards: quotes, documents: docs };
+}
+
+/** Transmission par l'équipe : fiches publiées de la bonne rubrique, plafond réglable, coordonnées partagées seulement avec consentement. */
+export async function forwardProject(db: Db, staffId: string, requestId: string, input: { profileIds: string[]; noteToPro?: string | undefined }) {
+  const row = await requestWithLead(db, requestId);
+  if (row.r.status === 'cancelled' || row.r.status === 'completed') throw AppError.badRequest('CLOSED', 'Cette demande est clôturée.');
+  const max = await getSetting(db, 'designbuild.maxForwards');
+  const ids = [...new Set(input.profileIds)];
+  const profiles = await db
+    .select({ id: proProfiles.id, organizationId: proProfiles.organizationId, name: organizations.name })
+    .from(proProfiles)
+    .innerJoin(organizations, eq(organizations.id, proProfiles.organizationId))
+    .where(and(inArray(proProfiles.id, ids), eq(proProfiles.status, 'published'), arrayContains(proProfiles.rubrics, [row.r.rubric])));
+  if (profiles.length !== ids.length) throw AppError.badRequest('INVALID_PROFILES', 'Professionnel introuvable, non publié ou hors rubrique.');
+  const existing = await db.select({ profileId: projectForwards.profileId }).from(projectForwards).where(eq(projectForwards.requestId, requestId));
+  const fresh = profiles.filter((p) => !existing.some((e) => e.profileId === p.id));
+  if (existing.length + fresh.length > max) throw AppError.badRequest('TOO_MANY_FORWARDS', `${max} professionnels maximum par demande.`);
+  if (fresh.length === 0) return [];
+  const contactShared = !!row.partnerConsentAt;
+  const created = await db.transaction(async (tx) => {
+    const inserted = await tx
+      .insert(projectForwards)
+      .values(fresh.map((p) => ({ requestId, profileId: p.id, forwardedById: staffId, contactShared, noteToPro: input.noteToPro ?? null })))
+      .returning();
+    if (row.r.status === 'received') await tx.update(projectRequests).set({ status: 'forwarded' }).where(eq(projectRequests.id, requestId));
+    await addEvent(tx, requestId, 'forwarded', staffId, fresh.length > 1 ? `Votre demande a été transmise à ${fresh.length} professionnels sélectionnés.` : 'Votre demande a été transmise à un professionnel sélectionné.');
+    await tx.insert(leadEvents).values({ leadId: row.r.leadId, type: 'transferred_to_partner', actorId: staffId, meta: { profiles: fresh.map((p) => ({ id: p.id, name: p.name })), contactShared } });
+    // Notification aux membres des structures destinataires
+    const members = await tx.select({ userId: memberships.userId, organizationId: memberships.organizationId }).from(memberships).where(inArray(memberships.organizationId, fresh.map((p) => p.organizationId)));
+    await notify(
+      tx,
+      members.map((m) => {
+        const fw = inserted.find((x) => fresh.find((p) => p.id === x.profileId)?.organizationId === m.organizationId)!;
+        return { userId: m.userId, type: 'project.forwarded', title: 'Nouvelle demande de projet', body: `${RUBRIC_NAMES[row.r.rubric as Rubric]} · ${row.r.city}`, link: `/espace/pro/demandes/${fw.id}` };
+      }),
+    );
+    await audit(tx, { actorId: staffId, action: 'project.forwarded', targetType: 'project_request', targetId: requestId, meta: { profileIds: fresh.map((p) => p.id), contactShared } });
+    return inserted;
+  });
+  // Emails aux propriétaires/administrateurs des structures (hors transaction)
+  const admins = await db
+    .select({ email: users.email, firstName: users.firstName })
+    .from(memberships)
+    .innerJoin(users, eq(users.id, memberships.userId))
+    .where(and(inArray(memberships.organizationId, fresh.map((p) => p.organizationId)), inArray(memberships.role, ['owner', 'admin'])));
+  for (const a of admins) {
+    const subject = `Nouvelle demande ${RUBRIC_NAMES[row.r.rubric as Rubric]} à ${row.r.city}`;
+    const link = `${env.WEB_URL}/espace/pro/demandes`;
+    await sendMail({
+      to: a.email,
+      subject,
+      html: layout(subject, `<p>Bonjour ${escape(a.firstName)},</p><p>L’équipe Wisal vous a transmis une demande de projet à ${escape(row.r.city)}.</p><p><a href="${link}">Voir la demande et répondre</a></p>`),
+      text: `Bonjour ${a.firstName},\n\nL’équipe Wisal vous a transmis une demande de projet à ${row.r.city}.\n${link}`,
+      tag: 'project_forwarded',
+    });
+  }
+  return created;
+}
+
+export async function setProjectStatus(db: Db, staffId: string, requestId: string, status: 'in_progress' | 'completed' | 'cancelled', note?: string) {
+  const row = await requestWithLead(db, requestId);
+  if (row.r.status === 'completed' || row.r.status === 'cancelled') throw AppError.badRequest('CLOSED', 'Cette demande est déjà clôturée.');
+  await db.update(projectRequests).set({ status, completedAt: status === 'completed' ? new Date() : null }).where(eq(projectRequests.id, requestId));
+  const defaults = { in_progress: 'Votre projet est en cours de réalisation.', completed: 'Projet terminé.', cancelled: 'Demande clôturée par l’équipe Wisal.' };
+  await addEvent(db, requestId, status, staffId, note ?? defaults[status]);
+  await audit(db, { actorId: staffId, action: 'project.status', targetType: 'project_request', targetId: requestId, meta: { status } });
+  if (row.requesterId) await notify(db, { userId: row.requesterId, type: 'project.status', title: 'Votre projet avance', body: defaults[status], link: `/espace/projets/${requestId}` });
+}
+
+export async function adminListProfiles(db: Db, status: string | undefined, page: number, perPage: number) {
+  const cond = status ? eq(proProfiles.status, status as 'pending') : undefined;
+  const rows = await db
+    .select({ p: proProfiles, name: organizations.name, verificationStatus: organizations.verificationStatus })
+    .from(proProfiles)
+    .innerJoin(organizations, eq(organizations.id, proProfiles.organizationId))
+    .where(cond)
+    .orderBy(desc(proProfiles.submittedAt), desc(proProfiles.createdAt))
+    .limit(perPage)
+    .offset((page - 1) * perPage);
+  const [{ total }] = (await db.select({ total: count() }).from(proProfiles).where(cond)) as [{ total: number }];
+  return { items: rows.map((r) => ({ ...r.p, organizationName: r.name, verified: r.verificationStatus === 'approved' })), total, page, perPage };
+}
+
+export async function moderateProfile(db: Db, staffId: string, profileId: string, decision: 'approve' | 'reject' | 'suspend', reason?: string) {
+  const [p] = await db.select().from(proProfiles).where(eq(proProfiles.id, profileId));
+  if (!p) throw AppError.notFound('Fiche introuvable.');
+  const set =
+    decision === 'approve'
+      ? { status: 'published' as const, publishedAt: p.publishedAt ?? new Date(), rejectionReason: null }
+      : { status: decision === 'reject' ? ('rejected' as const) : ('suspended' as const), rejectionReason: reason ?? null };
+  const [updated] = await db.update(proProfiles).set(set).where(eq(proProfiles.id, p.id)).returning();
+  await audit(db, { actorId: staffId, action: `pro_profile.${decision}`, targetType: 'pro_profile', targetId: p.id, meta: reason ? { reason } : {} });
+  const owners = await db.select({ userId: memberships.userId }).from(memberships).where(and(eq(memberships.organizationId, p.organizationId), inArray(memberships.role, ['owner', 'admin'])));
+  const labels = { approve: 'Votre fiche est publiée', reject: 'Votre fiche doit être modifiée', suspend: 'Votre fiche est suspendue' };
+  await notify(db, owners.map((o) => ({ userId: o.userId, type: 'pro_profile.moderated', title: labels[decision], body: reason ?? undefined, link: '/espace/pro' })));
+  return updated!;
+}
+
+// ================================================================ Galerie d'inspiration
+
+function publicInspiration(i: typeof inspirations.$inferSelect) {
+  return {
+    id: i.id,
+    slug: i.slug,
+    rubric: i.rubric,
+    title: i.title,
+    description: i.description,
+    tags: i.tags,
+    profileId: i.profileId,
+    image: i.storageKey ? photoUrls(i.storageKey) : null,
+    width: i.width,
+    height: i.height,
+    publishedAt: i.publishedAt,
+  };
+}
+
+export async function listInspirations(db: Db, f: { rubric?: Rubric | undefined; tag?: string | undefined; page: number; perPage: number }) {
+  const where: SQL[] = [eq(inspirations.status, 'published')];
+  if (f.rubric) where.push(eq(inspirations.rubric, f.rubric));
+  if (f.tag) where.push(arrayContains(inspirations.tags, [f.tag]));
+  const cond = and(...where);
+  const [{ total }] = (await db.select({ total: count() }).from(inspirations).where(cond)) as [{ total: number }];
+  const rows = await db.select().from(inspirations).where(cond).orderBy(asc(inspirations.position), desc(inspirations.publishedAt)).limit(f.perPage).offset((f.page - 1) * f.perPage);
+  return { items: rows.map(publicInspiration), total, page: f.page, perPage: f.perPage };
+}
+
+export async function getInspiration(db: Db, slug: string) {
+  const [row] = await db.select().from(inspirations).where(and(eq(inspirations.slug, slug), eq(inspirations.status, 'published')));
+  if (!row) throw AppError.notFound('Inspiration introuvable.');
+  let pro: { slug: string; name: string } | null = null;
+  if (row.profileId) {
+    const [p] = await db.select({ slug: proProfiles.slug, name: organizations.name, status: proProfiles.status }).from(proProfiles).innerJoin(organizations, eq(organizations.id, proProfiles.organizationId)).where(eq(proProfiles.id, row.profileId));
+    if (p && p.status === 'published') pro = { slug: p.slug, name: p.name };
+  }
+  return { ...publicInspiration(row), pro };
+}
+
+export async function adminListInspirations(db: Db) {
+  const rows = await db.select().from(inspirations).orderBy(asc(inspirations.position), desc(inspirations.createdAt)).limit(500);
+  return rows.map((i) => ({ ...publicInspiration(i), status: i.status, position: i.position }));
+}
+
+export async function createInspiration(db: Db, staffId: string, input: { rubric: Rubric; title: string; description: string; tags: string[]; profileId?: string | undefined; position: number }) {
+  const [row] = await db
+    .insert(inspirations)
+    .values({ ...input, profileId: input.profileId ?? null, slug: `${slugify(input.title, 60)}-${randomUUID().slice(0, 6)}`, createdById: staffId })
+    .returning();
+  await audit(db, { actorId: staffId, action: 'inspiration.created', targetType: 'inspiration', targetId: row!.id });
+  return row!;
+}
+
+export async function updateInspiration(db: Db, staffId: string, id: string, data: Record<string, unknown>) {
+  const [cur] = await db.select().from(inspirations).where(eq(inspirations.id, id));
+  if (!cur) throw AppError.notFound('Inspiration introuvable.');
+  if (data.status === 'published' && !cur.storageKey) throw AppError.badRequest('NO_IMAGE', 'Ajoutez une image avant de publier.');
+  const set = { ...data, ...(data.status === 'published' && !cur.publishedAt ? { publishedAt: new Date() } : {}) };
+  const [row] = await db.update(inspirations).set(set).where(eq(inspirations.id, id)).returning();
+  await audit(db, { actorId: staffId, action: 'inspiration.updated', targetType: 'inspiration', targetId: id, meta: { fields: Object.keys(data) } });
+  return row!;
+}
+
+export async function setInspirationImage(db: Db, staffId: string, id: string, buffer: Buffer) {
+  const [cur] = await db.select().from(inspirations).where(eq(inspirations.id, id));
+  if (!cur) throw AppError.notFound('Inspiration introuvable.');
+  const img = await processImage(buffer);
+  const key = `inspirations/${id}/${randomUUID()}`;
+  await storage.put('public', `${key}-lg.webp`, img.large, 'image/webp');
+  await storage.put('public', `${key}-sm.webp`, img.small, 'image/webp');
+  if (cur.storageKey) {
+    await storage.delete('public', `${cur.storageKey}-lg.webp`);
+    await storage.delete('public', `${cur.storageKey}-sm.webp`);
+  }
+  const [row] = await db.update(inspirations).set({ storageKey: key, width: img.width, height: img.height }).where(eq(inspirations.id, id)).returning();
+  await audit(db, { actorId: staffId, action: 'inspiration.image', targetType: 'inspiration', targetId: id });
+  return publicInspiration(row!);
+}
+
+export async function deleteInspiration(db: Db, staffId: string, id: string) {
+  const [row] = await db.delete(inspirations).where(eq(inspirations.id, id)).returning();
+  if (!row) throw AppError.notFound('Inspiration introuvable.');
+  if (row.storageKey) {
+    await storage.delete('public', `${row.storageKey}-lg.webp`);
+    await storage.delete('public', `${row.storageKey}-sm.webp`);
+  }
+  await audit(db, { actorId: staffId, action: 'inspiration.deleted', targetType: 'inspiration', targetId: id });
+}
