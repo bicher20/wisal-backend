@@ -9,6 +9,7 @@ Ce dossier est la **source de vérité** du projet. Les dépôts `wisal-front` e
 | `02-cahier-technique.md` | Cahier technique développeur : modèle de données, moteur de leads, specs, critères d'acceptation | ⚠️ Rédigé avec l'**ancien ordre des phases** (Career + Academy d'abord). Le contenu fonctionnel reste valable ; l'ordre de référence est celui de `00-decisions.md` |
 | `03-offre-avenant.md` | Proposition commerciale et avenant au bon de commande | ⚠️ Ancien ordre des phases, montants indicatifs |
 | `04-brief-maquettes-stitch.md` | Brief de génération des maquettes dans Google Stitch | Ancien ordre des phases |
+| `05-benchmark-phase1.md` | Benchmark Immo, Transfer, Finance, Equip, CRM et alertes : ce que font les meilleurs et ce que Wisal reprend | À jour (17/12/2026) |
 
 Version lisible et commentable du journal : https://claude.ai/artifact/1gNMBDNni1YpZZXkEPg6pK (en cas d'écart, ce dépôt fait foi).
 
