@@ -7,6 +7,15 @@ import { settings } from '../../db/schema.js';
  * Réglages modifiables par l'équipe Wisal. Chaque clé a un schéma et une valeur par défaut :
  * une valeur absente en base = valeur par défaut. Ajouter une clé ici suffit à la rendre réglable.
  */
+/** Une catégorie de notification de l'équipe : adresses validées, en minuscules, sans doublon (20 au plus). */
+const teamCategorySchema = z.object({
+  enabled: z.boolean(),
+  recipients: z
+    .array(z.string().trim().toLowerCase().pipe(z.email({ message: 'Adresse email invalide.' })))
+    .max(20, '20 adresses au plus par catégorie.')
+    .transform((list) => [...new Set(list)]),
+});
+
 export const SETTINGS = {
   'credits.welcome': { schema: z.number().int().min(0).max(1000), default: 5 },
   'credits.referral.sponsor': { schema: z.number().int().min(0).max(1000), default: 3 },
@@ -121,8 +130,31 @@ export const SETTINGS = {
       timeZone: 'Africa/Casablanca',
     } as { days: Partial<Record<'1' | '2' | '3' | '4' | '5' | '6' | '7', [number, number]>>; holidays: string[]; timeZone: string },
   },
-  /** Adresses de l'équipe qui reçoivent les alertes de nouveaux leads et le résumé quotidien. */
+  /**
+   * Ancien réglage unique des adresses de l'équipe (remplacé par « notifications.team »).
+   * Conservé en lecture : tant que « notifications.team » n'est pas enregistré, ses adresses servent aux 4 catégories.
+   */
   'leads.teamEmails': { schema: z.array(z.email()).max(50), default: [] as string[] },
+  /**
+   * Notifications email de l'équipe, par catégorie : activée ou non, et destinataires.
+   * Sans destinataire ou désactivée : aucun email, mais l'événement reste dans le centre de notifications de l'admin.
+   */
+  'notifications.team': {
+    schema: z.object({
+      new_lead: teamCategorySchema,
+      overdue_callback: teamCategorySchema,
+      chat_message: teamCategorySchema,
+      daily_summary: teamCategorySchema,
+    }),
+    default: {
+      new_lead: { enabled: true, recipients: [] },
+      overdue_callback: { enabled: true, recipients: [] },
+      chat_message: { enabled: true, recipients: [] },
+      daily_summary: { enabled: true, recipients: [] },
+    } as Record<'new_lead' | 'overdue_callback' | 'chat_message' | 'daily_summary', { enabled: boolean; recipients: string[] }>,
+  },
+  /** Nombre d'annonces « À la une » affichées au-dessus des résultats (0 = encart masqué). */
+  'promotions.maxFeatured': { schema: z.number().int().min(0).max(3), default: 3 },
 } as const;
 
 export type SettingKey = keyof typeof SETTINGS;
@@ -148,4 +180,10 @@ export async function setSetting<K extends SettingKey>(
     .values({ key, value: parsed, updatedById: actorId })
     .onConflictDoUpdate({ target: settings.key, set: { value: parsed, updatedById: actorId } });
   return parsed;
+}
+
+/** Vrai si la clé a été enregistrée en base (et pas seulement sa valeur par défaut). */
+export async function isSettingStored(db: DbOrTx, key: SettingKey): Promise<boolean> {
+  const [row] = await db.select({ key: settings.key }).from(settings).where(eq(settings.key, key));
+  return Boolean(row);
 }

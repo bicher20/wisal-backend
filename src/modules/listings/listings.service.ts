@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, asc, count, desc, eq, gt, gte, ilike, inArray, lt, lte, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, gte, ilike, inArray, lt, lte, isNull, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { favorites, listingPhotos, listings, memberships, organizations, reports, users, type Listing } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
@@ -15,6 +15,7 @@ import type { Rubric } from '../leads/leads.schema.js';
 import { notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { processImage } from '../uploads/images.js';
+import { defaultSeed, pickFeatured, type PromotionKind } from '../promotions/promotions.service.js';
 import { renderEmailTemplate } from '../cms/cms.service.js';
 
 export const LISTING_TTL_DAYS = 60;
@@ -175,15 +176,6 @@ export async function archiveListing(db: Db, listing: Listing, actorId: string) 
   return u!;
 }
 
-/** Mise en avant « À la une » décidée par l'équipe Wisal (paiement en ligne branché plus tard). */
-export async function featureListing(db: Db, listingId: string, days: number | null, actorId: string) {
-  const until = days ? new Date(Date.now() + days * 24 * 3600_000) : null;
-  const [u] = await db.update(listings).set({ featuredUntil: until }).where(eq(listings.id, listingId)).returning();
-  if (!u) throw AppError.notFound('Annonce introuvable.');
-  await audit(db, { actorId, action: 'listing.featured', targetType: 'listing', targetId: listingId, meta: { days } });
-  return u;
-}
-
 // ------------------------------------------------------------------ Photos
 
 export async function addPhotos(db: Db, listing: Listing, files: Buffer[]) {
@@ -247,7 +239,8 @@ function publicCard(l: Listing & { orgName?: string | null; orgVerified?: string
     price: priceVisible ? l.price : null,
     priceUnit: priceVisible ? l.priceUnit : null,
     surfaceM2: l.surfaceM2,
-    featured: Boolean(l.featuredUntil && l.featuredUntil > new Date()),
+    /** Vrai seulement dans l'encart « À la une » de la recherche (voir searchListings). */
+    featured: false as boolean,
     verified: l.orgVerified === 'approved',
     publisher: anonymous ? null : (l.orgName ?? null),
     publishedAt: l.publishedAt,
@@ -277,7 +270,8 @@ export type SearchFilters = {
   perPage: number;
 };
 
-export async function searchListings(db: Db, rubric: Rubric, f: SearchFilters) {
+/** Conditions SQL d'une recherche (partagées par les résultats organiques et l'encart « À la une »). */
+function searchConditions(rubric: Rubric, f: SearchFilters): SQL[] {
   const where: SQL[] = [eq(listings.rubric, rubric), isLive()!];
   if (f.city) where.push(sql`lower(${listings.city}) = ${f.city.toLowerCase()}`);
   if (f.district) where.push(sql`lower(${listings.district}) = ${f.district.toLowerCase()}`);
@@ -293,27 +287,55 @@ export async function searchListings(db: Db, rubric: Rubric, f: SearchFilters) {
     const like = `%${f.q.replace(/[%_\\]/g, '')}%`;
     where.push(or(ilike(listings.title, like), ilike(listings.description, like), ilike(listings.district, like))!);
   }
-  const order = {
-    recent: [desc(listings.publishedAt)],
-    price_asc: [sql`${listings.price} asc nulls last`],
-    price_desc: [sql`${listings.price} desc nulls last`],
-    surface_desc: [sql`${listings.surfaceM2} desc nulls last`],
-  }[f.sort];
-  // Les annonces « À la une » d'abord, puis le tri choisi
-  const featuredFirst = sql`(${listings.featuredUntil} is not null and ${listings.featuredUntil} > now()) desc`;
+  return where;
+}
 
-  const rows = await db
-    .select({ l: listings, orgName: organizations.name, orgVerified: organizations.verificationStatus })
-    .from(listings)
-    .leftJoin(organizations, eq(organizations.id, listings.organizationId))
-    .where(and(...where))
-    .orderBy(featuredFirst, ...order)
+export type FeaturedCard = ReturnType<typeof publicCard> & { featuredKind: PromotionKind; promotionId: string };
+
+/**
+ * Recherche publique.
+ * - `items` : résultats organiques, strictement triés selon `sort` (aucune annonce épinglée).
+ * - `featured` (page 1 seulement) : encart « À la une » séparé, jusqu'à `promotions.maxFeatured` annonces
+ *   qui respectent tous les filtres ; elles sont exclues des résultats organiques, du total et de la pagination.
+ * - `withFeatured: false` (alertes) : résultats organiques seuls.
+ */
+export async function searchListings(db: Db, rubric: Rubric, f: SearchFilters, opts: { withFeatured?: boolean; seed?: string | undefined } = {}) {
+  const where = searchConditions(rubric, f);
+  const order = {
+    recent: [desc(listings.publishedAt), desc(listings.id)],
+    price_asc: [sql`${listings.price} asc nulls last`, desc(listings.id)],
+    price_desc: [sql`${listings.price} desc nulls last`, desc(listings.id)],
+    surface_desc: [sql`${listings.surfaceM2} desc nulls last`, desc(listings.id)],
+  }[f.sort];
+
+  const withFeatured = opts.withFeatured ?? true;
+  const picked = withFeatured ? await pickFeatured(db, where, await getSetting(db, 'promotions.maxFeatured'), opts.seed || defaultSeed()) : [];
+  const featuredIds = picked.map((p) => p.listingId);
+  const organicWhere = featuredIds.length ? [...where, notInArray(listings.id, featuredIds)] : where;
+
+  const select = () =>
+    db
+      .select({ l: listings, orgName: organizations.name, orgVerified: organizations.verificationStatus })
+      .from(listings)
+      .leftJoin(organizations, eq(organizations.id, listings.organizationId));
+  const rows = await select()
+    .where(and(...organicWhere))
+    .orderBy(...order)
     .limit(f.perPage)
     .offset((f.page - 1) * f.perPage);
-  const [{ total }] = (await db.select({ total: count() }).from(listings).where(and(...where))) as [{ total: number }];
-  const photos = await photosFor(db, rows.map((r) => r.l.id));
+  const [{ total }] = (await db.select({ total: count() }).from(listings).where(and(...organicWhere))) as [{ total: number }];
+
+  const showFeatured = withFeatured && f.page === 1 && picked.length > 0;
+  const featuredRows = showFeatured ? await select().where(inArray(listings.id, featuredIds)) : [];
+  const photos = await photosFor(db, [...rows.map((r) => r.l.id), ...featuredRows.map((r) => r.l.id)]);
+  const card = (r: (typeof rows)[number]) => publicCard({ ...r.l, orgName: r.orgName, orgVerified: r.orgVerified }, photos.get(r.l.id));
+  const featured: FeaturedCard[] = picked.flatMap((p) => {
+    const r = featuredRows.find((x) => x.l.id === p.listingId);
+    return r ? [{ ...card(r), featured: true, featuredKind: p.kind, promotionId: p.id }] : [];
+  });
   return {
-    items: rows.map((r) => publicCard({ ...r.l, orgName: r.orgName, orgVerified: r.orgVerified }, photos.get(r.l.id))),
+    ...(withFeatured ? { featured } : {}),
+    items: rows.map(card),
     total,
     page: f.page,
     perPage: f.perPage,

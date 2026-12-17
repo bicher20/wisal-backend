@@ -6,6 +6,7 @@ import { checkSla, overdueLeadIds } from './modules/leads/leads.service.js';
 import { runListingLifecycle } from './modules/listings/listings.service.js';
 import { publishScheduled } from './modules/cms/cms.service.js';
 import { runAlerts } from './modules/alerts/alerts.service.js';
+import { endStalePromotions } from './modules/promotions/promotions.service.js';
 import { deliverMail, type Mail } from './shared/email/mailer.js';
 import { QUEUES } from './shared/jobs/queues.js';
 import { bullConnection } from './shared/jobs/redis.js';
@@ -15,7 +16,7 @@ import { logger } from './shared/utils/logger.js';
  * Processus séparé du serveur web : emails, outbox (droits OpenFGA), et plus tard
  * relances, alertes, routage des leads, résumés quotidiens.
  */
-const emailWorker = new Worker<Mail>(QUEUES.emails, async (job) => deliverMail(job.data), {
+const emailWorker = new Worker<Mail>(QUEUES.emails, async (job) => deliverMail(job.data, { attempt: job.attemptsMade + 1, maxAttempts: job.opts.attempts ?? 1 }), {
   connection: bullConnection,
   concurrency: 5,
 });
@@ -33,6 +34,7 @@ const leadsWorker = new Worker<{ leadId?: string }>(
     if (job.name === 'listing-lifecycle') return runListingLifecycle(db);
     if (job.name === 'cms-publish') return publishScheduled(db);
     if (job.name === 'search-alerts') return runAlerts(db);
+    if (job.name === 'promotions-expire') return endStalePromotions(db);
   },
   { connection: bullConnection, concurrency: 5 },
 );

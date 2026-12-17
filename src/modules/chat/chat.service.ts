@@ -7,7 +7,7 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { env } from '../../config/env.js';
 import { audit } from '../audit/audit.service.js';
 import { notify } from '../notifications/notifications.service.js';
-import { getSetting } from '../settings/settings.service.js';
+import { notifyTeam } from '../team-notifications/team-notifications.service.js';
 
 type Conversation = typeof conversations.$inferSelect;
 
@@ -24,15 +24,19 @@ export async function getOwned(db: Db, id: string, userId: string) {
   return c;
 }
 
-async function notifyTeam(db: Db, c: Conversation, preview: string) {
+async function alertTeam(db: Db, c: Conversation, preview: string) {
   if (c.assigneeId) {
     await notify(db, { userId: c.assigneeId, type: 'chat.message', title: `Nouveau message : ${c.subject}`, body: preview.slice(0, 140), link: `/chat/${c.id}` });
   }
   const subject = `Nouveau message — ${c.subject}`;
   const link = `${env.ADMIN_URL}/chat/${c.id}`;
-  for (const to of await getSetting(db, 'leads.teamEmails')) {
-    await sendMail({ to, subject, html: layout(subject, `<p>Un utilisateur a écrit à l’équipe Wisal.</p><p><a href="${link}" style="color:#1a1a1a">Répondre</a></p>`), text: `${subject}\n${link}`, tag: 'chat_team' });
-  }
+  await notifyTeam(db, 'chat_message', {
+    title: subject,
+    summary: preview.slice(0, 140),
+    link: `/chat/${c.id}`,
+    payload: { conversationId: c.id },
+    email: { subject, html: layout(subject, `<p>Un utilisateur a écrit à l’équipe Wisal.</p><p><a href="${link}" style="color:#1a1a1a">Répondre</a></p>`), text: `${subject}\n${link}`, tag: 'chat_team' },
+  });
 }
 
 export async function startConversation(db: Db, userId: string, input: { subject: string; body: string; leadId?: string | undefined }) {
@@ -49,7 +53,7 @@ export async function startConversation(db: Db, userId: string, input: { subject
     await tx.insert(messages).values({ conversationId: conv!.id, authorId: userId, fromStaff: false, body: input.body });
     return conv!;
   });
-  await notifyTeam(db, c, input.body);
+  await alertTeam(db, c, input.body);
   return c;
 }
 
@@ -76,7 +80,7 @@ export async function postMessage(db: Db, c: Conversation, authorId: string, fro
       await sendMail({ to: u.email, subject, html: layout(subject, `<p>Bonjour ${escape(u.firstName)},</p><p>L’équipe Wisal a répondu à votre message.</p><p><a href="${link}" style="color:#1a1a1a">Lire la réponse</a></p>`), text: `Bonjour ${u.firstName},\nL’équipe Wisal a répondu : ${link}`, tag: 'chat_reply' });
     }
   } else {
-    await notifyTeam(db, c, body);
+    await alertTeam(db, c, body);
   }
   return m!;
 }

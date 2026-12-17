@@ -5,6 +5,7 @@ tuples:
   - { user: user:karim, relation: assignee, object: role:commercial-casa }
   - { user: role:commercial-casa#assignee, relation: sales, object: platform:wisal }
   - { user: user:nadia, relation: moderator, object: platform:wisal }
+  - { user: user:leila, relation: notifications_manager, object: platform:wisal }
   - { user: platform:wisal, relation: platform, object: organization:agence-atlas }
   - { user: user:youssef, relation: owner, object: organization:agence-atlas }
   - { user: user:imane, relation: member, object: organization:agence-atlas }
@@ -30,7 +31,19 @@ tests:
         assertions: { can_access_admin: true, can_moderate: true, can_manage_leads: false, can_manage_catalog: false }
       - user: user:youssef
         object: platform:wisal
-        assertions: { can_access_admin: false }
+        assertions: { can_access_admin: false, can_manage_notifications: false, can_manage_promotions: false }
+      - user: user:leila
+        object: platform:wisal
+        assertions: { can_access_admin: true, can_manage_notifications: true, can_manage_settings: false, can_manage_promotions: false }
+      - user: user:sara
+        object: platform:wisal
+        assertions: { can_manage_notifications: true, can_manage_promotions: true }
+      - user: user:karim
+        object: platform:wisal
+        assertions: { can_manage_notifications: false, can_manage_promotions: true }
+      - user: user:nadia
+        object: platform:wisal
+        assertions: { can_manage_promotions: true }
   - name: organisation
     check:
       - user: user:youssef

@@ -9,7 +9,8 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
 import { PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { RUBRICS } from '../leads/leads.schema.js';
-import { featureListing, moderateListing, setContactMode } from '../listings/listings.service.js';
+import { moderateListing, setContactMode } from '../listings/listings.service.js';
+import { featureFromModeration } from '../promotions/promotions.service.js';
 
 /** Modération des annonces de toutes les rubriques et traitement des signalements. */
 export const moderationRouter = Router();
@@ -43,9 +44,17 @@ moderationRouter.post(
   },
 );
 
-moderationRouter.post('/listings/:id/feature', validate({ params: idParams, body: z.strictObject({ days: z.number().int().min(1).max(365).nullable() }) }), async (req, res) => {
-  res.json(await featureListing(db, String(req.params.id), req.body.days, req.auth!.userId));
-});
+/**
+ * Raccourci historique « À la une » : crée une mise en avant (éditoriale par défaut) pour N jours,
+ * ou arrête les mises en avant de l'annonce (days: null). La gestion complète est dans /api/admin/promotions.
+ */
+moderationRouter.post(
+  '/listings/:id/feature',
+  validate({ params: idParams, body: z.strictObject({ days: z.number().int().min(1).max(365).nullable(), kind: z.enum(['sponsored', 'editorial']).default('editorial') }) }),
+  async (req, res) => {
+    res.json(await featureFromModeration(db, String(req.params.id), req.body.days, req.auth!.userId, req.body.kind));
+  },
+);
 
 moderationRouter.post('/listings/:id/contact-mode', validate({ params: idParams, body: z.strictObject({ mode: z.enum(['wisal', 'direct']) }) }), async (req, res) => {
   res.json(await setContactMode(db, String(req.params.id), req.body.mode, req.auth!.userId));
