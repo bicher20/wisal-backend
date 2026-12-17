@@ -21,7 +21,8 @@
     "authz:test": "fga model test --tests authz/model.fga.yaml",
     "authz:bootstrap": "tsx scripts/authz-bootstrap.ts",
     "authz:transform": "fga model transform --file authz/model.fga > authz/model.json",
-    "admin:create": "tsx scripts/create-super-admin.ts"
+    "admin:create": "tsx scripts/create-super-admin.ts",
+    "seed:demo": "tsx scripts/seed-demo.ts"
   },
   "dependencies": {
     "@node-rs/argon2": "^2.2.2",

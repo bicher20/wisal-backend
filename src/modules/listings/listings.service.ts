@@ -253,6 +253,9 @@ function publicCard(l: Listing & { orgName?: string | null; orgVerified?: string
     publishedAt: l.publishedAt,
     photo: photos[0]?.small ?? null,
     photosCount: photos.length,
+    // Position arrondie (~500 m) pour la carte ; jamais pour une cession
+    lat: anonymous ? null : roundCoord(l.lat),
+    lng: anonymous ? null : roundCoord(l.lng),
   };
 }
 
