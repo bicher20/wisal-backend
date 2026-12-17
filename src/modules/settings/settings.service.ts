@@ -123,6 +123,28 @@ export const SETTINGS = {
   },
   /** Adresses de l'équipe qui reçoivent les alertes de nouveaux leads et le résumé quotidien. */
   'leads.teamEmails': { schema: z.array(z.email()).max(50), default: [] as string[] },
+  /**
+   * Cartes et adresses : mode (auto = Google tant que le seuil n'est pas atteint), seuil de bascule et
+   * plafonds gratuits mensuels par SKU Google (source : developers.google.com/maps/billing-and-pricing/pricing-categories,
+   * consultée le 17/12/2026 : 10 000 par SKU Essentials, 5 000 par SKU Pro, 1 000 par SKU Enterprise).
+   */
+  'geo.providers': {
+    schema: z.object({
+      mode: z.enum(['auto', 'google', 'selfhosted']),
+      thresholdPct: z.number().int().min(10).max(100),
+      caps: z.object({
+        dynamic_maps: z.number().int().min(0).max(10_000_000),
+        autocomplete_requests: z.number().int().min(0).max(10_000_000),
+        place_details_essentials: z.number().int().min(0).max(10_000_000),
+        geocoding: z.number().int().min(0).max(10_000_000),
+      }),
+    }),
+    default: {
+      mode: 'auto' as 'auto' | 'google' | 'selfhosted',
+      thresholdPct: 80,
+      caps: { dynamic_maps: 10_000, autocomplete_requests: 10_000, place_details_essentials: 10_000, geocoding: 10_000 },
+    },
+  },
 } as const;
 
 export type SettingKey = keyof typeof SETTINGS;

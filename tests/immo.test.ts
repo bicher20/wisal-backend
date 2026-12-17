@@ -27,6 +27,7 @@ const listing = (over: Record<string, unknown> = {}) => ({
   addressPrivate: '12 rue Exemple',
   lat: 33.58712,
   lng: -7.63241,
+  locationConfirmed: true,
   price: 18000,
   priceUnit: 'month',
   surfaceM2: 120,

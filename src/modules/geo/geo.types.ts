@@ -31,7 +31,7 @@ export type GeocodingResult = {
   /** Emprise éventuelle [ouest, sud, est, nord]. */
   bbox: [number, number, number, number] | null;
   /** Fournisseur d'origine (attribution et traçabilité). */
-  source: 'photon' | 'maptiler';
+  source: 'photon' | 'maptiler' | 'google';
   /** Identifiant stable chez le fournisseur (ex. « osm:W123456 »). */
   sourceId: string | null;
 };
@@ -46,7 +46,7 @@ export type SearchOptions = {
 export type ReverseOptions = { lang?: GeoLang | undefined; limit: number; radiusKm?: number | undefined };
 
 export interface GeocodingProvider {
-  readonly name: 'photon' | 'maptiler';
+  readonly name: 'photon' | 'maptiler' | 'google';
   search(query: string, options: SearchOptions): Promise<GeocodingResult[]>;
   reverse(lat: number, lng: number, options: ReverseOptions): Promise<GeocodingResult[]>;
   /** État du service sous-jacent (pour la supervision). */
@@ -60,3 +60,40 @@ export class GeocoderUnavailableError extends Error {
     this.name = 'GeocoderUnavailableError';
   }
 }
+
+/** Fournisseurs de carte et de recherche d'adresse que le site doit utiliser à un instant donné. */
+export type MapProviderName = 'google' | 'selfhosted';
+export type GeocoderName = 'google' | 'photon' | 'none';
+
+/** Compteurs d'usage Google suivis (un par SKU facturé). */
+export const GOOGLE_SKUS = ['dynamic_maps', 'autocomplete_requests', 'place_details_essentials', 'geocoding'] as const;
+export type GoogleSku = (typeof GOOGLE_SKUS)[number];
+
+/**
+ * Suggestion d'autocomplétion, indépendante du fournisseur.
+ * - Google : pas de coordonnées (il faut appeler /place/:placeId) ; le placeId peut être conservé.
+ * - Photon : coordonnées incluses (données OpenStreetMap, réutilisables).
+ * Dans tous les cas, la position d'une annonce = épingle confirmée par l'annonceur, jamais la suggestion.
+ */
+export type AddressSuggestion = {
+  id: string;
+  provider: 'google' | 'photon';
+  label: string;
+  mainText: string;
+  secondaryText: string | null;
+  placeId: string | null;
+  /** Position proposée pour centrer la carte (Photon seulement). */
+  proposedLocation: { lat: number; lng: number } | null;
+  precision: GeoPrecision | null;
+};
+
+/** Détail d'un lieu Google : la position sert UNIQUEMENT à centrer la carte (conditions Google : ne pas la stocker). */
+export type PlaceDetails = {
+  provider: 'google';
+  placeId: string;
+  label: string;
+  components: GeoComponents;
+  proposedLocation: { lat: number; lng: number };
+  storable: false;
+  viewport: [number, number, number, number] | null;
+};

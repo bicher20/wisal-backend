@@ -481,6 +481,10 @@ export const listings = pgTable(
     /** Position approximative (arrondie) : l'adresse exacte n'est jamais publiée. */
     lat: doublePrecision('lat'),
     lng: doublePrecision('lng'),
+    /** Identifiant de lieu Google (seule donnée Google conservable selon ses conditions). */
+    placeId: text('place_id'),
+    /** Origine de la position : « pin_confirmed » = épingle posée et confirmée par l'annonceur. */
+    locationSource: text('location_source'),
     addressPrivate: text('address_private'),
     price: bigint('price', { mode: 'number' }),
     priceUnit: text('price_unit'),
@@ -928,3 +932,5 @@ export const adCampaigns = pgTable(
   },
   (t) => [index('ad_campaigns_serving_idx').on(t.placement, t.active, t.startsAt, t.endsAt)],
 );
+
+export * from './schema/maps.js';

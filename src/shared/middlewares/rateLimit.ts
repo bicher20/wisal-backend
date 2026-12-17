@@ -70,3 +70,14 @@ export const geoLimiter = rateLimit({
   store: store('geo'),
   keyGenerator: (req) => ipKeyGenerator(req.ip ?? ''),
 });
+
+/** Signal d'affichage de carte Google (compteur de quota) : 30 par minute et par IP. Un abus ne peut que basculer plus tôt sur la carte Wisal. */
+export const geoUsageLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: isTest ? 20 : 30,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message,
+  store: store('geo-usage'),
+  keyGenerator: (req) => ipKeyGenerator(req.ip ?? ''),
+});
