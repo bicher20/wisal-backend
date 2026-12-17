@@ -105,11 +105,17 @@ Questions posées le 17/12/2026 pour la phase 1, à cocher une fois tranchées.
 | Equip | Catalogue d’exemple créé sur le modèle des meilleurs sites ; l’équipe Wisal ajoute autant de produits qu’elle veut depuis l’admin. |
 | Principe général | Le client peut modifier tout ce qu’il veut depuis l’admin. |
 
-**Encore ouvertes :**
+**Tranchées ensuite le 17/12/2026 :**
 
-- [ ] Leads : qui les traite chez le client, et comment le prévenir (email, tableau de bord) ?
-- [ ] Nom de domaine et hébergeur du VPS.
-- [ ] Espace partenaire : les partenaires ont-ils un accès pour voir leurs leads, ou les reçoivent-ils par email ?
+- [x] Leads
+
+  Toutes les alertes : email à chaque nouveau lead, tableau de bord CRM avec compteur, résumé quotidien par email, notifications dans l’application, WhatsApp plus tard. Compléter avec les pratiques des meilleurs CRM (attribution, rappels, délais de traitement).
+- [x] Espace partenaire
+
+  Pas au lancement : tout passe par l’équipe Wisal, qui transmet aux partenaires par email. Espace partenaire dans une phase suivante.
+- [x] Domaine et VPS
+
+  Rien n’est prêt : on développe d’abord, on choisit le domaine et l’hébergeur avant la mise en ligne.
 
 ## Liens et ressources du projet
 
