@@ -9,16 +9,22 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { searchListings } from '../listings/listings.service.js';
 import { searchImmoQuery } from '../immo/immo.schema.js';
 import { searchTransferQuery } from '../transfer/transfer.schema.js';
+import { searchJobsQuery } from '../career/career.schema.js';
+
+type AlertRubric = 'immo' | 'transfer' | 'career';
+/** Lien public d'une annonce selon la rubrique. */
+const publicPath = (rubric: AlertRubric, slug: string) => (rubric === 'career' ? `/career/${slug}` : `/${rubric}/annonce/${slug}`);
 
 export const MAX_ALERTS = 20;
 
 /** Les filtres d'une alerte sont ceux de la recherche de la rubrique (mêmes schémas, sans pagination). */
-export function parseFilters(rubric: 'immo' | 'transfer', filters: unknown) {
+export function parseFilters(rubric: AlertRubric, filters: unknown) {
   const omit = { page: true, perPage: true, sort: true } as const;
+  if (rubric === 'career') return searchJobsQuery.omit(omit).parse(filters ?? {});
   return rubric === 'immo' ? searchImmoQuery.omit(omit).parse(filters ?? {}) : searchTransferQuery.omit(omit).parse(filters ?? {});
 }
 
-export async function createAlert(db: Db, userId: string, input: { rubric: 'immo' | 'transfer'; name: string; filters: unknown; frequency: 'daily' | 'weekly' }) {
+export async function createAlert(db: Db, userId: string, input: { rubric: AlertRubric; name: string; filters: unknown; frequency: 'daily' | 'weekly' }) {
   const [{ n }] = (await db.select({ n: sql<number>`count(*)::int` }).from(savedSearches).where(eq(savedSearches.userId, userId))) as [{ n: number }];
   if (n >= MAX_ALERTS) throw AppError.badRequest('TOO_MANY_ALERTS', `${MAX_ALERTS} alertes maximum.`);
   const filters = parseFilters(input.rubric, input.filters);
@@ -38,19 +44,21 @@ export async function runAlerts(db: Db, now = new Date()): Promise<number> {
     .limit(5000);
   let sent = 0;
   for (const row of due) {
-    const rubric = row.a.rubric as 'immo' | 'transfer';
+    const rubric = row.a.rubric as AlertRubric;
     const filters = parseFilters(rubric, row.a.filters) as Record<string, unknown>;
     const detailsFlags = rubric === 'immo' ? (['elevator', 'parking'] as const).filter((k) => filters[k]) : [];
-    const result = await searchListings(db, rubric, { ...filters, detailsFlags: [...detailsFlags], publishedAfter: row.a.lastNotifiedAt, sort: 'recent', page: 1, perPage: 10 });
+    const { experienceLevel, schedule, ...rest } = filters as { experienceLevel?: string; schedule?: string };
+    const detailsEquals = rubric === 'career' ? { experienceLevel, schedule } : undefined;
+    const result = await searchListings(db, rubric, { ...rest, detailsFlags: [...detailsFlags], detailsEquals, publishedAfter: row.a.lastNotifiedAt, sort: 'recent', page: 1, perPage: 10 });
     if (result.total > 0) {
       const subject = `${result.total} nouvelle${result.total > 1 ? 's' : ''} annonce${result.total > 1 ? 's' : ''} pour « ${row.a.name} »`;
-      const items = result.items.map((i) => `<li><a href="${env.WEB_URL}/${rubric}/annonce/${i.slug}" style="color:#1a1a1a">${escape(i.title)}</a> — ${escape(i.city)}${i.price ? ` — ${i.price.toLocaleString('fr-FR')} MAD` : ''}</li>`).join('');
+      const items = result.items.map((i) => `<li><a href="${env.WEB_URL}${publicPath(rubric, i.slug)}" style="color:#1a1a1a">${escape(i.title)}</a> — ${escape(i.city)}${i.price ? ` — ${i.price.toLocaleString('fr-FR')} MAD` : ''}</li>`).join('');
       const manage = `${env.WEB_URL}/mon-espace/alertes`;
       await sendMail({
         to: row.email,
         subject,
         html: layout(subject, `<p>Bonjour ${escape(row.firstName)},</p><ul>${items}</ul><p><a href="${manage}" style="color:#666">Gérer mes alertes</a></p>`),
-        text: `${subject}\n${result.items.map((i) => `- ${i.title} (${i.city}) ${env.WEB_URL}/${rubric}/annonce/${i.slug}`).join('\n')}\nGérer mes alertes : ${manage}`,
+        text: `${subject}\n${result.items.map((i) => `- ${i.title} (${i.city}) ${env.WEB_URL}${publicPath(rubric, i.slug)}`).join('\n')}\nGérer mes alertes : ${manage}`,
         tag: 'search_alert',
       });
       sent++;
@@ -61,7 +69,7 @@ export async function runAlerts(db: Db, now = new Date()): Promise<number> {
 }
 
 export const alertInput = z.strictObject({
-  rubric: z.enum(['immo', 'transfer']),
+  rubric: z.enum(['immo', 'transfer', 'career']),
   name: z.string().trim().min(2).max(80),
   filters: z.record(z.string(), z.unknown()).default({}),
   frequency: z.enum(['daily', 'weekly']).default('daily'),

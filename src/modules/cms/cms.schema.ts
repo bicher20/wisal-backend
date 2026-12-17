@@ -76,5 +76,7 @@ export const EMAIL_TEMPLATE_KEYS = {
   listing_expiry: ['firstName', 'title', 'link'],
   verify_email: ['firstName', 'code'],
   login_otp: ['firstName', 'code'],
+  career_application_new: ['firstName', 'jobTitle', 'candidateName', 'link'],
+  career_application_status: ['firstName', 'jobTitle', 'status', 'link'],
 } as const;
 export const emailTemplateSchema = z.strictObject({ subject: text(150).min(3), body: z.string().max(10_000).transform(cleanHtml) });
