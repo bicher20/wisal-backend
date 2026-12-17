@@ -79,6 +79,17 @@ describe('Wisal Media', () => {
     expect(full.body.related).toEqual([]);
   });
 
+  it('bloc image : adresses publiques de l’image ajoutées au contenu', async () => {
+    const { editor } = await newsroom();
+    await publish(editor, article({ slug: 'avec-image', blocks: [{ type: 'image', image: 'cms/photo-salle', alt: 'Salle de soins lumineuse' }, { type: 'rich_text', html: '<p>Texte</p>' }] }));
+    const { a: visitor } = await agent();
+    const full = await visitor.get('/api/media/articles/article/avec-image').expect(200);
+    expect(full.body.blocks[0]).toMatchObject({ type: 'image', image: 'cms/photo-salle', alt: 'Salle de soins lumineuse' });
+    expect(full.body.blocks[0].imageUrl.large).toMatch(/cms\/photo-salle-lg\.webp$/);
+    expect(full.body.blocks[0].imageUrl.small).toMatch(/cms\/photo-salle-sm\.webp$/);
+    expect(full.body.blocks[1].imageUrl).toBeUndefined();
+  });
+
   it('publication programmée invisible jusqu’à l’heure, puis publiée par la tâche', async () => {
     const { editor } = await newsroom();
     const p = await editor.post('/api/admin/cms/pages', article());

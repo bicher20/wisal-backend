@@ -105,7 +105,8 @@ export async function getArticle(db: Db, type: ArticleType, slug: string) {
     .leftJoin(users, eq(users.id, cmsPages.authorId))
     .where(and(eq(cmsPages.type, type), eq(cmsPages.slug, slug), eq(cmsPages.status, 'published')));
   if (!p) throw AppError.notFound('Article introuvable.');
-  const blocks = (Array.isArray(p.page.blocks) ? p.page.blocks : []) as Block[];
+  // Les blocs image (et l'image d'un bandeau) portent une clé de stockage : on ajoute leurs adresses publiques
+  const blocks = ((Array.isArray(p.page.blocks) ? p.page.blocks : []) as Block[]).map((b) => (typeof b.image === 'string' ? { ...b, imageUrl: cover(b.image) } : b));
   const faq = blocks.filter((b) => b.type === 'faq').flatMap((b) => (b.items as { question: string; answer: string }[]) ?? []);
   return {
     type,
