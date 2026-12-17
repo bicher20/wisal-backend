@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/db/client.js';
 import { auditLogs, organizations, otpCodes, outbox, sessions, users } from '../src/db/schema.js';
 import { devOutbox } from '../src/shared/email/mailer.js';
-import { agent, app, lastOtpFor, registeredAgent, resetDb, validUser } from './helpers.js';
+import { agent, app, lastOtpFor, login, registeredAgent, resetDb, staffAgent, totpCode, validUser } from './helpers.js';
 import request from 'supertest';
 
 beforeEach(resetDb);
@@ -142,7 +142,7 @@ describe('connexion et sessions', () => {
   it('pose des cookies httpOnly, SameSite=Lax', async () => {
     await registeredAgent();
     const ag = await agent();
-    const res = await ag.post('/api/auth/login', { email: 'DR.AMAL@example.ma', password: 'MotDePasse2026' });
+    const res = await login(ag, 'DR.AMAL@example.ma', 'MotDePasse2026');
     expect(res.status).toBe(200);
     const raw = ([] as string[]).concat(res.headers['set-cookie'] ?? []).join('\n');
     expect(raw).toMatch(/wisal_at=[^;]+;.*HttpOnly/);
@@ -153,8 +153,8 @@ describe('connexion et sessions', () => {
   it('fait tourner le jeton de renouvellement et détecte sa réutilisation', async () => {
     await registeredAgent();
     const ag = await agent();
-    const login = await ag.post('/api/auth/login', { email: 'dr.amal@example.ma', password: 'MotDePasse2026' });
-    const oldRt = cookieValue(login, 'wisal_rt')!;
+    const logged = await login(ag, 'dr.amal@example.ma', 'MotDePasse2026');
+    const oldRt = cookieValue(logged, 'wisal_rt')!;
 
     const r1 = await ag.post('/api/auth/refresh');
     expect(r1.status).toBe(200);
@@ -175,8 +175,8 @@ describe('connexion et sessions', () => {
   it('la déconnexion coupe l’accès immédiatement, même avec un ancien jeton d’accès', async () => {
     await registeredAgent();
     const ag = await agent();
-    const login = await ag.post('/api/auth/login', { email: 'dr.amal@example.ma', password: 'MotDePasse2026' });
-    const at = cookieValue(login, 'wisal_at')!;
+    const logged = await login(ag, 'dr.amal@example.ma', 'MotDePasse2026');
+    const at = cookieValue(logged, 'wisal_at')!;
     await ag.post('/api/auth/logout').expect(204);
     const me = await request(app).get('/api/auth/me').set('Cookie', [`wisal_at=${at}`]);
     expect(me.status).toBe(401);
@@ -200,7 +200,7 @@ describe('mot de passe oublié', () => {
     expect((await logged.get('/api/auth/me')).status).toBe(401);
     const active = await db.select().from(sessions).where(sql`${sessions.revokedAt} is null`);
     expect(active).toHaveLength(0);
-    await ag.post('/api/auth/login', { email: 'dr.amal@example.ma', password: 'NouveauMdp2027' }).expect(200);
+    expect((await login(ag, 'dr.amal@example.ma', 'NouveauMdp2027')).status).toBe(200);
   });
 
   it('répond pareil pour un email inconnu', async () => {
@@ -228,5 +228,65 @@ describe('santé et erreurs', () => {
     const res = await request(app).get('/health/live');
     expect(res.headers['x-content-type-options']).toBe('nosniff');
     expect(res.headers['x-powered-by']).toBeUndefined();
+  });
+});
+
+describe('nouvel appareil et double authentification', () => {
+  it('code email sur un nouvel appareil, puis appareil de confiance', async () => {
+    await registeredAgent();
+    const ag = await agent();
+    const first = await ag.post('/api/auth/login', { email: 'dr.amal@example.ma', password: 'MotDePasse2026' });
+    expect(first.status).toBe(202);
+    expect(first.body.step).toBe('email_otp');
+    expect((await ag.get('/api/auth/me')).status).toBe(401);
+    expect((await ag.post('/api/auth/login/verify', { code: '000000' })).status).toBe(400);
+    await ag.post('/api/auth/login/verify', { code: lastOtpFor('dr.amal@example.ma') }).expect(200);
+    await ag.post('/api/auth/logout').expect(204);
+    // Même appareil : connexion directe
+    const again = await ag.post('/api/auth/login', { email: 'dr.amal@example.ma', password: 'MotDePasse2026' });
+    expect(again.status).toBe(200);
+  });
+
+  it('l’équipe Wisal doit activer la double authentification pour accéder à l’admin', async () => {
+    const reg = await registeredAgent({ email: 'nadia@wisal.ma', accountType: 'candidate', organizationName: undefined });
+    const { users } = await import('../src/db/schema.js');
+    const { enqueueTuples, PLATFORM, userRef } = await import('../src/modules/authz/authz.service.js');
+    const [u] = await db.select().from(users).where(eq(users.email, 'nadia@wisal.ma'));
+    await db.update(users).set({ kind: 'staff' }).where(eq(users.id, u!.id));
+    await enqueueTuples(db, { writes: [{ user: userRef(u!.id), relation: 'moderator', object: PLATFORM }] });
+    const { flushOutbox } = await import('./helpers.js');
+    await flushOutbox();
+    const blocked = await reg.get('/api/admin/organizations');
+    expect(blocked.body.code).toBe('MFA_REQUIRED');
+    const setup = await reg.post('/api/auth/mfa/setup');
+    expect(setup.body.otpauthUri).toMatch(/^otpauth:\/\/totp\/Wisal/);
+    expect((await reg.post('/api/auth/mfa/enable', { code: '123456' })).body.code).toBe('MFA_INVALID');
+    await reg.post('/api/auth/mfa/enable', { code: totpCode(setup.body.secret, 1) }).expect(200);
+    expect((await reg.get('/api/admin/organizations')).status).toBe(200);
+  });
+
+  it('connexion de l’équipe : code de l’application, anti-rejeu, code de secours', async () => {
+    const staff = await staffAgent('sara@wisal.ma', 'moderator');
+    const ag = await agent();
+    const first = await ag.post('/api/auth/login', { email: 'sara@wisal.ma', password: 'MotDePasse2026' });
+    expect(first.body.step).toBe('totp');
+    const code = totpCode(staff.totpSecret, 1);
+    await ag.post('/api/auth/login/verify', { code }).expect(200);
+    expect((await ag.get('/api/admin/organizations')).status).toBe(200);
+
+    // Le même code ne peut pas resservir
+    const ag2 = await agent();
+    await ag2.post('/api/auth/login', { email: 'sara@wisal.ma', password: 'MotDePasse2026' });
+    expect((await ag2.post('/api/auth/login/verify', { code })).body.code).toBe('MFA_INVALID');
+    // Code de secours (usage unique)
+    await ag2.post('/api/auth/login/verify', { code: staff.recoveryCodes[0] }).expect(200);
+    const ag3 = await agent();
+    await ag3.post('/api/auth/login', { email: 'sara@wisal.ma', password: 'MotDePasse2026' });
+    expect((await ag3.post('/api/auth/login/verify', { code: staff.recoveryCodes[0] })).body.code).toBe('MFA_INVALID');
+  });
+
+  it('sans étape de connexion en cours, la vérification est refusée', async () => {
+    const ag = await agent();
+    expect((await ag.post('/api/auth/login/verify', { code: '123456' })).status).toBe(401);
   });
 });

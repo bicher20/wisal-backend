@@ -18,6 +18,7 @@ import { adminTransferRouter, transferRouter } from './modules/transfer/transfer
 import { filesRouter } from './modules/documents/files.routes.js';
 import { financeRouter } from './modules/finance/finance.routes.js';
 import { adminEquipRouter, equipRouter } from './modules/equip/equip.routes.js';
+import { accountRouter, adminVerificationsRouter } from './modules/account/account.routes.js';
 import { csrfProtection } from './shared/middlewares/csrf.js';
 import { errorHandler, notFound } from './shared/middlewares/errorHandler.js';
 import { globalLimiter } from './shared/middlewares/rateLimit.js';
@@ -70,6 +71,8 @@ export function createApp() {
   api.use('/finance', financeRouter);
   api.use('/equip', equipRouter);
   api.use('/admin/equip', adminEquipRouter);
+  api.use('/account', accountRouter);
+  api.use('/admin/verifications', adminVerificationsRouter);
   app.use('/api', api);
 
   app.use(notFound);

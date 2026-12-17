@@ -73,3 +73,5 @@ export const forgotSchema = z.strictObject({ email });
 export const resetSchema = z.strictObject({ email, code: otpCode, password });
 
 export type RegisterInput = z.infer<typeof registerSchema>;
+
+export const secondStepSchema = z.strictObject({ code: z.string().trim().min(6).max(20) });

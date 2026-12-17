@@ -1,7 +1,7 @@
 import type { RequestHandler } from 'express';
 import { db } from '../../db/client.js';
 import { ACCESS_COOKIE } from '../../modules/auth/cookies.js';
-import { isSessionActive, verifyAccess } from '../../modules/auth/session.service.js';
+import { getActiveSession, verifyAccess } from '../../modules/auth/session.service.js';
 import { AppError } from '../utils/AppError.js';
 
 /**
@@ -13,8 +13,9 @@ export const requireAuth: RequestHandler = async (req, _res, next) => {
   if (typeof token !== 'string' || !token) return next(AppError.unauthorized());
   try {
     const claims = await verifyAccess(token);
-    if (!(await isSessionActive(db, claims.sessionId, claims.userId))) return next(AppError.unauthorized('Session expirée. Reconnectez-vous.'));
-    req.auth = claims;
+    const session = await getActiveSession(db, claims.sessionId, claims.userId);
+    if (!session) return next(AppError.unauthorized('Session expirée. Reconnectez-vous.'));
+    req.auth = { userId: claims.userId, sessionId: claims.sessionId, kind: session.kind, mfa: session.mfa };
     next();
   } catch {
     next(new AppError(401, 'TOKEN_EXPIRED', 'Session expirée.'));
@@ -27,7 +28,8 @@ export const optionalAuth: RequestHandler = async (req, _res, next) => {
   if (typeof token !== 'string' || !token) return next();
   try {
     const claims = await verifyAccess(token);
-    if (await isSessionActive(db, claims.sessionId, claims.userId)) req.auth = claims;
+    const session = await getActiveSession(db, claims.sessionId, claims.userId);
+    if (session) req.auth = { userId: claims.userId, sessionId: claims.sessionId, kind: session.kind, mfa: session.mfa };
   } catch {
     /* visiteur anonyme */
   }

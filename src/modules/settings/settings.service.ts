@@ -11,6 +11,8 @@ export const SETTINGS = {
   'credits.welcome': { schema: z.number().int().min(0).max(1000), default: 5 },
   'credits.referral.sponsor': { schema: z.number().int().min(0).max(1000), default: 3 },
   'credits.referral.referee': { schema: z.number().int().min(0).max(1000), default: 2 },
+  /** Double authentification obligatoire pour l'équipe Wisal (espace admin). */
+  'security.staffMfaRequired': { schema: z.boolean(), default: true },
   'organizations.autoPublishAfterApproval': { schema: z.boolean(), default: true },
   /** Mode de contact par défaut des nouvelles annonces : via l'équipe Wisal ou direct (téléphone visible). */
   'listings.defaultContactMode': { schema: z.enum(['wisal', 'direct']), default: 'wisal' as 'wisal' | 'direct' },

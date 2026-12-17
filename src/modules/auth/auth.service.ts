@@ -2,7 +2,7 @@ import { eq, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { memberships, organizations, users, type User } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
-import { otpEmail } from '../../shared/email/templates.js';
+import { loginOtpEmail, otpEmail } from '../../shared/email/templates.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { generateReferralCode } from '../../shared/utils/crypto.js';
 import { logger } from '../../shared/utils/logger.js';
@@ -13,7 +13,9 @@ import { getSetting } from '../settings/settings.service.js';
 import { ORG_FOR_ACCOUNT, type RegisterInput } from './auth.schema.js';
 import { consumeOtp, issueOtp } from './otp.service.js';
 import { hashPassword, verifyPassword } from './password.js';
-import { createSession, revokeAllSessions, type Tokens } from './session.service.js';
+import { createSession, revokeAllSessions, type LoginStep, type Tokens } from './session.service.js';
+import { forgetDevices, isTrustedDevice, trustDevice } from './devices.service.js';
+import { verifySecondFactor } from '../mfa/mfa.service.js';
 
 type Ctx = { ip?: string | undefined; userAgent?: string | undefined };
 
@@ -101,7 +103,7 @@ export async function resendVerification(db: Db, email: string) {
   return GENERIC_SENT;
 }
 
-export async function verifyEmail(db: Db, email: string, code: string, ctx: Ctx): Promise<{ user: User; tokens: Tokens }> {
+export async function verifyEmail(db: Db, email: string, code: string, ctx: Ctx): Promise<{ user: User; tokens: Tokens; deviceToken: string }> {
   const user = await findByEmail(db, email);
   if (!user || user.status !== 'pending_email') throw AppError.badRequest('OTP_INVALID', 'Code invalide ou expiré.');
   // Hors transaction : un essai raté doit rester compté
@@ -126,11 +128,23 @@ export async function verifyEmail(db: Db, email: string, code: string, ctx: Ctx)
 
     await audit(tx, { actorId: user.id, action: 'auth.email_verified', targetType: 'user', targetId: user.id, ip: ctx.ip });
     const tokens = await createSession(tx, active!, ctx);
-    return { user: active!, tokens };
+    // L'appareil qui vient de prouver l'accès à l'email devient de confiance
+    const deviceToken = await trustDevice(tx, user.id, ctx.userAgent);
+    return { user: active!, tokens, deviceToken };
   });
 }
 
-export async function login(db: Db, email: string, password: string, ctx: Ctx): Promise<{ user: User; tokens: Tokens }> {
+export type LoginResult =
+  | { kind: 'session'; user: User; tokens: Tokens }
+  | { kind: 'challenge'; step: LoginStep; userId: string };
+
+/**
+ * Connexion en une ou deux étapes :
+ * - équipe Wisal avec double authentification → code de l'application (TOTP) ;
+ * - appareil inconnu → code envoyé par email ;
+ * - appareil de confiance → session immédiate.
+ */
+export async function login(db: Db, email: string, password: string, ctx: Ctx & { deviceToken?: string | undefined }): Promise<LoginResult> {
   const user = await findByEmail(db, email);
   const ok = await verifyPassword(user?.passwordHash, password);
   if (!user || !ok) {
@@ -141,11 +155,50 @@ export async function login(db: Db, email: string, password: string, ctx: Ctx): 
   if (user.status === 'pending_email') throw new AppError(403, 'EMAIL_NOT_VERIFIED', 'Confirmez d’abord votre adresse email.');
   if (user.status === 'disabled') throw new AppError(403, 'ACCOUNT_DISABLED', 'Ce compte est désactivé. Contactez l’équipe Wisal.');
 
+  if (user.totpEnabledAt) return { kind: 'challenge', step: 'totp', userId: user.id };
+  if (!(await isTrustedDevice(db, user.id, ctx.deviceToken))) {
+    try {
+      const code = await issueOtp(db, user.id, 'login');
+      await sendMail({ to: user.email, ...loginOtpEmail({ firstName: user.firstName, code }), tag: 'login_otp' });
+    } catch (err) {
+      // Un code vient d'être envoyé : on poursuit avec celui-ci
+      if (!(err instanceof AppError && err.status === 429)) throw err;
+    }
+    return { kind: 'challenge', step: 'email_otp', userId: user.id };
+  }
+  return { kind: 'session', ...(await openSession(db, user, ctx, null)) };
+}
+
+async function openSession(db: Db, user: User, ctx: Ctx, mfaVerifiedAt: Date | null) {
   return db.transaction(async (tx) => {
     await tx.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, user.id));
-    await audit(tx, { actorId: user.id, action: 'auth.login', targetType: 'user', targetId: user.id, ip: ctx.ip });
-    return { user, tokens: await createSession(tx, user, ctx) };
+    await audit(tx, { actorId: user.id, action: 'auth.login', targetType: 'user', targetId: user.id, ip: ctx.ip, meta: { mfa: Boolean(mfaVerifiedAt) } });
+    return { user, tokens: await createSession(tx, user, ctx, undefined, mfaVerifiedAt) };
   });
+}
+
+/** Seconde étape : code email (appareil inconnu) ou code TOTP / code de secours (équipe). */
+export async function completeLogin(db: Db, challenge: { userId: string; step: LoginStep }, code: string, ctx: Ctx) {
+  const [user] = await db.select().from(users).where(eq(users.id, challenge.userId));
+  if (!user || user.status !== 'active') throw AppError.unauthorized('Session expirée. Reconnectez-vous.');
+  if (challenge.step === 'email_otp') {
+    await consumeOtp(db, user.id, 'login', code);
+    const deviceToken = await trustDevice(db, user.id, ctx.userAgent);
+    return { ...(await openSession(db, user, ctx, null)), deviceToken };
+  }
+  if (!(await verifySecondFactor(db, user.id, code))) {
+    await audit(db, { actorId: user.id, action: 'auth.mfa_failed', ip: ctx.ip });
+    throw AppError.badRequest('MFA_INVALID', 'Code invalide.');
+  }
+  return { ...(await openSession(db, user, ctx, new Date())), deviceToken: undefined };
+}
+
+export async function resendLoginOtp(db: Db, userId: string) {
+  const [user] = await db.select().from(users).where(eq(users.id, userId));
+  if (!user || user.status !== 'active') throw AppError.unauthorized();
+  const code = await issueOtp(db, user.id, 'login');
+  await sendMail({ to: user.email, ...loginOtpEmail({ firstName: user.firstName, code }), tag: 'login_otp' });
+  return GENERIC_SENT;
 }
 
 export async function forgotPassword(db: Db, email: string) {
@@ -169,6 +222,7 @@ export async function resetPassword(db: Db, email: string, code: string, newPass
   await db.transaction(async (tx) => {
     await tx.update(users).set({ passwordHash }).where(eq(users.id, user.id));
     await revokeAllSessions(tx, user.id);
+    await forgetDevices(tx, user.id);
     await audit(tx, { actorId: user.id, action: 'auth.password_reset', targetType: 'user', targetId: user.id, ip: ctx.ip });
   });
   return { message: 'Mot de passe modifié. Vous pouvez vous connecter.' };
@@ -205,6 +259,8 @@ export function publicUser(u: User) {
     status: u.status,
     referralCode: u.referralCode,
     emailVerifiedAt: u.emailVerifiedAt,
+    mfaEnabled: Boolean(u.totpEnabledAt),
+    professionalVerification: u.professionalVerification,
     createdAt: u.createdAt,
   };
 }

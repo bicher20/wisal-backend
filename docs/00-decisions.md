@@ -263,6 +263,15 @@ Toute la chaîne (écriture double, copie, vérification, bascule, retour arriè
 - Droits : nouvelle relation OpenFGA `can_manage_catalog` (éditeurs et commerciaux).
 - Correctif transversal : les modifications partielles (annonces Transfer, règles d'attribution, produits) ne réinitialisent plus les champs absents (tests de non-régression ajoutés).
 
+## Comptes et sécurité complétés (17/12/2026)
+
+- **Nouvel appareil (A3)** : connexion depuis un appareil inconnu = code envoyé par email ; l'appareil devient de confiance 180 jours (cookie httpOnly). Changer ou réinitialiser son mot de passe retire la confiance de tous les appareils.
+- **Double authentification de l'équipe (J6)** : application d'authentification (TOTP, compatible Google/Microsoft Authenticator), secret chiffré au repos (AES-256-GCM), anti-rejeu, 10 codes de secours à usage unique. **Obligatoire pour accéder à l'espace équipe** (réglage `security.staffMfaRequired`). Réinitialisation par un super admin prévue (perte de téléphone).
+- **Profil** : modification, changement de mot de passe (révoque les autres sessions), liste et révocation des sessions.
+- **Plusieurs structures par compte (A7)** et **membres** (propriétaire, administrateurs, membres) ; seul le propriétaire nomme des administrateurs ; droits répercutés dans OpenFGA.
+- **Badge praticien vérifié (A5)** : numéro d'inscription à l'Ordre soumis, décision par un modérateur.
+- **Données personnelles (A10)** : export complet (JSON, sans secrets) et suppression en libre-service (anonymisation, annonces archivées, accès coupés ; refusée tant que d'autres membres dépendent d'une structure dont on est propriétaire).
+
 ## Questions ouvertes
 
 Questions posées le 17/12/2026 pour la phase 1, à cocher une fois tranchées.

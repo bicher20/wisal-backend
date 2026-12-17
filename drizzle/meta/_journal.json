@@ -50,6 +50,13 @@
       "when": 1797515541360,
       "tag": "0006_equip_categories_defaults",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797515897409,
+      "tag": "0007_accounts_security",
+      "breakpoints": true
     }
   ]
 }

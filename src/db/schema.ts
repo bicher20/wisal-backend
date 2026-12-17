@@ -38,6 +38,7 @@ export const accountType = pgEnum('account_type', [
   'student', // étudiant (Campus)
 ]);
 
+export const verificationStatus = pgEnum('verification_status', ['pending', 'approved', 'rejected']);
 export const userKind = pgEnum('user_kind', ['customer', 'staff']);
 export const userStatus = pgEnum('user_status', ['pending_email', 'active', 'disabled']);
 
@@ -57,6 +58,15 @@ export const users = pgTable(
     referralCode: text('referral_code').notNull(),
     referredById: uuid('referred_by_id'),
     lastLoginAt: timestamp('last_login_at', { withTimezone: true }),
+    /** Double authentification (TOTP) : secret chiffré, activée pour l'équipe Wisal. */
+    totpSecretEnc: text('totp_secret_enc'),
+    totpEnabledAt: timestamp('totp_enabled_at', { withTimezone: true }),
+    totpLastCounter: integer('totp_last_counter'),
+    /** Praticien vérifié par l'équipe Wisal (numéro d'inscription à l'Ordre ou justificatif). */
+    professionalVerification: verificationStatus('professional_verification'),
+    professionalNumber: text('professional_number'),
+    professionalVerifiedAt: timestamp('professional_verified_at', { withTimezone: true }),
+    deletionRequestedAt: timestamp('deletion_requested_at', { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -82,6 +92,8 @@ export const sessions = pgTable(
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
     replacedById: uuid('replaced_by_id'),
+    /** Double authentification validée pour cette session (exigée pour l'admin). */
+    mfaVerifiedAt: timestamp('mfa_verified_at', { withTimezone: true }),
   },
   (t) => [
     uniqueIndex('sessions_refresh_hash_uq').on(t.refreshTokenHash),
@@ -90,7 +102,39 @@ export const sessions = pgTable(
   ],
 );
 
-export const otpPurpose = pgEnum('otp_purpose', ['verify_email', 'reset_password']);
+/** Appareils de confiance : pas de code email à la connexion depuis un appareil déjà validé. */
+export const trustedDevices = pgTable(
+  'trusted_devices',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    tokenHash: text('token_hash').notNull(),
+    userAgent: text('user_agent'),
+    createdAt: createdAt(),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [uniqueIndex('trusted_devices_token_uq').on(t.tokenHash), index('trusted_devices_user_idx').on(t.userId)],
+);
+
+/** Codes de secours de la double authentification (hachés, usage unique). */
+export const recoveryCodes = pgTable(
+  'recovery_codes',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    codeHash: text('code_hash').notNull(),
+    usedAt: timestamp('used_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index('recovery_codes_user_idx').on(t.userId)],
+);
+
+export const otpPurpose = pgEnum('otp_purpose', ['verify_email', 'reset_password', 'login']);
 
 export const otpCodes = pgTable(
   'otp_codes',
@@ -119,7 +163,6 @@ export const organizationType = pgEnum('organization_type', [
   'training_org',
   'advertiser',
 ]);
-export const verificationStatus = pgEnum('verification_status', ['pending', 'approved', 'rejected']);
 export const memberRole = pgEnum('member_role', ['owner', 'admin', 'member']);
 
 export const organizations = pgTable(

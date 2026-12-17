@@ -2,6 +2,8 @@ import type { RequestHandler } from 'express';
 import type { DbOrTx } from '../../db/client.js';
 import { outbox } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
+import { db } from '../../db/client.js';
+import { getSetting } from '../settings/settings.service.js';
 import { logger } from '../../shared/utils/logger.js';
 import { fga, type Tuple } from './fga.js';
 
@@ -50,7 +52,12 @@ export function requireRelation(
 ): RequestHandler {
   return async (req, _res, next) => {
     if (!req.auth) return next(AppError.unauthorized());
-    const allowed = await check(req.auth.userId, relation, object(req));
+    const target = object(req);
+    // Espace équipe Wisal : double authentification obligatoire
+    if (target === PLATFORM && req.auth.kind === 'staff' && !req.auth.mfa && (await getSetting(db, 'security.staffMfaRequired'))) {
+      return next(new AppError(403, 'MFA_REQUIRED', 'Activez la double authentification pour accéder à l’espace équipe.'));
+    }
+    const allowed = await check(req.auth.userId, relation, target);
     if (!allowed) return next(AppError.forbidden());
     next();
   };

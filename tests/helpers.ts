@@ -7,6 +7,7 @@ import { processOutboxBatch } from '../src/modules/outbox/outbox.processor.js';
 import { eq } from 'drizzle-orm';
 import { users } from '../src/db/schema.js';
 import { enqueueTuples, PLATFORM, userRef } from '../src/modules/authz/authz.service.js';
+import { hotp, base32Decode, currentCounter } from '../src/shared/utils/totp.js';
 
 export const app = createApp();
 
@@ -68,12 +69,31 @@ export async function registeredAgent(over: Record<string, unknown> = {}) {
   return { ...ag, user };
 }
 
-/** Crée un membre de l'équipe Wisal connecté, avec une relation sur la plateforme (sales, moderator, super_admin…). */
+/** Code TOTP valide pour un secret (base32). */
+export const totpCode = (secret: string, offset = 0) => hotp(base32Decode(secret), currentCounter() + offset);
+
+/**
+ * Connexion complète avec un agent : gère l'étape « code email » (appareil inconnu).
+ * Retourne la réponse finale (200) ou l'étape demandée si ce n'est pas un code email.
+ */
+export async function login(ag: Awaited<ReturnType<typeof agent>>, email: string, password: string) {
+  const first = await ag.post('/api/auth/login', { email, password });
+  if (first.status !== 202 || first.body.step !== 'email_otp') return first;
+  return ag.post('/api/auth/login/verify', { code: lastOtpFor(email.toLowerCase()) });
+}
+
+/**
+ * Crée un membre de l'équipe Wisal connecté, avec double authentification activée
+ * et une relation sur la plateforme (sales, moderator, super_admin…).
+ */
 export async function staffAgent(email: string, relation: string) {
   const ag = await registeredAgent({ email, accountType: 'candidate', organizationName: undefined });
   const [u] = await db.select().from(users).where(eq(users.email, email));
   await db.update(users).set({ kind: 'staff' }).where(eq(users.id, u!.id));
+  const setup = await ag.post('/api/auth/mfa/setup');
+  const enabled = await ag.post('/api/auth/mfa/enable', { code: totpCode(setup.body.secret) });
+  if (enabled.status !== 200) throw new Error(`Activation 2FA impossible : ${JSON.stringify(enabled.body)}`);
   await enqueueTuples(db, { writes: [{ user: userRef(u!.id), relation, object: PLATFORM }] });
   await flushOutbox();
-  return { ...ag, id: u!.id };
+  return { ...ag, id: u!.id, totpSecret: setup.body.secret as string, recoveryCodes: enabled.body.recoveryCodes as string[] };
 }

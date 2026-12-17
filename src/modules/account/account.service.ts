@@ -1,0 +1,227 @@
+import { randomBytes } from 'node:crypto';
+import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+import type { Db } from '../../db/client.js';
+import {
+  creditTransactions,
+  favorites,
+  leads,
+  listings,
+  memberships,
+  notifications,
+  organizations,
+  sessions,
+  trustedDevices,
+  users,
+} from '../../db/schema.js';
+import { AppError } from '../../shared/utils/AppError.js';
+import { audit } from '../audit/audit.service.js';
+import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
+import { hashPassword, verifyPassword } from '../auth/password.js';
+import { revokeAllSessions } from '../auth/session.service.js';
+import { forgetDevices } from '../auth/devices.service.js';
+import { getBalance } from '../credits/credits.service.js';
+import { notify } from '../notifications/notifications.service.js';
+
+export async function updateProfile(db: Db, userId: string, data: { firstName?: string; lastName?: string; phone?: string }) {
+  const [u] = await db.update(users).set(data).where(eq(users.id, userId)).returning();
+  await audit(db, { actorId: userId, action: 'account.profile_updated', targetType: 'user', targetId: userId, meta: { fields: Object.keys(data) } });
+  return u!;
+}
+
+/** Changement de mot de passe : les autres sessions et appareils de confiance sont révoqués. */
+export async function changePassword(db: Db, userId: string, sessionId: string, current: string, next: string) {
+  const [u] = await db.select().from(users).where(eq(users.id, userId));
+  if (!u || !(await verifyPassword(u.passwordHash, current))) throw AppError.badRequest('INVALID_PASSWORD', 'Mot de passe actuel incorrect.');
+  const passwordHash = await hashPassword(next);
+  await db.transaction(async (tx) => {
+    await tx.update(users).set({ passwordHash }).where(eq(users.id, userId));
+    await tx.update(sessions).set({ revokedAt: new Date() }).where(and(eq(sessions.userId, userId), ne(sessions.id, sessionId), isNull(sessions.revokedAt)));
+    await forgetDevices(tx, userId);
+    await audit(tx, { actorId: userId, action: 'account.password_changed', targetType: 'user', targetId: userId });
+  });
+}
+
+export async function listSessions(db: Db, userId: string, currentId: string) {
+  const rows = await db
+    .select({ id: sessions.id, userAgent: sessions.userAgent, ip: sessions.ip, createdAt: sessions.createdAt, lastUsedAt: sessions.lastUsedAt })
+    .from(sessions)
+    .where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt), sql`${sessions.expiresAt} > now()`))
+    .orderBy(desc(sessions.lastUsedAt));
+  return rows.map((r) => ({ ...r, current: r.id === currentId }));
+}
+
+export async function revokeOwnSession(db: Db, userId: string, sessionId: string) {
+  const [s] = await db.update(sessions).set({ revokedAt: new Date() }).where(and(eq(sessions.id, sessionId), eq(sessions.userId, userId))).returning({ id: sessions.id });
+  if (!s) throw AppError.notFound('Session introuvable.');
+}
+
+// ------------------------------------------------------------------ Organisations (plusieurs cabinets par compte, membres)
+
+const ORG_TYPES_BY_ACCOUNT: Record<string, string[]> = {
+  practitioner: ['cabinet'],
+  agency: ['agency'],
+  supplier: ['supplier'],
+  lab: ['lab'],
+  training_org: ['training_org'],
+  advertiser: ['advertiser'],
+};
+
+async function membership(db: Db, userId: string, orgId: string) {
+  const [m] = await db.select().from(memberships).where(and(eq(memberships.userId, userId), eq(memberships.organizationId, orgId)));
+  return m;
+}
+
+/** Propriétaire ou administrateur de la structure (base de données = source de vérité ; OpenFGA suit via l'outbox). */
+export async function assertOrgAdmin(db: Db, userId: string, orgId: string) {
+  const m = await membership(db, userId, orgId);
+  if (!m || m.role === 'member') throw AppError.forbidden();
+  return m;
+}
+
+export async function createOrganization(db: Db, userId: string, input: { type: string; name: string; city?: string | undefined }) {
+  const [u] = await db.select({ accountType: users.accountType }).from(users).where(eq(users.id, userId));
+  if (!u || !(ORG_TYPES_BY_ACCOUNT[u.accountType] ?? []).includes(input.type)) throw AppError.forbidden('Type de structure non autorisé pour votre compte.');
+  return db.transaction(async (tx) => {
+    const [org] = await tx.insert(organizations).values({ type: input.type as 'cabinet', name: input.name, city: input.city ?? null }).returning();
+    await tx.insert(memberships).values({ userId, organizationId: org!.id, role: 'owner' });
+    await enqueueTuples(tx, {
+      writes: [
+        { user: PLATFORM, relation: 'platform', object: orgRef(org!.id) },
+        { user: userRef(userId), relation: 'owner', object: orgRef(org!.id) },
+      ],
+    });
+    await audit(tx, { actorId: userId, action: 'organization.created', targetType: 'organization', targetId: org!.id });
+    return org!;
+  });
+}
+
+export async function updateOrganization(db: Db, userId: string, orgId: string, data: { name?: string; city?: string }) {
+  await assertOrgAdmin(db, userId, orgId);
+  const [org] = await db.update(organizations).set(data).where(eq(organizations.id, orgId)).returning();
+  await audit(db, { actorId: userId, action: 'organization.updated', targetType: 'organization', targetId: orgId, meta: data });
+  return org!;
+}
+
+export async function listMembers(db: Db, userId: string, orgId: string) {
+  if (!(await membership(db, userId, orgId))) throw AppError.forbidden();
+  return db
+    .select({ userId: users.id, firstName: users.firstName, lastName: users.lastName, email: users.email, role: memberships.role })
+    .from(memberships)
+    .innerJoin(users, eq(users.id, memberships.userId))
+    .where(eq(memberships.organizationId, orgId));
+}
+
+/** Ajoute un membre existant (par email). Seul le propriétaire nomme des administrateurs. */
+export async function addMember(db: Db, actorId: string, orgId: string, email: string, role: 'admin' | 'member') {
+  const actor = await assertOrgAdmin(db, actorId, orgId);
+  if (role === 'admin' && actor.role !== 'owner') throw AppError.forbidden('Seul le propriétaire nomme des administrateurs.');
+  const [target] = await db.select().from(users).where(sql`lower(${users.email}) = ${email.toLowerCase()}`);
+  if (!target || target.status !== 'active') throw AppError.badRequest('USER_NOT_FOUND', 'Aucun compte actif avec cette adresse : la personne doit d’abord créer son compte Wisal.');
+  if (await membership(db, target.id, orgId)) throw AppError.conflict('ALREADY_MEMBER', 'Cette personne fait déjà partie de la structure.');
+  await db.transaction(async (tx) => {
+    await tx.insert(memberships).values({ userId: target.id, organizationId: orgId, role });
+    await enqueueTuples(tx, { writes: [{ user: userRef(target.id), relation: role, object: orgRef(orgId) }] });
+    await notify(tx, { userId: target.id, type: 'organization.member_added', title: 'Vous avez été ajouté à une structure', link: '/mon-espace/structures' });
+    await audit(tx, { actorId, action: 'organization.member_added', targetType: 'organization', targetId: orgId, meta: { memberId: target.id, role } });
+  });
+}
+
+export async function removeMember(db: Db, actorId: string, orgId: string, memberId: string) {
+  const actor = await assertOrgAdmin(db, actorId, orgId);
+  const target = await membership(db, memberId, orgId);
+  if (!target) throw AppError.notFound('Membre introuvable.');
+  if (target.role === 'owner') throw AppError.badRequest('OWNER_REMOVAL', 'Le propriétaire ne peut pas être retiré.');
+  if (target.role === 'admin' && actor.role !== 'owner') throw AppError.forbidden();
+  await db.transaction(async (tx) => {
+    await tx.delete(memberships).where(and(eq(memberships.userId, memberId), eq(memberships.organizationId, orgId)));
+    await enqueueTuples(tx, { deletes: [{ user: userRef(memberId), relation: target.role, object: orgRef(orgId) }] });
+    await audit(tx, { actorId, action: 'organization.member_removed', targetType: 'organization', targetId: orgId, meta: { memberId } });
+  });
+}
+
+// ------------------------------------------------------------------ Vérification praticien (badge)
+
+export async function requestProfessionalVerification(db: Db, userId: string, professionalNumber: string) {
+  const [u] = await db.select().from(users).where(eq(users.id, userId));
+  if (u?.accountType !== 'practitioner') throw AppError.forbidden('Réservé aux praticiens.');
+  if (u.professionalVerification === 'approved') throw AppError.conflict('ALREADY_VERIFIED', 'Votre compte est déjà vérifié.');
+  await db.update(users).set({ professionalVerification: 'pending', professionalNumber }).where(eq(users.id, userId));
+  await audit(db, { actorId: userId, action: 'account.verification_requested', targetType: 'user', targetId: userId });
+}
+
+export async function listVerifications(db: Db, status: 'pending' | 'approved' | 'rejected') {
+  return db
+    .select({ id: users.id, firstName: users.firstName, lastName: users.lastName, email: users.email, phone: users.phone, professionalNumber: users.professionalNumber, createdAt: users.createdAt })
+    .from(users)
+    .where(eq(users.professionalVerification, status))
+    .orderBy(desc(users.updatedAt));
+}
+
+export async function decideVerification(db: Db, userId: string, decision: 'approve' | 'reject', actorId: string, reason?: string) {
+  const [u] = await db.select().from(users).where(eq(users.id, userId));
+  if (!u || u.professionalVerification !== 'pending') throw AppError.conflict('NOT_PENDING', 'Aucune demande de vérification en attente.');
+  const approved = decision === 'approve';
+  await db.update(users).set({ professionalVerification: approved ? 'approved' : 'rejected', professionalVerifiedAt: approved ? new Date() : null }).where(eq(users.id, userId));
+  await notify(db, { userId, type: approved ? 'account.verified' : 'account.verification_rejected', title: approved ? 'Votre compte praticien est vérifié' : 'Vérification non validée', body: approved ? 'Le badge « Vérifié » apparaît désormais sur votre profil.' : reason });
+  await audit(db, { actorId, action: `account.verification_${approved ? 'approved' : 'rejected'}`, targetType: 'user', targetId: userId, meta: reason ? { reason } : undefined });
+}
+
+// ------------------------------------------------------------------ Protection des données : export et suppression
+
+/** Export de toutes les données personnelles du compte (loi 09-08). */
+export async function exportData(db: Db, userId: string) {
+  const [u] = await db.select().from(users).where(eq(users.id, userId));
+  if (!u) throw AppError.unauthorized();
+  const { passwordHash: _p, totpSecretEnc: _t, totpLastCounter: _c, ...profile } = u;
+  const orgs = await db.select({ org: organizations, role: memberships.role }).from(memberships).innerJoin(organizations, eq(organizations.id, memberships.organizationId)).where(eq(memberships.userId, userId));
+  return {
+    exportedAt: new Date().toISOString(),
+    profile,
+    organizations: orgs,
+    listings: await db.select().from(listings).where(eq(listings.ownerId, userId)),
+    requests: await db.select().from(leads).where(eq(leads.requesterId, userId)),
+    credits: { balance: await getBalance(db, userId), transactions: await db.select().from(creditTransactions).where(eq(creditTransactions.userId, userId)) },
+    favorites: await db.select().from(favorites).where(eq(favorites.userId, userId)),
+    notifications: await db.select().from(notifications).where(eq(notifications.userId, userId)),
+    sessions: await db.select({ createdAt: sessions.createdAt, ip: sessions.ip, userAgent: sessions.userAgent }).from(sessions).where(eq(sessions.userId, userId)),
+  };
+}
+
+/**
+ * Suppression du compte en libre-service : données personnelles effacées (anonymisation),
+ * annonces archivées, accès révoqués. Les demandes déjà traitées restent rattachées au compte anonymisé
+ * (obligations comptables et de traçabilité), sans aucune donnée identifiante.
+ */
+export async function deleteAccount(db: Db, userId: string, password: string) {
+  const [u] = await db.select().from(users).where(eq(users.id, userId));
+  if (!u || !(await verifyPassword(u.passwordHash, password))) throw AppError.badRequest('INVALID_PASSWORD', 'Mot de passe incorrect.');
+  if (u.kind === 'staff') throw AppError.forbidden('Un compte de l’équipe Wisal est supprimé par un super admin.');
+  const owned = await db.select({ orgId: memberships.organizationId }).from(memberships).where(and(eq(memberships.userId, userId), eq(memberships.role, 'owner')));
+  if (owned.length) {
+    const others = await db.select({ n: sql<number>`count(*)::int` }).from(memberships).where(and(inArray(memberships.organizationId, owned.map((o) => o.orgId)), ne(memberships.userId, userId)));
+    if ((others[0]?.n ?? 0) > 0) throw AppError.conflict('TRANSFER_OWNERSHIP', 'Transférez d’abord la propriété de vos structures aux autres membres.');
+  }
+  await db.transaction(async (tx) => {
+    await tx
+      .update(users)
+      .set({
+        email: `supprime-${u.id}@wisal.invalid`,
+        firstName: 'Compte',
+        lastName: 'supprimé',
+        phone: '',
+        passwordHash: await hashPassword(randomBytes(32).toString('hex')),
+        status: 'disabled',
+        totpSecretEnc: null,
+        totpEnabledAt: null,
+        professionalNumber: null,
+        deletionRequestedAt: new Date(),
+      })
+      .where(eq(users.id, userId));
+    await revokeAllSessions(tx, userId);
+    await tx.delete(trustedDevices).where(eq(trustedDevices.userId, userId));
+    await tx.delete(favorites).where(eq(favorites.userId, userId));
+    await tx.delete(notifications).where(eq(notifications.userId, userId));
+    await tx.update(listings).set({ status: 'archived', addressPrivate: null }).where(eq(listings.ownerId, userId));
+    await audit(tx, { actorId: userId, action: 'account.deleted', targetType: 'user', targetId: userId });
+  });
+}

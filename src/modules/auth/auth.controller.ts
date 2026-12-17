@@ -2,7 +2,9 @@ import type { Request, Response } from 'express';
 import { db } from '../../db/client.js';
 import { generateToken } from '../../shared/utils/crypto.js';
 import * as service from './auth.service.js';
-import { clearAuthCookies, REFRESH_COOKIE, setAuthCookies, setCsrfCookie } from './cookies.js';
+import { CHALLENGE_COOKIE, clearAuthCookies, clearChallengeCookie, DEVICE_COOKIE, REFRESH_COOKIE, setAuthCookies, setChallengeCookie, setCsrfCookie, setDeviceCookie } from './cookies.js';
+import { signLoginChallenge, verifyLoginChallenge, markSessionMfa } from './session.service.js';
+import { enableTotp, setupTotp } from '../mfa/mfa.service.js';
 import { revokeAllSessions, revokeSession, revokeSessionByRefresh, rotateSession } from './session.service.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
@@ -24,15 +26,57 @@ export async function resendVerification(req: Request, res: Response) {
 }
 
 export async function verifyEmail(req: Request, res: Response) {
-  const { user, tokens } = await service.verifyEmail(db, req.body.email, req.body.code, ctx(req));
+  const { user, tokens, deviceToken } = await service.verifyEmail(db, req.body.email, req.body.code, ctx(req));
   setAuthCookies(res, tokens.accessToken, tokens.refreshToken);
+  setDeviceCookie(res, deviceToken);
   res.json({ user: service.publicUser(user) });
 }
 
 export async function login(req: Request, res: Response) {
-  const { user, tokens } = await service.login(db, req.body.email, req.body.password, ctx(req));
+  const result = await service.login(db, req.body.email, req.body.password, { ...ctx(req), deviceToken: req.cookies?.[DEVICE_COOKIE] });
+  if (result.kind === 'challenge') {
+    setChallengeCookie(res, await signLoginChallenge(result.userId, result.step));
+    res.status(202).json({ step: result.step });
+    return;
+  }
+  setAuthCookies(res, result.tokens.accessToken, result.tokens.refreshToken);
+  res.json({ user: service.publicUser(result.user) });
+}
+
+async function readChallenge(req: Request) {
+  const token = req.cookies?.[CHALLENGE_COOKIE];
+  if (typeof token !== 'string' || !token) throw AppError.unauthorized('Étape de connexion expirée. Recommencez.');
+  try {
+    return await verifyLoginChallenge(token);
+  } catch {
+    throw AppError.unauthorized('Étape de connexion expirée. Recommencez.');
+  }
+}
+
+export async function loginVerify(req: Request, res: Response) {
+  const challenge = await readChallenge(req);
+  const { user, tokens, deviceToken } = await service.completeLogin(db, challenge, req.body.code, ctx(req));
+  clearChallengeCookie(res);
   setAuthCookies(res, tokens.accessToken, tokens.refreshToken);
+  if (deviceToken) setDeviceCookie(res, deviceToken);
   res.json({ user: service.publicUser(user) });
+}
+
+export async function loginResend(req: Request, res: Response) {
+  const challenge = await readChallenge(req);
+  if (challenge.step !== 'email_otp') throw AppError.badRequest('NOT_EMAIL_STEP', 'Utilisez votre application d’authentification.');
+  res.status(202).json(await service.resendLoginOtp(db, challenge.userId));
+}
+
+export async function mfaSetup(req: Request, res: Response) {
+  res.json(await setupTotp(db, req.auth!.userId));
+}
+
+export async function mfaEnable(req: Request, res: Response) {
+  const result = await enableTotp(db, req.auth!.userId, req.body.code);
+  // La session courante a prouvé le second facteur
+  await markSessionMfa(db, req.auth!.sessionId);
+  res.json(result);
 }
 
 export async function refresh(req: Request, res: Response) {

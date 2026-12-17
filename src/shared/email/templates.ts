@@ -32,3 +32,16 @@ export function otpEmail(params: { firstName: string; code: string; purpose: 've
   const text = `Bonjour ${params.firstName},\n\n${intro}\n\n${params.code}\n\nCe code est valable 10 minutes. Ne le communiquez à personne.\nSi vous n'êtes pas à l'origine de cette demande, ignorez cet email.\n\nWisal — ${env.WEB_URL}`;
   return { subject, html, text };
 }
+
+export function loginOtpEmail(params: { firstName: string; code: string }) {
+  const subject = `${params.code} est votre code de connexion Wisal`;
+  const html = layout(
+    subject,
+    `<p>Bonjour ${escape(params.firstName)},</p>
+<p>Une connexion à votre compte est demandée depuis un nouvel appareil. Voici votre code :</p>
+<p style="font-size:32px;letter-spacing:8px;font-weight:bold;margin:24px 0">${params.code}</p>
+<p>Ce code est valable 10 minutes. Si vous n'êtes pas à l'origine de cette connexion, changez votre mot de passe.</p>`,
+  );
+  const text = `Bonjour ${params.firstName},\n\nCode de connexion Wisal (nouvel appareil) : ${params.code}\nValable 10 minutes. Si ce n'est pas vous, changez votre mot de passe.`;
+  return { subject, html, text };
+}
