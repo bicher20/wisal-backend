@@ -59,3 +59,14 @@ export const guestContactEmailLimiter = rateLimit({
   store: store('guest-email'),
   keyGenerator: (req) => (typeof req.body?.email === 'string' ? req.body.email.toLowerCase().trim().slice(0, 254) : 'sans-email'),
 });
+
+/** Recherche d'adresse : autocomplétion (une requête par frappe après délai) → 60 par minute et par IP. */
+export const geoLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: isTest ? 1000 : 60,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message,
+  store: store('geo'),
+  keyGenerator: (req) => ipKeyGenerator(req.ip ?? ''),
+});

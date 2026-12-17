@@ -36,6 +36,17 @@ const schema = z
     STORAGE_DRIVER: z.enum(['local']).default('local'),
     STORAGE_LOCAL_ROOT: z.string().default('./storage'),
     MEDIA_PUBLIC_URL: z.url(),
+    /** Géocodage (recherche d'adresse) : Photon auto-hébergé ; « maptiler » reste désactivé sans accord ; « none » coupe le service. */
+    GEOCODER_PROVIDER: z.enum(['photon', 'maptiler', 'none']).default('photon'),
+    /** URL interne de Photon (réseau Docker, jamais public). Vide = recherche d'adresse indisponible, placement manuel sur la carte. */
+    PHOTON_URL: z.url().optional().or(z.literal('').transform(() => undefined)),
+    GEOCODER_TIMEOUT_MS: z.coerce.number().int().min(200).max(10_000).default(2500),
+    GEOCODER_CACHE_TTL_S: z.coerce.number().int().min(0).default(7 * 24 * 3600),
+    /** Langues importées dans la base Photon (les dumps officiels contiennent fr et en ; ar seulement si importé). */
+    GEOCODER_LANGUAGES: z
+      .string()
+      .default('fr,en')
+      .transform((v) => v.split(',').map((x) => x.trim()).filter((x): x is 'fr' | 'ar' | 'en' => x === 'fr' || x === 'ar' || x === 'en')),
   })
   .superRefine((v, ctx) => {
     if (v.NODE_ENV === 'production' && !v.RESEND_API_KEY) {
