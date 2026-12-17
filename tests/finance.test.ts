@@ -1,9 +1,10 @@
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/db/client.js';
-import { leads } from '../src/db/schema.js';
+import { leads, users } from '../src/db/schema.js';
+import { enqueueTuples, PLATFORM, userRef } from '../src/modules/authz/authz.service.js';
 import { capacity, monthlyPayment, simulate } from '../src/modules/finance/finance.service.js';
-import { agent, registeredAgent, resetDb, staffAgent } from './helpers.js';
+import { agent, flushOutbox, login, registeredAgent, resetDb, staffAgent } from './helpers.js';
 
 beforeEach(resetDb);
 const pdf = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF');
@@ -68,4 +69,24 @@ describe('API Finance', () => {
     expect((await other.get(`/api/finance/requests/${req.body.id}/documents`)).status).toBe(403);
     expect((await sales.a.post(`/api/finance/requests/${req.body.id}/documents`).set('X-CSRF-Token', sales.csrf).attach('file', pdf, 'x.pdf')).status).toBe(403);
   });
+
+  it('un membre de l’équipe sans double authentification n’accède pas aux pièces, même hors de l’espace admin', async () => {
+    const dr = await registeredAgent();
+    const req = await dr.post('/api/finance/requests', { object: 'equipment', amount: 200_000, situation: 'installed' });
+    await dr.a.post(`/api/finance/requests/${req.body.id}/documents`).set('X-CSRF-Token', dr.csrf).attach('file', pdf, 'bilan.pdf').expect(201);
+    const docs = await dr.get(`/api/finance/requests/${req.body.id}/documents`);
+
+    // Compte équipe « sales » dont le mot de passe aurait fuité : pas de double authentification
+    await registeredAgent({ email: 'sans2fa@wisal.ma', accountType: 'candidate', organizationName: undefined });
+    const [u] = await db.select().from(users).where(eq(users.email, 'sans2fa@wisal.ma'));
+    await db.update(users).set({ kind: 'staff' }).where(eq(users.id, u!.id));
+    await enqueueTuples(db, { writes: [{ user: userRef(u!.id), relation: 'sales', object: PLATFORM }] });
+    await flushOutbox();
+    const relog = await agent();
+    await login(relog, 'sans2fa@wisal.ma', 'MotDePasse2026');
+    expect((await relog.get(`/api/finance/requests/${req.body.id}/documents`)).status).toBe(403);
+    expect((await relog.get(`/api/finance/documents/${docs.body.items[0].id}/link`)).status).toBe(403);
+    expect((await relog.get('/api/admin/crm/leads')).status).toBe(403);
+  });
 });
+

@@ -19,7 +19,8 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
     return;
   }
   if (err instanceof multer.MulterError) {
-    const message = err.code === 'LIMIT_FILE_SIZE' ? 'Fichier trop lourd (10 Mo maximum).' : err.code === 'LIMIT_FILE_COUNT' ? 'Trop de fichiers en une fois (10 maximum).' : 'Envoi de fichier invalide.';
+    // Le même message sert aux photos et aux documents : il indique les deux plafonds
+    const message = err.code === 'LIMIT_FILE_SIZE' ? 'Fichier trop lourd (10 Mo maximum pour une photo, 25 Mo pour un document).' : err.code === 'LIMIT_FILE_COUNT' ? 'Trop de fichiers en une fois (10 maximum).' : 'Envoi de fichier invalide.';
     res.status(400).json({ code: 'UPLOAD_ERROR', message });
     return;
   }

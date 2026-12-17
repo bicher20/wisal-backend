@@ -13,12 +13,13 @@ export const OTP_RESEND_COOLDOWN_SEC = 60;
 /** Crée un code (les précédents du même usage sont invalidés). Retourne le code en clair, à envoyer par email uniquement. */
 export async function issueOtp(db: DbOrTx, userId: string, purpose: Purpose): Promise<string> {
   const [last] = await db
-    .select({ createdAt: otpCodes.createdAt })
+    .select({ createdAt: otpCodes.createdAt, consumedAt: otpCodes.consumedAt })
     .from(otpCodes)
     .where(and(eq(otpCodes.userId, userId), eq(otpCodes.purpose, purpose)))
     .orderBy(desc(otpCodes.createdAt))
     .limit(1);
-  if (last && Date.now() - last.createdAt.getTime() < OTP_RESEND_COOLDOWN_SEC * 1000) {
+  // Délai anti-spam seulement si le dernier code est encore utilisable : un code déjà utilisé ne doit pas bloquer l'envoi d'un nouveau
+  if (last && !last.consumedAt && Date.now() - last.createdAt.getTime() < OTP_RESEND_COOLDOWN_SEC * 1000) {
     throw AppError.tooMany(`Patientez ${OTP_RESEND_COOLDOWN_SEC} secondes avant de demander un nouveau code.`);
   }
   await db

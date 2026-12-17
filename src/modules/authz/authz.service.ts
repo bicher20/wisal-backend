@@ -5,6 +5,7 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { db } from '../../db/client.js';
 import { getSetting } from '../settings/settings.service.js';
 import { logger } from '../../shared/utils/logger.js';
+import { requestContext } from '../../shared/utils/requestContext.js';
 import { fga, type Tuple } from './fga.js';
 
 export const PLATFORM = 'platform:wisal';
@@ -16,6 +17,7 @@ export const orgRef = (id: string) => `organization:${id}`;
  * Refus par défaut : si OpenFGA ne répond pas, l'accès est refusé (et l'incident est journalisé).
  */
 export async function check(userId: string, relation: string, object: string): Promise<boolean> {
+  if (await staffWithoutMfa(userId)) return false;
   try {
     const res = await fga().check({ user: userRef(userId), relation, object });
     return res.allowed === true;
@@ -27,8 +29,19 @@ export async function check(userId: string, relation: string, object: string): P
 
 /** Liste les objets d'un type sur lesquels l'utilisateur a une relation (filtrer une liste). */
 export async function listObjects(userId: string, relation: string, type: string): Promise<string[]> {
+  if (await staffWithoutMfa(userId)) return [];
   const res = await fga().listObjects({ user: userRef(userId), relation, type });
   return res.objects ?? [];
+}
+
+/**
+ * Membre de l'équipe connecté sans double authentification (si elle est exigée) : aucun droit accordé par OpenFGA,
+ * quelle que soit la route (admin, data room, pièces de financement, annonces…). Hors requête (worker), pas de restriction.
+ */
+async function staffWithoutMfa(userId: string): Promise<boolean> {
+  const ctx = requestContext.getStore();
+  if (!ctx || ctx.userId !== userId || ctx.kind !== 'staff' || ctx.mfa) return false;
+  return getSetting(db, 'security.staffMfaRequired');
 }
 
 /**

@@ -247,6 +247,19 @@ describe('nouvel appareil et double authentification', () => {
     expect(again.status).toBe(200);
   });
 
+  it('un code déjà utilisé n’empêche pas d’en recevoir un nouveau (reconnexion depuis un autre appareil juste après)', async () => {
+    await registeredAgent();
+    const first = await agent();
+    await first.post('/api/auth/login', { email: 'dr.amal@example.ma', password: 'MotDePasse2026' }).expect(202);
+    const code1 = lastOtpFor('dr.amal@example.ma');
+    await first.post('/api/auth/login/verify', { code: code1 }).expect(200);
+    // Second appareil, quelques secondes plus tard : un nouveau code doit être envoyé et fonctionner
+    const second = await agent();
+    await second.post('/api/auth/login', { email: 'dr.amal@example.ma', password: 'MotDePasse2026' }).expect(202);
+    const code2 = lastOtpFor('dr.amal@example.ma');
+    await second.post('/api/auth/login/verify', { code: code2 }).expect(200);
+  });
+
   it('l’équipe Wisal doit activer la double authentification pour accéder à l’admin', async () => {
     const reg = await registeredAgent({ email: 'nadia@wisal.ma', accountType: 'candidate', organizationName: undefined });
     const { users } = await import('../src/db/schema.js');
