@@ -95,10 +95,18 @@ Audit du 17/12/2026 des dépôts [allmedicaldental](https://github.com/FlintSolu
 
 Questions posées le 17/12/2026 pour la phase 1, à cocher une fois tranchées.
 
-- [ ] Immo : qui publie les annonces de locaux (agences, praticiens, propriétaires, équipe Wisal) ? Annonces gratuites ou payantes ?
-- [ ] Transfer : annonces anonymes avec accord de confidentialité ? Wisal accompagne-t-il la cession (commission) ou publie-t-il seulement ?
-- [ ] Finance : des banques ou sociétés de leasing sont-elles déjà partenaires ? Sinon, la demande va d’abord à l’équipe Wisal.
-- [ ] Equip : le catalogue vient-il d’All Medical Dental (import depuis son API) ou de plusieurs fournisseurs ?
+**Réponses du 17/12/2026 :**
+
+| Rubrique | Décision |
+| --- | --- |
+| Immo | Publient : agences immobilières, praticiens et propriétaires, et l’équipe Wisal. Annonces modérées avant publication. |
+| Transfer | Mise en relation qualifiée **et** accompagnement de la cession, sur le modèle des meilleures plateformes du secteur (benchmark à faire). |
+| Finance | Les banques et sociétés de leasing sont déjà partenaires, mais **toutes les demandes passent par l’équipe Wisal** avant transmission. Modèle inspiré des meilleurs comparateurs. |
+| Equip | Catalogue d’exemple créé sur le modèle des meilleurs sites ; l’équipe Wisal ajoute autant de produits qu’elle veut depuis l’admin. |
+| Principe général | Le client peut modifier tout ce qu’il veut depuis l’admin. |
+
+**Encore ouvertes :**
+
 - [ ] Leads : qui les traite chez le client, et comment le prévenir (email, tableau de bord) ?
 - [ ] Nom de domaine et hébergeur du VPS.
 - [ ] Espace partenaire : les partenaires ont-ils un accès pour voir leurs leads, ou les reçoivent-ils par email ?
