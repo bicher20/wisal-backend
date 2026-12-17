@@ -4,6 +4,9 @@ import { createApp } from '../src/app.js';
 import { db } from '../src/db/client.js';
 import { devOutbox } from '../src/shared/email/mailer.js';
 import { processOutboxBatch } from '../src/modules/outbox/outbox.processor.js';
+import { eq } from 'drizzle-orm';
+import { users } from '../src/db/schema.js';
+import { enqueueTuples, PLATFORM, userRef } from '../src/modules/authz/authz.service.js';
 
 export const app = createApp();
 
@@ -21,7 +24,9 @@ export async function agent() {
 }
 
 export async function resetDb() {
-  await db.execute(sql`truncate table audit_logs, credit_transactions, memberships, organizations, otp_codes, sessions, settings, outbox, users restart identity cascade`);
+  await db.execute(sql`truncate table notifications, lead_events, leads, lead_routing_rules, audit_logs, credit_transactions, memberships, organizations, otp_codes, sessions, settings, outbox, users restart identity cascade`);
+  await db.execute(sql`delete from lead_stages where is_system = false`);
+  await db.execute(sql`delete from lead_lost_reasons where is_system = false`);
   devOutbox.length = 0;
 }
 
@@ -59,4 +64,14 @@ export async function registeredAgent(over: Record<string, unknown> = {}) {
   await ag.post('/api/auth/register', user).expect(202);
   await ag.post('/api/auth/verify-email', { email: user.email, code: lastOtpFor(user.email as string) }).expect(200);
   return { ...ag, user };
+}
+
+/** Crée un membre de l'équipe Wisal connecté, avec une relation sur la plateforme (sales, moderator, super_admin…). */
+export async function staffAgent(email: string, relation: string) {
+  const ag = await registeredAgent({ email, accountType: 'candidate', organizationName: undefined });
+  const [u] = await db.select().from(users).where(eq(users.email, email));
+  await db.update(users).set({ kind: 'staff' }).where(eq(users.id, u!.id));
+  await enqueueTuples(db, { writes: [{ user: userRef(u!.id), relation, object: PLATFORM }] });
+  await flushOutbox();
+  return { ...ag, id: u!.id };
 }

@@ -1,0 +1,26 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { db } from '../../db/client.js';
+import { requireAuth } from '../../shared/middlewares/auth.js';
+import { validate } from '../../shared/middlewares/validate.js';
+import { audit } from '../audit/audit.service.js';
+import { PLATFORM, requireRelation } from '../authz/authz.service.js';
+import { getSetting, setSetting, SETTINGS, type SettingKey } from './settings.service.js';
+
+/** Réglages de la plateforme, modifiables par les super admins de l'équipe Wisal. */
+export const adminSettingsRouter = Router();
+adminSettingsRouter.use(requireAuth, requireRelation('can_manage_settings', () => PLATFORM));
+
+const keyParams = z.object({ key: z.enum(Object.keys(SETTINGS) as [SettingKey, ...SettingKey[]]) });
+
+adminSettingsRouter.get('/', async (_req, res) => {
+  const entries = await Promise.all((Object.keys(SETTINGS) as SettingKey[]).map(async (k) => [k, await getSetting(db, k)] as const));
+  res.json(Object.fromEntries(entries));
+});
+
+adminSettingsRouter.put('/:key', validate({ params: keyParams, body: z.strictObject({ value: z.unknown() }) }), async (req, res) => {
+  const key = req.params.key as SettingKey;
+  const value = await setSetting(db, key, req.body.value, req.auth!.userId);
+  await audit(db, { actorId: req.auth!.userId, action: 'settings.updated', targetType: 'setting', targetId: key, meta: { value }, ip: req.ip });
+  res.json({ key, value });
+});

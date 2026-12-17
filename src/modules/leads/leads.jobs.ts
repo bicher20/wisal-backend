@@ -1,0 +1,71 @@
+import { Queue } from 'bullmq';
+import { and, eq, gte, isNull, lt, sql } from 'drizzle-orm';
+import { isTest } from '../../config/env.js';
+import type { Db } from '../../db/client.js';
+import { leads, leadStages } from '../../db/schema.js';
+import { sendMail } from '../../shared/email/mailer.js';
+import { bullConnection } from '../../shared/jobs/redis.js';
+import { getSetting } from '../settings/settings.service.js';
+import { dailyDigestEmail } from './leads.emails.js';
+import type { Rubric } from './leads.schema.js';
+
+export const LEADS_QUEUE = 'leads';
+let queue: Queue | undefined;
+
+export function leadsQueue(): Queue {
+  queue ??= new Queue(LEADS_QUEUE, {
+    connection: bullConnection,
+    defaultJobOptions: { attempts: 5, backoff: { type: 'exponential', delay: 30_000 }, removeOnComplete: 1000, removeOnFail: 5000 },
+  });
+  return queue;
+}
+
+/** Planifie le contrôle SLA à l'échéance (identifiant de job = lead : jamais deux contrôles). */
+export async function scheduleSlaCheck(leadId: string, dueAt: Date): Promise<void> {
+  if (isTest) return;
+  await leadsQueue().add('sla-check', { leadId }, { jobId: `sla-${leadId}`, delay: Math.max(0, dueAt.getTime() - Date.now()) + 5_000 });
+}
+
+/** Tâches récurrentes : résumé quotidien à 8 h (heure du Maroc), balayage SLA toutes les 15 min. */
+export async function registerRecurringJobs(): Promise<void> {
+  const q = leadsQueue();
+  await q.upsertJobScheduler('daily-digest', { pattern: '0 8 * * *', tz: 'Africa/Casablanca' }, { name: 'daily-digest' });
+  await q.upsertJobScheduler('sla-sweep', { every: 15 * 60 * 1000 }, { name: 'sla-sweep' });
+}
+
+export async function closeLeadsQueue(): Promise<void> {
+  await queue?.close();
+}
+
+/** Résumé quotidien envoyé à l'équipe (leads de la veille, ouverts, en retard). */
+export async function sendDailyDigest(db: Db, now = new Date()): Promise<number> {
+  const recipients = await getSetting(db, 'leads.teamEmails');
+  if (recipients.length === 0) return 0;
+  const end = new Date(now);
+  end.setUTCHours(0, 0, 0, 0);
+  const start = new Date(end.getTime() - 24 * 3600_000);
+  const byRubric = (await db
+    .select({ rubric: leads.rubric, n: sql<number>`count(*)::int` })
+    .from(leads)
+    .where(and(gte(leads.createdAt, start), lt(leads.createdAt, end)))
+    .groupBy(leads.rubric)) as { rubric: Rubric; n: number }[];
+  const [open] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(leads)
+    .innerJoin(leadStages, eq(leadStages.id, leads.stageId))
+    .where(eq(leadStages.kind, 'open'));
+  const overdue = await db
+    .select({ id: leads.id, reference: leads.reference })
+    .from(leads)
+    .where(and(isNull(leads.firstContactAt), isNull(leads.closedAt), lt(leads.slaDueAt, now)))
+    .limit(30);
+  const mail = dailyDigestEmail({
+    date: new Intl.DateTimeFormat('fr-FR', { dateStyle: 'long', timeZone: 'Africa/Casablanca' }).format(start),
+    total: byRubric.reduce((s, r) => s + r.n, 0),
+    byRubric,
+    open: open?.n ?? 0,
+    overdue,
+  });
+  for (const to of recipients) await sendMail({ to, ...mail, tag: 'daily_digest' });
+  return recipients.length;
+}

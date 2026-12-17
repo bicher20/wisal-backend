@@ -8,6 +8,9 @@ import { env } from './config/env.js';
 import { authRouter } from './modules/auth/auth.routes.js';
 import { healthRouter } from './modules/health/health.routes.js';
 import { adminOrganizationsRouter } from './modules/organizations/organizations.routes.js';
+import { crmRouter, leadsRouter } from './modules/leads/leads.routes.js';
+import { notificationsRouter } from './modules/notifications/notifications.routes.js';
+import { adminSettingsRouter } from './modules/settings/settings.routes.js';
 import { csrfProtection } from './shared/middlewares/csrf.js';
 import { errorHandler, notFound } from './shared/middlewares/errorHandler.js';
 import { globalLimiter } from './shared/middlewares/rateLimit.js';
@@ -47,6 +50,10 @@ export function createApp() {
   api.use(csrfProtection);
   api.use('/auth', authRouter);
   api.use('/admin/organizations', adminOrganizationsRouter);
+  api.use('/leads', leadsRouter);
+  api.use('/notifications', notificationsRouter);
+  api.use('/admin/crm', crmRouter);
+  api.use('/admin/settings', adminSettingsRouter);
   app.use('/api', api);
 
   app.use(notFound);

@@ -205,6 +205,17 @@ Toute la chaîne (écriture double, copie, vérification, bascule, retour arriè
 - **Tests** : base PostgreSQL réelle remise à zéro + serveur OpenFGA officiel en mémoire ; 41 tests verts ; CI GitHub Actions (lint, types, tests du modèle OpenFGA, migrations à jour, tests, build, image Docker publiée sur ghcr.io).
 - **Audit du dépôt `FlintSolutions/ucpe-frontend`** ajouté à `01-audit-projets-flint.md`.
 
+## Moteur de leads et CRM livrés (17/12/2026)
+
+- Un seul moteur pour les 12 rubriques : chaque demande (`POST /api/leads`) porte sa rubrique, son type, l'objet concerné, la source (UTM, page d'arrivée, référent) et le consentement horodaté au partage avec les partenaires.
+- **Étapes du pipeline** (Nouveau, Contacté, Qualifié, Transmis au partenaire, Devis/offre, Gagné, Perdu) et **motifs de perte** (avec impact : exclusion du taux de conversion, relance après N jours) fournis par défaut ; l'équipe Wisal ajoute les siens depuis l'admin.
+- **Attribution automatique** par rubrique et ville, en tour de rôle entre les commerciaux désignés ; file commune sinon.
+- **SLA** en minutes ouvrées par rubrique (Finance/Transfer 60, Immo/Equip 240…), heures ouvrées et jours fériés réglables (fuseau Africa/Casablanca ; les fêtes religieuses, dont la date varie, sont à ajouter chaque année dans l'admin). Un appel, un email ou un message WhatsApp enregistré arrête le chrono ; contrôle planifié à l'échéance + balayage toutes les 15 min ; escalade unique (notification + email équipe).
+- **Alertes** : accusé de réception au praticien, email au commercial attribué et à l'équipe, notifications dans l'application, résumé quotidien à 8 h.
+- **Droits** : un membre « sales » voit tout ; un autre membre de l'équipe ne voit que ses leads attribués (OpenFGA). Transmission à un partenaire bloquée sans consentement. Facturation des partenaires suivie (statut facturé + audit).
+- **Tableau de bord** : volume par rubrique et par source, délai moyen de premier contact, taux de SLA respecté, taux de conversion, répartition par commercial.
+- Correctif : l'outbox compare son échéance à l'horloge de la base (évite qu'un droit tout juste écrit soit traité un cycle trop tard).
+
 ## Questions ouvertes
 
 Questions posées le 17/12/2026 pour la phase 1, à cocher une fois tranchées.

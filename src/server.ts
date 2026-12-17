@@ -2,6 +2,7 @@ import { env } from './config/env.js';
 import { createApp } from './app.js';
 import { pool } from './db/client.js';
 import { closeQueues } from './shared/jobs/queues.js';
+import { closeLeadsQueue } from './modules/leads/leads.jobs.js';
 import { redis } from './shared/jobs/redis.js';
 import { logger } from './shared/utils/logger.js';
 
@@ -13,7 +14,7 @@ const server = createApp().listen(env.PORT, () => {
 function shutdown(signal: string) {
   logger.info({ signal }, 'Arrêt en cours');
   server.close(async () => {
-    await Promise.allSettled([closeQueues(), pool.end(), redis.quit()]);
+    await Promise.allSettled([closeQueues(), closeLeadsQueue(), pool.end(), redis.quit()]);
     process.exit(0);
   });
   setTimeout(() => process.exit(1), 15_000).unref();

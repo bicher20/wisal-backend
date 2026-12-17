@@ -1,6 +1,8 @@
 import { Worker } from 'bullmq';
 import { db, pool } from './db/client.js';
 import { processOutboxBatch } from './modules/outbox/outbox.processor.js';
+import { LEADS_QUEUE, registerRecurringJobs, sendDailyDigest } from './modules/leads/leads.jobs.js';
+import { checkSla, overdueLeadIds } from './modules/leads/leads.service.js';
 import { deliverMail, type Mail } from './shared/email/mailer.js';
 import { QUEUES } from './shared/jobs/queues.js';
 import { bullConnection } from './shared/jobs/redis.js';
@@ -15,6 +17,21 @@ const emailWorker = new Worker<Mail>(QUEUES.emails, async (job) => deliverMail(j
   concurrency: 5,
 });
 emailWorker.on('failed', (job, err) => logger.error({ err, jobId: job?.id }, 'Échec envoi email'));
+
+const leadsWorker = new Worker<{ leadId?: string }>(
+  LEADS_QUEUE,
+  async (job) => {
+    if (job.name === 'sla-check' && job.data.leadId) return checkSla(db, job.data.leadId);
+    if (job.name === 'sla-sweep') {
+      for (const id of await overdueLeadIds(db)) await checkSla(db, id);
+      return;
+    }
+    if (job.name === 'daily-digest') return sendDailyDigest(db);
+  },
+  { connection: bullConnection, concurrency: 5 },
+);
+leadsWorker.on('failed', (job, err) => logger.error({ err, jobId: job?.id, name: job?.name }, 'Échec tâche leads'));
+void registerRecurringJobs().catch((err) => logger.error({ err }, 'Planification des tâches récurrentes'));
 
 let stopping = false;
 async function outboxLoop() {
@@ -33,7 +50,7 @@ logger.info('Worker Wisal démarré');
 
 async function shutdown() {
   stopping = true;
-  await emailWorker.close();
+  await Promise.allSettled([emailWorker.close(), leadsWorker.close()]);
   await pool.end();
   process.exit(0);
 }

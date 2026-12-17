@@ -25,7 +25,7 @@ export async function processOutboxBatch(db: Db, limit = 50): Promise<number> {
     const rows = await tx
       .select()
       .from(outbox)
-      .where(and(eq(outbox.status, 'pending'), lte(outbox.availableAt, new Date())))
+      .where(and(eq(outbox.status, 'pending'), lte(outbox.availableAt, sql`now()`)))
       .orderBy(asc(outbox.id))
       .limit(limit)
       .for('update', { skipLocked: true });

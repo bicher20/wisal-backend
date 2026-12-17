@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import {
   bigserial,
+  boolean,
   index,
   integer,
   jsonb,
@@ -236,3 +237,163 @@ export const outbox = pgTable(
 
 export type User = typeof users.$inferSelect;
 export type Organization = typeof organizations.$inferSelect;
+
+// ---------------------------------------------------------------- Leads et CRM
+
+export const rubric = pgEnum('rubric', [
+  'immo',
+  'transfer',
+  'finance',
+  'equip',
+  'career',
+  'academy',
+  'design',
+  'build',
+  'supply',
+  'campus',
+  'lab',
+  'media',
+]);
+
+export const stageKind = pgEnum('stage_kind', ['open', 'won', 'lost']);
+
+/** Étapes du pipeline : celles du système + celles ajoutées par l'équipe Wisal. */
+export const leadStages = pgTable(
+  'lead_stages',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    key: text('key').notNull(),
+    label: text('label').notNull(),
+    position: integer('position').notNull(),
+    kind: stageKind('kind').notNull().default('open'),
+    /** Étape qui compte comme « premier contact effectué » (arrête le chrono SLA). */
+    countsAsContact: boolean('counts_as_contact').notNull().default(false),
+    isSystem: boolean('is_system').notNull().default(false),
+    active: boolean('active').notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('lead_stages_key_uq').on(t.key)],
+);
+
+/** Motifs de perte, avec leur impact défini par l'admin. */
+export const leadLostReasons = pgTable(
+  'lead_lost_reasons',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    key: text('key').notNull(),
+    label: text('label').notNull(),
+    /** Exclu du taux de conversion (ex. doublon, spam). */
+    excludeFromConversion: boolean('exclude_from_conversion').notNull().default(false),
+    /** Relance automatique proposée après N jours (null = jamais). */
+    recontactAfterDays: integer('recontact_after_days'),
+    isSystem: boolean('is_system').notNull().default(false),
+    active: boolean('active').notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('lead_lost_reasons_key_uq').on(t.key)],
+);
+
+/** Règles d'attribution : par rubrique (et ville facultative), tour de rôle entre les commerciaux listés. */
+export const leadRoutingRules = pgTable('lead_routing_rules', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  rubric: rubric('rubric').notNull(),
+  city: text('city'),
+  assigneeIds: uuid('assignee_ids').array().notNull(),
+  cursor: integer('cursor').notNull().default(0),
+  priority: integer('priority').notNull().default(100),
+  active: boolean('active').notNull().default(true),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+export const leads = pgTable(
+  'leads',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    reference: text('reference').notNull(),
+    rubric: rubric('rubric').notNull(),
+    /** Type de demande dans la rubrique (contact_annonce, demande_financement, devis…). */
+    type: text('type').notNull(),
+    requesterId: uuid('requester_id')
+      .notNull()
+      .references(() => users.id),
+    subjectType: text('subject_type'),
+    subjectId: text('subject_id'),
+    city: text('city'),
+    message: text('message'),
+    data: jsonb('data').notNull().default({}),
+    stageId: uuid('stage_id')
+      .notNull()
+      .references(() => leadStages.id),
+    lostReasonId: uuid('lost_reason_id').references(() => leadLostReasons.id),
+    assigneeId: uuid('assignee_id').references(() => users.id),
+    source: jsonb('source').notNull().default({}),
+    partnerConsentAt: timestamp('partner_consent_at', { withTimezone: true }),
+    slaDueAt: timestamp('sla_due_at', { withTimezone: true }).notNull(),
+    firstContactAt: timestamp('first_contact_at', { withTimezone: true }),
+    escalatedAt: timestamp('escalated_at', { withTimezone: true }),
+    closedAt: timestamp('closed_at', { withTimezone: true }),
+    invoicedAt: timestamp('invoiced_at', { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex('leads_reference_uq').on(t.reference),
+    index('leads_stage_idx').on(t.stageId),
+    index('leads_assignee_idx').on(t.assigneeId),
+    index('leads_requester_idx').on(t.requesterId),
+    index('leads_rubric_created_idx').on(t.rubric, t.createdAt),
+    index('leads_sla_idx').on(t.slaDueAt),
+  ],
+);
+
+export const leadEventType = pgEnum('lead_event_type', [
+  'created',
+  'stage_changed',
+  'assigned',
+  'note',
+  'call',
+  'email',
+  'whatsapp',
+  'transferred_to_partner',
+  'sla_escalated',
+  'invoiced',
+]);
+
+/** Historique d'un lead (timeline du CRM). */
+export const leadEvents = pgTable(
+  'lead_events',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    leadId: uuid('lead_id')
+      .notNull()
+      .references(() => leads.id, { onDelete: 'cascade' }),
+    type: leadEventType('type').notNull(),
+    actorId: uuid('actor_id'),
+    body: text('body'),
+    meta: jsonb('meta'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('lead_events_lead_idx').on(t.leadId, t.createdAt)],
+);
+
+// ---------------------------------------------------------------- Notifications dans l'application
+
+export const notifications = pgTable(
+  'notifications',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    type: text('type').notNull(),
+    title: text('title').notNull(),
+    body: text('body'),
+    link: text('link'),
+    readAt: timestamp('read_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index('notifications_user_idx').on(t.userId, t.createdAt)],
+);
+
+export type Lead = typeof leads.$inferSelect;
