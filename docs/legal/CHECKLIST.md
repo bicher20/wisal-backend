@@ -1,0 +1,50 @@
+# Textes légaux — informations manquantes et questions pour le client et son conseil
+
+> Les cinq textes (mentions légales, confidentialité, conditions d'utilisation, cookies, CGV) existent en **projet préliminaire**, en français et en arabe, dans le CMS, au statut **brouillon**. Ils ne sont pas des documents juridiques validés. **Rien n'est publié tant que le client ne l'a pas approuvé explicitement.**
+> Contenu source : `src/modules/cms/legal/fr.ts` et `ar.ts` ; amorçage : `npm run seed:legal` (crée seulement les pages absentes, ne modifie jamais une page existante).
+
+## A. Informations d'identification à fournir (aucune n'a été inventée)
+
+- [ ] Raison sociale, forme juridique et capital de la société éditrice
+- [ ] Adresse complète du siège social
+- [ ] Ville et numéro du registre du commerce (RC)
+- [ ] ICE et identifiant fiscal (IF)
+- [ ] Téléphone et email de contact ; email dédié aux données personnelles (ex. donnees@wisal.ma) ; email de signalement ; adresse du service client (CGV)
+- [ ] Directeur de la publication (nom et qualité)
+- [ ] Hébergeur : dénomination exacte et adresse de Cap Connect ; pays exact du centre de données du VPS SSD-M (à demander à Cap Connect)
+- [ ] Numéro de dépôt de la marque Wisal à l'OMPIC (si existant)
+- [ ] Numéros de récépissé / autorisation CNDP : déclaration du traitement **et** transfert de données vers l'étranger
+- [ ] Juridiction compétente (mentions, CGU, CGV)
+
+## B. Questions pour le conseil juridique
+
+1. **CNDP et transferts** : le serveur est dans l'Union européenne ; Resend (emails), Google (connexion) et Cloudflare (cartes) peuvent traiter des données hors du Maroc. Quelle formalité exacte (déclaration, autorisation de transfert) et quelles garanties contractuelles avec chaque sous-traitant ?
+2. **Bases légales** (art. 4 loi 09-08) proposées dans le tableau de la politique de confidentialité : à valider, notamment l'intérêt légitime pour la sécurité et le consentement pour la transmission aux partenaires.
+3. **Durées de conservation à définir** (aucune purge automatique n'existe encore ; le développement suivra la décision) :
+   - demandes (leads) et messages avec l'équipe ;
+   - documents Finance et Transfer (salle de données) ;
+   - demandes faites sans compte ;
+   - journal des actions sensibles et sessions expirées.
+4. **Cookies** : la plateforme n'utilise que des cookies strictement nécessaires (wisal_at 15 min, wisal_rt 30 j, wisal_csrf 30 j, wisal_dev 180 j, wisal_lc 10 min). Confirmer qu'aucun bandeau de consentement n'est requis dans ce cas. Un bandeau sera indispensable si des outils de mesure d'audience ou pixels publicitaires sont ajoutés (prévu : « pixels sous consentement »).
+5. **Wisal Finance** : l'équipe transmet des demandes de financement à des banques et sociétés de leasing. Ce rôle d'intermédiation relève-t-il d'un statut réglementé (loi bancaire, intermédiaires en opérations bancaires) ? Rédaction de la clause « Wisal n'est pas un établissement de crédit ».
+6. **Responsabilité** : limites de responsabilité de l'intermédiaire, opposabilité aux consommateurs (loi n° 31-08).
+7. **Licence sur les contenus publiés** (annonces, photos) : périmètre et durée.
+8. **CGV** :
+   - liste des services payants réellement vendus au lancement (packs de crédits ; mise en avant « À la une » ; publicité sur devis) ;
+   - prix TTC et taux de TVA ;
+   - paiement par virement au lancement ; paiement en ligne CMI prévu (si applicable) ;
+   - droit de rétractation (loi n° 31-08) pour les clients non professionnels ;
+   - remboursement des crédits non utilisés, durée de validité des crédits ;
+   - délai de réponse aux réclamations ; mentions de facturation.
+9. **Âge minimum** des utilisateurs.
+10. **Sauvegardes hors serveur** (sauvegarde automatique Cap Connect) : sont-elles chiffrées et où sont-elles stockées ? À indiquer dans la section sécurité.
+11. **Traduction arabe** : relecture par un juriste arabophone ; en cas de divergence entre versions, laquelle prévaut ? (clause à ajouter si besoin).
+
+## C. Avant publication
+
+- [ ] Tous les repères `[À COMPLÉTER …]`, `[À VALIDER …]`, `[SI APPLICABLE]` (et `[يُستكمل …]`, `[يصادق …]`, `[عند الاقتضاء]` en arabe) remplacés ou supprimés
+- [ ] Sections « si applicable » des CGV gardées ou supprimées selon l'offre réelle
+- [ ] Bandeau « Projet préliminaire » retiré (premier bloc de chaque page)
+- [ ] Versions française et arabe concordantes
+- [ ] Approbation écrite du client (date, nom), puis publication depuis l'admin page par page
+- [ ] Vérifier sur le site : /mentions-legales, /confidentialite, /conditions, /cookies, /cgv et leurs équivalents /ar/…

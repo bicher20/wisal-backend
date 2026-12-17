@@ -720,6 +720,8 @@ export type Product = typeof products.$inferSelect;
 
 export const cmsPageType = pgEnum('cms_page_type', ['page', 'article', 'guide', 'faq', 'city', 'legal']);
 export const cmsStatus = pgEnum('cms_status', ['draft', 'scheduled', 'published', 'archived']);
+/** Langue d'une page : français par défaut, arabe (pages légales d'abord), anglais prévu. Une traduction = même type + même adresse, autre langue. */
+export const cmsLocale = pgEnum('cms_locale', ['fr', 'ar', 'en']);
 
 /** Contenu éditable par l'équipe Wisal : pages par blocs, articles, guides, FAQ, pages ville, textes légaux. */
 export const cmsPages = pgTable(
@@ -728,6 +730,7 @@ export const cmsPages = pgTable(
     id: uuid('id').primaryKey().defaultRandom(),
     type: cmsPageType('type').notNull(),
     slug: text('slug').notNull(),
+    locale: cmsLocale('locale').notNull().default('fr'),
     title: text('title').notNull(),
     excerpt: text('excerpt'),
     coverKey: text('cover_key'),
@@ -744,7 +747,7 @@ export const cmsPages = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [uniqueIndex('cms_pages_type_slug_uq').on(t.type, t.slug), index('cms_pages_status_idx').on(t.status, t.publishAt)],
+  (t) => [uniqueIndex('cms_pages_type_slug_locale_uq').on(t.type, t.slug, t.locale), index('cms_pages_status_idx').on(t.status, t.publishAt)],
 );
 
 /** Historique : les 30 dernières versions de chaque page, restaurables. */
