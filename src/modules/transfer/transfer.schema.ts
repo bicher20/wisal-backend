@@ -1,0 +1,91 @@
+import { z } from 'zod';
+
+/** Rubrique Transfer — inspirée de BizBuySell / BizQuest (annonce anonyme, NDA, dossier) et des cessions de cabinets. */
+export const TRANSFER_TRANSACTIONS = {
+  full_sale: 'Cession totale',
+  progressive_sale: 'Cession progressive',
+  collaboration: 'Collaboration en vue de cession',
+  association: 'Association (entrée au capital)',
+  wanted: 'Recherche de cabinet (repreneur)',
+} as const;
+
+export const PRACTICE_TYPES = {
+  general: 'Omnipratique',
+  orthodontics: 'Orthodontie',
+  implantology: 'Implantologie',
+  pediatric: 'Pédodontie',
+  periodontics: 'Parodontologie',
+  multi: 'Cabinet de groupe / centre',
+} as const;
+
+export const REVENUE_RANGES = {
+  lt_500k: 'Moins de 500 000 MAD',
+  '500k_1m': '500 000 à 1 M MAD',
+  '1m_2m': '1 à 2 M MAD',
+  '2m_4m': '2 à 4 M MAD',
+  gt_4m: 'Plus de 4 M MAD',
+} as const;
+
+const range = z.enum(Object.keys(REVENUE_RANGES) as [keyof typeof REVENUE_RANGES]);
+
+export const transferDetailsSchema = z.strictObject({
+  revenueRange: range.optional(),
+  profitRange: range.optional(),
+  chairs: z.number().int().min(1).max(50).optional(),
+  staffCount: z.number().int().min(0).max(200).optional(),
+  yearsActive: z.number().int().min(0).max(80).optional(),
+  premises: z.enum(['lease', 'owned']).optional(),
+  activePatientsRange: z.enum(['lt_500', '500_1500', '1500_3000', 'gt_3000']).optional(),
+  equipmentSummary: z.string().trim().max(1000).optional(),
+  reason: z.enum(['retirement', 'relocation', 'career_change', 'health', 'other']).optional(),
+  timeline: z.enum(['immediate', 'lt_6_months', '6_12_months', 'gt_12_months']).optional(),
+  accompanimentMonths: z.number().int().min(0).max(36).optional(),
+  priceVisible: z.boolean().default(false),
+  /** Annonce de recherche : budget et apport du repreneur. */
+  budgetMax: z.number().int().min(0).max(1_000_000_000).optional(),
+});
+
+const core = {
+  transaction: z.enum(Object.keys(TRANSFER_TRANSACTIONS) as [keyof typeof TRANSFER_TRANSACTIONS]),
+  category: z.enum(Object.keys(PRACTICE_TYPES) as [keyof typeof PRACTICE_TYPES]),
+  title: z.string().trim().min(10).max(120),
+  description: z.string().trim().min(50).max(6000),
+  city: z.string().trim().min(2).max(80),
+  district: z.string().trim().min(2).max(80).optional(),
+  price: z.number().int().min(0).max(1_000_000_000).optional(),
+  details: transferDetailsSchema.default({ priceVisible: false }),
+};
+
+export const createTransferSchema = z.strictObject(core).transform((v) => ({ ...v, priceUnit: v.price !== undefined ? 'total' : undefined }));
+export const updateTransferSchema = z.strictObject(core).partial();
+
+export const searchTransferQuery = z.object({
+  city: z.string().trim().max(80).optional(),
+  transaction: z.enum(Object.keys(TRANSFER_TRANSACTIONS) as [keyof typeof TRANSFER_TRANSACTIONS]).optional(),
+  category: z.enum(Object.keys(PRACTICE_TYPES) as [keyof typeof PRACTICE_TYPES]).optional(),
+  q: z.string().trim().max(100).optional(),
+  sort: z.enum(['recent', 'price_asc', 'price_desc']).default('recent'),
+  page: z.coerce.number().int().min(1).max(500).default(1),
+  perPage: z.coerce.number().int().min(1).max(48).default(24),
+});
+
+export const accessRequestSchema = z.strictObject({
+  message: z.string().trim().min(20, 'Présentez votre projet en quelques lignes.').max(3000),
+  acceptNda: z.literal(true, { message: 'Vous devez accepter l’engagement de confidentialité.' }),
+  ndaVersion: z.string().max(40),
+});
+
+export const valuationSchema = z.strictObject({
+  annualRevenue: z.number().int().min(50_000).max(100_000_000),
+  annualProfit: z.number().int().min(-10_000_000).max(100_000_000).optional(),
+  chairs: z.number().int().min(1).max(50),
+  yearsActive: z.number().int().min(0).max(80),
+  premisesOwned: z.boolean().default(false),
+  equipmentValue: z.number().int().min(0).max(50_000_000).optional(),
+});
+
+export const financeDealSchema = z.strictObject({
+  personalContribution: z.number().int().min(0).max(1_000_000_000).optional(),
+  message: z.string().trim().max(2000).optional(),
+  partnerConsent: z.boolean().default(false),
+});

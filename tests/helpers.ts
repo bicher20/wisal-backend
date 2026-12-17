@@ -24,7 +24,7 @@ export async function agent() {
 }
 
 export async function resetDb() {
-  await db.execute(sql`truncate table reports, favorites, listing_photos, listings, notifications, lead_events, leads, lead_routing_rules, audit_logs, credit_transactions, memberships, organizations, otp_codes, sessions, settings, outbox, users restart identity cascade`);
+  await db.execute(sql`truncate table document_access_logs, documents, access_requests, reports, favorites, listing_photos, listings, notifications, lead_events, leads, lead_routing_rules, audit_logs, credit_transactions, memberships, organizations, otp_codes, sessions, settings, outbox, users restart identity cascade`);
   await db.execute(sql`delete from lead_stages where is_system = false`);
   await db.execute(sql`delete from lead_lost_reasons where is_system = false`);
   devOutbox.length = 0;

@@ -52,7 +52,13 @@ type ListingData = {
   details: Record<string, unknown>;
 };
 
-export async function createListing(db: Db, rubric: Rubric, ownerId: string, data: ListingData): Promise<Listing> {
+export async function createListing(
+  db: Db,
+  rubric: Rubric,
+  ownerId: string,
+  data: ListingData,
+  extraTuples: (listingId: string) => { user: string; relation: string; object: string }[] = () => [],
+): Promise<Listing> {
   return db.transaction(async (tx) => {
     const [membership] = await tx
       .select({ organizationId: memberships.organizationId })
@@ -84,6 +90,7 @@ export async function createListing(db: Db, rubric: Rubric, ownerId: string, dat
         { user: PLATFORM, relation: 'platform', object: listingRef(listing.id) },
         { user: userRef(ownerId), relation: 'owner', object: listingRef(listing.id) },
         ...(listing.organizationId ? [{ user: orgRef(listing.organizationId), relation: 'organization', object: listingRef(listing.id) }] : []),
+        ...extraTuples(listing.id),
       ],
     });
     return listing;
@@ -224,6 +231,9 @@ async function photosFor(db: DbOrTx, ids: string[]) {
 const isLive = () => and(eq(listings.status, 'published'), sql`${listings.expiresAt} > now()`);
 
 function publicCard(l: Listing & { orgName?: string | null; orgVerified?: string | null }, photos: { small: string }[] = []) {
+  // Cession : annonce anonyme (jamais le nom de la structure), prix affiché seulement si le cédant l'a choisi
+  const anonymous = l.rubric === 'transfer';
+  const priceVisible = !anonymous || (l.details as { priceVisible?: boolean }).priceVisible === true;
   return {
     id: l.id,
     slug: l.slug,
@@ -233,12 +243,12 @@ function publicCard(l: Listing & { orgName?: string | null; orgVerified?: string
     title: l.title,
     city: l.city,
     district: l.district,
-    price: l.price,
-    priceUnit: l.priceUnit,
+    price: priceVisible ? l.price : null,
+    priceUnit: priceVisible ? l.priceUnit : null,
     surfaceM2: l.surfaceM2,
     featured: Boolean(l.featuredUntil && l.featuredUntil > new Date()),
     verified: l.orgVerified === 'approved',
-    publisher: l.orgName ?? null,
+    publisher: anonymous ? null : (l.orgName ?? null),
     publishedAt: l.publishedAt,
     photo: photos[0]?.small ?? null,
     photosCount: photos.length,
@@ -323,8 +333,8 @@ export async function getListingBySlug(db: Db, rubric: Rubric, slug: string, vie
     ...publicCard({ ...l, orgName: row.orgName, orgVerified: row.orgVerified }, photos),
     description: l.description,
     details: l.details,
-    lat: roundCoord(l.lat),
-    lng: roundCoord(l.lng),
+    lat: l.rubric === 'transfer' ? null : roundCoord(l.lat),
+    lng: l.rubric === 'transfer' ? null : roundCoord(l.lng),
     contactMode: l.contactMode,
     photos,
     ...(canEdit ? { status: l.status, rejectionReason: l.rejectionReason, addressPrivate: l.addressPrivate, viewsCount: l.viewsCount, contactsCount: l.contactsCount, expiresAt: l.expiresAt } : {}),

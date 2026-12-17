@@ -14,6 +14,8 @@ import { adminSettingsRouter } from './modules/settings/settings.routes.js';
 import { immoRouter } from './modules/immo/immo.routes.js';
 import { moderationRouter } from './modules/moderation/moderation.routes.js';
 import { favoritesRouter } from './modules/listings/favorites.routes.js';
+import { adminTransferRouter, transferRouter } from './modules/transfer/transfer.routes.js';
+import { filesRouter } from './modules/documents/files.routes.js';
 import { csrfProtection } from './shared/middlewares/csrf.js';
 import { errorHandler, notFound } from './shared/middlewares/errorHandler.js';
 import { globalLimiter } from './shared/middlewares/rateLimit.js';
@@ -60,6 +62,9 @@ export function createApp() {
   api.use('/admin/moderation', moderationRouter);
   api.use('/immo', immoRouter);
   api.use('/favorites', favoritesRouter);
+  api.use('/transfer', transferRouter);
+  api.use('/admin/transfer', adminTransferRouter);
+  api.use('/files', filesRouter);
   app.use('/api', api);
 
   app.use(notFound);

@@ -508,3 +508,70 @@ export const reports = pgTable(
 );
 
 export type Listing = typeof listings.$inferSelect;
+
+// ---------------------------------------------------------------- Transfer : accès aux dossiers et data room
+
+export const accessRequestStatus = pgEnum('access_request_status', ['requested', 'prequalified', 'approved', 'declined']);
+
+/** Demande d'accès au dossier d'une cession : NDA accepté, pré-qualification Wisal, validation du cédant. */
+export const accessRequests = pgTable(
+  'access_requests',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    listingId: uuid('listing_id')
+      .notNull()
+      .references(() => listings.id, { onDelete: 'cascade' }),
+    buyerId: uuid('buyer_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    status: accessRequestStatus('status').notNull().default('requested'),
+    message: text('message'),
+    ndaVersion: text('nda_version').notNull(),
+    ndaAcceptedAt: timestamp('nda_accepted_at', { withTimezone: true }).notNull(),
+    ndaIp: text('nda_ip'),
+    ndaUserAgent: text('nda_user_agent'),
+    leadId: uuid('lead_id').references(() => leads.id),
+    decidedById: uuid('decided_by_id'),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex('access_requests_listing_buyer_uq').on(t.listingId, t.buyerId), index('access_requests_status_idx').on(t.status)],
+);
+
+export const scanStatus = pgEnum('scan_status', ['pending', 'clean', 'infected', 'skipped']);
+
+/** Document privé (data room, pièces de vérification, CV…). Jamais servi directement : lien signé après contrôle des droits. */
+export const documents = pgTable(
+  'documents',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    /** Contexte : data room d'une annonce, organisation, utilisateur. */
+    contextType: text('context_type').notNull(),
+    contextId: uuid('context_id').notNull(),
+    storageKey: text('storage_key').notNull(),
+    filename: text('filename').notNull(),
+    mime: text('mime').notNull(),
+    sizeBytes: integer('size_bytes').notNull(),
+    sha256: text('sha256').notNull(),
+    scanStatus: scanStatus('scan_status').notNull().default('pending'),
+    uploadedById: uuid('uploaded_by_id').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('documents_context_idx').on(t.contextType, t.contextId)],
+);
+
+/** Journal des consultations de documents (qui a téléchargé quoi, quand). */
+export const documentAccessLogs = pgTable(
+  'document_access_logs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    documentId: uuid('document_id')
+      .notNull()
+      .references(() => documents.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id').notNull(),
+    ip: text('ip'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('document_access_document_idx').on(t.documentId, t.createdAt)],
+);

@@ -232,8 +232,16 @@ Toute la chaîne (écriture double, copie, vérification, bascule, retour arriè
 
 - Les 3 premières pistes (Atlas, Zellige, Clinique) sont **écartées** : jugées trop classiques, pas assez « produit », look trop IA et générique.
 - Nouvelle approche : partir d'une **vraie bibliothèque de composants** (gratuite, MIT) et montrer de vrais écrans produit. Marouane s'intéresse aux trois : **Untitled UI React, HeroUI v3, Mantine**.
-- Même écran (recherche Immo avec carte) décliné dans les trois styles : https://claude.ai/artifact/F8shWdNQjaSz2hv1XWkFBX — en attente du choix.
+- Même écran (recherche Immo avec carte) décliné dans les trois styles : https://claude.ai/artifact/F8shWdNQjaSz2hv1XWkFBX.
+- **Choix de Marouane (17/12/2026) : piste B — HeroUI v3** (Tailwind 4 + React Aria) : moderne, chaleureux, grands arrondis, surfaces douces. Couleurs de la maquette : terre cuite #C2410C (marque), vert #0F766E (accent), neutres zinc ; polices Bricolage Grotesque (titres) + Figtree (texte). Logo et charte complète à finaliser sur cette base.
 - Piste à proposer : site public sur Untitled UI ou HeroUI, admin/CRM sur Mantine (le plus complet pour les tableaux, dates, graphiques), avec les mêmes couleurs et polices partout.
+
+## Rubrique Transfer livrée côté API (17/12/2026)
+
+- Annonce de cession **anonyme** : jamais le nom de la structure, pas de position, prix affiché seulement si le cédant le choisit. Transactions : cession totale, progressive, collaboration, association, **recherche de cabinet** (publiée par un repreneur).
+- **Accès au dossier en 3 étapes** : (1) le repreneur accepte l'engagement de confidentialité (texte versionné rédigé par Claude, `src/modules/transfer/transfer.nda.ts`, version, date, IP et navigateur enregistrés) et présente son projet → lead Transfer ; (2) l'équipe Wisal pré-qualifie ou refuse ; (3) le cédant ouvre la data room. Relecture du NDA par un avocat recommandée.
+- **Data room** : documents privés (PDF, images, Word, Excel ; 25 Mo ; type détecté par le contenu ; antivirus ClamAV obligatoire en production), téléchargement uniquement par **lien signé de 5 minutes lié à l'utilisateur**, journal des consultations visible du cédant.
+- **Estimation indicative** (coefficients réglables dans l'admin), **« Financer cette reprise »** (lead Finance prérempli vers l'équipe Wisal), **formules de rémunération** (3 proposées, l'équipe Wisal choisit la formule active, appliquée automatiquement).
 
 ## Questions ouvertes
 

@@ -1,0 +1,167 @@
+import { and, desc, eq } from 'drizzle-orm';
+import type { Db } from '../../db/client.js';
+import { accessRequests, listings, users, type Listing } from '../../db/schema.js';
+import { AppError } from '../../shared/utils/AppError.js';
+import { audit } from '../audit/audit.service.js';
+import { check, enqueueTuples, userRef } from '../authz/authz.service.js';
+import { createLead } from '../leads/leads.service.js';
+import { notify } from '../notifications/notifications.service.js';
+import { getSetting } from '../settings/settings.service.js';
+import { getListingOr404 } from '../listings/listings.service.js';
+import { NDA_VERSION } from './transfer.nda.js';
+
+export const roomRef = (listingId: string) => `data_room:${listingId}`;
+
+async function liveTransfer(db: Db, listingId: string): Promise<Listing> {
+  const l = await getListingOr404(db, listingId);
+  if (l.rubric !== 'transfer' || l.status !== 'published') throw AppError.notFound('Annonce introuvable.');
+  return l;
+}
+
+/** Demande d'accès au dossier : NDA accepté (version, date, IP, navigateur), lead Transfer créé pour l'équipe Wisal. */
+export async function requestAccess(
+  db: Db,
+  input: { listingId: string; buyerId: string; message: string; ndaVersion: string; ip?: string | undefined; userAgent?: string | undefined },
+) {
+  const l = await liveTransfer(db, input.listingId);
+  if (l.transaction === 'wanted') throw AppError.badRequest('NOT_A_SALE', 'Cette annonce est une recherche : contactez l’équipe Wisal.');
+  if (l.ownerId === input.buyerId) throw AppError.badRequest('OWN_LISTING', 'Il s’agit de votre propre annonce.');
+  if (input.ndaVersion !== NDA_VERSION) throw AppError.conflict('NDA_OUTDATED', 'L’engagement de confidentialité a été mis à jour : relisez-le avant d’accepter.');
+  const [existing] = await db.select().from(accessRequests).where(and(eq(accessRequests.listingId, l.id), eq(accessRequests.buyerId, input.buyerId)));
+  if (existing) throw AppError.conflict('ALREADY_REQUESTED', 'Vous avez déjà demandé l’accès à ce dossier.');
+
+  const lead = await createLead(db, input.buyerId, {
+    rubric: 'transfer',
+    type: 'demande_dossier',
+    subjectType: 'listing',
+    subjectId: l.id,
+    city: l.city,
+    message: input.message,
+    data: { listingTitle: l.title },
+    source: {},
+    partnerConsent: false,
+  });
+  const [req] = await db
+    .insert(accessRequests)
+    .values({
+      listingId: l.id,
+      buyerId: input.buyerId,
+      message: input.message,
+      ndaVersion: NDA_VERSION,
+      ndaAcceptedAt: new Date(),
+      ndaIp: input.ip ?? null,
+      ndaUserAgent: input.userAgent?.slice(0, 400) ?? null,
+      leadId: lead.id,
+    })
+    .returning();
+  await audit(db, { actorId: input.buyerId, action: 'transfer.nda_accepted', targetType: 'listing', targetId: l.id, ip: input.ip, meta: { ndaVersion: NDA_VERSION } });
+  return req!;
+}
+
+/** Étape 1 — l'équipe Wisal pré-qualifie (ou refuse) le repreneur. */
+export async function staffReview(db: Db, requestId: string, decision: 'prequalify' | 'decline', actorId: string) {
+  const [req] = await db.select().from(accessRequests).where(eq(accessRequests.id, requestId));
+  if (!req) throw AppError.notFound('Demande introuvable.');
+  if (req.status !== 'requested') throw AppError.conflict('ALREADY_DECIDED', 'Demande déjà traitée.');
+  const status = decision === 'prequalify' ? 'prequalified' : 'declined';
+  const [u] = await db.update(accessRequests).set({ status, decidedById: actorId, decidedAt: new Date() }).where(eq(accessRequests.id, req.id)).returning();
+  const l = await getListingOr404(db, req.listingId);
+  if (status === 'prequalified') {
+    await notify(db, { userId: l.ownerId, type: 'transfer.access_request', title: 'Un repreneur qualifié demande votre dossier', body: l.title, link: `/mon-espace/cessions/${l.id}` });
+  } else {
+    await notify(db, { userId: req.buyerId, type: 'transfer.declined', title: 'Demande de dossier non retenue', body: 'L’équipe Wisal vous recontacte pour d’autres opportunités.' });
+  }
+  await audit(db, { actorId, action: `transfer.access_${status}`, targetType: 'access_request', targetId: req.id });
+  return u!;
+}
+
+/** Étape 2 — le cédant (ou l'équipe Wisal) ouvre la data room au repreneur pré-qualifié. */
+export async function sellerDecide(db: Db, listing: Listing, requestId: string, decision: 'approve' | 'decline', actorId: string) {
+  return db.transaction(async (tx) => {
+    const [req] = await tx.select().from(accessRequests).where(and(eq(accessRequests.id, requestId), eq(accessRequests.listingId, listing.id))).for('update');
+    if (!req) throw AppError.notFound('Demande introuvable.');
+    if (req.status !== 'prequalified') throw AppError.conflict('NOT_PREQUALIFIED', 'Cette demande doit d’abord être pré-qualifiée par l’équipe Wisal.');
+    const status = decision === 'approve' ? 'approved' : 'declined';
+    const [u] = await tx.update(accessRequests).set({ status, decidedById: actorId, decidedAt: new Date() }).where(eq(accessRequests.id, req.id)).returning();
+    if (status === 'approved') {
+      await enqueueTuples(tx, { writes: [{ user: userRef(req.buyerId), relation: 'viewer', object: roomRef(listing.id) }] });
+    }
+    await notify(tx, {
+      userId: req.buyerId,
+      type: status === 'approved' ? 'transfer.access_granted' : 'transfer.declined',
+      title: status === 'approved' ? 'Accès au dossier accordé' : 'Demande de dossier non retenue',
+      body: listing.title,
+      link: status === 'approved' ? `/transfer/dossier/${listing.id}` : undefined,
+    });
+    await audit(tx, { actorId, action: `transfer.access_${status}`, targetType: 'access_request', targetId: req.id });
+    return u!;
+  });
+}
+
+/** Accès en lecture à la data room : propriétaire, éditeurs autorisés, ou repreneur approuvé. */
+export async function assertRoomAccess(db: Db, listing: Listing, userId: string): Promise<'editor' | 'viewer'> {
+  if (listing.ownerId === userId || (await check(userId, 'can_edit', `listing:${listing.id}`))) return 'editor';
+  const [req] = await db
+    .select({ status: accessRequests.status })
+    .from(accessRequests)
+    .where(and(eq(accessRequests.listingId, listing.id), eq(accessRequests.buyerId, userId)));
+  if (req?.status === 'approved') return 'viewer';
+  if (await check(userId, 'can_view', roomRef(listing.id))) return 'viewer';
+  throw AppError.forbidden('Accès au dossier réservé aux repreneurs approuvés.');
+}
+
+export async function listRequests(db: Db, where: { listingId?: string; status?: 'requested' | 'prequalified' | 'approved' | 'declined' }) {
+  return db
+    .select({
+      id: accessRequests.id,
+      listingId: accessRequests.listingId,
+      listingTitle: listings.title,
+      status: accessRequests.status,
+      message: accessRequests.message,
+      ndaVersion: accessRequests.ndaVersion,
+      ndaAcceptedAt: accessRequests.ndaAcceptedAt,
+      createdAt: accessRequests.createdAt,
+      buyer: { id: users.id, firstName: users.firstName, lastName: users.lastName, accountType: users.accountType },
+    })
+    .from(accessRequests)
+    .innerJoin(users, eq(users.id, accessRequests.buyerId))
+    .innerJoin(listings, eq(listings.id, accessRequests.listingId))
+    .where(and(where.listingId ? eq(accessRequests.listingId, where.listingId) : undefined, where.status ? eq(accessRequests.status, where.status) : undefined))
+    .orderBy(desc(accessRequests.createdAt));
+}
+
+/** Fourchette indicative, à confirmer par un expert. Coefficients réglables dans l'admin. */
+export async function estimateValue(
+  db: Db,
+  input: { annualRevenue: number; annualProfit?: number | undefined; chairs: number; yearsActive: number; premisesOwned: boolean; equipmentValue?: number | undefined },
+) {
+  const c = await getSetting(db, 'transfer.valuation');
+  const bonus = 1 + Math.min(input.yearsActive * c.seniorityBonusPerYear, c.seniorityBonusMax) + Math.max(0, input.chairs - 1) * c.chairBonus;
+  const round = (v: number) => Math.round(v / 10_000) * 10_000;
+  const goodwillLow = round(input.annualRevenue * c.revenueMultipleLow * bonus);
+  const goodwillHigh = round(input.annualRevenue * c.revenueMultipleHigh * bonus);
+  const equipment = input.equipmentValue ?? 0;
+  return {
+    goodwill: { low: goodwillLow, high: goodwillHigh },
+    equipment,
+    total: { low: goodwillLow + equipment, high: goodwillHigh + equipment },
+    premisesNote: input.premisesOwned ? 'Les murs sont estimés séparément (voir la rubrique Immo).' : null,
+    disclaimer: 'Fourchette indicative calculée à partir de ratios du marché. Elle ne remplace pas l’expertise d’un professionnel (expert-comptable, évaluateur).',
+  };
+}
+
+/** « Financer cette reprise » : lead Finance prérempli, traité par l'équipe Wisal. */
+export async function financeDeal(db: Db, listingId: string, userId: string, input: { personalContribution?: number | undefined; message?: string | undefined; partnerConsent: boolean }) {
+  const l = await liveTransfer(db, listingId);
+  return createLead(db, userId, {
+    rubric: 'finance',
+    type: 'financement_reprise',
+    subjectType: 'listing',
+    subjectId: l.id,
+    city: l.city,
+    message: input.message,
+    data: { purpose: 'reprise', listingTitle: l.title, askingPrice: l.price, personalContribution: input.personalContribution ?? null },
+    source: {},
+    partnerConsent: input.partnerConsent,
+  });
+}

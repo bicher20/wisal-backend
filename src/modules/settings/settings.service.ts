@@ -14,6 +14,40 @@ export const SETTINGS = {
   'organizations.autoPublishAfterApproval': { schema: z.boolean(), default: true },
   /** Mode de contact par défaut des nouvelles annonces : via l'équipe Wisal ou direct (téléphone visible). */
   'listings.defaultContactMode': { schema: z.enum(['wisal', 'direct']), default: 'wisal' as 'wisal' | 'direct' },
+  /** Estimation indicative d'un cabinet : coefficients appliqués au chiffre d'affaires annuel (réglables par l'équipe Wisal). */
+  'transfer.valuation': {
+    schema: z.object({
+      revenueMultipleLow: z.number().min(0).max(5),
+      revenueMultipleHigh: z.number().min(0).max(5),
+      seniorityBonusPerYear: z.number().min(0).max(0.05),
+      seniorityBonusMax: z.number().min(0).max(0.5),
+      chairBonus: z.number().min(0).max(0.2),
+    }),
+    default: { revenueMultipleLow: 0.4, revenueMultipleHigh: 0.7, seniorityBonusPerYear: 0.01, seniorityBonusMax: 0.1, chairBonus: 0.03 },
+  },
+  /** Formules de rémunération proposées par Wisal pour l'accompagnement d'une cession ; l'équipe choisit la formule active. */
+  'transfer.feeFormulas': {
+    schema: z.object({
+      active: z.string(),
+      formulas: z.array(
+        z.object({
+          key: z.string().regex(/^[a-z_]{2,40}$/),
+          label: z.string().min(2).max(80),
+          fixedFeeMad: z.number().int().min(0),
+          successFeePercent: z.number().min(0).max(20),
+          description: z.string().max(500),
+        }),
+      ).min(1),
+    }).refine((v) => v.formulas.some((f) => f.key === v.active), 'La formule active doit exister.'),
+    default: {
+      active: 'mixed',
+      formulas: [
+        { key: 'free_listing', label: 'Annonce simple', fixedFeeMad: 0, successFeePercent: 0, description: 'Publication anonyme et mise en relation, sans accompagnement.' },
+        { key: 'mixed', label: 'Accompagnement', fixedFeeMad: 15000, successFeePercent: 3, description: 'Forfait d’accompagnement + commission au succès.' },
+        { key: 'success_only', label: 'Au succès', fixedFeeMad: 0, successFeePercent: 5, description: 'Aucun frais tant que la cession n’est pas signée.' },
+      ],
+    },
+  },
   /** Délai de premier contact (minutes ouvrées) par rubrique. */
   'leads.slaMinutes': {
     schema: z.record(z.string(), z.number().int().min(5).max(10_080)),

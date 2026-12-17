@@ -27,6 +27,9 @@ const schema = z
     OPENFGA_STORE_ID: z.string().optional().transform((v) => (v ? v : undefined)),
     OPENFGA_MODEL_ID: z.string().optional().transform((v) => (v ? v : undefined)),
 
+    /** Antivirus ClamAV (démon clamd, port 3310). Obligatoire en production pour les documents privés. */
+    CLAMAV_HOST: z.string().optional().transform((v) => (v ? v : undefined)),
+    CLAMAV_PORT: z.coerce.number().int().default(3310),
     STORAGE_DRIVER: z.enum(['local']).default('local'),
     STORAGE_LOCAL_ROOT: z.string().default('./storage'),
     MEDIA_PUBLIC_URL: z.url(),
@@ -34,6 +37,9 @@ const schema = z
   .superRefine((v, ctx) => {
     if (v.NODE_ENV === 'production' && !v.RESEND_API_KEY) {
       ctx.addIssue({ code: 'custom', path: ['RESEND_API_KEY'], message: 'obligatoire en production' });
+    }
+    if (v.NODE_ENV === 'production' && !v.CLAMAV_HOST) {
+      ctx.addIssue({ code: 'custom', path: ['CLAMAV_HOST'], message: 'obligatoire en production (antivirus des documents)' });
     }
   });
 
