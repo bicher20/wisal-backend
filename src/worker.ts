@@ -8,6 +8,8 @@ import { publishScheduled } from './modules/cms/cms.service.js';
 import { runAlerts } from './modules/alerts/alerts.service.js';
 import { endStalePromotions } from './modules/promotions/promotions.service.js';
 import { runApplicationReminders } from './modules/career/career.service.js';
+import { ACADEMY_REMINDERS_JOB, registerAcademyJobs } from './modules/academy/academy.jobs.js';
+import { runReminders } from './modules/academy/academy.service.js';
 import { deliverMail, type Mail } from './shared/email/mailer.js';
 import { QUEUES } from './shared/jobs/queues.js';
 import { bullConnection } from './shared/jobs/redis.js';
@@ -37,11 +39,13 @@ const leadsWorker = new Worker<{ leadId?: string }>(
     if (job.name === 'search-alerts') return runAlerts(db);
     if (job.name === 'promotions-expire') return endStalePromotions(db);
     if (job.name === 'career-reminders') return runApplicationReminders(db);
+    if (job.name === ACADEMY_REMINDERS_JOB) return runReminders(db);
   },
   { connection: bullConnection, concurrency: 5 },
 );
 leadsWorker.on('failed', (job, err) => logger.error({ err, jobId: job?.id, name: job?.name }, 'Échec tâche leads'));
 void registerRecurringJobs().catch((err) => logger.error({ err }, 'Planification des tâches récurrentes'));
+void registerAcademyJobs().catch((err) => logger.error({ err }, 'Planification des rappels Academy'));
 
 let stopping = false;
 async function outboxLoop() {
