@@ -23,9 +23,9 @@ Pourquoi 8 Go : l'antivirus ClamAV garde environ 1,2 Go de signatures en mémoir
 
 Disque : 80 Go couvrent le système, les images Docker, la base et plusieurs milliers d'annonces avec photos. Au-delà, on passe au stockage externe S3 (procédure de migration prévue, voir `docs/00-decisions.md`).
 
-> **Décision à prendre (Marouane / client) : où héberger.** Le site affiche « Vos données restent au Maroc ». Deux options :
-> - **Hébergeur au Maroc** (ex. offres cloud de Maroc Telecom, N+One, Genious…) : la promesse est tenue telle quelle.
-> - **Hébergeur européen** (Hetzner, OVHcloud… moins cher, très fiable) : il faut alors une **autorisation de transfert de la CNDP** (loi 09-08) et retirer cette phrase du site.
+> **Décision du 17/12/2026 (Marouane) : VPS SSD - M chez Capconnect** — 6 vCPU, 12 Go de RAM, 200 Go SSD, port 300 Mbit/s, datacenter dans l'Union européenne, avec la **sauvegarde automatique Capconnect** activée (copie hors serveur ; confirmer avec Capconnect qu'elle est stockée ailleurs que sur le serveur lui-même).
+> Ce choix couvre largement le minimum ci-dessus (marge pour l'antivirus, la construction du site et la croissance) et regroupe domaine et serveur chez le même fournisseur.
+> **Conséquence légale :** les données personnelles sont hébergées hors du Maroc. Le client doit faire sa déclaration CNDP (loi 09-08) en y déclarant le transfert vers l'Union européenne (procédure « demande de transfert à l'étranger » sur cndp.ma) ; à faire confirmer par son conseil. Le site ne promet pas d'hébergement au Maroc.
 
 ## 2. Préparer le serveur
 
@@ -170,7 +170,7 @@ crontab -e
 # 30 3 * * * cd /opt/wisal/wisal-backend && ./deploy/backup.sh >> /var/log/wisal-backup.log 2>&1
 ```
 
-Une sauvegarde qui reste sur le VPS ne protège pas d'une panne du VPS : **configurer la copie externe avant la mise en ligne**.
+Une sauvegarde qui reste sur le VPS ne protège pas d'une panne du VPS : la **sauvegarde automatique Capconnect** (choisie le 17/12/2026) sert de copie externe ; vérifier avant la mise en ligne qu'elle est conservée hors du serveur et tester une restauration. `RCLONE_REMOTE` reste disponible pour une seconde copie.
 
 Restauration (à tester une fois par mois sur un serveur de test) :
 
@@ -210,7 +210,7 @@ git -C ../wisal-front pull && $DC build front && $DC up -d front
 ## 11. Checklist de mise en ligne
 
 - [ ] Domaine wisal.ma réactivé chez Capconnect, enregistrements A (+ CAA) en place et propagés
-- [ ] Hébergement choisi (Maroc, ou étranger + autorisation CNDP et phrase « données au Maroc » retirée)
+- [ ] VPS SSD - M Capconnect commandé, sauvegarde automatique active ; déclaration CNDP avec transfert vers l'UE déposée
 - [ ] `.env` complet, en `chmod 600`, secrets uniques générés avec `openssl rand -hex 32`
 - [ ] `$DC config -q` et `caddy validate` sans erreur ; tous les services « healthy »
 - [ ] Certificats HTTPS délivrés pour wisal.ma, www, api, media, admin
