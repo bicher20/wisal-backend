@@ -291,6 +291,14 @@ Toute la chaîne (écriture double, copie, vérification, bascule, retour arriè
 - **Journal d'audit** consultable (filtres par auteur, action, cible, période).
 - **Page d'accueil admin** : leads du jour / 7 jours, ouverts, non attribués, en retard ; files à traiter (annonces, reventes, structures, praticiens, demandes de dossier, signalements) ; utilisateurs ; annonces en ligne.
 
+## Crédits, Google, publicité (17/12/2026, réponses de Marouane)
+
+- **Usage des crédits** : débloquer des **CV** (Career). Coût réglable (1 crédit par défaut). Autres usages recommandés à valider (voir réponse dans le chat).
+- **Attribution par l'équipe** sur demande (téléphone, email, **chat**, virement reçu, geste commercial) : canal et motif obligatoires, packs de crédits (Découverte 10, Pro 50, Cabinet 150 ; prix à définir), notification à l'utilisateur, audit. Le solde ne peut jamais devenir négatif ; une dépense est verrouillée (pas de double débit en parallèle) et idempotente.
+- **Chat** : à prévoir (demande de Marouane) — périmètre à valider.
+- **Connexion Google** : aucun identifiant OAuth « Wisal » dans la console Google vérifiée (projets Flowify, Maps…). Recommandation : un projet Google Cloud dédié « Wisal » (écran de consentement au nom de Wisal), créé quand le domaine existe ; code prêt à recevoir `GOOGLE_CLIENT_ID`.
+- **Publicité** : entièrement gérée par l'équipe Wisal (pas de tarification publique ni de libre-service annonceur).
+
 ## Questions ouvertes
 
 Questions posées le 17/12/2026 pour la phase 1, à cocher une fois tranchées.

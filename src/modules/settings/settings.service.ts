@@ -13,6 +13,17 @@ export const SETTINGS = {
   'credits.referral.referee': { schema: z.number().int().min(0).max(1000), default: 2 },
   /** Double authentification obligatoire pour l'équipe Wisal (espace admin). */
   'security.staffMfaRequired': { schema: z.boolean(), default: true },
+  /** Coût en crédits des actions payantes (Career : débloquer un CV). */
+  'credits.costs': { schema: z.object({ cvUnlock: z.number().int().min(0).max(100) }), default: { cvUnlock: 1 } },
+  /** Packs de crédits proposés (payés par virement, crédités par l'équipe ; paiement en ligne plus tard). */
+  'credits.packs': {
+    schema: z.array(z.object({ key: z.string().regex(/^[a-z0-9_]{2,30}$/), label: z.string().min(2).max(60), credits: z.number().int().min(1).max(10_000), priceMad: z.number().int().min(0) })).max(10),
+    default: [
+      { key: 'starter', label: 'Découverte', credits: 10, priceMad: 0 },
+      { key: 'pro', label: 'Pro', credits: 50, priceMad: 0 },
+      { key: 'cabinet', label: 'Cabinet', credits: 150, priceMad: 0 },
+    ] as { key: string; label: string; credits: number; priceMad: number }[],
+  },
   'organizations.autoPublishAfterApproval': { schema: z.boolean(), default: true },
   /** Mode de contact par défaut des nouvelles annonces : via l'équipe Wisal ou direct (téléphone visible). */
   'listings.defaultContactMode': { schema: z.enum(['wisal', 'direct']), default: 'wisal' as 'wisal' | 'direct' },

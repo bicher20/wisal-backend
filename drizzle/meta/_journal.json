@@ -71,6 +71,13 @@
       "when": 1797516512169,
       "tag": "0009_staff_roles",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797517451681,
+      "tag": "0010_credits_channel",
+      "breakpoints": true
     }
   ]
 }

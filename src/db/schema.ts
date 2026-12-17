@@ -220,6 +220,8 @@ export const creditTransactions = pgTable(
     reason: creditReason('reason').notNull(),
     referenceId: text('reference_id'),
     note: text('note'),
+    /** Canal de la demande quand l'équipe attribue des crédits (téléphone, email, chat, virement, geste commercial). */
+    channel: text('channel'),
     createdById: uuid('created_by_id'),
     createdAt: createdAt(),
   },

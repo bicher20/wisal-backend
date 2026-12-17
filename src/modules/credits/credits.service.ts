@@ -1,5 +1,6 @@
-import { eq, sql } from 'drizzle-orm';
-import type { DbOrTx } from '../../db/client.js';
+import { desc, eq, sql } from 'drizzle-orm';
+import { AppError } from '../../shared/utils/AppError.js';
+import type { Db, DbOrTx } from '../../db/client.js';
 import { creditTransactions } from '../../db/schema.js';
 
 type Reason = (typeof creditTransactions.$inferInsert)['reason'];
@@ -18,7 +19,7 @@ export async function getBalance(db: DbOrTx, userId: string): Promise<number> {
  */
 export async function addCredits(
   db: DbOrTx,
-  input: { userId: string; amount: number; reason: Reason; referenceId?: string; note?: string; createdById?: string },
+  input: { userId: string; amount: number; reason: Reason; referenceId?: string; note?: string; channel?: string; createdById?: string },
 ): Promise<boolean> {
   if (input.amount === 0) return false;
   const inserted = await db
@@ -29,9 +30,34 @@ export async function addCredits(
       reason: input.reason,
       referenceId: input.referenceId ?? null,
       note: input.note ?? null,
+      channel: input.channel ?? null,
       createdById: input.createdById ?? null,
     })
     .onConflictDoNothing()
     .returning({ id: creditTransactions.id });
   return inserted.length > 0;
+}
+
+/**
+ * Dépense de crédits, sans jamais passer en négatif : la ligne du compte est verrouillée pendant
+ * le contrôle du solde (deux dépenses simultanées ne peuvent pas dépasser le solde).
+ */
+export async function spendCredits(db: Db, input: { userId: string; amount: number; referenceId: string; note?: string }): Promise<number> {
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select id from users where id = ${input.userId} for update`);
+    const balance = await getBalance(tx, input.userId);
+    if (balance < input.amount) throw new AppError(402, 'INSUFFICIENT_CREDITS', 'Crédits insuffisants. Contactez l’équipe Wisal pour en obtenir.');
+    const inserted = await addCredits(tx, { userId: input.userId, amount: -input.amount, reason: 'spend', referenceId: input.referenceId, note: input.note });
+    if (!inserted) throw AppError.conflict('ALREADY_SPENT', 'Déjà débloqué.');
+    return balance - input.amount;
+  });
+}
+
+export async function ledger(db: DbOrTx, userId: string, limit = 100) {
+  return db
+    .select({ id: creditTransactions.id, amount: creditTransactions.amount, reason: creditTransactions.reason, note: creditTransactions.note, channel: creditTransactions.channel, createdAt: creditTransactions.createdAt })
+    .from(creditTransactions)
+    .where(eq(creditTransactions.userId, userId))
+    .orderBy(desc(creditTransactions.createdAt))
+    .limit(limit);
 }
