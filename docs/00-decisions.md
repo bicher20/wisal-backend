@@ -91,6 +91,64 @@ Audit du 17/12/2026 des dépôts [allmedicaldental](https://github.com/FlintSolu
 5. **Ordre de travail de la phase 1 :** benchmark par rubrique, identité visuelle (2 à 3 pistes), règles de design et design system, socle backend, puis Immo, Transfer, Finance et Equip une par une, avec l’admin et le front.
 6. **Ce qui dépend du client ou de Marouane :** comptes des services payants (VPS, Resend, WhatsApp), contenus et partenaires réels, validation à chaque étape.
 
+## Réponses au questionnaire d'alignement (17/12/2026)
+
+Source : `06-questionnaire.md`. Règle : une case « Ta réponse » vide = ma recommandation est acceptée (97 questions sur 131). Ci-dessous, uniquement les écarts et précisions de Marouane, et ce que j'en retiens.
+
+### Principe transversal : l'équipe Wisal a la main sur tout
+- L'équipe Wisal a accès à toutes les rubriques (elle peut aussi publier des offres Career, des annonces, etc.).
+- Presque chaque règle métier devient un **réglage dans l'admin** plutôt qu'une valeur codée en dur : gratuit/payant par compte, mode de contact, formules de rémunération, catégories, statuts et motifs CRM, affichage du catalogue All Medical Dental.
+- Un changement de réglage s'applique automatiquement, sans redéploiement.
+
+### Comptes, droits, crédits
+- A1 : types de comptes = ceux du questionnaire + ceux observés chez les leaders (fournisseur, laboratoire, organisme de formation préparés pour les phases suivantes).
+- A1 / G7 — autorisations : Marouane propose OpenFGA. Décision : couche d'autorisation unique `can(user, action, ressource)` dans le backend ; phase 1 en RBAC avec rôles et permissions **éditables dans l'admin** + contrôles de propriété ; interface compatible OpenFGA pour basculer quand arrivent les équipes multi-utilisateurs (agences avec plusieurs agents, partenaires). Évite un service de plus à exploiter au lancement. (À confirmer par Marouane.)
+- A6 : vérification des agences sans bloquer : l'agence s'inscrit et prépare ses annonces tout de suite ; file « À vérifier » dans l'admin avec boutons **Approuver / Refuser** ; une fois l'agence approuvée, ses annonces suivantes sont publiées directement (modération a posteriori).
+- A11 : **5 crédits** à l'inscription.
+- A12 : parrainage **3 crédits pour le parrain, 2 pour le filleul**.
+
+### Immo
+- B1, B5 : types de transaction et champs métier à compléter par benchmark des leaders avant de coder Immo.
+- B6 : réglage par compte « gratuit / payant » géré par l'équipe Wisal.
+- B9 : mode de contact réglable par l'équipe Wisal (annonce ou compte) ; par défaut, contact via Wisal.
+- B11 : mise en avant « à la une » prévue, comptes éligibles choisis par l'équipe Wisal, **avec paiement en ligne** (CMI).
+- B12 : baromètre des prix : démarrer en citant les sources publiques existantes (Mubawab, Agenz, Yakeey, indice IPAI de Bank Al-Maghrib), puis passer à nos propres données dès qu'il y a assez d'annonces.
+
+### Transfer
+- C4 : je rédige le NDA moi-même (relecture juridique toujours conseillée).
+- C7 : plusieurs formules de rémunération proposées ; l'équipe Wisal choisit dans l'admin ; le système applique automatiquement la formule choisie.
+- C11 : en plus de la data room, partage par email avec l'équipe Wisal (ou la personne habilitée) comme intermédiaire.
+- C12 : « Financer cette reprise » envoie directement à l'équipe Wisal.
+
+### Finance
+- D8 : la rémunération éventuelle par les banques **n'est pas affichée** ; l'offre est conçue par l'équipe Wisal (le client vend aussi du matériel).
+- D9 : Wisal est **intermédiaire uniquement**, sauf pour l'équipement : le client vend directement (il a le stock).
+
+### Equip
+- E1 : catégories et sous-catégories gérées par l'équipe Wisal.
+- E2 : prix avec **coefficients** (marges/remises) appliqués automatiquement + import/mise à jour en masse par modèle Excel/CSV.
+- E4 : revente de matériel par les praticiens autorisée si la qualité est vérifiée par l'équipe Wisal (tag « Vérifié par Wisal »).
+- E12 : lien avec le catalogue All Medical Dental prévu techniquement, avec un interrupteur **désactivé par défaut**.
+
+### CRM
+- F6 : motifs de perte recommandés + statuts et motifs personnalisables par l'équipe ; l'admin définit l'impact de chaque qualification (scoring, relances, reporting).
+- F11 : facturation des partenaires suivie « comme un vrai CRM, sans erreur ».
+
+### Design, acquisition, conformité, technique
+- H6 : **pas de mode sombre**.
+- I5 : tout préparer pour la publicité payante (pixels sous consentement, UTM, conversions).
+- J2 : **déclaration CNDP déjà faite**.
+- J3 : hébergeur indifférent : OVH ou celui que je recommande.
+- K3 : UCPE et All Medical Dental stockent les fichiers sur le disque du serveur (multer, dossier `/uploads`). Décision : même approche simple (volume Docker sur le VPS, inclus dans les sauvegardes) mais sécurisée — réencodage des images avec sharp, noms aléatoires, SVG refusés, en-têtes `nosniff` et servis depuis un domaine sans cookies — derrière une interface de stockage qui permet de passer à S3/R2 plus tard sans changer le code métier.
+- K6 : les alertes techniques vont à **l'admin Wisal**.
+
+### Phases 2 et 3
+- L1 : l'équipe Wisal publie aussi des offres Career.
+- L9 : Supply : tout est déjà branché sur All Medical Dental.
+- L12 : **espace annonceurs prévu dès maintenant** : pages et emplacements dédiés, parcours annonceur, formules pour plusieurs annonceurs ; seule l'équipe Wisal intervient dessus.
+- L14 : **français uniquement** (pas d'arabe ni de darija prévus).
+- L15 : **pas d'ouverture à d'autres pays**.
+
 ## Questions ouvertes
 
 Questions posées le 17/12/2026 pour la phase 1, à cocher une fois tranchées.
