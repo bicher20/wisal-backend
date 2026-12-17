@@ -27,6 +27,7 @@ import { adminChatRouter, chatRouter } from './modules/chat/chat.routes.js';
 import { alertsRouter } from './modules/alerts/alerts.routes.js';
 import { newsletterRouter } from './modules/newsletter/newsletter.routes.js';
 import { adminAdsRouter, adsRouter } from './modules/ads/ads.routes.js';
+import { adminCampusRouter, campusRouter, careerRouter } from './modules/career/career.routes.js';
 import { csrfProtection } from './shared/middlewares/csrf.js';
 import { adminTeamNotificationsRouter } from './modules/team-notifications/team-notifications.routes.js';
 import { adminPromotionsRouter, promotionEventsRouter } from './modules/promotions/promotions.routes.js';
@@ -107,6 +108,9 @@ export function createApp() {
   api.use('/admin/ads', adminAdsRouter);
   api.use('/admin/team-notifications', adminTeamNotificationsRouter);
   api.use('/admin/promotions', adminPromotionsRouter);
+  api.use('/career', careerRouter);
+  api.use('/campus', campusRouter);
+  api.use('/admin/campus', adminCampusRouter);
   api.use('/admin', adminRouter);
   app.use('/api', api);
 

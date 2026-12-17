@@ -38,6 +38,8 @@ export async function registerRecurringJobs(): Promise<void> {
   await q.upsertJobScheduler('listing-lifecycle', { pattern: '0 3 * * *', tz: 'Africa/Casablanca' }, { name: 'listing-lifecycle' });
   // Fin des mises en avant « À la une » échues ou dont l'annonce n'est plus en ligne : toutes les heures
   await q.upsertJobScheduler('promotions-expire', { every: 60 * 60 * 1000 }, { name: 'promotions-expire' });
+  // Career : relance des recruteurs (candidatures sans réponse), chaque jour à 9 h
+  await q.upsertJobScheduler('career-reminders', { pattern: '0 9 * * *', tz: 'Africa/Casablanca' }, { name: 'career-reminders' });
 }
 
 export async function closeLeadsQueue(): Promise<void> {

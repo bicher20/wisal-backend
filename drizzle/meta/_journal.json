@@ -113,6 +113,13 @@
       "when": 1797523559865,
       "tag": "0015_notif_featured_data",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797551355140,
+      "tag": "0016_career",
+      "breakpoints": true
     }
   ]
 }

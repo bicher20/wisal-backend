@@ -1,0 +1,596 @@
+import { and, asc, count, desc, eq, inArray, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm';
+import { env } from '../../config/env.js';
+import type { Db, DbOrTx } from '../../db/client.js';
+import {
+  candidateProfiles,
+  cvUnlocks,
+  jobApplicationEvents,
+  jobApplications,
+  listings,
+  memberships,
+  organizationRecruiters,
+  organizations,
+  users,
+  type Listing,
+} from '../../db/schema.js';
+import { sendMail } from '../../shared/email/mailer.js';
+import { escape, layout } from '../../shared/email/templates.js';
+import { AppError } from '../../shared/utils/AppError.js';
+import { audit } from '../audit/audit.service.js';
+import { check, enqueueTuples, orgRef, userRef } from '../authz/authz.service.js';
+import { renderEmailTemplate } from '../cms/cms.service.js';
+import { getBalance, spendCredits } from '../credits/credits.service.js';
+import { deleteDocument, getDocument, signedLink, storeDocument } from '../documents/documents.service.js';
+import { getListingOr404 } from '../listings/listings.service.js';
+import { notify } from '../notifications/notifications.service.js';
+import { getSetting } from '../settings/settings.service.js';
+import { APPLICATION_STATUSES, PROFESSIONS, type ProfileInput } from './career.schema.js';
+
+type AppStatus = keyof typeof APPLICATION_STATUSES;
+type Profile = typeof candidateProfiles.$inferSelect;
+
+/** Comptes qui publient des offres et consultent la CVthèque (structures qui recrutent). */
+export const RECRUITER_TYPES = new Set(['practitioner', 'lab', 'supplier', 'training_org']);
+
+const listingRef = (id: string) => `listing:${id}`;
+
+export async function getUser(db: DbOrTx, id: string) {
+  const [u] = await db.select().from(users).where(eq(users.id, id));
+  if (!u) throw AppError.unauthorized();
+  return u;
+}
+
+export async function assertRecruiter(db: DbOrTx, userId: string) {
+  const u = await getUser(db, userId);
+  if (u.kind !== 'staff' && !RECRUITER_TYPES.has(u.accountType)) {
+    throw AppError.forbidden('Réservé aux structures qui recrutent (cabinets, laboratoires, fournisseurs, organismes de formation).');
+  }
+  return u;
+}
+
+// ------------------------------------------------------------------ Profil candidat
+
+export async function getProfile(db: DbOrTx, userId: string): Promise<Profile | null> {
+  const [p] = await db.select().from(candidateProfiles).where(eq(candidateProfiles.userId, userId));
+  return p ?? null;
+}
+
+export async function upsertProfile(db: Db, userId: string, input: ProfileInput): Promise<Profile> {
+  const values = {
+    ...input,
+    availableFrom: input.availableFrom ?? null,
+    summary: input.summary ?? null,
+    school: input.school ?? null,
+    graduationYear: input.graduationYear ?? null,
+  };
+  const [p] = await db
+    .insert(candidateProfiles)
+    .values({ userId, ...values })
+    .onConflictDoUpdate({ target: candidateProfiles.userId, set: values })
+    .returning();
+  await audit(db, { actorId: userId, action: 'career.profile_saved', targetType: 'user', targetId: userId, meta: { visibility: input.visibility } });
+  return p!;
+}
+
+/** CV du profil : remplace l'ancien fichier (les candidatures déjà envoyées gardent leur copie). */
+export async function setProfileCv(db: Db, userId: string, file: { buffer: Buffer; originalname: string }) {
+  const profile = await getProfile(db, userId);
+  if (!profile) throw AppError.badRequest('PROFILE_REQUIRED', 'Complétez d’abord votre profil candidat.');
+  const doc = await storeDocument(db, { contextType: 'career_cv', contextId: userId, buffer: file.buffer, originalName: file.originalname, uploadedById: userId });
+  await db.update(candidateProfiles).set({ cvDocumentId: doc.id }).where(eq(candidateProfiles.userId, userId));
+  if (profile.cvDocumentId && !(await cvUsedByApplication(db, profile.cvDocumentId))) await deleteDocument(db, profile.cvDocumentId);
+  return { id: doc.id, filename: doc.filename, sizeBytes: doc.sizeBytes };
+}
+
+async function cvUsedByApplication(db: DbOrTx, documentId: string) {
+  const [r] = await db.select({ id: jobApplications.id }).from(jobApplications).where(eq(jobApplications.cvDocumentId, documentId)).limit(1);
+  return Boolean(r);
+}
+
+export async function removeProfileCv(db: Db, userId: string) {
+  const profile = await getProfile(db, userId);
+  if (!profile?.cvDocumentId) return;
+  await db.update(candidateProfiles).set({ cvDocumentId: null }).where(eq(candidateProfiles.userId, userId));
+  if (!(await cvUsedByApplication(db, profile.cvDocumentId))) await deleteDocument(db, profile.cvDocumentId);
+}
+
+export async function cvMeta(db: Db, documentId: string | null) {
+  if (!documentId) return null;
+  const d = await getDocument(db, documentId).catch(() => null);
+  return d ? { id: d.id, filename: d.filename, sizeBytes: d.sizeBytes, createdAt: d.createdAt } : null;
+}
+
+// ------------------------------------------------------------------ Candidatures
+
+async function loadLiveJob(db: Db, listingId: string): Promise<Listing> {
+  const l = await getListingOr404(db, listingId);
+  if (l.rubric !== 'career' || l.status !== 'published' || !l.expiresAt || l.expiresAt < new Date()) throw AppError.notFound('Offre introuvable ou expirée.');
+  return l;
+}
+
+export async function apply(db: Db, candidateId: string, listingId: string, input: { coverLetter?: string | undefined; file?: { buffer: Buffer; originalname: string } | undefined }) {
+  const job = await loadLiveJob(db, listingId);
+  if (job.ownerId === candidateId) throw AppError.badRequest('OWN_JOB', 'Vous ne pouvez pas postuler à votre propre offre.');
+  const [existing] = await db.select({ id: jobApplications.id }).from(jobApplications).where(and(eq(jobApplications.listingId, listingId), eq(jobApplications.candidateId, candidateId)));
+  if (existing) throw AppError.conflict('ALREADY_APPLIED', 'Vous avez déjà postulé à cette offre.');
+  const profile = await getProfile(db, candidateId);
+  let cvDocumentId: string;
+  if (input.file) {
+    const doc = await storeDocument(db, { contextType: 'career_application', contextId: listingId, buffer: input.file.buffer, originalName: input.file.originalname, uploadedById: candidateId });
+    cvDocumentId = doc.id;
+  } else if (profile?.cvDocumentId) {
+    cvDocumentId = profile.cvDocumentId;
+  } else {
+    throw AppError.badRequest('CV_REQUIRED', 'Joignez votre CV (ou ajoutez-le à votre profil) pour postuler.');
+  }
+  const app = await db.transaction(async (tx) => {
+    const [a] = await tx
+      .insert(jobApplications)
+      .values({ listingId, candidateId, coverLetter: input.coverLetter ?? null, cvDocumentId })
+      .onConflictDoNothing()
+      .returning();
+    if (!a) throw AppError.conflict('ALREADY_APPLIED', 'Vous avez déjà postulé à cette offre.');
+    await tx.insert(jobApplicationEvents).values({ applicationId: a.id, actorId: candidateId, fromStatus: null, toStatus: 'submitted' });
+    await tx.update(listings).set({ contactsCount: sql`${listings.contactsCount} + 1` }).where(eq(listings.id, listingId));
+    await notify(tx, { userId: job.ownerId, type: 'career.application', title: 'Nouvelle candidature', body: job.title, link: `/espace/career/offres/${job.id}` });
+    await audit(tx, { actorId: candidateId, action: 'career.applied', targetType: 'listing', targetId: listingId, meta: { applicationId: a.id } });
+    return a;
+  });
+  const owner = await getUser(db, job.ownerId);
+  const candidate = await getUser(db, candidateId);
+  const link = `${env.WEB_URL}/espace/career/offres/${job.id}`;
+  const vars = { firstName: owner.firstName, jobTitle: job.title, candidateName: `${candidate.firstName} ${candidate.lastName}`, link };
+  const custom = await renderEmailTemplate(db, 'career_application_new', vars);
+  const subject = `Nouvelle candidature : ${job.title}`;
+  await sendMail({
+    to: owner.email,
+    ...(custom ?? {
+      subject,
+      html: layout(subject, `<p>Bonjour ${escape(owner.firstName)},</p><p>${escape(vars.candidateName)} a postulé à votre offre « ${escape(job.title)} ».</p><p><a href="${link}" style="color:#0b5fa5">Voir la candidature</a></p>`),
+      text: `Bonjour ${owner.firstName},\n${vars.candidateName} a postulé à votre offre « ${job.title} ».\nVoir la candidature : ${link}`,
+    }),
+    tag: 'career_application_new',
+  });
+  return { id: app.id, status: app.status };
+}
+
+export async function myApplications(db: Db, candidateId: string) {
+  return db
+    .select({
+      id: jobApplications.id,
+      status: jobApplications.status,
+      statusChangedAt: jobApplications.statusChangedAt,
+      createdAt: jobApplications.createdAt,
+      job: { id: listings.id, slug: listings.slug, title: listings.title, city: listings.city, transaction: listings.transaction, category: listings.category, status: listings.status },
+      organization: organizations.name,
+    })
+    .from(jobApplications)
+    .innerJoin(listings, eq(listings.id, jobApplications.listingId))
+    .leftJoin(organizations, eq(organizations.id, listings.organizationId))
+    .where(eq(jobApplications.candidateId, candidateId))
+    .orderBy(desc(jobApplications.createdAt));
+}
+
+export async function myApplicationFor(db: Db, candidateId: string, listingId: string) {
+  const [a] = await db
+    .select({ id: jobApplications.id, status: jobApplications.status, createdAt: jobApplications.createdAt })
+    .from(jobApplications)
+    .where(and(eq(jobApplications.listingId, listingId), eq(jobApplications.candidateId, candidateId)));
+  return a ?? null;
+}
+
+export async function applicationTimeline(db: Db, applicationId: string) {
+  return db
+    .select({ toStatus: jobApplicationEvents.toStatus, createdAt: jobApplicationEvents.createdAt })
+    .from(jobApplicationEvents)
+    .where(eq(jobApplicationEvents.applicationId, applicationId))
+    .orderBy(asc(jobApplicationEvents.createdAt));
+}
+
+export async function withdraw(db: Db, candidateId: string, applicationId: string) {
+  const [a] = await db.select().from(jobApplications).where(eq(jobApplications.id, applicationId));
+  if (!a || a.candidateId !== candidateId) throw AppError.notFound('Candidature introuvable.');
+  if (['hired', 'rejected', 'withdrawn'].includes(a.status)) throw AppError.conflict('INVALID_STATUS', 'Cette candidature ne peut plus être retirée.');
+  await changeStatus(db, a, 'withdrawn', candidateId);
+}
+
+async function changeStatus(db: DbOrTx, a: typeof jobApplications.$inferSelect, to: AppStatus, actorId: string, note?: string) {
+  await db
+    .update(jobApplications)
+    .set({ status: to, statusChangedAt: new Date(), ...(note !== undefined ? { recruiterNote: note } : {}) })
+    .where(eq(jobApplications.id, a.id));
+  // Simple mise à jour de la note : pas de nouvelle étape dans l'historique
+  if (a.status !== to) await db.insert(jobApplicationEvents).values({ applicationId: a.id, actorId, fromStatus: a.status, toStatus: to });
+}
+
+// ------------------------------------------------------------------ Côté recruteur
+
+/** Droit de traiter les candidatures d'une offre : propriétaire, admin ou recruteur de la structure, équipe Wisal. */
+export async function assertCanManageApplications(db: Db, listing: Listing, userId: string) {
+  if (listing.rubric !== 'career') throw AppError.notFound('Offre introuvable.');
+  if (listing.ownerId === userId) return;
+  if (await check(userId, 'can_manage_applications', listingRef(listing.id))) return;
+  throw AppError.forbidden();
+}
+
+export async function jobApplicationsFor(db: Db, listing: Listing, userId: string, status?: AppStatus) {
+  await assertCanManageApplications(db, listing, userId);
+  const where: SQL[] = [eq(jobApplications.listingId, listing.id)];
+  if (status) where.push(eq(jobApplications.status, status));
+  const rows = await db
+    .select({
+      id: jobApplications.id,
+      status: jobApplications.status,
+      createdAt: jobApplications.createdAt,
+      statusChangedAt: jobApplications.statusChangedAt,
+      candidate: { id: users.id, firstName: users.firstName, lastName: users.lastName },
+      headline: candidateProfiles.headline,
+      experienceLevel: candidateProfiles.experienceLevel,
+      city: candidateProfiles.city,
+    })
+    .from(jobApplications)
+    .innerJoin(users, eq(users.id, jobApplications.candidateId))
+    .leftJoin(candidateProfiles, eq(candidateProfiles.userId, jobApplications.candidateId))
+    .where(and(...where))
+    .orderBy(desc(jobApplications.createdAt));
+  const counts = await db
+    .select({ status: jobApplications.status, n: count() })
+    .from(jobApplications)
+    .where(eq(jobApplications.listingId, listing.id))
+    .groupBy(jobApplications.status);
+  return { items: rows, counts: Object.fromEntries(counts.map((c) => [c.status, c.n])) };
+}
+
+async function loadApplicationForRecruiter(db: Db, applicationId: string, userId: string) {
+  const [a] = await db.select().from(jobApplications).where(eq(jobApplications.id, applicationId));
+  if (!a) throw AppError.notFound('Candidature introuvable.');
+  const listing = await getListingOr404(db, a.listingId);
+  await assertCanManageApplications(db, listing, userId);
+  return { a, listing };
+}
+
+/** Détail d'une candidature pour le recruteur. La première ouverture la marque « vue ». */
+export async function applicationForRecruiter(db: Db, applicationId: string, userId: string) {
+  const { a, listing } = await loadApplicationForRecruiter(db, applicationId, userId);
+  if (a.status === 'submitted') await changeStatus(db, a, 'viewed', userId);
+  const candidate = await getUser(db, a.candidateId);
+  const profile = await getProfile(db, a.candidateId);
+  return {
+    id: a.id,
+    status: a.status === 'submitted' ? 'viewed' : a.status,
+    createdAt: a.createdAt,
+    coverLetter: a.coverLetter,
+    recruiterNote: a.recruiterNote,
+    job: { id: listing.id, title: listing.title, slug: listing.slug },
+    // Postuler vaut consentement : le recruteur voit les coordonnées et le profil complet du candidat
+    candidate: { id: candidate.id, firstName: candidate.firstName, lastName: candidate.lastName, email: candidate.email, phone: candidate.phone },
+    profile: profile && profile.visibility !== 'hidden' ? fullProfile(profile) : null,
+    cv: await cvMeta(db, a.cvDocumentId),
+    timeline: await applicationTimeline(db, a.id),
+  };
+}
+
+export async function setApplicationStatus(db: Db, applicationId: string, userId: string, to: AppStatus, note?: string) {
+  const { a, listing } = await loadApplicationForRecruiter(db, applicationId, userId);
+  if (a.status === 'withdrawn') throw AppError.conflict('WITHDRAWN', 'Le candidat a retiré sa candidature.');
+  if (a.status === to && note === undefined) return { id: a.id, status: a.status };
+  await db.transaction(async (tx) => {
+    await changeStatus(tx, a, to, userId, note);
+    await audit(tx, { actorId: userId, action: 'career.application_status', targetType: 'job_application', targetId: a.id, meta: { from: a.status, to } });
+    if (to !== a.status && to !== 'viewed') {
+      await notify(tx, { userId: a.candidateId, type: 'career.application_status', title: `Candidature : ${APPLICATION_STATUSES[to]}`, body: listing.title, link: '/espace/career/candidatures' });
+    }
+  });
+  // Le candidat est prévenu des étapes importantes (pas de la simple lecture)
+  if (to !== a.status && ['shortlisted', 'interview', 'offer', 'hired', 'rejected'].includes(to)) {
+    const candidate = await getUser(db, a.candidateId);
+    const link = `${env.WEB_URL}/espace/career/candidatures`;
+    const vars = { firstName: candidate.firstName, jobTitle: listing.title, status: APPLICATION_STATUSES[to], link };
+    const custom = await renderEmailTemplate(db, 'career_application_status', vars);
+    const subject = `Votre candidature « ${listing.title} » : ${APPLICATION_STATUSES[to].toLowerCase()}`;
+    await sendMail({
+      to: candidate.email,
+      ...(custom ?? {
+        subject,
+        html: layout(subject, `<p>Bonjour ${escape(candidate.firstName)},</p><p>Le statut de votre candidature « ${escape(listing.title)} » est passé à : <strong>${escape(APPLICATION_STATUSES[to])}</strong>.</p><p><a href="${link}" style="color:#0b5fa5">Suivre mes candidatures</a></p>`),
+        text: `Bonjour ${candidate.firstName},\nVotre candidature « ${listing.title} » : ${APPLICATION_STATUSES[to]}.\nSuivre mes candidatures : ${link}`,
+      }),
+      tag: 'career_application_status',
+    });
+  }
+  return { id: a.id, status: to };
+}
+
+export async function applicationCvLink(db: Db, applicationId: string, userId: string) {
+  const { a } = await loadApplicationForRecruiter(db, applicationId, userId);
+  return signedLink(a.cvDocumentId, userId);
+}
+
+// ------------------------------------------------------------------ CVthèque (crédits)
+
+function anonymousProfile(p: Profile) {
+  return {
+    id: p.userId,
+    headline: p.headline,
+    profession: p.profession,
+    professionLabel: PROFESSIONS[p.profession as keyof typeof PROFESSIONS] ?? p.profession,
+    specialties: p.specialties,
+    experienceLevel: p.experienceLevel,
+    yearsExperience: p.yearsExperience,
+    city: p.city,
+    mobilityCities: p.mobilityCities,
+    contractTypes: p.contractTypes,
+    availableFrom: p.availableFrom,
+    skills: p.skills,
+    languages: p.languages,
+    isStudent: p.isStudent,
+    graduationYear: p.graduationYear,
+    hasCv: Boolean(p.cvDocumentId),
+    updatedAt: p.updatedAt,
+  };
+}
+
+function fullProfile(p: Profile) {
+  return { ...anonymousProfile(p), summary: p.summary, experiences: p.experiences, education: p.education, school: p.school };
+}
+
+/** Candidat ayant postulé à une offre que ce recruteur peut gérer (accès gratuit à son profil). */
+async function isApplicantOf(db: Db, candidateId: string, recruiterId: string): Promise<boolean> {
+  const rows = await db
+    .select({ listingId: jobApplications.listingId, ownerId: listings.ownerId })
+    .from(jobApplications)
+    .innerJoin(listings, eq(listings.id, jobApplications.listingId))
+    .where(and(eq(jobApplications.candidateId, candidateId), ne(jobApplications.status, 'withdrawn')));
+  for (const r of rows) {
+    if (r.ownerId === recruiterId) return true;
+    if (await check(recruiterId, 'can_manage_applications', listingRef(r.listingId))) return true;
+  }
+  return false;
+}
+
+async function isUnlocked(db: DbOrTx, recruiterId: string, candidateId: string) {
+  const [u] = await db.select({ id: cvUnlocks.id }).from(cvUnlocks).where(and(eq(cvUnlocks.recruiterId, recruiterId), eq(cvUnlocks.candidateId, candidateId)));
+  return Boolean(u);
+}
+
+export async function searchCandidates(
+  db: Db,
+  recruiterId: string,
+  f: { profession?: string | undefined; city?: string | undefined; experienceLevel?: string | undefined; contractType?: string | undefined; specialty?: string | undefined; student?: 'true' | 'false' | undefined; q?: string | undefined; page: number; perPage: number },
+) {
+  await assertRecruiter(db, recruiterId);
+  const where: SQL[] = [eq(candidateProfiles.visibility, 'searchable'), eq(users.status, 'active'), ne(candidateProfiles.userId, recruiterId)];
+  if (f.profession) where.push(eq(candidateProfiles.profession, f.profession));
+  if (f.city) where.push(or(sql`lower(${candidateProfiles.city}) = ${f.city.toLowerCase()}`, sql`${candidateProfiles.mobilityCities} @> ${JSON.stringify([f.city])}::jsonb`)!);
+  if (f.experienceLevel) where.push(eq(candidateProfiles.experienceLevel, f.experienceLevel));
+  if (f.contractType) where.push(sql`${candidateProfiles.contractTypes} @> ${JSON.stringify([f.contractType])}::jsonb`);
+  if (f.specialty) where.push(sql`${candidateProfiles.specialties} @> ${JSON.stringify([f.specialty])}::jsonb`);
+  if (f.student) where.push(eq(candidateProfiles.isStudent, f.student === 'true'));
+  if (f.q) {
+    const like = `%${f.q.replace(/[%_\\]/g, '')}%`;
+    where.push(or(sql`${candidateProfiles.headline} ilike ${like}`, sql`${candidateProfiles.skills}::text ilike ${like}`)!);
+  }
+  const rows = await db
+    .select({ p: candidateProfiles })
+    .from(candidateProfiles)
+    .innerJoin(users, eq(users.id, candidateProfiles.userId))
+    .where(and(...where))
+    .orderBy(desc(candidateProfiles.updatedAt))
+    .limit(f.perPage)
+    .offset((f.page - 1) * f.perPage);
+  const [{ total }] = (await db
+    .select({ total: count() })
+    .from(candidateProfiles)
+    .innerJoin(users, eq(users.id, candidateProfiles.userId))
+    .where(and(...where))) as [{ total: number }];
+  const ids = rows.map((r) => r.p.userId);
+  const unlocked = ids.length
+    ? new Set((await db.select({ c: cvUnlocks.candidateId }).from(cvUnlocks).where(and(eq(cvUnlocks.recruiterId, recruiterId), inArray(cvUnlocks.candidateId, ids)))).map((r) => r.c))
+    : new Set<string>();
+  const cost = (await getSetting(db, 'credits.costs')).cvUnlock;
+  return {
+    items: rows.map((r) => ({ ...anonymousProfile(r.p), unlocked: unlocked.has(r.p.userId) })),
+    total,
+    page: f.page,
+    perPage: f.perPage,
+    pages: Math.ceil(total / f.perPage),
+    unlockCost: cost,
+    balance: await getBalance(db, recruiterId),
+  };
+}
+
+/** Profil vu par un recruteur : complet s'il est débloqué ou si le candidat a postulé chez lui, anonyme sinon. */
+export async function candidateForRecruiter(db: Db, recruiterId: string, candidateId: string) {
+  await assertRecruiter(db, recruiterId);
+  const p = await getProfile(db, candidateId);
+  if (!p || p.visibility === 'hidden') throw AppError.notFound('Profil introuvable.');
+  const unlocked = await isUnlocked(db, recruiterId, candidateId);
+  const applicant = !unlocked && (await isApplicantOf(db, candidateId, recruiterId));
+  if (!unlocked && !applicant) {
+    if (p.visibility !== 'searchable') throw AppError.notFound('Profil introuvable.');
+    return { access: 'anonymous' as const, profile: anonymousProfile(p), unlockCost: (await getSetting(db, 'credits.costs')).cvUnlock };
+  }
+  const u = await getUser(db, candidateId);
+  return {
+    access: unlocked ? ('unlocked' as const) : ('applicant' as const),
+    profile: fullProfile(p),
+    contact: { firstName: u.firstName, lastName: u.lastName, email: u.email, phone: u.phone },
+    cv: await cvMeta(db, p.cvDocumentId),
+  };
+}
+
+/**
+ * Débloque un profil de la CVthèque. Idempotent et sans double débit :
+ * - déjà débloqué → aucun débit ;
+ * - débit protégé par l'unicité de la référence dans le grand livre (deux clics simultanés = un seul débit) ;
+ * - le déblocage est conservé (accès permanent).
+ */
+export async function unlockCandidate(db: Db, recruiterId: string, candidateId: string, ip?: string) {
+  const recruiter = await assertRecruiter(db, recruiterId);
+  if (recruiterId === candidateId) throw AppError.badRequest('SELF_UNLOCK', 'Vous ne pouvez pas débloquer votre propre profil.');
+  const p = await getProfile(db, candidateId);
+  if (!p || p.visibility !== 'searchable') throw AppError.notFound('Profil introuvable.');
+  if (await isUnlocked(db, recruiterId, candidateId)) return { charged: 0, balance: await getBalance(db, recruiterId), ...(await candidateForRecruiter(db, recruiterId, candidateId)) };
+
+  const cost = (await getSetting(db, 'credits.costs')).cvUnlock;
+  let charged = 0;
+  if (cost > 0) {
+    try {
+      await spendCredits(db, { userId: recruiterId, amount: cost, referenceId: `cv_unlock:${candidateId}`, note: `CV débloqué : ${p.headline}` });
+      charged = cost;
+    } catch (err) {
+      // Débit déjà passé (double clic) : on enregistre simplement le déblocage
+      if (!(err instanceof AppError && err.code === 'ALREADY_SPENT')) throw err;
+    }
+  }
+  const [membership] = await db
+    .select({ organizationId: memberships.organizationId })
+    .from(memberships)
+    .where(eq(memberships.userId, recruiterId))
+    .limit(1);
+  await db
+    .insert(cvUnlocks)
+    .values({ recruiterId, candidateId, organizationId: membership?.organizationId ?? null, creditsSpent: charged })
+    .onConflictDoNothing();
+  await audit(db, { actorId: recruiterId, action: 'career.cv_unlocked', targetType: 'user', targetId: candidateId, ip, meta: { charged, recruiterType: recruiter.accountType } });
+  await notify(db, { userId: candidateId, type: 'career.cv_unlocked', title: 'Un recruteur a consulté votre profil', link: '/espace/career/profil' });
+  return { charged, balance: await getBalance(db, recruiterId), ...(await candidateForRecruiter(db, recruiterId, candidateId)) };
+}
+
+export async function candidateCvLinkForRecruiter(db: Db, recruiterId: string, candidateId: string) {
+  const view = await candidateForRecruiter(db, recruiterId, candidateId);
+  if (view.access === 'anonymous') throw new AppError(402, 'UNLOCK_REQUIRED', 'Débloquez ce profil pour télécharger le CV.');
+  if (!view.cv) throw AppError.notFound('Ce candidat n’a pas encore déposé de CV.');
+  return signedLink(view.cv.id, recruiterId);
+}
+
+/** Transparence : qui a débloqué mon profil. */
+export async function myUnlocks(db: Db, candidateId: string) {
+  return db
+    .select({ createdAt: cvUnlocks.createdAt, organization: organizations.name, recruiterFirstName: users.firstName })
+    .from(cvUnlocks)
+    .innerJoin(users, eq(users.id, cvUnlocks.recruiterId))
+    .leftJoin(organizations, eq(organizations.id, cvUnlocks.organizationId))
+    .where(eq(cvUnlocks.candidateId, candidateId))
+    .orderBy(desc(cvUnlocks.createdAt));
+}
+
+/** Liste des offres que le recruteur peut gérer (les siennes, ou celles de sa structure s'il y est recruteur). */
+export async function manageableJobs(db: Db, userId: string) {
+  const orgIds = (await db.select({ o: organizationRecruiters.organizationId }).from(organizationRecruiters).where(eq(organizationRecruiters.userId, userId))).map((r) => r.o);
+  const adminOrgs = (await db.select({ o: memberships.organizationId }).from(memberships).where(and(eq(memberships.userId, userId), inArray(memberships.role, ['owner', 'admin'])))).map((r) => r.o);
+  const all = [...new Set([...orgIds, ...adminOrgs])];
+  const rows = await db
+    .select()
+    .from(listings)
+    .where(and(eq(listings.rubric, 'career'), or(eq(listings.ownerId, userId), all.length ? inArray(listings.organizationId, all) : sql`false`)))
+    .orderBy(desc(listings.updatedAt));
+  const counts = rows.length
+    ? await db
+        .select({ listingId: jobApplications.listingId, total: count(), fresh: sql<number>`count(*) filter (where ${jobApplications.status} = 'submitted')::int` })
+        .from(jobApplications)
+        .where(inArray(jobApplications.listingId, rows.map((r) => r.id)))
+        .groupBy(jobApplications.listingId)
+    : [];
+  const byId = new Map(counts.map((c) => [c.listingId, c]));
+  return rows.map((l) => ({
+    id: l.id,
+    slug: l.slug,
+    title: l.title,
+    city: l.city,
+    transaction: l.transaction,
+    category: l.category,
+    status: l.status,
+    rejectionReason: l.rejectionReason,
+    publishedAt: l.publishedAt,
+    expiresAt: l.expiresAt,
+    viewsCount: l.viewsCount,
+    canEdit: l.ownerId === userId || adminOrgs.includes(l.organizationId ?? ''),
+    applications: byId.get(l.id)?.total ?? 0,
+    newApplications: byId.get(l.id)?.fresh ?? 0,
+  }));
+}
+
+// ------------------------------------------------------------------ Recruteurs d'une structure
+
+async function assertOrgAdmin(db: Db, actorId: string, orgId: string) {
+  const [m] = await db.select().from(memberships).where(and(eq(memberships.userId, actorId), eq(memberships.organizationId, orgId)));
+  if (!m || !['owner', 'admin'].includes(m.role)) throw AppError.forbidden('Réservé aux administrateurs de la structure.');
+}
+
+export async function listRecruiters(db: Db, actorId: string, orgId: string) {
+  await assertOrgAdmin(db, actorId, orgId);
+  return db
+    .select({ userId: users.id, firstName: users.firstName, lastName: users.lastName, email: users.email, createdAt: organizationRecruiters.createdAt })
+    .from(organizationRecruiters)
+    .innerJoin(users, eq(users.id, organizationRecruiters.userId))
+    .where(eq(organizationRecruiters.organizationId, orgId));
+}
+
+/** Donne le droit de traiter les candidatures à un membre existant de la structure. */
+export async function grantRecruiter(db: Db, actorId: string, orgId: string, userId: string) {
+  await assertOrgAdmin(db, actorId, orgId);
+  const [m] = await db.select().from(memberships).where(and(eq(memberships.userId, userId), eq(memberships.organizationId, orgId)));
+  if (!m) throw AppError.badRequest('NOT_MEMBER', 'Ajoutez d’abord cette personne comme membre de la structure.');
+  await db.transaction(async (tx) => {
+    const inserted = await tx.insert(organizationRecruiters).values({ organizationId: orgId, userId, grantedById: actorId }).onConflictDoNothing().returning();
+    if (inserted.length) {
+      await enqueueTuples(tx, { writes: [{ user: userRef(userId), relation: 'recruiter', object: orgRef(orgId) }] });
+      await audit(tx, { actorId, action: 'career.recruiter_granted', targetType: 'organization', targetId: orgId, meta: { userId } });
+    }
+  });
+}
+
+export async function revokeRecruiter(db: Db, actorId: string, orgId: string, userId: string) {
+  await assertOrgAdmin(db, actorId, orgId);
+  await db.transaction(async (tx) => {
+    const deleted = await tx
+      .delete(organizationRecruiters)
+      .where(and(eq(organizationRecruiters.organizationId, orgId), eq(organizationRecruiters.userId, userId)))
+      .returning();
+    if (deleted.length) {
+      await enqueueTuples(tx, { deletes: [{ user: userRef(userId), relation: 'recruiter', object: orgRef(orgId) }] });
+      await audit(tx, { actorId, action: 'career.recruiter_revoked', targetType: 'organization', targetId: orgId, meta: { userId } });
+    }
+  });
+}
+
+// ------------------------------------------------------------------ Tâche quotidienne
+
+/** Relance les recruteurs dont des candidatures attendent une réponse depuis N jours (une relance par candidature). */
+export async function runApplicationReminders(db: Db): Promise<number> {
+  const days = await getSetting(db, 'career.applicationReminderDays');
+  const before = new Date(Date.now() - days * 24 * 3600_000);
+  const rows = await db
+    .select({ appId: jobApplications.id, listingId: listings.id, title: listings.title, ownerEmail: users.email, ownerFirstName: users.firstName })
+    .from(jobApplications)
+    .innerJoin(listings, eq(listings.id, jobApplications.listingId))
+    .innerJoin(users, eq(users.id, listings.ownerId))
+    .where(and(eq(jobApplications.status, 'submitted'), lt(jobApplications.createdAt, before), isNull(jobApplications.reminderSentAt), eq(listings.status, 'published')))
+    .limit(2000);
+  type Pending = { firstName: string; jobs: Map<string, { title: string; n: number }>; appIds: string[] };
+  const byOwner = new Map<string, Pending>();
+  for (const r of rows) {
+    const o: Pending = byOwner.get(r.ownerEmail) ?? { firstName: r.ownerFirstName, jobs: new Map(), appIds: [] };
+    const j = o.jobs.get(r.listingId) ?? { title: r.title, n: 0 };
+    j.n++;
+    o.jobs.set(r.listingId, j);
+    o.appIds.push(r.appId);
+    byOwner.set(r.ownerEmail, o);
+  }
+  for (const [email, o] of byOwner) {
+    const total = o.appIds.length;
+    const subject = `${total} candidature${total > 1 ? 's' : ''} en attente de réponse`;
+    const link = `${env.WEB_URL}/espace/career/offres`;
+    const list = [...o.jobs.values()].map((j) => `<li>${escape(j.title)} : ${j.n}</li>`).join('');
+    await sendMail({
+      to: email,
+      subject,
+      html: layout(subject, `<p>Bonjour ${escape(o.firstName)},</p><p>Des candidats attendent votre réponse :</p><ul>${list}</ul><p><a href="${link}" style="color:#0b5fa5">Traiter les candidatures</a></p>`),
+      text: `Bonjour ${o.firstName},\n${subject} :\n${[...o.jobs.values()].map((j) => `- ${j.title} : ${j.n}`).join('\n')}\n${link}`,
+      tag: 'career_application_reminder',
+    });
+    await db.update(jobApplications).set({ reminderSentAt: new Date() }).where(inArray(jobApplications.id, o.appIds));
+  }
+  return byOwner.size;
+}

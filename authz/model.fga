@@ -35,6 +35,8 @@ type organization
     define owner: [user]
     define admin: [user] or owner
     define member: [user] or admin
+    # Career : membre chargé du recrutement (traite les candidatures sans pouvoir modifier les offres)
+    define recruiter: [user] or admin
     define can_view: member or staff from platform
     define can_manage: admin or staff from platform
     define can_manage_members: owner or super_admin from platform
@@ -49,6 +51,8 @@ type listing
     define can_edit: owner or admin from organization or staff from platform
     define can_moderate: moderator from platform
     define can_view_private: can_edit
+    # Career : traiter les candidatures reçues sur une offre d'emploi
+    define can_manage_applications: can_edit or recruiter from organization
 
 # Data room d'un dossier de cession
 type data_room

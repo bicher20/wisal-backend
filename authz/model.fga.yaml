@@ -17,6 +17,13 @@ tuples:
   - { user: data_room:room-1, relation: room, object: document:bilan-2025 }
   - { user: platform:wisal, relation: platform, object: lead:lead-1 }
   - { user: user:dr-amal, relation: requester, object: lead:lead-1 }
+  - { user: platform:wisal, relation: platform, object: organization:cabinet-sourire }
+  - { user: user:dr-hind, relation: owner, object: organization:cabinet-sourire }
+  - { user: user:rh-salma, relation: recruiter, object: organization:cabinet-sourire }
+  - { user: user:assistante-laila, relation: member, object: organization:cabinet-sourire }
+  - { user: platform:wisal, relation: platform, object: listing:job-1 }
+  - { user: organization:cabinet-sourire, relation: organization, object: listing:job-1 }
+  - { user: user:dr-hind, relation: owner, object: listing:job-1 }
 tests:
   - name: équipe Wisal
     check:
@@ -89,3 +96,20 @@ tests:
       - user: user:youssef
         object: lead:lead-1
         assertions: { can_view: false }
+  - name: career (recrutement)
+    check:
+      - user: user:rh-salma
+        object: listing:job-1
+        assertions: { can_manage_applications: true, can_edit: false }
+      - user: user:dr-hind
+        object: listing:job-1
+        assertions: { can_manage_applications: true, can_edit: true }
+      - user: user:assistante-laila
+        object: listing:job-1
+        assertions: { can_manage_applications: false }
+      - user: user:sara
+        object: listing:job-1
+        assertions: { can_manage_applications: true }
+      - user: user:youssef
+        object: listing:job-1
+        assertions: { can_manage_applications: false }

@@ -17,6 +17,8 @@ const teamCategorySchema = z.object({
 });
 
 export const SETTINGS = {
+  /** Career : relance du recruteur quand une candidature reste sans réponse (jours). */
+  'career.applicationReminderDays': { schema: z.number().int().min(1).max(30), default: 3 },
   'credits.welcome': { schema: z.number().int().min(0).max(1000), default: 5 },
   'credits.referral.sponsor': { schema: z.number().int().min(0).max(1000), default: 3 },
   'credits.referral.referee': { schema: z.number().int().min(0).max(1000), default: 2 },

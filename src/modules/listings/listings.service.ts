@@ -126,10 +126,13 @@ export async function updateListing(db: Db, listing: Listing, patch: Partial<Lis
   return updated!;
 }
 
-export async function submitListing(db: Db, listing: Listing, actorId: string): Promise<Listing> {
+export async function submitListing(db: Db, listing: Listing, actorId: string, opts: { requirePhoto?: boolean } = {}): Promise<Listing> {
   if (!['draft', 'rejected'].includes(listing.status)) throw AppError.conflict('INVALID_STATUS', 'Cette annonce ne peut pas être soumise.');
-  const [{ n }] = (await db.select({ n: count() }).from(listingPhotos).where(eq(listingPhotos.listingId, listing.id))) as [{ n: number }];
-  if (n < 1) throw AppError.badRequest('PHOTO_REQUIRED', 'Ajoutez au moins une photo avant de publier.');
+  // Les offres d'emploi (Career) se publient sans photo
+  if (opts.requirePhoto !== false) {
+    const [{ n }] = (await db.select({ n: count() }).from(listingPhotos).where(eq(listingPhotos.listingId, listing.id))) as [{ n: number }];
+    if (n < 1) throw AppError.badRequest('PHOTO_REQUIRED', 'Ajoutez au moins une photo avant de publier.');
+  }
   const trusted = await isTrusted(db, listing);
   const [updated] = await db
     .update(listings)
@@ -226,7 +229,9 @@ const isLive = () => and(eq(listings.status, 'published'), sql`${listings.expire
 function publicCard(l: Listing & { orgName?: string | null; orgVerified?: string | null }, photos: { small: string }[] = []) {
   // Cession : annonce anonyme (jamais le nom de la structure), prix affiché seulement si le cédant l'a choisi
   const anonymous = l.rubric === 'transfer';
-  const priceVisible = !anonymous || (l.details as { priceVisible?: boolean }).priceVisible === true;
+  const d = l.details as { priceVisible?: boolean; salaryVisible?: boolean; salaryMax?: number; salaryPeriod?: string; experienceLevel?: string; schedule?: string; startDate?: string };
+  // Career : salaire affiché seulement si le recruteur l'a choisi
+  const priceVisible = l.rubric === 'career' ? d.salaryVisible !== false : !anonymous || d.priceVisible === true;
   return {
     id: l.id,
     slug: l.slug,
@@ -249,6 +254,10 @@ function publicCard(l: Listing & { orgName?: string | null; orgVerified?: string
     // Position arrondie (~500 m) pour la carte ; jamais pour une cession
     lat: anonymous ? null : roundCoord(l.lat),
     lng: anonymous ? null : roundCoord(l.lng),
+    // Career : informations clés de l'offre pour les cartes de résultats
+    ...(l.rubric === 'career'
+      ? { job: { experienceLevel: d.experienceLevel ?? null, schedule: d.schedule ?? null, salaryMax: priceVisible ? (d.salaryMax ?? null) : null, salaryPeriod: priceVisible ? (d.salaryPeriod ?? null) : null, startDate: d.startDate ?? null } }
+      : {}),
   };
 }
 
@@ -262,6 +271,8 @@ export type SearchFilters = {
   minSurface?: number | undefined;
   maxSurface?: number | undefined;
   detailsFlags?: string[];
+  /** Égalité sur un champ texte de `details` (ex. niveau d'expérience d'une offre). Clés contrôlées par le schéma de la rubrique. */
+  detailsEquals?: Record<string, string | undefined>;
   q?: string | undefined;
   /** Alertes : seulement les annonces publiées après cette date. */
   publishedAfter?: Date | undefined;
@@ -283,6 +294,7 @@ function searchConditions(rubric: Rubric, f: SearchFilters): SQL[] {
   if (f.maxSurface !== undefined) where.push(lte(listings.surfaceM2, f.maxSurface));
   if (f.publishedAfter) where.push(gt(listings.publishedAt, f.publishedAfter));
   for (const flag of f.detailsFlags ?? []) where.push(sql`(${listings.details}->>${flag})::boolean = true`);
+  for (const [key, value] of Object.entries(f.detailsEquals ?? {})) if (value !== undefined) where.push(sql`${listings.details}->>${key} = ${value}`);
   if (f.q) {
     const like = `%${f.q.replace(/[%_\\]/g, '')}%`;
     where.push(or(ilike(listings.title, like), ilike(listings.description, like), ilike(listings.district, like))!);

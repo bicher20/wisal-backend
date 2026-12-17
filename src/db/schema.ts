@@ -929,3 +929,4 @@ export const adCampaigns = pgTable(
   (t) => [index('ad_campaigns_serving_idx').on(t.placement, t.active, t.startsAt, t.endsAt)],
 );
 export * from './schema/notif.js';
+export * from './schema/career.js';
