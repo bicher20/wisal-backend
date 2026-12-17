@@ -27,6 +27,7 @@ import { adminChatRouter, chatRouter } from './modules/chat/chat.routes.js';
 import { alertsRouter } from './modules/alerts/alerts.routes.js';
 import { newsletterRouter } from './modules/newsletter/newsletter.routes.js';
 import { adminAdsRouter, adsRouter } from './modules/ads/ads.routes.js';
+import { academyRouter, adminAcademyRouter } from './modules/academy/academy.routes.js';
 import { csrfProtection } from './shared/middlewares/csrf.js';
 import { errorHandler, notFound } from './shared/middlewares/errorHandler.js';
 import { globalLimiter } from './shared/middlewares/rateLimit.js';
@@ -100,6 +101,8 @@ export function createApp() {
   api.use('/newsletter', newsletterRouter);
   api.use('/ads', adsRouter);
   api.use('/admin/ads', adminAdsRouter);
+  api.use('/academy', academyRouter);
+  api.use('/admin/academy', adminAcademyRouter);
   api.use('/admin', adminRouter);
   app.use('/api', api);
 
