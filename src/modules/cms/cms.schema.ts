@@ -41,9 +41,13 @@ export const seoSchema = z
   })
   .default({ noindex: false });
 
+export const LOCALES = ['fr', 'ar', 'en'] as const;
+export type Locale = (typeof LOCALES)[number];
+
 const pageFields = {
   type: z.enum(['page', 'article', 'guide', 'faq', 'city', 'legal']),
   slug: z.string().trim().regex(/^[a-z0-9]+(-[a-z0-9]+)*(\/[a-z0-9]+(-[a-z0-9]+)*)?$/, 'Adresse en minuscules sans accents, mots séparés par des tirets.').max(120),
+  locale: z.enum(LOCALES),
   title: text(160).min(3),
   excerpt: text(300).nullable(),
   coverKey: mediaKey.nullable(),
@@ -55,13 +59,15 @@ const pageFields = {
 
 export const createPageSchema = z.strictObject({
   ...pageFields,
+  locale: pageFields.locale.default('fr'),
   excerpt: pageFields.excerpt.default(null),
   coverKey: pageFields.coverKey.default(null),
   rubric: pageFields.rubric.default(null),
   city: pageFields.city.default(null),
   blocks: pageFields.blocks.default([]),
 });
-export const updatePageSchema = z.strictObject({ ...pageFields, seo: seoSchema }).omit({ type: true }).partial();
+/** La langue et le type ne changent pas après création (créer une traduction = nouvelle page, même adresse). */
+export const updatePageSchema = z.strictObject({ ...pageFields, seo: seoSchema }).omit({ type: true, locale: true }).partial();
 
 export const publishSchema = z.strictObject({ action: z.enum(['publish', 'schedule', 'unpublish', 'archive']), publishAt: z.coerce.date().optional() }).refine((v) => v.action !== 'schedule' || (v.publishAt && v.publishAt > new Date()), { path: ['publishAt'], message: 'Date de publication future obligatoire.' });
 

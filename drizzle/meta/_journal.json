@@ -120,6 +120,13 @@
       "when": 1797551355140,
       "tag": "0016_career",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797551431262,
+      "tag": "0017_cms_locale",
+      "breakpoints": true
     }
   ]
 }
