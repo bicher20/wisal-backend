@@ -12,7 +12,9 @@ import { enqueueTuples, PLATFORM, userRef } from '../authz/authz.service.js';
 import { notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { scheduleSlaCheck } from './leads.jobs.js';
-import type { CreateLeadInput, Rubric } from './leads.schema.js';
+import { RUBRIC_LABELS, type CreateLeadInput, type Rubric } from './leads.schema.js';
+import { renderEmailTemplate } from '../cms/cms.service.js';
+import { env } from '../../config/env.js';
 
 const leadRef = (id: string) => `lead:${id}`;
 
@@ -116,7 +118,8 @@ export async function createLead(db: Db, requesterId: string, input: CreateLeadI
 }
 
 async function afterLeadCreated(db: Db, lead: Lead, requester: { email: string; firstName: string }) {
-  await sendMail({ to: requester.email, ...leadAckEmail({ firstName: requester.firstName, reference: lead.reference, rubric: lead.rubric }), tag: 'lead_ack' });
+  const custom = await renderEmailTemplate(db, 'lead_ack', { firstName: requester.firstName, reference: lead.reference, rubric: RUBRIC_LABELS[lead.rubric], link: `${env.WEB_URL}/mon-espace/demandes` });
+  await sendMail({ to: requester.email, ...(custom ?? leadAckEmail({ firstName: requester.firstName, reference: lead.reference, rubric: lead.rubric })), tag: 'lead_ack' });
   const recipients = new Set(await getSetting(db, 'leads.teamEmails'));
   if (lead.assigneeId) {
     const [a] = await db.select({ email: users.email }).from(users).where(eq(users.id, lead.assigneeId));

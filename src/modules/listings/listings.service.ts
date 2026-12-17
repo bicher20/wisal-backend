@@ -15,6 +15,7 @@ import type { Rubric } from '../leads/leads.schema.js';
 import { notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { processImage } from '../uploads/images.js';
+import { renderEmailTemplate } from '../cms/cms.service.js';
 
 export const LISTING_TTL_DAYS = 60;
 export const MAX_PHOTOS = 20;
@@ -448,11 +449,14 @@ export async function runListingLifecycle(db: Db): Promise<{ reminded: number; e
   for (const r of toRemind) {
     const subject = 'Votre annonce Wisal expire dans 7 jours';
     const link = `${env.WEB_URL}/mon-espace/annonces/${r.l.id}`;
+    const custom = await renderEmailTemplate(db, 'listing_expiry', { firstName: r.firstName, title: r.l.title, link });
     await sendMail({
       to: r.email,
-      subject,
-      html: layout(subject, `<p>Bonjour ${escape(r.firstName)},</p><p>Votre annonce « ${escape(r.l.title)} » expire bientôt. Prolongez-la en un clic pour rester visible.</p><p><a href="${link}" style="color:#1a1a1a">Prolonger mon annonce</a></p>`),
-      text: `Bonjour ${r.firstName},\nVotre annonce « ${r.l.title} » expire dans 7 jours. Prolongez-la : ${link}`,
+      ...(custom ?? {
+        subject,
+        html: layout(subject, `<p>Bonjour ${escape(r.firstName)},</p><p>Votre annonce « ${escape(r.l.title)} » expire bientôt. Prolongez-la en un clic pour rester visible.</p><p><a href="${link}" style="color:#1a1a1a">Prolonger mon annonce</a></p>`),
+        text: `Bonjour ${r.firstName},\nVotre annonce « ${r.l.title} » expire dans 7 jours. Prolongez-la : ${link}`,
+      }),
       tag: 'listing_expiry',
     });
     await db.update(listings).set({ expiryReminderAt: new Date() }).where(eq(listings.id, r.l.id));

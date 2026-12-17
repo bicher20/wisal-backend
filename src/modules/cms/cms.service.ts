@@ -1,0 +1,200 @@
+import { randomUUID } from 'node:crypto';
+import { and, asc, desc, eq, lte, sql, type SQL } from 'drizzle-orm';
+import type { Db, DbOrTx } from '../../db/client.js';
+import { cmsMenus, cmsPages, cmsPageVersions, emailTemplates, listings, products } from '../../db/schema.js';
+import { storage } from '../../shared/storage/storage.js';
+import { AppError } from '../../shared/utils/AppError.js';
+import { audit } from '../audit/audit.service.js';
+import { processImage } from '../uploads/images.js';
+import { cleanHtml } from './cms.schema.js';
+
+const MAX_VERSIONS = 30;
+type Page = typeof cmsPages.$inferSelect;
+
+function snapshot(p: Page) {
+  return { title: p.title, slug: p.slug, excerpt: p.excerpt, coverKey: p.coverKey, rubric: p.rubric, city: p.city, blocks: p.blocks, seo: p.seo };
+}
+
+async function saveVersion(tx: DbOrTx, p: Page, actorId: string) {
+  await tx.insert(cmsPageVersions).values({ pageId: p.id, version: p.version, snapshot: snapshot(p), createdById: actorId });
+  // On ne garde que les 30 dernières versions
+  await tx.execute(sql`delete from cms_page_versions where page_id = ${p.id} and version <= ${p.version - MAX_VERSIONS}`);
+}
+
+export async function createPage(db: Db, data: Omit<typeof cmsPages.$inferInsert, 'id'>, actorId: string) {
+  const [exists] = await db.select({ id: cmsPages.id }).from(cmsPages).where(and(eq(cmsPages.type, data.type), eq(cmsPages.slug, data.slug)));
+  if (exists) throw AppError.conflict('SLUG_TAKEN', 'Cette adresse est déjà utilisée.');
+  return db.transaction(async (tx) => {
+    const [p] = await tx.insert(cmsPages).values({ ...data, authorId: actorId, updatedById: actorId }).returning();
+    await saveVersion(tx, p!, actorId);
+    await audit(tx, { actorId, action: 'cms.page_created', targetType: 'cms_page', targetId: p!.id });
+    return p!;
+  });
+}
+
+export async function updatePage(db: Db, id: string, data: Partial<typeof cmsPages.$inferInsert>, actorId: string) {
+  return db.transaction(async (tx) => {
+    const [current] = await tx.select().from(cmsPages).where(eq(cmsPages.id, id)).for('update');
+    if (!current) throw AppError.notFound('Page introuvable.');
+    if (data.slug && data.slug !== current.slug) {
+      const [exists] = await tx.select({ id: cmsPages.id }).from(cmsPages).where(and(eq(cmsPages.type, current.type), eq(cmsPages.slug, data.slug)));
+      if (exists) throw AppError.conflict('SLUG_TAKEN', 'Cette adresse est déjà utilisée.');
+    }
+    const [p] = await tx.update(cmsPages).set({ ...data, version: current.version + 1, updatedById: actorId }).where(eq(cmsPages.id, id)).returning();
+    await saveVersion(tx, p!, actorId);
+    await audit(tx, { actorId, action: 'cms.page_updated', targetType: 'cms_page', targetId: id, meta: { version: p!.version } });
+    return p!;
+  });
+}
+
+export async function listVersions(db: Db, id: string) {
+  return db.select({ version: cmsPageVersions.version, createdById: cmsPageVersions.createdById, createdAt: cmsPageVersions.createdAt }).from(cmsPageVersions).where(eq(cmsPageVersions.pageId, id)).orderBy(desc(cmsPageVersions.version));
+}
+
+/** Retour arrière : la version choisie devient une nouvelle version (l'historique n'est jamais réécrit). */
+export async function restoreVersion(db: Db, id: string, version: number, actorId: string) {
+  const [v] = await db.select().from(cmsPageVersions).where(and(eq(cmsPageVersions.pageId, id), eq(cmsPageVersions.version, version)));
+  if (!v) throw AppError.notFound('Version introuvable.');
+  return updatePage(db, id, v.snapshot as Partial<Page>, actorId);
+}
+
+export async function setPublication(db: Db, id: string, action: 'publish' | 'schedule' | 'unpublish' | 'archive', publishAt: Date | undefined, actorId: string) {
+  const values =
+    action === 'publish'
+      ? { status: 'published' as const, publishedAt: new Date(), publishAt: null }
+      : action === 'schedule'
+        ? { status: 'scheduled' as const, publishAt: publishAt! }
+        : action === 'unpublish'
+          ? { status: 'draft' as const, publishAt: null }
+          : { status: 'archived' as const, publishAt: null };
+  const [p] = await db.update(cmsPages).set(values).where(eq(cmsPages.id, id)).returning();
+  if (!p) throw AppError.notFound('Page introuvable.');
+  await audit(db, { actorId, action: `cms.page_${action}`, targetType: 'cms_page', targetId: id, meta: publishAt ? { publishAt } : undefined });
+  return p;
+}
+
+/** Tâche planifiée : publie les pages programmées dont l'heure est venue. */
+export async function publishScheduled(db: Db): Promise<number> {
+  const rows = await db
+    .update(cmsPages)
+    .set({ status: 'published', publishedAt: sql`coalesce(${cmsPages.publishAt}, now())` })
+    .where(and(eq(cmsPages.status, 'scheduled'), lte(cmsPages.publishAt, new Date())))
+    .returning({ id: cmsPages.id });
+  return rows.length;
+}
+
+// ------------------------------------------------------------------ Lecture publique
+
+const mediaUrl = (key: string | null | undefined) => (key ? { large: storage.publicUrl(`${key}-lg.webp`), small: storage.publicUrl(`${key}-sm.webp`) } : null);
+
+function publicPage(p: Page) {
+  return {
+    type: p.type,
+    slug: p.slug,
+    title: p.title,
+    excerpt: p.excerpt,
+    cover: mediaUrl(p.coverKey),
+    rubric: p.rubric,
+    city: p.city,
+    blocks: p.blocks,
+    seo: p.seo,
+    publishedAt: p.publishedAt,
+    updatedAt: p.updatedAt,
+  };
+}
+
+export async function getPublishedPage(db: Db, type: Page['type'], slug: string, preview = false) {
+  const [p] = await db.select().from(cmsPages).where(and(eq(cmsPages.type, type), eq(cmsPages.slug, slug)));
+  if (!p || (!preview && p.status !== 'published')) throw AppError.notFound('Page introuvable.');
+  return { ...publicPage(p), ...(preview ? { status: p.status } : {}) };
+}
+
+export async function listPublished(db: Db, f: { type: Page['type']; rubric?: string | undefined; city?: string | undefined; page: number; perPage: number }) {
+  const where: SQL[] = [eq(cmsPages.type, f.type), eq(cmsPages.status, 'published')];
+  if (f.rubric) where.push(eq(cmsPages.rubric, f.rubric as NonNullable<Page['rubric']>));
+  if (f.city) where.push(sql`lower(${cmsPages.city}) = ${f.city.toLowerCase()}`);
+  const rows = await db.select().from(cmsPages).where(and(...where)).orderBy(desc(cmsPages.publishedAt)).limit(f.perPage).offset((f.page - 1) * f.perPage);
+  return rows.map((p) => ({ slug: p.slug, title: p.title, excerpt: p.excerpt, cover: mediaUrl(p.coverKey), rubric: p.rubric, city: p.city, publishedAt: p.publishedAt }));
+}
+
+export async function adminListPages(db: Db, type?: Page['type']) {
+  return db.select({ id: cmsPages.id, type: cmsPages.type, slug: cmsPages.slug, title: cmsPages.title, status: cmsPages.status, publishAt: cmsPages.publishAt, version: cmsPages.version, updatedAt: cmsPages.updatedAt }).from(cmsPages).where(type ? eq(cmsPages.type, type) : undefined).orderBy(desc(cmsPages.updatedAt));
+}
+
+export async function getPageForAdmin(db: Db, id: string) {
+  const [p] = await db.select().from(cmsPages).where(eq(cmsPages.id, id));
+  if (!p) throw AppError.notFound('Page introuvable.');
+  return p;
+}
+
+// ------------------------------------------------------------------ Menus, médias, emails
+
+export async function getMenu(db: Db, key: string) {
+  const [m] = await db.select().from(cmsMenus).where(eq(cmsMenus.key, key));
+  return { key, items: m?.items ?? [] };
+}
+
+export async function setMenu(db: Db, key: string, items: unknown[], actorId: string) {
+  await db.insert(cmsMenus).values({ key, items, updatedById: actorId }).onConflictDoUpdate({ target: cmsMenus.key, set: { items, updatedById: actorId } });
+  await audit(db, { actorId, action: 'cms.menu_updated', targetType: 'menu', targetId: key });
+  return getMenu(db, key);
+}
+
+export async function uploadMedia(buffer: Buffer) {
+  const img = await processImage(buffer);
+  const key = `cms/${randomUUID()}`;
+  await storage.put('public', `${key}-lg.webp`, img.large, 'image/webp');
+  await storage.put('public', `${key}-sm.webp`, img.small, 'image/webp');
+  return { key, ...mediaUrl(key)!, width: img.width, height: img.height };
+}
+
+/** Modèle d'email modifié dans l'admin, avec variables {{prenom}} remplacées (valeurs échappées). Sinon le texte par défaut. */
+export async function renderEmailTemplate(db: DbOrTx, key: string, vars: Record<string, string>): Promise<{ subject: string; html: string; text: string } | null> {
+  const [t] = await db.select().from(emailTemplates).where(eq(emailTemplates.key, key));
+  if (!t) return null;
+  const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+  const fill = (s: string, escape: boolean) => s.replace(/\{\{\s*(\w+)\s*\}\}/g, (_m, k: string) => (k in vars ? (escape ? esc(vars[k]!) : vars[k]!) : ''));
+  const html = cleanHtml(fill(t.body, true));
+  return { subject: fill(t.subject, false), html, text: html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() };
+}
+
+export async function setEmailTemplate(db: Db, key: string, subject: string, body: string, actorId: string) {
+  await db.insert(emailTemplates).values({ key, subject, body, updatedById: actorId }).onConflictDoUpdate({ target: emailTemplates.key, set: { subject, body, updatedById: actorId } });
+  await audit(db, { actorId, action: 'cms.email_template_updated', targetType: 'email_template', targetId: key });
+}
+
+export async function resetEmailTemplate(db: Db, key: string, actorId: string) {
+  await db.delete(emailTemplates).where(eq(emailTemplates.key, key));
+  await audit(db, { actorId, action: 'cms.email_template_reset', targetType: 'email_template', targetId: key });
+}
+
+// ------------------------------------------------------------------ SEO : pages ville et plan du site
+
+export const CITY_PAGE_MIN_LISTINGS = 5;
+
+/** Combinaisons rubrique × ville : indexables seulement à partir de 5 annonces actives (sinon noindex). */
+export async function cityPages(db: Db) {
+  const rows = await db
+    .select({ rubric: listings.rubric, city: listings.city, n: sql<number>`count(*)::int` })
+    .from(listings)
+    .where(and(eq(listings.status, 'published'), sql`${listings.expiresAt} > now()`))
+    .groupBy(listings.rubric, listings.city)
+    .orderBy(asc(listings.rubric), desc(sql`count(*)`));
+  return rows.map((r) => ({ ...r, indexable: r.n >= CITY_PAGE_MIN_LISTINGS }));
+}
+
+/** Données du plan du site (le front génère sitemap.xml) : URL relatives et date de dernière modification. */
+export async function sitemapEntries(db: Db) {
+  const pages = await db.select({ type: cmsPages.type, slug: cmsPages.slug, updatedAt: cmsPages.updatedAt, seo: cmsPages.seo }).from(cmsPages).where(eq(cmsPages.status, 'published'));
+  const prefix: Record<string, string> = { page: '', article: '/blog/', guide: '/guides/', faq: '/faq/', city: '/villes/', legal: '/legal/' };
+  const live = await db.select({ rubric: listings.rubric, slug: listings.slug, updatedAt: listings.updatedAt }).from(listings).where(and(eq(listings.status, 'published'), sql`${listings.expiresAt} > now()`));
+  const prods = await db.select({ slug: products.slug, updatedAt: products.updatedAt }).from(products).where(eq(products.status, 'published'));
+  const cities = (await cityPages(db)).filter((c) => c.indexable);
+  const citySlug = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  return [
+    ...pages.filter((p) => !(p.seo as { noindex?: boolean }).noindex).map((p) => ({ path: p.type === 'page' && p.slug === 'accueil' ? '/' : `${prefix[p.type]}${p.slug}`, lastmod: p.updatedAt })),
+    ...live.map((l) => ({ path: `/${l.rubric}/annonce/${l.slug}`, lastmod: l.updatedAt })),
+    ...prods.map((p) => ({ path: `/equip/produit/${p.slug}`, lastmod: p.updatedAt })),
+    ...cities.map((c) => ({ path: `/${c.rubric}/${citySlug(c.city)}`, lastmod: null })),
+  ];
+}

@@ -10,6 +10,8 @@ import { audit } from '../audit/audit.service.js';
 import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
 import { addCredits, getBalance } from '../credits/credits.service.js';
 import { getSetting } from '../settings/settings.service.js';
+import { renderEmailTemplate } from '../cms/cms.service.js';
+import { db } from '../../db/client.js';
 import { ORG_FOR_ACCOUNT, type RegisterInput } from './auth.schema.js';
 import { consumeOtp, issueOtp } from './otp.service.js';
 import { hashPassword, verifyPassword } from './password.js';
@@ -28,7 +30,9 @@ async function findByEmail(db: Db, email: string): Promise<User | undefined> {
 }
 
 async function sendOtpMail(user: Pick<User, 'email' | 'firstName'>, code: string, purpose: 'verify_email' | 'reset_password') {
-  const mail = otpEmail({ firstName: user.firstName, code, purpose });
+  // Modèle modifié par l'équipe Wisal (CMS) s'il existe, sinon le texte par défaut
+  const custom = purpose === 'verify_email' ? await renderEmailTemplate(db, 'verify_email', { firstName: user.firstName, code }) : null;
+  const mail = custom ?? otpEmail({ firstName: user.firstName, code, purpose });
   await sendMail({ to: user.email, ...mail, tag: purpose });
 }
 
@@ -159,7 +163,8 @@ export async function login(db: Db, email: string, password: string, ctx: Ctx & 
   if (!(await isTrustedDevice(db, user.id, ctx.deviceToken))) {
     try {
       const code = await issueOtp(db, user.id, 'login');
-      await sendMail({ to: user.email, ...loginOtpEmail({ firstName: user.firstName, code }), tag: 'login_otp' });
+      const custom = await renderEmailTemplate(db, 'login_otp', { firstName: user.firstName, code });
+      await sendMail({ to: user.email, ...(custom ?? loginOtpEmail({ firstName: user.firstName, code })), tag: 'login_otp' });
     } catch (err) {
       // Un code vient d'être envoyé : on poursuit avec celui-ci
       if (!(err instanceof AppError && err.status === 429)) throw err;

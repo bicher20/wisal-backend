@@ -272,6 +272,17 @@ Toute la chaîne (écriture double, copie, vérification, bascule, retour arriè
 - **Badge praticien vérifié (A5)** : numéro d'inscription à l'Ordre soumis, décision par un modérateur.
 - **Données personnelles (A10)** : export complet (JSON, sans secrets) et suppression en libre-service (anonymisation, annonces archivées, accès coupés ; refusée tant que d'autres membres dépendent d'une structure dont on est propriétaire).
 
+## CMS livré côté API (17/12/2026)
+
+- **Types de contenu** : pages (dont l'accueil, slug `accueil`), articles de blog, guides, FAQ, pages ville, textes légaux ; rubrique et ville facultatives (pour les guides et pages ville).
+- **Page par blocs** (l'équipe assemble, le design reste cohérent) : hero (avec recherche), texte riche, chiffres (avec source, pour le GEO), cartes, FAQ (balisée en JSON-LD côté site), témoignages, bandeau d'appel à l'action, carrousel d'annonces, image, logos partenaires, emplacement publicitaire.
+- **Sécurité du contenu** : HTML nettoyé à l'enregistrement (liste blanche de balises, aucun script, liens `javascript:` refusés, `rel="noopener noreferrer"` ajouté).
+- **Publication** : brouillon, aperçu réservé aux rédacteurs, publication immédiate ou programmée (tâche toutes les 5 min), dépublication, archivage.
+- **Versions** : les 30 dernières versions de chaque page ; un retour arrière crée une nouvelle version (l'historique n'est jamais réécrit).
+- **SEO par page** : titre, description, image de partage, noindex, URL canonique ; adresses en minuscules sans accents.
+- **Menus** d'en-tête et de pied de page, **médias** (images traitées comme les photos d'annonces), **emails automatiques modifiables** (accusé de réception de demande, rappel d'expiration, codes de confirmation et de connexion) avec variables échappées ; retour au texte par défaut en un clic.
+- **SEO technique** : données du plan du site (pages, annonces, produits, pages ville) et liste des pages ville rubrique × ville, indexables à partir de 5 annonces actives (sinon noindex).
+
 ## Questions ouvertes
 
 Questions posées le 17/12/2026 pour la phase 1, à cocher une fois tranchées.

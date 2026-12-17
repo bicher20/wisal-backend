@@ -704,3 +704,66 @@ export const productPhotos = pgTable(
 );
 
 export type Product = typeof products.$inferSelect;
+
+// ---------------------------------------------------------------- CMS
+
+export const cmsPageType = pgEnum('cms_page_type', ['page', 'article', 'guide', 'faq', 'city', 'legal']);
+export const cmsStatus = pgEnum('cms_status', ['draft', 'scheduled', 'published', 'archived']);
+
+/** Contenu éditable par l'équipe Wisal : pages par blocs, articles, guides, FAQ, pages ville, textes légaux. */
+export const cmsPages = pgTable(
+  'cms_pages',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    type: cmsPageType('type').notNull(),
+    slug: text('slug').notNull(),
+    title: text('title').notNull(),
+    excerpt: text('excerpt'),
+    coverKey: text('cover_key'),
+    rubric: rubric('rubric'),
+    city: text('city'),
+    blocks: jsonb('blocks').notNull().default([]),
+    seo: jsonb('seo').notNull().default({}),
+    status: cmsStatus('status').notNull().default('draft'),
+    publishAt: timestamp('publish_at', { withTimezone: true }),
+    publishedAt: timestamp('published_at', { withTimezone: true }),
+    version: integer('version').notNull().default(1),
+    authorId: uuid('author_id'),
+    updatedById: uuid('updated_by_id'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex('cms_pages_type_slug_uq').on(t.type, t.slug), index('cms_pages_status_idx').on(t.status, t.publishAt)],
+);
+
+/** Historique : les 30 dernières versions de chaque page, restaurables. */
+export const cmsPageVersions = pgTable(
+  'cms_page_versions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    pageId: uuid('page_id')
+      .notNull()
+      .references(() => cmsPages.id, { onDelete: 'cascade' }),
+    version: integer('version').notNull(),
+    snapshot: jsonb('snapshot').notNull(),
+    createdById: uuid('created_by_id'),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('cms_versions_page_version_uq').on(t.pageId, t.version)],
+);
+
+/** Menus (en-tête, pied de page) et emails automatiques modifiables. */
+export const cmsMenus = pgTable('cms_menus', {
+  key: text('key').primaryKey(),
+  items: jsonb('items').notNull().default([]),
+  updatedById: uuid('updated_by_id'),
+  updatedAt: updatedAt(),
+});
+
+export const emailTemplates = pgTable('email_templates', {
+  key: text('key').primaryKey(),
+  subject: text('subject').notNull(),
+  body: text('body').notNull(),
+  updatedById: uuid('updated_by_id'),
+  updatedAt: updatedAt(),
+});

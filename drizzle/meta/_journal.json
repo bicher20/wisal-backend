@@ -57,6 +57,13 @@
       "when": 1797515897409,
       "tag": "0007_accounts_security",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797516313728,
+      "tag": "0008_cms",
+      "breakpoints": true
     }
   ]
 }
