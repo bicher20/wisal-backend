@@ -47,3 +47,39 @@ describe('limite globale et requêtes internes du site', () => {
     expect((await send('3.3.3.3')).status).toBe(429);
   });
 });
+
+describe('revalidation du site', () => {
+  it('étiquettes par type de page', async () => {
+    const { cmsTags } = await import('../src/shared/revalidate.js');
+    expect(cmsTags({ type: 'legal', slug: 'cgv' })).toEqual(expect.arrayContaining(['cms-legal', 'cms-legal-fr-cgv', 'cms-legal-ar-cgv', 'cms-legal-cgv']));
+    expect(cmsTags({ type: 'article', slug: 'ouvrir-son-cabinet' })).toEqual(expect.arrayContaining(['media-articles', 'media-article-ouvrir-son-cabinet']));
+    // Étiquettes toujours sûres (format accepté par la route du site)
+    for (const t of cmsTags({ type: 'page', slug: 'Bad Slug!' })) expect(t).toMatch(/^[a-z0-9][a-z0-9-]*$/);
+  });
+
+  it("sans configuration : aucun appel ; avec configuration : POST authentifié, erreur levée si refus (pour reprise)", async () => {
+    const mod = await import('../src/shared/revalidate.js');
+    const { env } = await import('../src/config/env.js');
+    const calls: { url: string; init: RequestInit }[] = [];
+    const fake = (async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return new Response('{}', { status: calls.length === 1 ? 200 : 401 });
+    }) as unknown as typeof fetch;
+    const saved = { u: env.SITE_REVALIDATE_URL, t: env.REVALIDATE_TOKEN };
+    try {
+      (env as { SITE_REVALIDATE_URL?: string }).SITE_REVALIDATE_URL = undefined;
+      await mod.callSiteRevalidate(['cms-legal'], fake);
+      expect(calls).toHaveLength(0);
+      (env as { SITE_REVALIDATE_URL?: string }).SITE_REVALIDATE_URL = 'http://site.test/api/revalidate';
+      (env as { REVALIDATE_TOKEN?: string }).REVALIDATE_TOKEN = 'r'.repeat(40);
+      await mod.callSiteRevalidate(['cms-legal'], fake);
+      expect(calls[0]!.url).toBe('http://site.test/api/revalidate');
+      expect((calls[0]!.init.headers as Record<string, string>).Authorization).toBe(`Bearer ${'r'.repeat(40)}`);
+      expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ tags: ['cms-legal'] });
+      await expect(mod.callSiteRevalidate(['cms-legal'], fake)).rejects.toThrow(/401/);
+    } finally {
+      (env as { SITE_REVALIDATE_URL?: string }).SITE_REVALIDATE_URL = saved.u;
+      (env as { REVALIDATE_TOKEN?: string }).REVALIDATE_TOKEN = saved.t;
+    }
+  });
+});
