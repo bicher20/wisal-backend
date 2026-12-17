@@ -16,6 +16,12 @@ tuples:
   - { user: data_room:room-1, relation: room, object: document:bilan-2025 }
   - { user: platform:wisal, relation: platform, object: lead:lead-1 }
   - { user: user:dr-amal, relation: requester, object: lead:lead-1 }
+  - { user: platform:wisal, relation: platform, object: organization:labo-atlas }
+  - { user: user:hamid, relation: owner, object: organization:labo-atlas }
+  - { user: user:salma-tech, relation: member, object: organization:labo-atlas }
+  - { user: platform:wisal, relation: platform, object: lab_order:bon-1 }
+  - { user: organization:labo-atlas, relation: lab, object: lab_order:bon-1 }
+  - { user: user:dr-amal, relation: dentist, object: lab_order:bon-1 }
 tests:
   - name: équipe Wisal
     check:
@@ -76,3 +82,20 @@ tests:
       - user: user:youssef
         object: lead:lead-1
         assertions: { can_view: false }
+  - name: bons de travail Wisal Lab
+    check:
+      - user: user:dr-amal
+        object: lab_order:bon-1
+        assertions: { can_view: true, can_participate: true, can_work: false }
+      - user: user:hamid
+        object: lab_order:bon-1
+        assertions: { can_view: true, can_participate: true, can_work: true }
+      - user: user:salma-tech
+        object: lab_order:bon-1
+        assertions: { can_work: true }
+      - user: user:nadia
+        object: lab_order:bon-1
+        assertions: { can_view: true, can_participate: false, can_work: false }
+      - user: user:youssef
+        object: lab_order:bon-1
+        assertions: { can_view: false, can_participate: false, can_work: false }

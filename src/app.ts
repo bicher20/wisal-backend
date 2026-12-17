@@ -28,6 +28,7 @@ import { alertsRouter } from './modules/alerts/alerts.routes.js';
 import { newsletterRouter } from './modules/newsletter/newsletter.routes.js';
 import { adminAdsRouter, adsRouter } from './modules/ads/ads.routes.js';
 import { csrfProtection } from './shared/middlewares/csrf.js';
+import { labRouter } from './modules/lab/lab.routes.js';
 import { errorHandler, notFound } from './shared/middlewares/errorHandler.js';
 import { globalLimiter } from './shared/middlewares/rateLimit.js';
 import { logger } from './shared/utils/logger.js';
@@ -100,6 +101,7 @@ export function createApp() {
   api.use('/newsletter', newsletterRouter);
   api.use('/ads', adsRouter);
   api.use('/admin/ads', adminAdsRouter);
+  api.use('/lab', labRouter);
   api.use('/admin', adminRouter);
   app.use('/api', api);
 

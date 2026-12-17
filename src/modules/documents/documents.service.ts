@@ -22,6 +22,23 @@ const ALLOWED: Record<string, string> = {
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
 };
 
+/**
+ * Empreintes optiques 3D (non reconnues par file-type) : détection par le contenu, jamais par l'extension seule.
+ * - STL binaire : en-tête 80 octets + nombre de triangles (uint32) ; taille exacte = 84 + 50 × n.
+ * - STL texte : commence par « solid » et contient « facet normal ».
+ * - PLY : commence par « ply » puis une ligne « format ascii|binary_little_endian|binary_big_endian 1.0 ».
+ */
+export function detect3d(buffer: Buffer): { mime: string; ext: 'stl' | 'ply' } | null {
+  if (buffer.length >= 84) {
+    const n = buffer.readUInt32LE(80);
+    if (n > 0 && buffer.length === 84 + 50 * n) return { mime: 'model/stl', ext: 'stl' };
+  }
+  const head = buffer.subarray(0, 512).toString('latin1');
+  if (/^ply\r?\nformat (ascii|binary_little_endian|binary_big_endian) 1\.0\r?\n/.test(head)) return { mime: 'model/x-ply', ext: 'ply' };
+  if (/^\s*solid[^\n]*\n\s*facet normal /.test(head) && buffer.subarray(-1024).toString('latin1').includes('endsolid')) return { mime: 'model/stl', ext: 'stl' };
+  return null;
+}
+
 /** Nom de fichier affiché : sans chemin ni caractères de contrôle. */
 function cleanFilename(name: string, ext: string): string {
   const base = name.replace(/^.*[\\/]/, '').replace(/[^\p{L}\p{N} ._()-]/gu, '').trim().slice(0, 120) || 'document';
@@ -31,11 +48,27 @@ function cleanFilename(name: string, ext: string): string {
 export async function storeDocument(
   db: Db,
   input: { contextType: string; contextId: string; buffer: Buffer; originalName: string; uploadedById: string },
+  opts: { maxBytes?: number; allow3d?: boolean; allowOffice?: boolean } = {},
 ) {
-  if (input.buffer.length > MAX_DOCUMENT_BYTES) throw AppError.badRequest('FILE_TOO_LARGE', 'Fichier trop lourd (25 Mo maximum).');
-  const type = await fileTypeFromBuffer(input.buffer);
-  const ext = type ? ALLOWED[type.mime] : undefined;
-  if (!type || !ext) throw AppError.badRequest('UNSUPPORTED_FILE', 'Format non accepté : PDF, JPEG, PNG, WebP, Word (.docx) ou Excel (.xlsx).');
+  const maxBytes = opts.maxBytes ?? MAX_DOCUMENT_BYTES;
+  if (input.buffer.length > maxBytes) throw AppError.badRequest('FILE_TOO_LARGE', `Fichier trop lourd (${Math.round(maxBytes / 1024 / 1024)} Mo maximum).`);
+  const detected = await fileTypeFromBuffer(input.buffer);
+  let type: { mime: string } | undefined = detected;
+  let ext = detected ? ALLOWED[detected.mime] : undefined;
+  if (ext && opts.allowOffice === false && (ext === 'docx' || ext === 'xlsx')) ext = undefined;
+  if (!ext && opts.allow3d && (!detected || detected.mime === 'model/stl')) {
+    const model = detect3d(input.buffer);
+    if (model) {
+      type = { mime: model.mime };
+      ext = model.ext;
+    }
+  }
+  if (!type || !ext) {
+    throw AppError.badRequest(
+      'UNSUPPORTED_FILE',
+      opts.allow3d ? 'Format non accepté : STL, PLY, PDF, JPEG, PNG ou WebP.' : 'Format non accepté : PDF, JPEG, PNG, WebP, Word (.docx) ou Excel (.xlsx).',
+    );
+  }
 
   const scan = await scanBuffer(input.buffer).catch((err) => {
     logger.error({ err }, 'Antivirus indisponible');

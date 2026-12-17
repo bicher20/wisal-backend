@@ -65,6 +65,7 @@ Toutes les requêtes qui modifient des données envoient l'en-tête `X-CSRF-Toke
 | GET/POST | `/api/finance/meta` · `/simulate` · `/capacity` · `/requests…` | Simulateur, capacité, demandes et pièces |
 | GET/POST | `/api/equip/meta` · `/products` · `/compare` · `/requests` · `/my-resales…` | Catalogue, comparateur, demandes, revente praticien |
 | GET/POST/PATCH | `/api/admin/equip/categories…` · `/products…` · `/import` · `/resales/:id/verify` | Gestion du catalogue, import, vérification |
+| GET/POST/PUT | `/api/lab/meta` · `/labs` · `/my-labs/:orgId/profile` · `/orders…` · `/files/:docId/link` | Wisal Lab : annuaire des laboratoires, bons de travail, suivi, messages, PDF (voir `docs/rubriques/lab.md`) |
 | GET | `/health` · `/health/live` | Santé |
 
 Erreurs : toujours `{ code, message, details? }`, message en français.
