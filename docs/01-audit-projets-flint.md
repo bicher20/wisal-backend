@@ -54,3 +54,20 @@ Projets audités :
 
 ## Règles qui en découlent pour Wisal
 Voir la section « Sécurité » de `00-decisions.md` et la section « Règles de sécurité » de `AGENTS.md`.
+
+## Ajout du 17/12/2026 : `FlintSolutions/ucpe-frontend`
+
+Vite + React 19 (application monopage), Tailwind 3, React Router 7, GSAP, ApexCharts, Lucide ; déployé sur Vercel avec réécriture de toutes les URL vers `index.html`. Environ 21 500 lignes.
+
+**À reprendre**
+- Client d'API unique (`services/api.ts`) : `fetch` avec `credentials: 'include'` (cookies httpOnly, pas de jeton dans `localStorage`) et une classe `ApiError` (message, statut, code). Wisal garde ce principe, avec le même format d'erreur `{ code, message, details }` côté backend.
+- Jetons de thème centralisés (`themeTokens.tsx`), images converties en WebP (script dédié).
+- Espaces praticien (favoris, devis, profil) et admin (produits, variantes, catégories, devis, blog, codes promo, équipe, emails de notification) : bonne liste de fonctions à couvrir.
+
+**À ne pas reproduire**
+- Application monopage rendue côté navigateur : mauvais pour le SEO et le GEO (pages vides pour les robots). Wisal : Next.js avec rendu serveur.
+- Admin embarqué dans le même code que le site public : l'admin de Wisal est un dépôt séparé.
+- Fichiers géants (page admin produits de 2 092 lignes, blog admin de 1 299 lignes) : découpage en composants et hooks.
+- `dangerouslySetInnerHTML` sur le contenu des articles sans nettoyage visible : risque XSS. Wisal : contenu nettoyé à l'enregistrement et à l'affichage.
+- Archives `.zip` de polices et une police en **version d'essai** (« Malinton Trial ») commitées : problème de licence. Wisal : polices sous licence libre (Google Fonts) uniquement.
+- Pas de tests, pas de cache des données serveur, pas de bibliothèque de formulaires/validation.

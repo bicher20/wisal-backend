@@ -1,0 +1,210 @@
+import { eq, sql } from 'drizzle-orm';
+import type { Db } from '../../db/client.js';
+import { memberships, organizations, users, type User } from '../../db/schema.js';
+import { sendMail } from '../../shared/email/mailer.js';
+import { otpEmail } from '../../shared/email/templates.js';
+import { AppError } from '../../shared/utils/AppError.js';
+import { generateReferralCode } from '../../shared/utils/crypto.js';
+import { logger } from '../../shared/utils/logger.js';
+import { audit } from '../audit/audit.service.js';
+import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
+import { addCredits, getBalance } from '../credits/credits.service.js';
+import { getSetting } from '../settings/settings.service.js';
+import { ORG_FOR_ACCOUNT, type RegisterInput } from './auth.schema.js';
+import { consumeOtp, issueOtp } from './otp.service.js';
+import { hashPassword, verifyPassword } from './password.js';
+import { createSession, revokeAllSessions, type Tokens } from './session.service.js';
+
+type Ctx = { ip?: string | undefined; userAgent?: string | undefined };
+
+/** Réponse identique que le compte existe ou non (pas d'énumération des emails). */
+export const GENERIC_SENT = { message: 'Si l’adresse est valide, un code vient d’être envoyé par email.' };
+
+async function findByEmail(db: Db, email: string): Promise<User | undefined> {
+  const [u] = await db.select().from(users).where(sql`lower(${users.email}) = ${email.toLowerCase()}`);
+  return u;
+}
+
+async function sendOtpMail(user: Pick<User, 'email' | 'firstName'>, code: string, purpose: 'verify_email' | 'reset_password') {
+  const mail = otpEmail({ firstName: user.firstName, code, purpose });
+  await sendMail({ to: user.email, ...mail, tag: purpose });
+}
+
+export async function register(db: Db, input: RegisterInput, ctx: Ctx) {
+  const existing = await findByEmail(db, input.email);
+  if (existing) {
+    // Compte en attente : on renvoie un code. Compte actif : rien de visible côté client.
+    if (existing.status === 'pending_email') {
+      await resendVerification(db, input.email).catch(() => undefined);
+    } else {
+      logger.info({ userId: existing.id }, 'Inscription sur un email déjà utilisé');
+    }
+    return GENERIC_SENT;
+  }
+
+  const passwordHash = await hashPassword(input.password);
+  const code = await db.transaction(async (tx) => {
+    let referredById: string | null = null;
+    if (input.referralCode) {
+      const [sponsor] = await tx.select({ id: users.id }).from(users).where(eq(users.referralCode, input.referralCode));
+      referredById = sponsor?.id ?? null;
+    }
+
+    const [user] = await tx
+      .insert(users)
+      .values({
+        email: input.email,
+        passwordHash,
+        firstName: input.firstName,
+        lastName: input.lastName,
+        phone: input.phone,
+        accountType: input.accountType,
+        referralCode: generateReferralCode(),
+        referredById,
+      })
+      .returning();
+    const u = user!;
+
+    const orgType = ORG_FOR_ACCOUNT[input.accountType as keyof typeof ORG_FOR_ACCOUNT];
+    if (orgType && input.organizationName) {
+      const [org] = await tx
+        .insert(organizations)
+        .values({ type: orgType, name: input.organizationName, city: input.city ?? null })
+        .returning({ id: organizations.id });
+      await tx.insert(memberships).values({ userId: u.id, organizationId: org!.id, role: 'owner' });
+      await enqueueTuples(tx, {
+        writes: [
+          { user: PLATFORM, relation: 'platform', object: orgRef(org!.id) },
+          { user: userRef(u.id), relation: 'owner', object: orgRef(org!.id) },
+        ],
+      });
+    }
+
+    await audit(tx, { actorId: u.id, action: 'auth.register', targetType: 'user', targetId: u.id, ip: ctx.ip, meta: { accountType: input.accountType } });
+    return { user: u, code: await issueOtp(tx, u.id, 'verify_email') };
+  });
+
+  await sendOtpMail(code.user, code.code, 'verify_email');
+  return GENERIC_SENT;
+}
+
+export async function resendVerification(db: Db, email: string) {
+  const user = await findByEmail(db, email);
+  if (!user || user.status !== 'pending_email') return GENERIC_SENT;
+  try {
+    const code = await issueOtp(db, user.id, 'verify_email');
+    await sendOtpMail(user, code, 'verify_email');
+  } catch (err) {
+    // Délai entre deux codes non écoulé : même réponse générique
+    if (!(err instanceof AppError && err.status === 429)) throw err;
+  }
+  return GENERIC_SENT;
+}
+
+export async function verifyEmail(db: Db, email: string, code: string, ctx: Ctx): Promise<{ user: User; tokens: Tokens }> {
+  const user = await findByEmail(db, email);
+  if (!user || user.status !== 'pending_email') throw AppError.badRequest('OTP_INVALID', 'Code invalide ou expiré.');
+  // Hors transaction : un essai raté doit rester compté
+  await consumeOtp(db, user.id, 'verify_email', code);
+
+  return db.transaction(async (tx) => {
+    const [active] = await tx
+      .update(users)
+      .set({ status: 'active', emailVerifiedAt: new Date(), lastLoginAt: new Date() })
+      .where(eq(users.id, user.id))
+      .returning();
+
+    const welcome = await getSetting(tx, 'credits.welcome');
+    await addCredits(tx, { userId: user.id, amount: welcome, reason: 'welcome', referenceId: 'welcome' });
+
+    if (user.referredById) {
+      const sponsorAmount = await getSetting(tx, 'credits.referral.sponsor');
+      const refereeAmount = await getSetting(tx, 'credits.referral.referee');
+      await addCredits(tx, { userId: user.referredById, amount: sponsorAmount, reason: 'referral_sponsor', referenceId: user.id });
+      await addCredits(tx, { userId: user.id, amount: refereeAmount, reason: 'referral_referee', referenceId: user.referredById });
+    }
+
+    await audit(tx, { actorId: user.id, action: 'auth.email_verified', targetType: 'user', targetId: user.id, ip: ctx.ip });
+    const tokens = await createSession(tx, active!, ctx);
+    return { user: active!, tokens };
+  });
+}
+
+export async function login(db: Db, email: string, password: string, ctx: Ctx): Promise<{ user: User; tokens: Tokens }> {
+  const user = await findByEmail(db, email);
+  const ok = await verifyPassword(user?.passwordHash, password);
+  if (!user || !ok) {
+    await audit(db, { actorId: user?.id ?? null, action: 'auth.login_failed', ip: ctx.ip, meta: { email } });
+    throw new AppError(401, 'INVALID_CREDENTIALS', 'Email ou mot de passe incorrect.');
+  }
+  // Ces messages n'apparaissent qu'avec le bon mot de passe : pas de fuite d'information
+  if (user.status === 'pending_email') throw new AppError(403, 'EMAIL_NOT_VERIFIED', 'Confirmez d’abord votre adresse email.');
+  if (user.status === 'disabled') throw new AppError(403, 'ACCOUNT_DISABLED', 'Ce compte est désactivé. Contactez l’équipe Wisal.');
+
+  return db.transaction(async (tx) => {
+    await tx.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, user.id));
+    await audit(tx, { actorId: user.id, action: 'auth.login', targetType: 'user', targetId: user.id, ip: ctx.ip });
+    return { user, tokens: await createSession(tx, user, ctx) };
+  });
+}
+
+export async function forgotPassword(db: Db, email: string) {
+  const user = await findByEmail(db, email);
+  if (!user || user.status !== 'active') return GENERIC_SENT;
+  try {
+    const code = await issueOtp(db, user.id, 'reset_password');
+    await sendOtpMail(user, code, 'reset_password');
+  } catch (err) {
+    // Délai entre deux codes : même réponse générique
+    if (!(err instanceof AppError && err.status === 429)) throw err;
+  }
+  return GENERIC_SENT;
+}
+
+export async function resetPassword(db: Db, email: string, code: string, newPassword: string, ctx: Ctx) {
+  const user = await findByEmail(db, email);
+  if (!user || user.status !== 'active') throw AppError.badRequest('OTP_INVALID', 'Code invalide ou expiré.');
+  await consumeOtp(db, user.id, 'reset_password', code);
+  const passwordHash = await hashPassword(newPassword);
+  await db.transaction(async (tx) => {
+    await tx.update(users).set({ passwordHash }).where(eq(users.id, user.id));
+    await revokeAllSessions(tx, user.id);
+    await audit(tx, { actorId: user.id, action: 'auth.password_reset', targetType: 'user', targetId: user.id, ip: ctx.ip });
+  });
+  return { message: 'Mot de passe modifié. Vous pouvez vous connecter.' };
+}
+
+export async function getProfile(db: Db, userId: string) {
+  const [user] = await db.select().from(users).where(eq(users.id, userId));
+  if (!user) throw AppError.unauthorized();
+  const orgs = await db
+    .select({
+      id: organizations.id,
+      name: organizations.name,
+      type: organizations.type,
+      city: organizations.city,
+      verificationStatus: organizations.verificationStatus,
+      role: memberships.role,
+    })
+    .from(memberships)
+    .innerJoin(organizations, eq(organizations.id, memberships.organizationId))
+    .where(eq(memberships.userId, userId));
+  return { ...publicUser(user), credits: await getBalance(db, userId), organizations: orgs };
+}
+
+/** Champs exposés au client : jamais l'empreinte du mot de passe. */
+export function publicUser(u: User) {
+  return {
+    id: u.id,
+    email: u.email,
+    firstName: u.firstName,
+    lastName: u.lastName,
+    phone: u.phone,
+    kind: u.kind,
+    accountType: u.accountType,
+    status: u.status,
+    referralCode: u.referralCode,
+    emailVerifiedAt: u.emailVerifiedAt,
+    createdAt: u.createdAt,
+  };
+}

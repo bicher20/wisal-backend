@@ -1,0 +1,57 @@
+import type { RequestHandler } from 'express';
+import type { DbOrTx } from '../../db/client.js';
+import { outbox } from '../../db/schema.js';
+import { AppError } from '../../shared/utils/AppError.js';
+import { logger } from '../../shared/utils/logger.js';
+import { fga, type Tuple } from './fga.js';
+
+export const PLATFORM = 'platform:wisal';
+export const userRef = (id: string) => `user:${id}`;
+export const orgRef = (id: string) => `organization:${id}`;
+
+/**
+ * Point d'entrée unique des contrôles de droits.
+ * Refus par défaut : si OpenFGA ne répond pas, l'accès est refusé (et l'incident est journalisé).
+ */
+export async function check(userId: string, relation: string, object: string): Promise<boolean> {
+  try {
+    const res = await fga().check({ user: userRef(userId), relation, object });
+    return res.allowed === true;
+  } catch (err) {
+    logger.error({ err, relation, object }, 'OpenFGA indisponible : accès refusé par défaut');
+    return false;
+  }
+}
+
+/** Liste les objets d'un type sur lesquels l'utilisateur a une relation (filtrer une liste). */
+export async function listObjects(userId: string, relation: string, type: string): Promise<string[]> {
+  const res = await fga().listObjects({ user: userRef(userId), relation, type });
+  return res.objects ?? [];
+}
+
+/**
+ * Inscrit des changements de droits dans l'outbox, DANS la transaction de l'objet métier.
+ * Le worker les applique à OpenFGA avec reprise sur erreur : la base et OpenFGA ne divergent pas.
+ */
+export async function enqueueTuples(
+  tx: DbOrTx,
+  change: { writes?: Tuple[]; deletes?: Tuple[] },
+): Promise<void> {
+  await tx.insert(outbox).values({
+    topic: 'authz.tuples',
+    payload: { writes: change.writes ?? [], deletes: change.deletes ?? [] },
+  });
+}
+
+/** Middleware : exige une relation sur un objet (ex. requireRelation('can_moderate', () => PLATFORM)). */
+export function requireRelation(
+  relation: string,
+  object: (req: Parameters<RequestHandler>[0]) => string,
+): RequestHandler {
+  return async (req, _res, next) => {
+    if (!req.auth) return next(AppError.unauthorized());
+    const allowed = await check(req.auth.userId, relation, object(req));
+    if (!allowed) return next(AppError.forbidden());
+    next();
+  };
+}

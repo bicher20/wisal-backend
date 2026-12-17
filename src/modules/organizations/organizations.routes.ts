@@ -1,0 +1,39 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { db } from '../../db/client.js';
+import { requireAuth } from '../../shared/middlewares/auth.js';
+import { validate } from '../../shared/middlewares/validate.js';
+import { PLATFORM, requireRelation } from '../authz/authz.service.js';
+import { decide, listForReview } from './organizations.service.js';
+
+/** Routes de l'admin : vérification des structures (agences, fournisseurs…). */
+export const adminOrganizationsRouter = Router();
+
+adminOrganizationsRouter.use(requireAuth, requireRelation('can_moderate', () => PLATFORM));
+
+const listQuery = z.object({
+  status: z.enum(['pending', 'approved', 'rejected']).default('pending'),
+  limit: z.coerce.number().int().min(1).max(100).default(25),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+const idParams = z.object({ id: z.uuid() });
+const decisionBody = z.strictObject({
+  decision: z.enum(['approve', 'reject']),
+  reason: z.string().trim().min(3).max(500).optional(),
+});
+
+adminOrganizationsRouter.get('/', validate({ query: listQuery }), async (req, res) => {
+  const q = req.validatedQuery as z.infer<typeof listQuery>;
+  res.json({ items: await listForReview(db, q.status, q.limit, q.offset) });
+});
+
+adminOrganizationsRouter.post('/:id/decision', validate({ params: idParams, body: decisionBody }), async (req, res) => {
+  const org = await decide(db, {
+    organizationId: String(req.params.id),
+    decision: req.body.decision,
+    reason: req.body.reason,
+    actorId: req.auth!.userId,
+    ip: req.ip,
+  });
+  res.json(org);
+});

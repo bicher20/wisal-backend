@@ -1,0 +1,35 @@
+import type { ErrorRequestHandler, RequestHandler } from 'express';
+import { ZodError } from 'zod';
+import { isProd } from '../../config/env.js';
+import { AppError } from '../utils/AppError.js';
+import { logger } from '../utils/logger.js';
+
+export const notFound: RequestHandler = (_req, _res, next) => {
+  next(AppError.notFound('Route introuvable.'));
+};
+
+export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
+  if (err instanceof AppError) {
+    res.status(err.status).json({ code: err.code, message: err.message, details: err.details });
+    return;
+  }
+  if (err instanceof ZodError) {
+    res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Données invalides.', details: err.issues });
+    return;
+  }
+  // JSON mal formé envoyé par le client
+  if (err?.type === 'entity.parse.failed') {
+    res.status(400).json({ code: 'INVALID_JSON', message: 'Corps de requête invalide.' });
+    return;
+  }
+  if (err?.type === 'entity.too.large') {
+    res.status(413).json({ code: 'PAYLOAD_TOO_LARGE', message: 'Requête trop volumineuse.' });
+    return;
+  }
+  logger.error({ err, reqId: req.id }, 'Erreur non gérée');
+  res.status(500).json({
+    code: 'INTERNAL_ERROR',
+    message: 'Erreur interne. Réessayez plus tard.',
+    ...(isProd ? {} : { details: String(err?.message ?? err) }),
+  });
+};

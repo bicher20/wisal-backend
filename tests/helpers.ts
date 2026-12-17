@@ -1,0 +1,62 @@
+import request from 'supertest';
+import { sql } from 'drizzle-orm';
+import { createApp } from '../src/app.js';
+import { db } from '../src/db/client.js';
+import { devOutbox } from '../src/shared/email/mailer.js';
+import { processOutboxBatch } from '../src/modules/outbox/outbox.processor.js';
+
+export const app = createApp();
+
+/** Agent avec cookies + jeton CSRF déjà récupéré. */
+export async function agent() {
+  const a = request.agent(app);
+  const res = await a.get('/api/auth/csrf');
+  const csrf = res.body.csrfToken as string;
+  return {
+    a,
+    csrf,
+    post: (url: string, body?: object) => a.post(url).set('X-CSRF-Token', csrf).send(body ?? {}),
+    get: (url: string) => a.get(url),
+  };
+}
+
+export async function resetDb() {
+  await db.execute(sql`truncate table audit_logs, credit_transactions, memberships, organizations, otp_codes, sessions, settings, outbox, users restart identity cascade`);
+  devOutbox.length = 0;
+}
+
+/** Dernier code OTP envoyé à une adresse (lu dans la boîte d'envoi de test). */
+export function lastOtpFor(email: string): string {
+  const mail = [...devOutbox].reverse().find((m) => m.to === email);
+  const code = mail?.text.match(/\b(\d{6})\b/)?.[1];
+  if (!code) throw new Error(`Aucun code envoyé à ${email}`);
+  return code;
+}
+
+export async function flushOutbox() {
+  while ((await processOutboxBatch(db)) > 0) {
+    /* jusqu'à vider */
+  }
+}
+
+export const validUser = (over: Record<string, unknown> = {}) => ({
+  email: 'dr.amal@example.ma',
+  password: 'MotDePasse2026',
+  firstName: 'Amal',
+  lastName: 'Bennani',
+  phone: '06 12 34 56 78',
+  accountType: 'practitioner',
+  organizationName: 'Cabinet Dentaire Amal',
+  city: 'Casablanca',
+  acceptTerms: true,
+  ...over,
+});
+
+/** Inscrit et confirme un compte, renvoie l'agent connecté. */
+export async function registeredAgent(over: Record<string, unknown> = {}) {
+  const ag = await agent();
+  const user = validUser(over);
+  await ag.post('/api/auth/register', user).expect(202);
+  await ag.post('/api/auth/verify-email', { email: user.email, code: lastOtpFor(user.email as string) }).expect(200);
+  return { ...ag, user };
+}

@@ -194,6 +194,17 @@ Alerte automatique dans la supervision et dans l'admin Wisal dès qu'**un** de c
 
 Toute la chaîne (écriture double, copie, vérification, bascule, retour arrière) est couverte par des tests automatiques avec un stockage S3 de test (MinIO) en CI.
 
+## Socle backend livré (17/12/2026)
+
+- **ORM : Drizzle au lieu de Prisma.** Prisma 7 télécharge un moteur binaire (`binaries.prisma.sh`) pour les migrations : bloqué dans l'environnement de développement et source de fragilité dans les builds Docker. Drizzle est 100 % TypeScript (aucun binaire), génère des migrations SQL lisibles et versionnées, et reste typé de bout en bout. Même base PostgreSQL, mêmes principes (migrations uniquement, pas de SQL à la main).
+- **Sessions** : jeton d'accès JWT 15 min (cookie httpOnly) + jeton de renouvellement opaque 30 jours (cookie httpOnly limité à `/api/auth`), haché en base, en rotation à chaque usage ; réutilisation d'un ancien jeton = révocation de toute la famille + audit. Chaque requête vérifie la session en base : déconnexion et désactivation immédiates.
+- **Inscription** : réponse identique que l'email existe ou non ; code OTP 6 chiffres par email, haché (HMAC + secret serveur), 10 min, 5 essais, délai de 60 s entre deux envois ; crédits de bienvenue et de parrainage versés à la confirmation de l'email (idempotent).
+- **Mots de passe** : Argon2id (paramètres OWASP), 10 caractères min. avec lettre et chiffre ; temps de réponse identique pour un email inconnu.
+- **CSRF** : double soumission (cookie `wisal_csrf` + en-tête `X-CSRF-Token`) sur toutes les requêtes qui modifient des données, en plus de `SameSite=Lax` et de CORS limité au site et à l'admin.
+- **Réglages modifiables par l'équipe Wisal** : table `settings` avec schéma et valeur par défaut par clé (crédits de bienvenue, parrainage…).
+- **Tests** : base PostgreSQL réelle remise à zéro + serveur OpenFGA officiel en mémoire ; 41 tests verts ; CI GitHub Actions (lint, types, tests du modèle OpenFGA, migrations à jour, tests, build, image Docker publiée sur ghcr.io).
+- **Audit du dépôt `FlintSolutions/ucpe-frontend`** ajouté à `01-audit-projets-flint.md`.
+
 ## Questions ouvertes
 
 Questions posées le 17/12/2026 pour la phase 1, à cocher une fois tranchées.

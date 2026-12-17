@@ -1,0 +1,75 @@
+import { z } from 'zod';
+
+export const email = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .max(254)
+  .pipe(z.email({ message: 'Adresse email invalide.' }));
+
+export const password = z
+  .string()
+  .min(10, 'Le mot de passe doit contenir au moins 10 caractères.')
+  .max(128, 'Le mot de passe ne doit pas dépasser 128 caractères.')
+  .refine((v) => /[A-Za-zÀ-ÿ]/.test(v) && /\d/.test(v), 'Le mot de passe doit contenir au moins une lettre et un chiffre.');
+
+/** Téléphone marocain, normalisé au format +212XXXXXXXXX. Accepte 06…, 07…, 05…, +212…, 00212…. */
+export const moroccanPhone = z
+  .string()
+  .trim()
+  .transform((v) => v.replace(/[\s.\-()]/g, ''))
+  .transform((v) => v.replace(/^00212/, '+212').replace(/^0(?=[5-7]\d{8}$)/, '+212'))
+  .refine((v) => /^\+212[5-7]\d{8}$/.test(v), 'Numéro de téléphone marocain invalide.');
+
+const otpCode = z.string().trim().regex(/^\d{6}$/, 'Le code contient 6 chiffres.');
+
+/** Types de comptes ouverts à l'inscription publique (l'équipe Wisal est créée depuis l'admin). */
+export const PUBLIC_ACCOUNT_TYPES = [
+  'practitioner',
+  'agency',
+  'owner',
+  'buyer',
+  'supplier',
+  'lab',
+  'training_org',
+  'advertiser',
+  'candidate',
+  'student',
+] as const;
+
+/** Types qui créent une organisation (cabinet, agence…) dont l'utilisateur est propriétaire. */
+export const ORG_FOR_ACCOUNT = {
+  practitioner: 'cabinet',
+  agency: 'agency',
+  supplier: 'supplier',
+  lab: 'lab',
+  training_org: 'training_org',
+  advertiser: 'advertiser',
+} as const;
+
+export const registerSchema = z
+  .strictObject({
+    email,
+    password,
+    firstName: z.string().trim().min(1).max(80),
+    lastName: z.string().trim().min(1).max(80),
+    phone: moroccanPhone,
+    accountType: z.enum(PUBLIC_ACCOUNT_TYPES),
+    organizationName: z.string().trim().min(2).max(160).optional(),
+    city: z.string().trim().min(2).max(80).optional(),
+    referralCode: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{8}$/).optional(),
+    acceptTerms: z.literal(true, { message: 'Vous devez accepter les conditions d’utilisation.' }),
+  })
+  .superRefine((v, ctx) => {
+    if (v.accountType in ORG_FOR_ACCOUNT && !v.organizationName) {
+      ctx.addIssue({ code: 'custom', path: ['organizationName'], message: 'Nom de la structure obligatoire.' });
+    }
+  });
+
+export const verifyEmailSchema = z.strictObject({ email, code: otpCode });
+export const resendSchema = z.strictObject({ email });
+export const loginSchema = z.strictObject({ email, password: z.string().min(1).max(128) });
+export const forgotSchema = z.strictObject({ email });
+export const resetSchema = z.strictObject({ email, code: otpCode, password });
+
+export type RegisterInput = z.infer<typeof registerSchema>;

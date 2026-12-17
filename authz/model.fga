@@ -1,0 +1,73 @@
+model
+  schema 1.1
+
+# Utilisateur authentifié (id = id du compte Wisal)
+type user
+
+# Rôle personnalisé créé depuis l'admin (ex. « Commercial Casablanca »)
+type role
+  relations
+    define assignee: [user]
+
+# L'équipe Wisal. Objet unique : platform:wisal
+type platform
+  relations
+    define super_admin: [user]
+    define moderator: [user, role#assignee] or super_admin
+    define sales: [user, role#assignee] or super_admin
+    define editor: [user, role#assignee] or super_admin
+    define staff: [user, role#assignee] or super_admin or moderator or sales or editor
+    define can_access_admin: staff
+    define can_manage_users: super_admin
+    define can_manage_settings: super_admin
+    define can_moderate: moderator
+    define can_manage_leads: sales
+    define can_edit_content: editor
+
+# Cabinet, agence, fournisseur, laboratoire, organisme de formation, annonceur…
+type organization
+  relations
+    define platform: [platform]
+    define owner: [user]
+    define admin: [user] or owner
+    define member: [user] or admin
+    define can_view: member or staff from platform
+    define can_manage: admin or staff from platform
+    define can_manage_members: owner or super_admin from platform
+    define can_verify: moderator from platform
+
+# Toute annonce, quelle que soit la rubrique (Immo, Transfer, Equip, Career, Academy…)
+type listing
+  relations
+    define platform: [platform]
+    define organization: [organization]
+    define owner: [user]
+    define can_edit: owner or admin from organization or staff from platform
+    define can_moderate: moderator from platform
+    define can_view_private: can_edit
+
+# Data room d'un dossier de cession
+type data_room
+  relations
+    define deal: [listing]
+    define viewer: [user]
+    define can_view: viewer or can_edit from deal
+    define can_manage: can_edit from deal
+
+# Fichier privé (pièce de data room, NDA signé, pièce de vérification, CV…)
+type document
+  relations
+    define room: [data_room]
+    define organization: [organization]
+    define owner: [user]
+    define can_read: owner or can_view from room or can_manage from organization
+    define can_delete: owner or can_manage from room
+
+# Demande (lead) envoyée par un praticien
+type lead
+  relations
+    define platform: [platform]
+    define requester: [user]
+    define assignee: [user]
+    define can_view: requester or assignee or sales from platform
+    define can_manage: assignee or sales from platform

@@ -1,0 +1,41 @@
+import { Worker } from 'bullmq';
+import { db, pool } from './db/client.js';
+import { processOutboxBatch } from './modules/outbox/outbox.processor.js';
+import { deliverMail, type Mail } from './shared/email/mailer.js';
+import { QUEUES } from './shared/jobs/queues.js';
+import { bullConnection } from './shared/jobs/redis.js';
+import { logger } from './shared/utils/logger.js';
+
+/**
+ * Processus séparé du serveur web : emails, outbox (droits OpenFGA), et plus tard
+ * relances, alertes, routage des leads, résumés quotidiens.
+ */
+const emailWorker = new Worker<Mail>(QUEUES.emails, async (job) => deliverMail(job.data), {
+  connection: bullConnection,
+  concurrency: 5,
+});
+emailWorker.on('failed', (job, err) => logger.error({ err, jobId: job?.id }, 'Échec envoi email'));
+
+let stopping = false;
+async function outboxLoop() {
+  while (!stopping) {
+    try {
+      const n = await processOutboxBatch(db);
+      if (n === 0) await new Promise((r) => setTimeout(r, 1000));
+    } catch (err) {
+      logger.error({ err }, 'Boucle outbox');
+      await new Promise((r) => setTimeout(r, 5000));
+    }
+  }
+}
+void outboxLoop();
+logger.info('Worker Wisal démarré');
+
+async function shutdown() {
+  stopping = true;
+  await emailWorker.close();
+  await pool.end();
+  process.exit(0);
+}
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);

@@ -1,0 +1,11 @@
+// Variables de test (chargées avant chaque fichier). Les identifiants OpenFGA viennent de global-setup.
+process.env.NODE_ENV = 'test';
+process.env.WEB_URL ??= 'http://localhost:3000';
+process.env.ADMIN_URL ??= 'http://localhost:3001';
+process.env.DATABASE_URL = process.env.TEST_DATABASE_URL ?? 'postgresql://postgres@127.0.0.1:5432/wisal_test';
+process.env.REDIS_URL ??= 'redis://127.0.0.1:6379';
+process.env.JWT_SECRET = 'test-secret-test-secret-test-secret-test-secret';
+process.env.TOKEN_PEPPER = 'test-pepper-test-pepper-test-pepper-test-pepper';
+process.env.RESEND_API_KEY = '';
+process.env.MEDIA_PUBLIC_URL ??= 'http://localhost:4000/media';
+process.env.STORAGE_LOCAL_ROOT = './storage-test';

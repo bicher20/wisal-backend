@@ -1,0 +1,21 @@
+# HTTPS automatique (Let's Encrypt). Remplacer les domaines au moment du déploiement.
+{
+  email {$ACME_EMAIL}
+}
+
+api.{$WISAL_DOMAIN} {
+  encode zstd gzip
+  reverse_proxy api:4000
+}
+
+# Fichiers publics (photos d'annonces, blog…) : domaine sans cookies, jamais la zone privée
+media.{$WISAL_DOMAIN} {
+  root * /srv/storage/public
+  file_server
+  header {
+    X-Content-Type-Options nosniff
+    Cache-Control "public, max-age=31536000, immutable"
+    Content-Security-Policy "default-src 'none'; img-src 'self'; style-src 'none'; sandbox"
+    -Server
+  }
+}

@@ -1,0 +1,11 @@
+node_modules
+dist
+storage
+storage-test
+.env
+.env.*
+!.env.example
+.git
+docs
+tests
+coverage

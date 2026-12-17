@@ -1,7 +1,59 @@
 # wisal-backend
 
-API de la plateforme Wisal (Express 5, TypeScript, Prisma, PostgreSQL, BullMQ). La documentation de référence du projet est dans [docs/](docs/README.md).
+API de la plateforme Wisal : Express 5, TypeScript strict, PostgreSQL + Drizzle ORM, Redis + BullMQ, OpenFGA pour les droits.
+La documentation de référence du projet est dans [docs/](docs/README.md). Pour toute IA ou tout développeur qui reprend le projet : commencer par [AGENTS.md](AGENTS.md).
 
-Pour toute IA ou tout développeur qui reprend le projet : commencer par [AGENTS.md](AGENTS.md).
+## État (17/12/2026)
+Socle en place et testé (41 tests) :
+- comptes : inscription par type de compte, confirmation de l'email par code OTP, connexion, mot de passe oublié ;
+- sessions : jeton d'accès 15 min + jeton de renouvellement 30 jours en rotation, détection de réutilisation, révocation immédiate ;
+- sécurité : CSRF (double soumission), CORS restreint, helmet, limites de tentatives (Redis), Argon2id, codes OTP hachés à usage unique, journal d'audit ;
+- droits : modèle OpenFGA versionné et testé (`authz/`), écriture des droits par outbox transactionnelle, refus par défaut ;
+- crédits : grand livre (bienvenue 5, parrainage 3 + 2, réglables depuis l'admin) ;
+- admin : vérification des structures (Approuver / Refuser) ;
+- stockage : couche unique, pilote disque local (pilote S3 prévu, voir docs) ;
+- exploitation : `/health`, logs structurés, worker séparé, Docker, déploiement Compose + Caddy, CI GitHub Actions.
 
-État : documentation et décisions posées (17/12/2026), développement de la phase 1 à venir.
+## Démarrer en local
+Prérequis : Node 22, PostgreSQL 16, Redis 7, le binaire [OpenFGA](https://github.com/openfga/openfga/releases) et la CLI [`fga`](https://github.com/openfga/cli/releases).
+
+```bash
+npm ci
+cp .env.example .env          # puis remplir les valeurs (secrets : openssl rand -hex 32)
+npm run db:migrate:dev        # crée les tables
+openfga run --datastore-engine memory &   # serveur d'autorisation local
+npm run authz:bootstrap       # affiche OPENFGA_STORE_ID / OPENFGA_MODEL_ID à reporter dans .env
+npm run dev                   # API sur http://localhost:4000
+npm run worker:dev            # emails + application des droits (outbox)
+npm run admin:create -- --email vous@wisal.ma   # premier compte super admin
+```
+
+## Commandes utiles
+| Commande | Rôle |
+| --- | --- |
+| `npm test` | Tests (base de test remise à zéro + OpenFGA réel en mémoire) |
+| `npm run lint` / `npm run typecheck` | Qualité |
+| `npm run db:generate` | Génère une migration après modification de `src/db/schema.ts` |
+| `npm run authz:test` | Tests du modèle d'autorisation |
+| `npm run authz:transform` | Régénère `authz/model.json` après modification de `authz/model.fga` |
+
+## API (socle)
+Toutes les requêtes qui modifient des données envoient l'en-tête `X-CSRF-Token` (valeur obtenue par `GET /api/auth/csrf`).
+
+| Méthode | Route | Rôle |
+| --- | --- | --- |
+| GET | `/api/auth/csrf` | Jeton CSRF |
+| POST | `/api/auth/register` | Inscription (réponse identique si l'email existe) |
+| POST | `/api/auth/verify-email` | Code reçu par email → compte actif + session + crédits |
+| POST | `/api/auth/resend-verification` | Nouveau code (délai 60 s) |
+| POST | `/api/auth/login` · `/refresh` · `/logout` · `/logout-all` | Sessions |
+| POST | `/api/auth/forgot-password` · `/reset-password` | Mot de passe oublié par code |
+| GET | `/api/auth/me` | Profil, crédits, structures |
+| GET | `/api/admin/organizations?status=pending` | File de vérification (modérateurs) |
+| POST | `/api/admin/organizations/:id/decision` | Approuver / Refuser |
+| GET | `/health` · `/health/live` | Santé |
+
+Erreurs : toujours `{ code, message, details? }`, message en français.
+
+## Déploiement
+Voir [deploy/README.md](deploy/README.md).

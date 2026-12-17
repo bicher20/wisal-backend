@@ -1,0 +1,78 @@
+name: Wisal — tests du modèle d'autorisation
+model_file: ./model.fga
+tuples:
+  - { user: user:sara, relation: super_admin, object: platform:wisal }
+  - { user: user:karim, relation: assignee, object: role:commercial-casa }
+  - { user: role:commercial-casa#assignee, relation: sales, object: platform:wisal }
+  - { user: user:nadia, relation: moderator, object: platform:wisal }
+  - { user: platform:wisal, relation: platform, object: organization:agence-atlas }
+  - { user: user:youssef, relation: owner, object: organization:agence-atlas }
+  - { user: user:imane, relation: member, object: organization:agence-atlas }
+  - { user: platform:wisal, relation: platform, object: listing:immo-1 }
+  - { user: organization:agence-atlas, relation: organization, object: listing:immo-1 }
+  - { user: user:imane, relation: owner, object: listing:immo-1 }
+  - { user: listing:immo-1, relation: deal, object: data_room:room-1 }
+  - { user: user:repreneur, relation: viewer, object: data_room:room-1 }
+  - { user: data_room:room-1, relation: room, object: document:bilan-2025 }
+  - { user: platform:wisal, relation: platform, object: lead:lead-1 }
+  - { user: user:dr-amal, relation: requester, object: lead:lead-1 }
+tests:
+  - name: équipe Wisal
+    check:
+      - user: user:sara
+        object: platform:wisal
+        assertions: { can_access_admin: true, can_manage_users: true, can_moderate: true, can_manage_leads: true }
+      - user: user:karim
+        object: platform:wisal
+        assertions: { can_access_admin: true, can_manage_leads: true, can_moderate: false, can_manage_users: false }
+      - user: user:nadia
+        object: platform:wisal
+        assertions: { can_access_admin: true, can_moderate: true, can_manage_leads: false }
+      - user: user:youssef
+        object: platform:wisal
+        assertions: { can_access_admin: false }
+  - name: organisation
+    check:
+      - user: user:youssef
+        object: organization:agence-atlas
+        assertions: { can_manage: true, can_manage_members: true, can_verify: false }
+      - user: user:imane
+        object: organization:agence-atlas
+        assertions: { can_view: true, can_manage: false }
+      - user: user:nadia
+        object: organization:agence-atlas
+        assertions: { can_verify: true, can_manage: true }
+      - user: user:dr-amal
+        object: organization:agence-atlas
+        assertions: { can_view: false }
+  - name: annonce, data room et documents
+    check:
+      - user: user:youssef
+        object: listing:immo-1
+        assertions: { can_edit: true, can_moderate: false }
+      - user: user:imane
+        object: listing:immo-1
+        assertions: { can_edit: true }
+      - user: user:dr-amal
+        object: listing:immo-1
+        assertions: { can_edit: false, can_view_private: false }
+      - user: user:repreneur
+        object: document:bilan-2025
+        assertions: { can_read: true, can_delete: false }
+      - user: user:dr-amal
+        object: document:bilan-2025
+        assertions: { can_read: false }
+      - user: user:youssef
+        object: data_room:room-1
+        assertions: { can_manage: true }
+  - name: leads
+    check:
+      - user: user:dr-amal
+        object: lead:lead-1
+        assertions: { can_view: true, can_manage: false }
+      - user: user:karim
+        object: lead:lead-1
+        assertions: { can_view: true, can_manage: true }
+      - user: user:youssef
+        object: lead:lead-1
+        assertions: { can_view: false }

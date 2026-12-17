@@ -1,0 +1,49 @@
+import 'dotenv/config';
+import { z } from 'zod';
+
+/**
+ * Variables d'environnement validées au démarrage.
+ * Une variable manquante ou invalide arrête le processus immédiatement.
+ */
+const schema = z
+  .object({
+    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    PORT: z.coerce.number().int().positive().default(4000),
+    WEB_URL: z.url(),
+    ADMIN_URL: z.url(),
+    COOKIE_DOMAIN: z.string().optional().transform((v) => (v ? v : undefined)),
+
+    DATABASE_URL: z.string().startsWith('postgres'),
+    REDIS_URL: z.string().startsWith('redis'),
+
+    JWT_SECRET: z.string().min(32, 'JWT_SECRET : 32 caractères minimum'),
+    TOKEN_PEPPER: z.string().min(32, 'TOKEN_PEPPER : 32 caractères minimum'),
+
+    RESEND_API_KEY: z.string().optional().transform((v) => (v ? v : undefined)),
+    EMAIL_FROM: z.string().default('Wisal <noreply@mail.wisal.ma>'),
+
+    OPENFGA_API_URL: z.url(),
+    OPENFGA_API_TOKEN: z.string().optional().transform((v) => (v ? v : undefined)),
+    OPENFGA_STORE_ID: z.string().optional().transform((v) => (v ? v : undefined)),
+    OPENFGA_MODEL_ID: z.string().optional().transform((v) => (v ? v : undefined)),
+
+    STORAGE_DRIVER: z.enum(['local']).default('local'),
+    STORAGE_LOCAL_ROOT: z.string().default('./storage'),
+    MEDIA_PUBLIC_URL: z.url(),
+  })
+  .superRefine((v, ctx) => {
+    if (v.NODE_ENV === 'production' && !v.RESEND_API_KEY) {
+      ctx.addIssue({ code: 'custom', path: ['RESEND_API_KEY'], message: 'obligatoire en production' });
+    }
+  });
+
+const parsed = schema.safeParse(process.env);
+if (!parsed.success) {
+  // Le logger dépend de cette config : sortie brute volontaire.
+  process.stderr.write(`Configuration invalide :\n${z.prettifyError(parsed.error)}\n`);
+  process.exit(1);
+}
+
+export const env = parsed.data;
+export const isProd = env.NODE_ENV === 'production';
+export const isTest = env.NODE_ENV === 'test';

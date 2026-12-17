@@ -1,0 +1,20 @@
+import { Router } from 'express';
+import { requireAuth } from '../../shared/middlewares/auth.js';
+import { authLimiter } from '../../shared/middlewares/rateLimit.js';
+import { validate } from '../../shared/middlewares/validate.js';
+import * as c from './auth.controller.js';
+import { forgotSchema, loginSchema, registerSchema, resendSchema, resetSchema, verifyEmailSchema } from './auth.schema.js';
+
+export const authRouter = Router();
+
+authRouter.get('/csrf', c.csrf);
+authRouter.post('/register', authLimiter, validate({ body: registerSchema }), c.register);
+authRouter.post('/verify-email', authLimiter, validate({ body: verifyEmailSchema }), c.verifyEmail);
+authRouter.post('/resend-verification', authLimiter, validate({ body: resendSchema }), c.resendVerification);
+authRouter.post('/login', authLimiter, validate({ body: loginSchema }), c.login);
+authRouter.post('/refresh', c.refresh);
+authRouter.post('/logout', c.logout);
+authRouter.post('/logout-all', requireAuth, c.logoutAll);
+authRouter.post('/forgot-password', authLimiter, validate({ body: forgotSchema }), c.forgotPassword);
+authRouter.post('/reset-password', authLimiter, validate({ body: resetSchema }), c.resetPassword);
+authRouter.get('/me', requireAuth, c.me);

@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  OPENFGA_VERSION: 1.18.1
+  FGA_CLI_VERSION: 0.7.13
+
+jobs:
+  qualite:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: wisal_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Outils OpenFGA (serveur et CLI officiels)
+        run: |
+          mkdir -p bin
+          curl -fsSL "https://github.com/openfga/openfga/releases/download/v${OPENFGA_VERSION}/openfga_${OPENFGA_VERSION}_linux_amd64.tar.gz" | tar xz -C bin openfga
+          curl -fsSL "https://github.com/openfga/cli/releases/download/v${FGA_CLI_VERSION}/fga_${FGA_CLI_VERSION}_linux_amd64.tar.gz" | tar xz -C bin fga
+          echo "$PWD/bin" >> "$GITHUB_PATH"
+
+      - name: Lint
+        run: npm run lint
+      - name: Types
+        run: npm run typecheck
+      - name: Modèle d'autorisation (tests + model.json à jour)
+        run: |
+          fga model test --tests authz/model.fga.yaml
+          fga model transform --file authz/model.fga > /tmp/model.json
+          diff <(jq -S . /tmp/model.json) <(jq -S . authz/model.json)
+      - name: Migrations à jour avec le schéma
+        run: |
+          npx drizzle-kit generate --name ci-check
+          git diff --exit-code --stat drizzle/ || (echo "Schéma modifié sans migration : lancer npm run db:generate" && exit 1)
+          test -z "$(git status --porcelain drizzle/)"
+        env:
+          DATABASE_URL: postgresql://postgres@127.0.0.1:5432/wisal_test
+      - name: Tests
+        run: npm test
+        env:
+          TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/wisal_test
+          OPENFGA_BIN: bin/openfga
+      - name: Build
+        run: npm run build
+
+  image:
+    needs: qualite
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - if: github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: ${{ github.ref == 'refs/heads/main' }}
+          tags: |
+            ghcr.io/bicher20/wisal-backend:latest
+            ghcr.io/bicher20/wisal-backend:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
