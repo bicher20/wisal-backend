@@ -173,7 +173,26 @@ Source : `06-questionnaire.md`. Règle : une case « Ta réponse » vide = ma re
   - `private/` : data rooms, NDA, pièces de vérification, CV, documents Finance — jamais servies directement ; téléchargement uniquement via le backend après `authz.check` OpenFGA, par lien signé de courte durée (5 min).
 - Envoi : quarantaine, vérification du vrai type (octets magiques), antivirus ClamAV, réencodage des images avec sharp (WebP/AVIF, plusieurs tailles, EXIF/GPS supprimés), noms aléatoires, SVG refusés, tailles limitées.
 - Sauvegarde quotidienne chiffrée des fichiers **hors du VPS**, avec la base ; test de restauration mensuel.
-- Seuils qui déclenchent le passage au stockage externe (alerte dans la supervision) : disque occupé à plus de 70 %, fichiers au-delà d'environ 100 Go, ou besoin d'un deuxième serveur applicatif.
+- Migration vers le stockage externe **préparée dès le développement**, validée par Marouane le 17/12/2026 (voir règles ci-dessous).
+
+#### Règle de bascule (quand migrer)
+Alerte automatique dans la supervision et dans l'admin Wisal dès qu'**un** de ces seuils est atteint ; la décision de migrer se prend ensemble à ce moment-là :
+- Disque : occupation > 70 % (alerte), > 85 % (migration à lancer sans attendre).
+- Volume : plus de 100 Go de fichiers, ou croissance qui ferait atteindre 85 % en moins de 60 jours (projection calculée chaque semaine).
+- Performance : temps de réponse des images (p95) > 300 ms, ou temps de chargement des pages (LCP p75) > 2,5 s sur 7 jours, avec le stockage identifié comme cause.
+- Charge : utilisation des entrées/sorties disque > 60 % en moyenne aux heures de pointe.
+- Architecture : besoin d'un deuxième serveur applicatif (les fichiers doivent alors être partagés).
+
+#### Comment la migration fonctionne (sans interruption)
+1. **Brancher le fournisseur** : saisir dans l'admin (ou le `.env`) les paramètres du stockage externe (R2 ou OVH) ; un test de connexion écrit, lit et supprime un fichier témoin.
+2. **Écriture double** : à l'activation, tout nouveau fichier est écrit à la fois sur le disque et chez le fournisseur.
+3. **Copie en arrière-plan** : un job BullMQ copie les fichiers existants par lots, avec reprise après coupure, limitation de débit et barre de progression dans l'admin.
+4. **Vérification** : chaque fichier copié est contrôlé par empreinte (SHA-256) ; rapport des écarts, recopie automatique.
+5. **Bascule de lecture** : quand 100 % est vérifié, les liens publics pointent vers le CDN du fournisseur et les fichiers privés sont servis par URL signée du fournisseur ; l'ancien chemin redirige (301) pour ne casser ni le SEO ni les liens existants.
+6. **Délai de sécurité** : les fichiers restent sur le serveur 30 jours ; retour arrière en un clic pendant ce délai.
+7. **Allègement du serveur** : après les 30 jours et une dernière vérification, suppression des fichiers locaux (avec confirmation dans l'admin) ; le disque est libéré.
+
+Toute la chaîne (écriture double, copie, vérification, bascule, retour arrière) est couverte par des tests automatiques avec un stockage S3 de test (MinIO) en CI.
 
 ## Questions ouvertes
 
