@@ -14,7 +14,8 @@ const resend = env.RESEND_API_KEY ? new Resend(env.RESEND_API_KEY) : undefined;
 export async function deliverMail(mail: Mail): Promise<void> {
   if (!resend) {
     devOutbox.push(mail);
-    logger.info({ to: mail.to, subject: mail.subject, tag: mail.tag }, 'Email (mode développement, non envoyé)');
+    // En développement uniquement, le texte (avec le code) est affiché pour tester sans boîte mail
+    logger.info({ to: mail.to, subject: mail.subject, tag: mail.tag, ...(env.NODE_ENV === 'development' ? { text: mail.text } : {}) }, 'Email (mode développement, non envoyé)');
     return;
   }
   const { error } = await resend.emails.send({

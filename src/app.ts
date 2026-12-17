@@ -4,6 +4,7 @@ import express from 'express';
 import helmet from 'helmet';
 import { pinoHttp } from 'pino-http';
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import { env } from './config/env.js';
 import { authRouter } from './modules/auth/auth.routes.js';
 import { healthRouter } from './modules/health/health.routes.js';
@@ -59,6 +60,15 @@ export function createApp() {
   app.use(cookieParser());
 
   app.use('/health', healthRouter);
+
+  // Développement : l'API sert elle-même les médias publics (en production, Caddy les sert sur media.<domaine>)
+  if (env.NODE_ENV === 'development') {
+    app.use(
+      '/media',
+      helmet.crossOriginResourcePolicy({ policy: 'cross-origin' }),
+      express.static(path.resolve(env.STORAGE_LOCAL_ROOT, 'public'), { index: false, dotfiles: 'deny', fallthrough: false }),
+    );
+  }
 
   const api = express.Router();
   api.use(globalLimiter);
