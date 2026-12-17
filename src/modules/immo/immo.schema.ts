@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { email, moroccanPhone } from '../auth/auth.schema.js';
-import { geoSearchQuery, refineGeo } from '../geo/geo.schema.js';
+import { geoSearchQuery, normalizeGeoAliases, refineGeo } from '../geo/geo.schema.js';
 
 /**
  * Rubrique Immo — champs inspirés des leaders (Mubawab, Avito Immobilier, LoopNet) et adaptés
@@ -66,7 +66,8 @@ export const createImmoSchema = z.strictObject({ ...listingCore, details: immoDe
 export const updateImmoSchema = z.strictObject({ ...listingCore, details: immoDetailsSchema.extend({ dentalSuitable: z.boolean().optional() }) }).partial();
 export type CreateImmoInput = z.infer<typeof createImmoSchema>;
 
-export const searchImmoQuery = z.object({
+/** Filtres de recherche Immo (forme longue), réutilisés par les alertes. */
+export const searchImmoFilters = z.object({
   city: z.string().trim().max(80).optional(),
   district: z.string().trim().max(80).optional(),
   transaction: z.enum(Object.keys(IMMO_TRANSACTIONS) as [keyof typeof IMMO_TRANSACTIONS]).optional(),
@@ -84,6 +85,9 @@ export const searchImmoQuery = z.object({
   // Recherche géographique (PostGIS) : rayon, quartier, zone de la carte, polygone dessiné
   ...geoSearchQuery,
 }).superRefine(refineGeo);
+
+/** Requête de recherche : accepte aussi les alias courts `near=lat,lng` et `radius=`. */
+export const searchImmoQuery = z.preprocess(normalizeGeoAliases, searchImmoFilters);
 
 export const contactListingSchema = z.strictObject({
   message: z.string().trim().min(10).max(3000),

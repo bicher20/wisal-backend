@@ -217,6 +217,18 @@ describe('recherche géographique des annonces (4 villes)', () => {
     expect(titles((await anon.get(`/api/immo/listings?nearLat=${c.lat}&nearLng=${c.lng}&radiusM=1000`)).body)).toEqual(['Centre Casablanca']);
   });
 
+  it('alias courts near=lat,lng et radius= (contrat partagé avec la carte du site)', async () => {
+    await seedCities();
+    const anon = await agent();
+    const c = CITIES.Rabat;
+    const short = await anon.get(`/api/immo/listings?near=${c.lat},${c.lng}&radius=5000&sort=distance`);
+    const long = await anon.get(`/api/immo/listings?nearLat=${c.lat}&nearLng=${c.lng}&radiusM=5000&sort=distance`);
+    expect(short.status).toBe(200);
+    expect(titles(short.body)).toEqual(titles(long.body));
+    expect(titles(short.body)).toEqual(['Centre Rabat', 'Proche Rabat']);
+    expect((await anon.get('/api/immo/listings?near=pas-un-point&radius=5000')).status).toBe(400);
+  });
+
   it('zone de la carte (bbox) et polygone dessiné', async () => {
     await seedCities();
     const anon = await agent();
@@ -294,6 +306,7 @@ describe('index spatiaux (EXPLAIN ANALYZE)', () => {
     const bbox = await explain(sql`select id from listings where location_public && ST_MakeEnvelope(-6.86, 34.0, -6.82, 34.04, 4326)::geography`);
     expect(bbox).toMatch(/listings_location_public_gist/);
     // Trace lisible dans la sortie des tests (reprise dans docs/rubriques/postgis.md)
+    // eslint-disable-next-line no-console -- preuve EXPLAIN visible dans les journaux de la CI
     console.info(`EXPLAIN rayon 1 km (Casablanca, 6 000 annonces)\n${radius}\n\nEXPLAIN zone (Rabat)\n${bbox}`);
   });
 });

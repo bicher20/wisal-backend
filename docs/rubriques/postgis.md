@@ -20,7 +20,7 @@ Décision de Marouane (17/12/2026) : PostGIS, pour faire de la recherche géogra
 3. **Synchronisation garantie par la base** :
    - `location` (`geography(Point,4326)`, position exacte) et `location_public` (même point arrondi à la grille de 0,005°, ≈ 500 m) sont des **colonnes générées stockées** calculées depuis `lat`/`lng`. Toute écriture (API, script, SQL manuel, futur module) les met à jour : impossible de les désynchroniser. C'est plus sûr qu'un déclencheur, qui peut être contourné ou oublié.
    - `location_flag` (colonne générée) : `missing`, `invalid` (hors bornes −90/90, −180/180 → `location` reste vide), `outside_morocco` (point valide mais hors du cadre Maroc), `ok`.
-   - `neighborhood_id` : calculé par un **déclencheur** (une colonne générée ne peut pas interroger une autre table) à chaque insertion ou changement de `lat`/`lng`, plus un **recalcul par lot** (tâche nocturne et à chaque modification d'un quartier).
+   - `neighborhood_id` : calculé par un **déclencheur** (une colonne générée ne peut pas interroger une autre table) à chaque insertion ou changement de `lat`/`lng`. Un **second déclencheur sur `neighborhoods`** réaffecte les annonces de la zone touchée quand un quartier est créé, déplacé ou supprimé, même hors de l'admin (import OpenStreetMap, SQL). Filet de sécurité : **recalcul par lot** chaque nuit (3 h 30) et à la demande depuis l'admin.
    - Côté application : validation Zod des bornes (déjà en place) et messages d'erreur clairs.
 4. **Anonymat préservé** : les recherches publiques (rayon, zone, polygone) portent sur `location_public`, le même point arrondi que celui affiché. Sinon, en déplaçant le bord d'une zone mètre par mètre, on pourrait retrouver l'adresse exacte. La position exacte ne sert qu'à l'affectation au quartier. Transfer (annonces anonymes) n'expose aucun filtre géographique.
 5. **Séparation carte / base** : l'API renvoie des données ; le rendu (MapLibre, PMTiles) reste côté site.
@@ -46,7 +46,7 @@ Pagination, tris et filtres existants inchangés ; ces filtres se combinent avec
 
 ## 5. Retour arrière (Drizzle n'a pas de migration « down »)
 
-Script `drizzle/rollback/0014_postgis.down.sql` : supprime le déclencheur, la fonction, les colonnes ajoutées, la table `neighborhoods`, puis la ligne correspondante de `drizzle.__drizzle_migrations`. L'extension PostGIS est conservée (sans effet si inutilisée) ; la supprimer est une étape séparée et explicite. `lat`/`lng` n'étant jamais modifiés, le retour arrière ne perd aucune coordonnée.
+Script `drizzle/rollback/0014-0016_postgis.down.sql` : supprime les déclencheurs (annonces et quartiers), les fonctions, les colonnes ajoutées, la table `neighborhoods`, puis la ligne correspondante de `drizzle.__drizzle_migrations`. L'extension PostGIS est conservée (sans effet si inutilisée) ; la supprimer est une étape séparée et explicite. `lat`/`lng` n'étant jamais modifiés, le retour arrière ne perd aucune coordonnée.
 
 ## 6. Procédure quand une vraie base existera (production)
 

@@ -77,8 +77,9 @@ export async function listNeighborhoods(db: Db, f: { city?: string | undefined; 
   const rows = await db
     .select({
       ...neighborhoodColumns,
-      listingsCount: sql<number>`(SELECT count(*)::int FROM ${listings} WHERE ${listings.neighborhoodId} = ${neighborhoods.id} AND ${listings.status} = 'published')`,
-      ...(f.withGeometry ? { geometry: sql<string>`ST_AsGeoJSON(ST_SimplifyPreserveTopology(${neighborhoods.geom}, 0.0001), 6)` } : {}),
+      // Colonne qualifiée en dur : dans une requête mono-table, Drizzle écrit « id » sans préfixe, ce qui viserait listings.id dans la sous-requête
+      listingsCount: sql<number>`(SELECT count(*)::int FROM listings l WHERE l.neighborhood_id = "neighborhoods"."id" AND l.status = 'published')`,
+      ...(f.withGeometry ? { geometry: sql<string>`ST_AsGeoJSON(ST_Multi(ST_SimplifyPreserveTopology(${neighborhoods.geom}, 0.0001)), 6)` } : {}),
     })
     .from(neighborhoods)
     .where(where.length ? and(...where) : undefined)

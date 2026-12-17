@@ -106,6 +106,28 @@ const drawnPolygon = z.string().max(20_000).transform((s, ctx) => {
   return r.data;
 });
 
+/**
+ * Alias courts acceptés par la recherche (contrat partagé avec la carte du site) :
+ * `near=lat,lng` + `radius=` (mètres) ⇢ `nearLat`, `nearLng`, `radiusM`. Les formes longues restent valables.
+ */
+export function normalizeGeoAliases(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object') return raw;
+  const q = { ...(raw as Record<string, unknown>) };
+  if (typeof q.near === 'string' && q.nearLat === undefined && q.nearLng === undefined) {
+    const m = /^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/.exec(q.near);
+    if (m) {
+      q.nearLat = m[1];
+      q.nearLng = m[2];
+      delete q.near;
+    }
+  }
+  if (q.radius !== undefined && q.radiusM === undefined) {
+    q.radiusM = q.radius;
+    delete q.radius;
+  }
+  return q;
+}
+
 /** Paramètres géographiques optionnels de la recherche d'annonces (Immo). */
 export const geoSearchQuery = {
   nearLat: z.coerce.number().min(-90).max(90).optional(),
