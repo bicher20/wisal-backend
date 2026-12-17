@@ -7,7 +7,8 @@ import { sendMail } from '../../shared/email/mailer.js';
 import { escape, layout } from '../../shared/email/templates.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { searchListings } from '../listings/listings.service.js';
-import { searchImmoFilters } from '../immo/immo.schema.js';
+import { refineGeo } from '../geo/geo.schema.js';
+import { searchImmoFields } from '../immo/immo.schema.js';
 import { searchTransferQuery } from '../transfer/transfer.schema.js';
 
 export const MAX_ALERTS = 20;
@@ -15,7 +16,7 @@ export const MAX_ALERTS = 20;
 /** Les filtres d'une alerte sont ceux de la recherche de la rubrique (mêmes schémas, sans pagination). */
 export function parseFilters(rubric: 'immo' | 'transfer', filters: unknown) {
   const omit = { page: true, perPage: true, sort: true } as const;
-  return rubric === 'immo' ? searchImmoFilters.omit(omit).parse(filters ?? {}) : searchTransferQuery.omit(omit).parse(filters ?? {});
+  return rubric === 'immo' ? searchImmoFields.omit(omit).superRefine(refineGeo).parse(filters ?? {}) : searchTransferQuery.omit(omit).parse(filters ?? {});
 }
 
 export async function createAlert(db: Db, userId: string, input: { rubric: 'immo' | 'transfer'; name: string; filters: unknown; frequency: 'daily' | 'weekly' }) {

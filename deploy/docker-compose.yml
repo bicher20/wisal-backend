@@ -22,7 +22,9 @@ x-backend-env: &backend-env
 
 services:
   postgres:
-    image: postgres:16-alpine
+    # PostGIS : même PostgreSQL 16 et même base Alpine (musl) que postgres:16-alpine → même volume, mêmes collations.
+    # Changement d'image sur une base existante : suivre docs/09-deploiement.md, section « Activer PostGIS ».
+    image: postgis/postgis:16-3.5-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: wisal

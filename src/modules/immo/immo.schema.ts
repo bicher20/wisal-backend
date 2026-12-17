@@ -66,8 +66,8 @@ export const createImmoSchema = z.strictObject({ ...listingCore, details: immoDe
 export const updateImmoSchema = z.strictObject({ ...listingCore, details: immoDetailsSchema.extend({ dentalSuitable: z.boolean().optional() }) }).partial();
 export type CreateImmoInput = z.infer<typeof createImmoSchema>;
 
-/** Filtres de recherche Immo (forme longue), réutilisés par les alertes. */
-export const searchImmoFilters = z.object({
+/** Champs de recherche Immo (forme longue) sans contrôle croisé : base réutilisée par les alertes (Zod 4 interdit .omit après un raffinement). */
+export const searchImmoFields = z.object({
   city: z.string().trim().max(80).optional(),
   district: z.string().trim().max(80).optional(),
   transaction: z.enum(Object.keys(IMMO_TRANSACTIONS) as [keyof typeof IMMO_TRANSACTIONS]).optional(),
@@ -84,7 +84,10 @@ export const searchImmoFilters = z.object({
   perPage: z.coerce.number().int().min(1).max(48).default(24),
   // Recherche géographique (PostGIS) : rayon, quartier, zone de la carte, polygone dessiné
   ...geoSearchQuery,
-}).superRefine(refineGeo);
+});
+
+/** Filtres de recherche Immo avec contrôles de cohérence géographique. */
+export const searchImmoFilters = searchImmoFields.superRefine(refineGeo);
 
 /** Requête de recherche : accepte aussi les alias courts `near=lat,lng` et `radius=`. */
 export const searchImmoQuery = z.preprocess(normalizeGeoAliases, searchImmoFilters);
