@@ -1,6 +1,8 @@
 import { ipKeyGenerator, rateLimit, type Options } from 'express-rate-limit';
 import { RedisStore, type RedisReply } from 'rate-limit-redis';
-import { isTest } from '../../config/env.js';
+import { timingSafeEqual } from 'node:crypto';
+import type { Request } from 'express';
+import { env, isTest } from '../../config/env.js';
 import { redis } from '../jobs/redis.js';
 
 function store(prefix: string): Options['store'] | undefined {
@@ -14,14 +16,47 @@ function store(prefix: string): Options['store'] | undefined {
 
 const message = { code: 'TOO_MANY_REQUESTS', message: 'Trop de tentatives. Réessayez plus tard.' };
 
-/** Limite globale sur toute l'API. */
-export const globalLimiter = rateLimit({
+/**
+ * Vrai si la requête vient du serveur du site (rendu côté serveur) : en-tête X-Wisal-Internal égal à
+ * API_INTERNAL_TOKEN, comparé en temps constant. Sans jeton configuré, aucune requête n'est interne.
+ */
+export function isInternalRequest(req: Request, token: string | undefined = env.API_INTERNAL_TOKEN): boolean {
+  if (!token) return false;
+  const given = req.get('x-wisal-internal');
+  if (!given) return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(token);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/**
+ * Limite globale sur toute l'API, par IP du visiteur. Les requêtes internes du site en sont exemptées :
+ * toutes ses pages rendues côté serveur viennent de la même IP (le conteneur du site) et
+ * brideraient sinon le site entier.
+ */
+export function createGlobalLimiter(limit = 600, token?: string) {
+  return rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message,
+    store: store('global'),
+    skip: (req) => isInternalRequest(req, token ?? env.API_INTERNAL_TOKEN),
+    keyGenerator: (req) => ipKeyGenerator(req.ip ?? ''),
+  });
+}
+export const globalLimiter = createGlobalLimiter();
+
+/** Estimation de valeur d'un cabinet (Transfer) : limite dédiée, indépendante de la connexion. */
+export const valuationLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  limit: 600,
+  limit: isTest ? 1000 : 30,
   standardHeaders: 'draft-8',
   legacyHeaders: false,
   message,
-  store: store('global'),
+  store: store('valuation'),
+  keyGenerator: (req) => ipKeyGenerator(req.ip ?? ''),
 });
 
 /** Limite renforcée : connexion, inscription, OTP, mot de passe oublié. Clé = IP + email. */

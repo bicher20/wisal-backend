@@ -3,7 +3,7 @@ import multer from 'multer';
 import { z } from 'zod';
 import { db } from '../../db/client.js';
 import { optionalAuth, requireAuth } from '../../shared/middlewares/auth.js';
-import { authLimiter } from '../../shared/middlewares/rateLimit.js';
+import { valuationLimiter } from '../../shared/middlewares/rateLimit.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { PLATFORM, requireRelation } from '../authz/authz.service.js';
@@ -52,7 +52,7 @@ transferRouter.get('/pricing', async (_req, res) => {
   res.json({ active: fees.formulas.find((f) => f.key === fees.active), formulas: fees.formulas });
 });
 
-transferRouter.post('/valuation', authLimiter, validate({ body: valuationSchema }), async (req, res) => {
+transferRouter.post('/valuation', valuationLimiter, validate({ body: valuationSchema }), async (req, res) => {
   res.json(await svc.estimateValue(db, req.body));
 });
 
