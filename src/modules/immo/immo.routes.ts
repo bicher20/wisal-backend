@@ -44,7 +44,8 @@ immoRouter.get('/listings', validate({ query: searchImmoQuery }), async (req, re
   const q = req.validatedQuery as z.infer<typeof searchImmoQuery>;
   const detailsFlags = [q.elevator ? 'elevator' : null, q.parking ? 'parking' : null].filter(Boolean) as string[];
   res.set('Cache-Control', 'public, max-age=60');
-  res.json(await svc.searchListings(db, 'immo', { ...q, detailsFlags }));
+  const { seed, ...filters } = q;
+  res.json(await svc.searchListings(db, 'immo', { ...filters, detailsFlags }, { seed }));
 });
 
 immoRouter.get('/barometer', async (_req, res) => {

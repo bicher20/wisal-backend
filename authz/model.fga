@@ -16,7 +16,8 @@ type platform
     define moderator: [user, role#assignee] or super_admin
     define sales: [user, role#assignee] or super_admin
     define editor: [user, role#assignee] or super_admin
-    define staff: [user, role#assignee] or super_admin or moderator or sales or editor
+    define notifications_manager: [user, role#assignee] or super_admin
+    define staff: [user, role#assignee] or super_admin or moderator or sales or editor or notifications_manager
     define can_access_admin: staff
     define can_manage_users: super_admin
     define can_manage_settings: super_admin
@@ -24,6 +25,8 @@ type platform
     define can_manage_leads: sales
     define can_edit_content: editor
     define can_manage_catalog: editor or sales
+    define can_manage_notifications: notifications_manager
+    define can_manage_promotions: sales or moderator
 
 # Cabinet, agence, fournisseur, laboratoire, organisme de formation, annonceur…
 type organization

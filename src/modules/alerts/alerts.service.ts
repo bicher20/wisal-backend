@@ -41,7 +41,7 @@ export async function runAlerts(db: Db, now = new Date()): Promise<number> {
     const rubric = row.a.rubric as 'immo' | 'transfer';
     const filters = parseFilters(rubric, row.a.filters) as Record<string, unknown>;
     const detailsFlags = rubric === 'immo' ? (['elevator', 'parking'] as const).filter((k) => filters[k]) : [];
-    const result = await searchListings(db, rubric, { ...filters, detailsFlags: [...detailsFlags], publishedAfter: row.a.lastNotifiedAt, sort: 'recent', page: 1, perPage: 10 });
+    const result = await searchListings(db, rubric, { ...filters, detailsFlags: [...detailsFlags], publishedAfter: row.a.lastNotifiedAt, sort: 'recent', page: 1, perPage: 10 }, { withFeatured: false });
     if (result.total > 0) {
       const subject = `${result.total} nouvelle${result.total > 1 ? 's' : ''} annonce${result.total > 1 ? 's' : ''} pour « ${row.a.name} »`;
       const items = result.items.map((i) => `<li><a href="${env.WEB_URL}/${rubric}/annonce/${i.slug}" style="color:#1a1a1a">${escape(i.title)}</a> — ${escape(i.city)}${i.price ? ` — ${i.price.toLocaleString('fr-FR')} MAD` : ''}</li>`).join('');

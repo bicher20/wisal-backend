@@ -28,6 +28,8 @@ import { alertsRouter } from './modules/alerts/alerts.routes.js';
 import { newsletterRouter } from './modules/newsletter/newsletter.routes.js';
 import { adminAdsRouter, adsRouter } from './modules/ads/ads.routes.js';
 import { csrfProtection } from './shared/middlewares/csrf.js';
+import { adminTeamNotificationsRouter } from './modules/team-notifications/team-notifications.routes.js';
+import { adminPromotionsRouter, promotionEventsRouter } from './modules/promotions/promotions.routes.js';
 import { errorHandler, notFound } from './shared/middlewares/errorHandler.js';
 import { globalLimiter } from './shared/middlewares/rateLimit.js';
 import { logger } from './shared/utils/logger.js';
@@ -70,6 +72,9 @@ export function createApp() {
     );
   }
 
+  // Mesure de l'encart « À la une » (sendBeacon) : hors CSRF, voir promotions.routes.ts
+  app.use('/api/promotions/events', promotionEventsRouter);
+
   const api = express.Router();
   api.use(globalLimiter);
   api.use(csrfProtection);
@@ -100,6 +105,8 @@ export function createApp() {
   api.use('/newsletter', newsletterRouter);
   api.use('/ads', adsRouter);
   api.use('/admin/ads', adminAdsRouter);
+  api.use('/admin/team-notifications', adminTeamNotificationsRouter);
+  api.use('/admin/promotions', adminPromotionsRouter);
   api.use('/admin', adminRouter);
   app.use('/api', api);
 

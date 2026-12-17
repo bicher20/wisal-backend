@@ -147,7 +147,7 @@ describe('photos', () => {
 });
 
 describe('recherche, détail, contact', () => {
-  it('filtre, trie, met « À la une » en premier et arrondit la position', async () => {
+  it('filtre, trie, sépare « À la une » des résultats et arrondit la position', async () => {
     const owner = await registeredAgent({ accountType: 'owner', organizationName: undefined, email: 'p@example.ma' });
     const mod = await staffAgent('nadia@wisal.ma', 'moderator');
     const a = await publishedListing(owner, mod, { price: 12000, title: 'Local nu 80 m² à Gauthier pour cabinet', district: 'Gauthier', surfaceM2: 80, details: { elevator: false } });
@@ -163,8 +163,11 @@ describe('recherche, détail, contact', () => {
 
     await mod.post(`/api/admin/moderation/listings/${a.id}/feature`, { days: 7 }).expect(200);
     const featured = await owner.a.get('/api/immo/listings?city=Casablanca&sort=price_desc');
-    expect(featured.body.items[0].id).toBe(a.id);
-    expect(featured.body.items[0].featured).toBe(true);
+    // « À la une » dans un encart séparé ; les résultats organiques ne l'épinglent plus et l'excluent
+    expect(featured.body.featured.map((i: { id: string }) => i.id)).toEqual([a.id]);
+    expect(featured.body.featured[0].featuredKind).toBe('editorial');
+    expect(featured.body.items.map((i: { id: string }) => i.id)).toEqual([b.id]);
+    expect(featured.body.total).toBe(1);
 
     const detail = await owner.a.get(`/api/immo/listings/${b.slug}`);
     expect(detail.body.lat).toBe(33.585);

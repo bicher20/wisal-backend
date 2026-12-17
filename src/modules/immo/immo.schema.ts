@@ -80,6 +80,8 @@ export const searchImmoQuery = z.object({
   sort: z.enum(['recent', 'price_asc', 'price_desc', 'surface_desc']).default('recent'),
   page: z.coerce.number().int().min(1).max(500).default(1),
   perPage: z.coerce.number().int().min(1).max(48).default(24),
+  /** Graine de rotation de l'encart « À la une » (par défaut : change chaque minute). */
+  seed: z.string().trim().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
 });
 
 export const contactListingSchema = z.strictObject({

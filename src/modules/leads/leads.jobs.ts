@@ -3,9 +3,8 @@ import { and, eq, gte, isNull, lt, sql } from 'drizzle-orm';
 import { isTest } from '../../config/env.js';
 import type { Db } from '../../db/client.js';
 import { leads, leadStages } from '../../db/schema.js';
-import { sendMail } from '../../shared/email/mailer.js';
 import { bullConnection } from '../../shared/jobs/redis.js';
-import { getSetting } from '../settings/settings.service.js';
+import { notifyTeam } from '../team-notifications/team-notifications.service.js';
 import { dailyDigestEmail } from './leads.emails.js';
 import type { Rubric } from './leads.schema.js';
 
@@ -37,6 +36,8 @@ export async function registerRecurringJobs(): Promise<void> {
   await q.upsertJobScheduler('cms-publish', { every: 5 * 60 * 1000 }, { name: 'cms-publish' });
   // Cycle de vie des annonces (rappels d'expiration, expiration) : chaque nuit à 3 h
   await q.upsertJobScheduler('listing-lifecycle', { pattern: '0 3 * * *', tz: 'Africa/Casablanca' }, { name: 'listing-lifecycle' });
+  // Fin des mises en avant « À la une » échues ou dont l'annonce n'est plus en ligne : toutes les heures
+  await q.upsertJobScheduler('promotions-expire', { every: 60 * 60 * 1000 }, { name: 'promotions-expire' });
 }
 
 export async function closeLeadsQueue(): Promise<void> {
@@ -45,8 +46,6 @@ export async function closeLeadsQueue(): Promise<void> {
 
 /** Résumé quotidien envoyé à l'équipe (leads de la veille, ouverts, en retard). */
 export async function sendDailyDigest(db: Db, now = new Date()): Promise<number> {
-  const recipients = await getSetting(db, 'leads.teamEmails');
-  if (recipients.length === 0) return 0;
   const end = new Date(now);
   end.setUTCHours(0, 0, 0, 0);
   const start = new Date(end.getTime() - 24 * 3600_000);
@@ -72,6 +71,13 @@ export async function sendDailyDigest(db: Db, now = new Date()): Promise<number>
     open: open?.n ?? 0,
     overdue,
   });
-  for (const to of recipients) await sendMail({ to, ...mail, tag: 'daily_digest' });
-  return recipients.length;
+  const total = byRubric.reduce((sum, r) => sum + r.n, 0);
+  const result = await notifyTeam(db, 'daily_summary', {
+    title: `Résumé du ${new Intl.DateTimeFormat('fr-FR', { dateStyle: 'long', timeZone: 'Africa/Casablanca' }).format(start)}`,
+    summary: `${total} nouveau(x) lead(s), ${open?.n ?? 0} ouvert(s), ${overdue.length} en retard`,
+    link: '/crm',
+    payload: { total, open: open?.n ?? 0, overdue: overdue.length },
+    email: { ...mail, tag: 'daily_digest' },
+  });
+  return result.emails;
 }

@@ -1,0 +1,132 @@
+/**
+ * Notifications de l'équipe Wisal (centre de notifications, journal des emails)
+ * et mises en avant « À la une » des annonces (promotions, expositions).
+ */
+import { sql } from 'drizzle-orm';
+import { boolean, check, date, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { listings, users } from '../schema.js';
+
+const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
+const updatedAt = () =>
+  timestamp('updated_at', { withTimezone: true })
+    .notNull()
+    .defaultNow()
+    .$onUpdate(() => new Date());
+
+// ---------------------------------------------------------------- Notifications de l'équipe
+
+/** Catégories de notifications de l'équipe, réglables indépendamment dans l'admin. */
+export const teamNotificationCategory = pgEnum('team_notification_category', ['new_lead', 'overdue_callback', 'chat_message', 'daily_summary']);
+
+/** Sort de l'email associé à un événement (l'événement est toujours conservé dans le centre de notifications). */
+export const teamEmailOutcome = pgEnum('team_email_outcome', ['sent', 'skipped_disabled', 'skipped_no_recipients']);
+
+/** Centre de notifications de l'équipe : chaque événement est conservé, même sans email envoyé. */
+export const staffNotifications = pgTable(
+  'staff_notifications',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    category: teamNotificationCategory('category').notNull(),
+    title: text('title').notNull(),
+    summary: text('summary'),
+    /** Lien interne à l'admin (ex. /crm/leads/<id>). */
+    link: text('link'),
+    payload: jsonb('payload').notNull().default({}),
+    emailOutcome: teamEmailOutcome('email_outcome').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('staff_notifications_created_idx').on(t.createdAt), index('staff_notifications_category_idx').on(t.category, t.createdAt)],
+);
+
+/** État de lecture par membre de l'équipe (un membre arrivé plus tard voit aussi l'historique). */
+export const staffNotificationReads = pgTable(
+  'staff_notification_reads',
+  {
+    notificationId: uuid('notification_id')
+      .notNull()
+      .references(() => staffNotifications.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    readAt: timestamp('read_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.notificationId, t.userId] })],
+);
+
+export const emailDeliveryStatus = pgEnum('email_delivery_status', ['queued', 'sent', 'failed']);
+
+/**
+ * Journal des emails de l'équipe (et des emails de test) : chaque tentative met à jour la ligne.
+ * Le contenu du message n'est pas conservé, seulement l'objet et le modèle.
+ */
+export const emailDeliveries = pgTable(
+  'email_deliveries',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    category: teamNotificationCategory('category'),
+    /** Type d'email (lead_alert, lead_sla, chat_team, daily_digest, team_test…). */
+    template: text('template').notNull(),
+    recipients: text('recipients').array().notNull(),
+    subject: text('subject').notNull(),
+    status: emailDeliveryStatus('status').notNull().default('queued'),
+    attempts: integer('attempts').notNull().default(0),
+    maxAttempts: integer('max_attempts').notNull().default(1),
+    providerId: text('provider_id'),
+    lastError: text('last_error'),
+    isTest: boolean('is_test').notNull().default(false),
+    sentAt: timestamp('sent_at', { withTimezone: true }),
+    lastAttemptAt: timestamp('last_attempt_at', { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index('email_deliveries_created_idx').on(t.createdAt), index('email_deliveries_status_idx').on(t.status, t.createdAt), index('email_deliveries_category_idx').on(t.category, t.createdAt)],
+);
+
+// ---------------------------------------------------------------- Mises en avant « À la une »
+
+/** Sponsorisé (payant) ou Sélection Wisal (éditorial). */
+export const promotionKind = pgEnum('promotion_kind', ['sponsored', 'editorial']);
+export const promotionStatus = pgEnum('promotion_status', ['active', 'paused', 'ended']);
+
+export const listingPromotions = pgTable(
+  'listing_promotions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    listingId: uuid('listing_id')
+      .notNull()
+      .references(() => listings.id, { onDelete: 'cascade' }),
+    kind: promotionKind('kind').notNull(),
+    /** Poids dans la rotation (1 à 10). */
+    priority: integer('priority').notNull().default(5),
+    startsAt: timestamp('starts_at', { withTimezone: true }).notNull().defaultNow(),
+    endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),
+    status: promotionStatus('status').notNull().default('active'),
+    /** Raison de la fin automatique (expiree, annonce_indisponible) ou manuelle. */
+    endedReason: text('ended_reason'),
+    note: text('note'),
+    createdById: uuid('created_by_id').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index('listing_promotions_listing_idx').on(t.listingId),
+    index('listing_promotions_live_idx').on(t.status, t.endsAt),
+    check('listing_promotions_priority_check', sql`${t.priority} between 1 and 10`),
+    check('listing_promotions_dates_check', sql`${t.endsAt} > ${t.startsAt}`),
+  ],
+);
+
+/** Expositions agrégées par jour (aucune donnée sur les visiteurs). */
+export const promotionExposures = pgTable(
+  'promotion_exposures',
+  {
+    promotionId: uuid('promotion_id')
+      .notNull()
+      .references(() => listingPromotions.id, { onDelete: 'cascade' }),
+    day: date('day').notNull(),
+    impressions: integer('impressions').notNull().default(0),
+    clicks: integer('clicks').notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.promotionId, t.day] })],
+);
+
