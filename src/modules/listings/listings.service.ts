@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, asc, count, desc, eq, gte, ilike, inArray, lt, lte, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, gte, ilike, inArray, lt, lte, isNull, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { favorites, listingPhotos, listings, memberships, organizations, reports, users, type Listing } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
@@ -267,6 +267,8 @@ export type SearchFilters = {
   maxSurface?: number | undefined;
   detailsFlags?: string[];
   q?: string | undefined;
+  /** Alertes : seulement les annonces publiées après cette date. */
+  publishedAfter?: Date | undefined;
   sort: 'recent' | 'price_asc' | 'price_desc' | 'surface_desc';
   page: number;
   perPage: number;
@@ -282,6 +284,7 @@ export async function searchListings(db: Db, rubric: Rubric, f: SearchFilters) {
   if (f.maxPrice !== undefined) where.push(lte(listings.price, f.maxPrice));
   if (f.minSurface !== undefined) where.push(gte(listings.surfaceM2, f.minSurface));
   if (f.maxSurface !== undefined) where.push(lte(listings.surfaceM2, f.maxSurface));
+  if (f.publishedAfter) where.push(gt(listings.publishedAt, f.publishedAfter));
   for (const flag of f.detailsFlags ?? []) where.push(sql`(${listings.details}->>${flag})::boolean = true`);
   if (f.q) {
     const like = `%${f.q.replace(/[%_\\]/g, '')}%`;

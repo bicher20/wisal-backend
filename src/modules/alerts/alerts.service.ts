@@ -1,0 +1,69 @@
+import { and, eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { env } from '../../config/env.js';
+import type { Db } from '../../db/client.js';
+import { savedSearches, users } from '../../db/schema.js';
+import { sendMail } from '../../shared/email/mailer.js';
+import { escape, layout } from '../../shared/email/templates.js';
+import { AppError } from '../../shared/utils/AppError.js';
+import { searchListings } from '../listings/listings.service.js';
+import { searchImmoQuery } from '../immo/immo.schema.js';
+import { searchTransferQuery } from '../transfer/transfer.schema.js';
+
+export const MAX_ALERTS = 20;
+
+/** Les filtres d'une alerte sont ceux de la recherche de la rubrique (mêmes schémas, sans pagination). */
+export function parseFilters(rubric: 'immo' | 'transfer', filters: unknown) {
+  const omit = { page: true, perPage: true, sort: true } as const;
+  return rubric === 'immo' ? searchImmoQuery.omit(omit).parse(filters ?? {}) : searchTransferQuery.omit(omit).parse(filters ?? {});
+}
+
+export async function createAlert(db: Db, userId: string, input: { rubric: 'immo' | 'transfer'; name: string; filters: unknown; frequency: 'daily' | 'weekly' }) {
+  const [{ n }] = (await db.select({ n: sql<number>`count(*)::int` }).from(savedSearches).where(eq(savedSearches.userId, userId))) as [{ n: number }];
+  if (n >= MAX_ALERTS) throw AppError.badRequest('TOO_MANY_ALERTS', `${MAX_ALERTS} alertes maximum.`);
+  const filters = parseFilters(input.rubric, input.filters);
+  const [a] = await db.insert(savedSearches).values({ userId, rubric: input.rubric, name: input.name, filters, frequency: input.frequency }).returning();
+  return a!;
+}
+
+/** Envoi des alertes dues (quotidiennes chaque jour, hebdomadaires tous les 7 jours). Retourne le nombre d'emails. */
+export async function runAlerts(db: Db, now = new Date()): Promise<number> {
+  const dayAgo = new Date(now.getTime() - 23 * 3600_000);
+  const weekAgo = new Date(now.getTime() - (7 * 24 - 1) * 3600_000);
+  const due = await db
+    .select({ a: savedSearches, email: users.email, firstName: users.firstName })
+    .from(savedSearches)
+    .innerJoin(users, eq(users.id, savedSearches.userId))
+    .where(and(eq(savedSearches.active, true), eq(users.status, 'active'), sql`(${savedSearches.frequency} = 'daily' and ${savedSearches.lastNotifiedAt} < ${dayAgo}) or (${savedSearches.frequency} = 'weekly' and ${savedSearches.lastNotifiedAt} < ${weekAgo})`))
+    .limit(5000);
+  let sent = 0;
+  for (const row of due) {
+    const rubric = row.a.rubric as 'immo' | 'transfer';
+    const filters = parseFilters(rubric, row.a.filters) as Record<string, unknown>;
+    const detailsFlags = rubric === 'immo' ? (['elevator', 'parking'] as const).filter((k) => filters[k]) : [];
+    const result = await searchListings(db, rubric, { ...filters, detailsFlags: [...detailsFlags], publishedAfter: row.a.lastNotifiedAt, sort: 'recent', page: 1, perPage: 10 });
+    if (result.total > 0) {
+      const subject = `${result.total} nouvelle${result.total > 1 ? 's' : ''} annonce${result.total > 1 ? 's' : ''} pour « ${row.a.name} »`;
+      const items = result.items.map((i) => `<li><a href="${env.WEB_URL}/${rubric}/annonce/${i.slug}" style="color:#1a1a1a">${escape(i.title)}</a> — ${escape(i.city)}${i.price ? ` — ${i.price.toLocaleString('fr-FR')} MAD` : ''}</li>`).join('');
+      const manage = `${env.WEB_URL}/mon-espace/alertes`;
+      await sendMail({
+        to: row.email,
+        subject,
+        html: layout(subject, `<p>Bonjour ${escape(row.firstName)},</p><ul>${items}</ul><p><a href="${manage}" style="color:#666">Gérer mes alertes</a></p>`),
+        text: `${subject}\n${result.items.map((i) => `- ${i.title} (${i.city}) ${env.WEB_URL}/${rubric}/annonce/${i.slug}`).join('\n')}\nGérer mes alertes : ${manage}`,
+        tag: 'search_alert',
+      });
+      sent++;
+    }
+    await db.update(savedSearches).set({ lastNotifiedAt: now }).where(eq(savedSearches.id, row.a.id));
+  }
+  return sent;
+}
+
+export const alertInput = z.strictObject({
+  rubric: z.enum(['immo', 'transfer']),
+  name: z.string().trim().min(2).max(80),
+  filters: z.record(z.string(), z.unknown()).default({}),
+  frequency: z.enum(['daily', 'weekly']).default('daily'),
+});
+

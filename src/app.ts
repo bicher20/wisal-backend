@@ -23,6 +23,9 @@ import { adminCmsRouter, cmsRouter } from './modules/cms/cms.routes.js';
 import { adminRouter } from './modules/admin/admin.routes.js';
 import { adminCreditsRouter, creditsRouter } from './modules/credits/credits.routes.js';
 import { adminChatRouter, chatRouter } from './modules/chat/chat.routes.js';
+import { alertsRouter } from './modules/alerts/alerts.routes.js';
+import { newsletterRouter } from './modules/newsletter/newsletter.routes.js';
+import { adminAdsRouter, adsRouter } from './modules/ads/ads.routes.js';
 import { csrfProtection } from './shared/middlewares/csrf.js';
 import { errorHandler, notFound } from './shared/middlewares/errorHandler.js';
 import { globalLimiter } from './shared/middlewares/rateLimit.js';
@@ -83,6 +86,10 @@ export function createApp() {
   api.use('/admin/credits', adminCreditsRouter);
   api.use('/chat', chatRouter);
   api.use('/admin/chat', adminChatRouter);
+  api.use('/alerts', alertsRouter);
+  api.use('/newsletter', newsletterRouter);
+  api.use('/ads', adsRouter);
+  api.use('/admin/ads', adminAdsRouter);
   api.use('/admin', adminRouter);
   app.use('/api', api);
 

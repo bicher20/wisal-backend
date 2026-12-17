@@ -85,6 +85,13 @@
       "when": 1797518016725,
       "tag": "0011_chat_google",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797518245501,
+      "tag": "0012_alerts_newsletter_ads",
+      "breakpoints": true
     }
   ]
 }

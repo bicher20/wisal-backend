@@ -296,8 +296,14 @@ Toute la chaîne (écriture double, copie, vérification, bascule, retour arriè
 - **Usage des crédits** : uniquement débloquer des **CV** (Career), coût réglable (1 crédit par défaut). Quand les crédits sont épuisés, l'utilisateur **demande des crédits supplémentaires** (pack au choix) → lead « demande_credits » pour l'équipe Wisal (une demande ouverte à la fois).
 - **Attribution par l'équipe** sur demande (téléphone, email, **chat**, virement reçu, geste commercial) : canal et motif obligatoires, packs de crédits (Découverte 10, Pro 50, Cabinet 150 ; prix à définir), notification à l'utilisateur, audit. Le solde ne peut jamais devenir négatif ; une dépense est verrouillée (pas de double débit en parallèle) et idempotente.
 - **Chat** : **utilisateur ↔ équipe Wisal** uniquement (pas entre utilisateurs). Conversations dans l'espace utilisateur et dans l'admin, liées si besoin à une demande (attribuées au commercial qui la suit), attribuées automatiquement à qui répond, compteurs de non-lus, notifications et emails des deux côtés, 10 conversations ouvertes max par utilisateur ; un membre de l'équipe sans rôle commercial ne voit que ses conversations. Temps réel : rafraîchissement périodique (`?since=`), notifications en direct plus tard si besoin.
-- **Connexion Google** : code livré et testé (vérification de la signature Google, de l'audience, de l'email vérifié ; première connexion = profil à compléter ; rattachement d'un compte existant par email ; refusée pour l'équipe Wisal). Marouane fournira l'identifiant client (`GOOGLE_CLIENT_ID`, à mettre dans `.env`) ; recommandation : un projet Google Cloud dédié « Wisal ».
+- **Connexion Google** : code livré et testé (vérification de la signature Google, de l'audience, de l'email vérifié ; première connexion = profil à compléter ; rattachement d'un compte existant par email ; refusée pour l'équipe Wisal). Identifiant client fourni par Marouane le 17/12/2026 (projet Google Cloud du compte All Medical) : à renseigner dans `GOOGLE_CLIENT_ID` du `.env`. À configurer dans la console Google : origines JavaScript autorisées `http://localhost:3000` (développement) puis le domaine de production.
 - **Publicité** : entièrement gérée par l'équipe Wisal (pas de tarification publique ni de libre-service annonceur).
+
+## Alertes, newsletter et publicité livrées côté API (17/12/2026)
+
+- **Recherches enregistrées** (Immo, Transfer) avec les mêmes filtres que la recherche, alerte email quotidienne (7 h) ou hebdomadaire, uniquement les nouvelles annonces depuis le dernier envoi, 20 alertes max par compte.
+- **Newsletter** en double opt-in (email de confirmation), réponse identique que l'adresse existe ou non, désinscription en un clic par lien signé.
+- **Publicité** gérée uniquement par l'équipe Wisal : 6 emplacements (accueil, résultats de recherche, fiche annonce, guides, Equip, newsletter), campagnes datées avec priorité et rotation, ciblage par rubrique, mention « Publicité », affichages et clics comptés, lien de destination https:// enregistré par l'équipe (jamais fourni par la requête).
 
 ## Questions ouvertes
 

@@ -31,6 +31,8 @@ export async function registerRecurringJobs(): Promise<void> {
   const q = leadsQueue();
   await q.upsertJobScheduler('daily-digest', { pattern: '0 8 * * *', tz: 'Africa/Casablanca' }, { name: 'daily-digest' });
   await q.upsertJobScheduler('sla-sweep', { every: 15 * 60 * 1000 }, { name: 'sla-sweep' });
+  // Alertes de recherches enregistrées : chaque jour à 7 h
+  await q.upsertJobScheduler('search-alerts', { pattern: '0 7 * * *', tz: 'Africa/Casablanca' }, { name: 'search-alerts' });
   // Publication des pages programmées du CMS
   await q.upsertJobScheduler('cms-publish', { every: 5 * 60 * 1000 }, { name: 'cms-publish' });
   // Cycle de vie des annonces (rappels d'expiration, expiration) : chaque nuit à 3 h

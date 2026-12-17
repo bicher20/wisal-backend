@@ -855,3 +855,70 @@ export const messages = pgTable(
   },
   (t) => [index('messages_conversation_idx').on(t.conversationId, t.createdAt)],
 );
+
+// ---------------------------------------------------------------- Alertes, newsletter, publicité
+
+export const alertFrequency = pgEnum('alert_frequency', ['daily', 'weekly']);
+
+/** Recherche enregistrée : alerte email quand de nouvelles annonces correspondent. */
+export const savedSearches = pgTable(
+  'saved_searches',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    rubric: rubric('rubric').notNull(),
+    name: text('name').notNull(),
+    filters: jsonb('filters').notNull().default({}),
+    frequency: alertFrequency('frequency').notNull().default('daily'),
+    active: boolean('active').notNull().default(true),
+    lastNotifiedAt: timestamp('last_notified_at', { withTimezone: true }).notNull().defaultNow(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('saved_searches_user_idx').on(t.userId)],
+);
+
+export const subscriberStatus = pgEnum('subscriber_status', ['pending', 'confirmed', 'unsubscribed']);
+
+/** Newsletter en double opt-in. */
+export const newsletterSubscribers = pgTable(
+  'newsletter_subscribers',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    email: text('email').notNull(),
+    status: subscriberStatus('status').notNull().default('pending'),
+    confirmTokenHash: text('confirm_token_hash'),
+    source: text('source'),
+    confirmedAt: timestamp('confirmed_at', { withTimezone: true }),
+    unsubscribedAt: timestamp('unsubscribed_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('newsletter_email_uq').on(sql`lower(${t.email})`)],
+);
+
+/** Campagne publicitaire gérée par l'équipe Wisal, diffusée sur un emplacement du site. */
+export const adCampaigns = pgTable(
+  'ad_campaigns',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    advertiserName: text('advertiser_name').notNull(),
+    organizationId: uuid('organization_id').references(() => organizations.id),
+    placement: text('placement').notNull(),
+    title: text('title').notNull(),
+    text: text('text'),
+    imageKey: text('image_key'),
+    href: text('href').notNull(),
+    rubric: rubric('rubric'),
+    startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
+    endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),
+    priority: integer('priority').notNull().default(0),
+    active: boolean('active').notNull().default(true),
+    impressions: integer('impressions').notNull().default(0),
+    clicks: integer('clicks').notNull().default(0),
+    createdById: uuid('created_by_id'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index('ad_campaigns_serving_idx').on(t.placement, t.active, t.startsAt, t.endsAt)],
+);
