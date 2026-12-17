@@ -149,6 +149,31 @@ Source : `06-questionnaire.md`. Règle : une case « Ta réponse » vide = ma re
 - L14 : **français uniquement** (pas d'arabe ni de darija prévus).
 - L15 : **pas d'ouverture à d'autres pays**.
 
+## Mise à jour du 17/12/2026 (après le questionnaire)
+
+### Lancement avec toutes les phases
+- La plateforme sera **lancée publiquement avec les 12 rubriques** (phases 1, 2 et 3).
+- Lecture retenue : le développement suit toujours l'ordre des phases, chaque phase terminée et testée avant la suivante ; seule la mise en ligne publique est commune. (Signalé à Marouane.)
+- Conséquence : le modèle de données, les droits, l'espace annonceurs et le CMS couvrent dès le départ toutes les rubriques.
+
+### Autorisations : OpenFGA dès le départ (remplace la décision A1/G7 précédente)
+- Moteur d'autorisation **OpenFGA** (inspiré de Google Zanzibar, open source), conteneur dans le Docker Compose, stockage dans une base dédiée du même PostgreSQL.
+- Modèle d'autorisation versionné dans le dépôt (`authz/model.fga`) avec ses tests (`fga model test`) exécutés en CI ; toute modification du modèle passe par une pull request.
+- Types prévus : `platform` (équipe Wisal, accès global), `role` (rôles personnalisés créés depuis l'admin, membres via `role#assignee`), `organization` (cabinet, agence, fournisseur, laboratoire, organisme de formation, annonceur, avec owner / admin / member), et un type par objet métier (listing, transfer_deal, data_room, document, lead, product, job_offer, course, ad_campaign, page…).
+- Les rôles et leurs permissions restent **éditables dans l'admin** : l'admin écrit des tuples OpenFGA, il ne modifie pas le modèle.
+- Cohérence base ↔ OpenFGA : **outbox transactionnelle** (le tuple est écrit dans la même transaction Prisma que l'objet, un worker BullMQ le pousse vers OpenFGA avec reprise sur erreur) ; job de réconciliation nocturne qui compare et signale tout écart.
+- Point d'entrée unique dans le backend : `authz.check(user, relation, objet)` et `authz.listObjects(...)` pour filtrer les listes ; refus par défaut si OpenFGA ne répond pas.
+- Chaque changement de droits est tracé dans le journal d'audit.
+
+### Stockage des fichiers : stockage objet S3 (remplace la décision K3 précédente)
+- **Cloudflare R2** (compatible S3, pas de frais de sortie, DNS déjà chez Cloudflare). Alternative si tout doit rester chez OVH : OVHcloud Object Storage, même code (SDK S3).
+- Deux buckets séparés :
+  - `wisal-public` : photos d'annonces, produits, blog, logos — servies via un sous-domaine CDN sans cookies (ex. `media.wisal.ma`) ;
+  - `wisal-private` : data rooms, NDA signés, pièces de vérification, CV, documents Finance — jamais publics, accessibles seulement par **URL signée de courte durée** (5 min) délivrée après `authz.check`.
+- Envoi : le navigateur reçoit une URL d'envoi pré-signée (taille et type limités), le fichier arrive dans une zone de quarantaine ; un worker vérifie le vrai type (octets magiques), passe un **antivirus ClamAV**, réencode les images avec sharp (WebP/AVIF, plusieurs tailles, métadonnées EXIF supprimées, donc pas de GPS), puis publie. SVG refusés.
+- Clés d'accès limitées par bucket, versionnage activé sur le bucket privé, copie de sauvegarde vers un second fournisseur, règles de cycle de vie (purge de la quarantaine, des brouillons abandonnés).
+- Couche `storage` unique dans le backend : changer de fournisseur ne touche pas le code métier.
+
 ## Questions ouvertes
 
 Questions posées le 17/12/2026 pour la phase 1, à cocher une fois tranchées.
