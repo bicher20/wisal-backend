@@ -1,0 +1,64 @@
+import { Router } from 'express';
+import { and, desc, eq } from 'drizzle-orm';
+import { z } from 'zod';
+import { db } from '../../db/client.js';
+import { listings, reports } from '../../db/schema.js';
+import { requireAuth } from '../../shared/middlewares/auth.js';
+import { validate } from '../../shared/middlewares/validate.js';
+import { AppError } from '../../shared/utils/AppError.js';
+import { audit } from '../audit/audit.service.js';
+import { PLATFORM, requireRelation } from '../authz/authz.service.js';
+import { RUBRICS } from '../leads/leads.schema.js';
+import { featureListing, moderateListing, setContactMode } from '../listings/listings.service.js';
+
+/** Modération des annonces de toutes les rubriques et traitement des signalements. */
+export const moderationRouter = Router();
+moderationRouter.use(requireAuth, requireRelation('can_moderate', () => PLATFORM));
+
+const idParams = z.object({ id: z.uuid() });
+const listQuery = z.object({
+  status: z.enum(['pending_review', 'published', 'rejected', 'expired', 'archived', 'draft']).default('pending_review'),
+  rubric: z.enum(RUBRICS).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
+moderationRouter.get('/listings', validate({ query: listQuery }), async (req, res) => {
+  const q = req.validatedQuery as z.infer<typeof listQuery>;
+  const items = await db
+    .select()
+    .from(listings)
+    .where(and(eq(listings.status, q.status), q.rubric ? eq(listings.rubric, q.rubric) : undefined))
+    .orderBy(desc(listings.updatedAt))
+    .limit(q.limit)
+    .offset(q.offset);
+  res.json({ items });
+});
+
+moderationRouter.post(
+  '/listings/:id/decision',
+  validate({ params: idParams, body: z.strictObject({ decision: z.enum(['approve', 'reject']), reason: z.string().trim().min(3).max(500).optional() }) }),
+  async (req, res) => {
+    res.json(await moderateListing(db, { listingId: String(req.params.id), decision: req.body.decision, reason: req.body.reason, actorId: req.auth!.userId, ip: req.ip }));
+  },
+);
+
+moderationRouter.post('/listings/:id/feature', validate({ params: idParams, body: z.strictObject({ days: z.number().int().min(1).max(365).nullable() }) }), async (req, res) => {
+  res.json(await featureListing(db, String(req.params.id), req.body.days, req.auth!.userId));
+});
+
+moderationRouter.post('/listings/:id/contact-mode', validate({ params: idParams, body: z.strictObject({ mode: z.enum(['wisal', 'direct']) }) }), async (req, res) => {
+  res.json(await setContactMode(db, String(req.params.id), req.body.mode, req.auth!.userId));
+});
+
+moderationRouter.get('/reports', validate({ query: z.object({ status: z.enum(['open', 'resolved', 'dismissed']).default('open') }) }), async (req, res) => {
+  const q = req.validatedQuery as { status: 'open' | 'resolved' | 'dismissed' };
+  res.json({ items: await db.select().from(reports).where(eq(reports.status, q.status)).orderBy(desc(reports.createdAt)).limit(200) });
+});
+
+moderationRouter.post('/reports/:id', validate({ params: idParams, body: z.strictObject({ status: z.enum(['resolved', 'dismissed']) }) }), async (req, res) => {
+  const [r] = await db.update(reports).set({ status: req.body.status, resolvedById: req.auth!.userId }).where(eq(reports.id, String(req.params.id))).returning();
+  if (!r) throw AppError.notFound();
+  await audit(db, { actorId: req.auth!.userId, action: `report.${req.body.status}`, targetType: 'report', targetId: r.id });
+  res.json(r);
+});

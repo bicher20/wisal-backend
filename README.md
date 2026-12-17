@@ -4,7 +4,7 @@ API de la plateforme Wisal : Express 5, TypeScript strict, PostgreSQL + Drizzle 
 La documentation de référence du projet est dans [docs/](docs/README.md). Pour toute IA ou tout développeur qui reprend le projet : commencer par [AGENTS.md](AGENTS.md).
 
 ## État (17/12/2026)
-Socle en place et testé (41 tests) :
+Socle, moteur de leads/CRM et rubrique Immo en place et testés (66 tests). Socle :
 - comptes : inscription par type de compte, confirmation de l'email par code OTP, connexion, mot de passe oublié ;
 - sessions : jeton d'accès 15 min + jeton de renouvellement 30 jours en rotation, détection de réutilisation, révocation immédiate ;
 - sécurité : CSRF (double soumission), CORS restreint, helmet, limites de tentatives (Redis), Argon2id, codes OTP hachés à usage unique, journal d'audit ;
@@ -51,6 +51,14 @@ Toutes les requêtes qui modifient des données envoient l'en-tête `X-CSRF-Toke
 | GET | `/api/auth/me` | Profil, crédits, structures |
 | GET | `/api/admin/organizations?status=pending` | File de vérification (modérateurs) |
 | POST | `/api/admin/organizations/:id/decision` | Approuver / Refuser |
+| POST | `/api/leads` · GET `/api/leads/mine` | Demandes (toutes rubriques) et suivi praticien |
+| GET/POST | `/api/admin/crm/leads…` · `/api/admin/crm/stats` · `/api/admin/crm/config/…` | CRM : pipeline, activités, attribution, statistiques, étapes, motifs, règles |
+| GET/POST | `/api/notifications` · `/read` | Notifications dans l'application |
+| GET/PUT | `/api/admin/settings/:key` | Réglages (super admin) |
+| GET | `/api/immo/meta` · `/listings` · `/listings/:slug` · `/barometer` | Immo public : recherche, fiche, baromètre |
+| POST | `/api/immo/listings/:id/contact` · `/favorite` · `/report` · GET `/phone` | Contact (lead), favoris, signalement, téléphone si contact direct |
+| GET/POST/PATCH | `/api/immo/my-listings…` (photos, submit, renew, archive) | Espace annonceur |
+| GET/POST | `/api/admin/moderation/listings…` · `/reports…` | Modération et signalements |
 | GET | `/health` · `/health/live` | Santé |
 
 Erreurs : toujours `{ code, message, details? }`, message en français.

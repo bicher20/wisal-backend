@@ -12,6 +12,8 @@ export const SETTINGS = {
   'credits.referral.sponsor': { schema: z.number().int().min(0).max(1000), default: 3 },
   'credits.referral.referee': { schema: z.number().int().min(0).max(1000), default: 2 },
   'organizations.autoPublishAfterApproval': { schema: z.boolean(), default: true },
+  /** Mode de contact par défaut des nouvelles annonces : via l'équipe Wisal ou direct (téléphone visible). */
+  'listings.defaultContactMode': { schema: z.enum(['wisal', 'direct']), default: 'wisal' as 'wisal' | 'direct' },
   /** Délai de premier contact (minutes ouvrées) par rubrique. */
   'leads.slaMinutes': {
     schema: z.record(z.string(), z.number().int().min(5).max(10_080)),

@@ -1,0 +1,456 @@
+import { randomUUID } from 'node:crypto';
+import { and, asc, count, desc, eq, gte, ilike, inArray, lt, lte, isNull, or, sql, type SQL } from 'drizzle-orm';
+import type { Db, DbOrTx } from '../../db/client.js';
+import { favorites, listingPhotos, listings, memberships, organizations, reports, users, type Listing } from '../../db/schema.js';
+import { sendMail } from '../../shared/email/mailer.js';
+import { layout, escape } from '../../shared/email/templates.js';
+import { storage } from '../../shared/storage/storage.js';
+import { AppError } from '../../shared/utils/AppError.js';
+import { uniqueSlug } from '../../shared/utils/slug.js';
+import { env } from '../../config/env.js';
+import { audit } from '../audit/audit.service.js';
+import { check, enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
+import { createLead } from '../leads/leads.service.js';
+import type { Rubric } from '../leads/leads.schema.js';
+import { notify } from '../notifications/notifications.service.js';
+import { getSetting } from '../settings/settings.service.js';
+import { processImage } from '../uploads/images.js';
+
+export const LISTING_TTL_DAYS = 60;
+export const MAX_PHOTOS = 20;
+const listingRef = (id: string) => `listing:${id}`;
+
+/** Position publique arrondie (~500 m) : l'emplacement exact n'est jamais exposé. */
+const roundCoord = (v: number | null) => (v === null ? null : Math.round(v * 200) / 200);
+
+export async function getListingOr404(db: DbOrTx, id: string): Promise<Listing> {
+  const [l] = await db.select().from(listings).where(eq(listings.id, id));
+  if (!l) throw AppError.notFound('Annonce introuvable.');
+  return l;
+}
+
+/** Le propriétaire (source de vérité en base) ou toute personne autorisée par OpenFGA (admin de l'agence, équipe Wisal). */
+export async function assertCanEdit(listing: Listing, userId: string): Promise<void> {
+  if (listing.ownerId === userId) return;
+  if (await check(userId, 'can_edit', listingRef(listing.id))) return;
+  throw AppError.forbidden();
+}
+
+type ListingData = {
+  transaction: string;
+  category: string;
+  title: string;
+  description: string;
+  city: string;
+  district?: string | undefined;
+  addressPrivate?: string | undefined;
+  lat?: number | undefined;
+  lng?: number | undefined;
+  price?: number | undefined;
+  priceUnit?: string | undefined;
+  surfaceM2?: number | undefined;
+  details: Record<string, unknown>;
+};
+
+export async function createListing(db: Db, rubric: Rubric, ownerId: string, data: ListingData): Promise<Listing> {
+  return db.transaction(async (tx) => {
+    const [membership] = await tx
+      .select({ organizationId: memberships.organizationId })
+      .from(memberships)
+      .where(and(eq(memberships.userId, ownerId), inArray(memberships.role, ['owner', 'admin'])))
+      .limit(1);
+    const contactMode = await getSetting(tx, 'listings.defaultContactMode');
+    const [l] = await tx
+      .insert(listings)
+      .values({
+        rubric,
+        ...data,
+        district: data.district ?? null,
+        addressPrivate: data.addressPrivate ?? null,
+        lat: data.lat ?? null,
+        lng: data.lng ?? null,
+        price: data.price ?? null,
+        priceUnit: data.priceUnit ?? null,
+        surfaceM2: data.surfaceM2 ?? null,
+        slug: uniqueSlug(`${data.title} ${data.city}`),
+        ownerId,
+        organizationId: membership?.organizationId ?? null,
+        contactMode,
+      })
+      .returning();
+    const listing = l!;
+    await enqueueTuples(tx, {
+      writes: [
+        { user: PLATFORM, relation: 'platform', object: listingRef(listing.id) },
+        { user: userRef(ownerId), relation: 'owner', object: listingRef(listing.id) },
+        ...(listing.organizationId ? [{ user: orgRef(listing.organizationId), relation: 'organization', object: listingRef(listing.id) }] : []),
+      ],
+    });
+    return listing;
+  });
+}
+
+/** Annonceur de confiance : structure approuvée par l'équipe Wisal et publication directe activée. */
+async function isTrusted(db: DbOrTx, listing: Listing): Promise<boolean> {
+  if (!listing.organizationId) return false;
+  if (!(await getSetting(db, 'organizations.autoPublishAfterApproval'))) return false;
+  const [org] = await db.select({ s: organizations.verificationStatus }).from(organizations).where(eq(organizations.id, listing.organizationId));
+  return org?.s === 'approved';
+}
+
+function publishValues() {
+  const now = new Date();
+  return { status: 'published' as const, publishedAt: now, expiresAt: new Date(now.getTime() + LISTING_TTL_DAYS * 24 * 3600_000), expiryReminderAt: null, rejectionReason: null };
+}
+
+export async function updateListing(db: Db, listing: Listing, patch: Partial<ListingData>, actorId: string): Promise<Listing> {
+  if (listing.status === 'archived') throw AppError.conflict('ARCHIVED', 'Annonce archivée.');
+  const merged = { ...patch, ...(patch.details ? { details: { ...(listing.details as object), ...patch.details } } : {}) };
+  // Une annonce publiée modifiée repasse en modération, sauf annonceur de confiance
+  const backToReview = listing.status === 'published' && !(await isTrusted(db, listing));
+  const [updated] = await db
+    .update(listings)
+    .set({ ...merged, ...(backToReview ? { status: 'pending_review' as const } : {}) })
+    .where(eq(listings.id, listing.id))
+    .returning();
+  await audit(db, { actorId, action: 'listing.updated', targetType: 'listing', targetId: listing.id, meta: { backToReview } });
+  return updated!;
+}
+
+export async function submitListing(db: Db, listing: Listing, actorId: string): Promise<Listing> {
+  if (!['draft', 'rejected'].includes(listing.status)) throw AppError.conflict('INVALID_STATUS', 'Cette annonce ne peut pas être soumise.');
+  const [{ n }] = (await db.select({ n: count() }).from(listingPhotos).where(eq(listingPhotos.listingId, listing.id))) as [{ n: number }];
+  if (n < 1) throw AppError.badRequest('PHOTO_REQUIRED', 'Ajoutez au moins une photo avant de publier.');
+  const trusted = await isTrusted(db, listing);
+  const [updated] = await db
+    .update(listings)
+    .set(trusted ? publishValues() : { status: 'pending_review' })
+    .where(eq(listings.id, listing.id))
+    .returning();
+  await audit(db, { actorId, action: trusted ? 'listing.auto_published' : 'listing.submitted', targetType: 'listing', targetId: listing.id });
+  return updated!;
+}
+
+export async function moderateListing(db: Db, input: { listingId: string; decision: 'approve' | 'reject'; reason?: string | undefined; actorId: string; ip?: string | undefined }) {
+  return db.transaction(async (tx) => {
+    const [l] = await tx.select().from(listings).where(eq(listings.id, input.listingId)).for('update');
+    if (!l) throw AppError.notFound('Annonce introuvable.');
+    if (l.status !== 'pending_review') throw AppError.conflict('ALREADY_DECIDED', 'Cette annonce n’est pas en attente de modération.');
+    if (input.decision === 'reject' && !input.reason) throw AppError.badRequest('REASON_REQUIRED', 'Indiquez la raison du refus.');
+    const [updated] = await tx
+      .update(listings)
+      .set({ ...(input.decision === 'approve' ? publishValues() : { status: 'rejected' as const, rejectionReason: input.reason }), moderatedById: input.actorId })
+      .where(eq(listings.id, l.id))
+      .returning();
+    await notify(tx, {
+      userId: l.ownerId,
+      type: input.decision === 'approve' ? 'listing.published' : 'listing.rejected',
+      title: input.decision === 'approve' ? 'Votre annonce est en ligne' : 'Votre annonce doit être corrigée',
+      body: input.decision === 'approve' ? l.title : input.reason,
+      link: `/mon-espace/annonces/${l.id}`,
+    });
+    await audit(tx, { actorId: input.actorId, action: `listing.${input.decision === 'approve' ? 'approved' : 'rejected'}`, targetType: 'listing', targetId: l.id, meta: input.reason ? { reason: input.reason } : undefined, ip: input.ip });
+    return updated!;
+  });
+}
+
+export async function renewListing(db: Db, listing: Listing, actorId: string) {
+  if (!['published', 'expired'].includes(listing.status) || !listing.publishedAt) throw AppError.conflict('INVALID_STATUS', 'Seule une annonce publiée ou expirée peut être prolongée.');
+  const [u] = await db.update(listings).set({ ...publishValues(), publishedAt: listing.publishedAt }).where(eq(listings.id, listing.id)).returning();
+  await audit(db, { actorId, action: 'listing.renewed', targetType: 'listing', targetId: listing.id });
+  return u!;
+}
+
+export async function archiveListing(db: Db, listing: Listing, actorId: string) {
+  const [u] = await db.update(listings).set({ status: 'archived' }).where(eq(listings.id, listing.id)).returning();
+  await audit(db, { actorId, action: 'listing.archived', targetType: 'listing', targetId: listing.id });
+  return u!;
+}
+
+/** Mise en avant « À la une » décidée par l'équipe Wisal (paiement en ligne branché plus tard). */
+export async function featureListing(db: Db, listingId: string, days: number | null, actorId: string) {
+  const until = days ? new Date(Date.now() + days * 24 * 3600_000) : null;
+  const [u] = await db.update(listings).set({ featuredUntil: until }).where(eq(listings.id, listingId)).returning();
+  if (!u) throw AppError.notFound('Annonce introuvable.');
+  await audit(db, { actorId, action: 'listing.featured', targetType: 'listing', targetId: listingId, meta: { days } });
+  return u;
+}
+
+// ------------------------------------------------------------------ Photos
+
+export async function addPhotos(db: Db, listing: Listing, files: Buffer[]) {
+  const [{ n }] = (await db.select({ n: count() }).from(listingPhotos).where(eq(listingPhotos.listingId, listing.id))) as [{ n: number }];
+  if (n + files.length > MAX_PHOTOS) throw AppError.badRequest('TOO_MANY_PHOTOS', `${MAX_PHOTOS} photos maximum par annonce.`);
+  const processed = await Promise.all(files.map(processImage)); // tout ou rien : une image refusée annule l'envoi
+  const rows = [];
+  for (const [i, img] of processed.entries()) {
+    const key = `listings/${listing.id}/${randomUUID()}`;
+    await storage.put('public', `${key}-lg.webp`, img.large, 'image/webp');
+    await storage.put('public', `${key}-sm.webp`, img.small, 'image/webp');
+    rows.push({ listingId: listing.id, storageKey: key, width: img.width, height: img.height, position: n + i });
+  }
+  return db.insert(listingPhotos).values(rows).returning();
+}
+
+export async function deletePhoto(db: Db, listing: Listing, photoId: string) {
+  const [p] = await db.delete(listingPhotos).where(and(eq(listingPhotos.id, photoId), eq(listingPhotos.listingId, listing.id))).returning();
+  if (!p) throw AppError.notFound('Photo introuvable.');
+  await storage.delete('public', `${p.storageKey}-lg.webp`);
+  await storage.delete('public', `${p.storageKey}-sm.webp`);
+}
+
+export async function reorderPhotos(db: Db, listing: Listing, ids: string[]) {
+  await db.transaction(async (tx) => {
+    for (const [i, id] of ids.entries()) {
+      await tx.update(listingPhotos).set({ position: i }).where(and(eq(listingPhotos.id, id), eq(listingPhotos.listingId, listing.id)));
+    }
+  });
+}
+
+async function photosFor(db: DbOrTx, ids: string[]) {
+  if (ids.length === 0) return new Map<string, { id: string; large: string; small: string; width: number; height: number }[]>();
+  const rows = await db.select().from(listingPhotos).where(inArray(listingPhotos.listingId, ids)).orderBy(asc(listingPhotos.position));
+  const map = new Map<string, { id: string; large: string; small: string; width: number; height: number }[]>();
+  for (const r of rows) {
+    const list = map.get(r.listingId) ?? [];
+    list.push({ id: r.id, large: storage.publicUrl(`${r.storageKey}-lg.webp`), small: storage.publicUrl(`${r.storageKey}-sm.webp`), width: r.width, height: r.height });
+    map.set(r.listingId, list);
+  }
+  return map;
+}
+
+// ------------------------------------------------------------------ Lecture publique
+
+const isLive = () => and(eq(listings.status, 'published'), sql`${listings.expiresAt} > now()`);
+
+function publicCard(l: Listing & { orgName?: string | null; orgVerified?: string | null }, photos: { small: string }[] = []) {
+  return {
+    id: l.id,
+    slug: l.slug,
+    rubric: l.rubric,
+    transaction: l.transaction,
+    category: l.category,
+    title: l.title,
+    city: l.city,
+    district: l.district,
+    price: l.price,
+    priceUnit: l.priceUnit,
+    surfaceM2: l.surfaceM2,
+    featured: Boolean(l.featuredUntil && l.featuredUntil > new Date()),
+    verified: l.orgVerified === 'approved',
+    publisher: l.orgName ?? null,
+    publishedAt: l.publishedAt,
+    photo: photos[0]?.small ?? null,
+    photosCount: photos.length,
+  };
+}
+
+export type SearchFilters = {
+  city?: string | undefined;
+  district?: string | undefined;
+  transaction?: string | undefined;
+  category?: string | undefined;
+  minPrice?: number | undefined;
+  maxPrice?: number | undefined;
+  minSurface?: number | undefined;
+  maxSurface?: number | undefined;
+  detailsFlags?: string[];
+  q?: string | undefined;
+  sort: 'recent' | 'price_asc' | 'price_desc' | 'surface_desc';
+  page: number;
+  perPage: number;
+};
+
+export async function searchListings(db: Db, rubric: Rubric, f: SearchFilters) {
+  const where: SQL[] = [eq(listings.rubric, rubric), isLive()!];
+  if (f.city) where.push(sql`lower(${listings.city}) = ${f.city.toLowerCase()}`);
+  if (f.district) where.push(sql`lower(${listings.district}) = ${f.district.toLowerCase()}`);
+  if (f.transaction) where.push(eq(listings.transaction, f.transaction));
+  if (f.category) where.push(eq(listings.category, f.category));
+  if (f.minPrice !== undefined) where.push(gte(listings.price, f.minPrice));
+  if (f.maxPrice !== undefined) where.push(lte(listings.price, f.maxPrice));
+  if (f.minSurface !== undefined) where.push(gte(listings.surfaceM2, f.minSurface));
+  if (f.maxSurface !== undefined) where.push(lte(listings.surfaceM2, f.maxSurface));
+  for (const flag of f.detailsFlags ?? []) where.push(sql`(${listings.details}->>${flag})::boolean = true`);
+  if (f.q) {
+    const like = `%${f.q.replace(/[%_\\]/g, '')}%`;
+    where.push(or(ilike(listings.title, like), ilike(listings.description, like), ilike(listings.district, like))!);
+  }
+  const order = {
+    recent: [desc(listings.publishedAt)],
+    price_asc: [sql`${listings.price} asc nulls last`],
+    price_desc: [sql`${listings.price} desc nulls last`],
+    surface_desc: [sql`${listings.surfaceM2} desc nulls last`],
+  }[f.sort];
+  // Les annonces « À la une » d'abord, puis le tri choisi
+  const featuredFirst = sql`(${listings.featuredUntil} is not null and ${listings.featuredUntil} > now()) desc`;
+
+  const rows = await db
+    .select({ l: listings, orgName: organizations.name, orgVerified: organizations.verificationStatus })
+    .from(listings)
+    .leftJoin(organizations, eq(organizations.id, listings.organizationId))
+    .where(and(...where))
+    .orderBy(featuredFirst, ...order)
+    .limit(f.perPage)
+    .offset((f.page - 1) * f.perPage);
+  const [{ total }] = (await db.select({ total: count() }).from(listings).where(and(...where))) as [{ total: number }];
+  const photos = await photosFor(db, rows.map((r) => r.l.id));
+  return {
+    items: rows.map((r) => publicCard({ ...r.l, orgName: r.orgName, orgVerified: r.orgVerified }, photos.get(r.l.id))),
+    total,
+    page: f.page,
+    perPage: f.perPage,
+    pages: Math.ceil(total / f.perPage),
+  };
+}
+
+/** Détail public par slug (ou aperçu pour l'annonceur et l'équipe si non publiée). */
+export async function getListingBySlug(db: Db, rubric: Rubric, slug: string, viewerId?: string) {
+  const [row] = await db
+    .select({ l: listings, orgName: organizations.name, orgVerified: organizations.verificationStatus })
+    .from(listings)
+    .leftJoin(organizations, eq(organizations.id, listings.organizationId))
+    .where(and(eq(listings.slug, slug), eq(listings.rubric, rubric)));
+  if (!row) throw AppError.notFound('Annonce introuvable.');
+  const l = row.l;
+  const live = l.status === 'published' && l.expiresAt && l.expiresAt > new Date();
+  let canEdit = false;
+  if (viewerId) canEdit = l.ownerId === viewerId || (await check(viewerId, 'can_edit', listingRef(l.id)));
+  if (!live && !canEdit) throw AppError.notFound('Annonce introuvable.');
+  if (live && !canEdit) await db.update(listings).set({ viewsCount: sql`${listings.viewsCount} + 1` }).where(eq(listings.id, l.id));
+  const photos = (await photosFor(db, [l.id])).get(l.id) ?? [];
+  return {
+    ...publicCard({ ...l, orgName: row.orgName, orgVerified: row.orgVerified }, photos),
+    description: l.description,
+    details: l.details,
+    lat: roundCoord(l.lat),
+    lng: roundCoord(l.lng),
+    contactMode: l.contactMode,
+    photos,
+    ...(canEdit ? { status: l.status, rejectionReason: l.rejectionReason, addressPrivate: l.addressPrivate, viewsCount: l.viewsCount, contactsCount: l.contactsCount, expiresAt: l.expiresAt } : {}),
+  };
+}
+
+export async function myListings(db: Db, ownerId: string, rubric?: Rubric) {
+  const rows = await db
+    .select()
+    .from(listings)
+    .where(and(eq(listings.ownerId, ownerId), rubric ? eq(listings.rubric, rubric) : undefined))
+    .orderBy(desc(listings.updatedAt));
+  const photos = await photosFor(db, rows.map((r) => r.id));
+  return rows.map((l) => ({ ...publicCard(l, photos.get(l.id)), status: l.status, rejectionReason: l.rejectionReason, viewsCount: l.viewsCount, contactsCount: l.contactsCount, expiresAt: l.expiresAt }));
+}
+
+// ------------------------------------------------------------------ Contact, favoris, signalement
+
+export async function contactListing(
+  db: Db,
+  listingId: string,
+  requesterId: string,
+  input: { message: string; partnerConsent: boolean; source: Record<string, string | undefined> },
+) {
+  const l = await getListingOr404(db, listingId);
+  if (l.status !== 'published' || !l.expiresAt || l.expiresAt < new Date()) throw AppError.notFound('Annonce introuvable.');
+  if (l.ownerId === requesterId) throw AppError.badRequest('OWN_LISTING', 'Vous ne pouvez pas contacter votre propre annonce.');
+  const lead = await createLead(db, requesterId, {
+    rubric: l.rubric,
+    type: 'contact_annonce',
+    subjectType: 'listing',
+    subjectId: l.id,
+    city: l.city,
+    message: input.message,
+    data: { listingTitle: l.title, listingSlug: l.slug, ownerId: l.ownerId },
+    source: input.source,
+    partnerConsent: input.partnerConsent,
+  });
+  await db.update(listings).set({ contactsCount: sql`${listings.contactsCount} + 1` }).where(eq(listings.id, l.id));
+  await notify(db, { userId: l.ownerId, type: 'listing.contact', title: 'Nouvelle demande sur votre annonce', body: l.title, link: `/mon-espace/annonces/${l.id}` });
+  return lead;
+}
+
+/** Téléphone de l'annonceur : seulement si l'équipe Wisal a activé le contact direct, et pour un utilisateur connecté. */
+export async function revealPhone(db: Db, listingId: string, viewerId: string, ip?: string) {
+  const l = await getListingOr404(db, listingId);
+  if (l.status !== 'published' || l.contactMode !== 'direct') throw AppError.forbidden('Contact via l’équipe Wisal uniquement pour cette annonce.');
+  const [owner] = await db.select({ phone: users.phone, firstName: users.firstName }).from(users).where(eq(users.id, l.ownerId));
+  await audit(db, { actorId: viewerId, action: 'listing.phone_revealed', targetType: 'listing', targetId: l.id, ip });
+  return owner!;
+}
+
+export async function setContactMode(db: Db, listingId: string, mode: 'wisal' | 'direct', actorId: string) {
+  const [u] = await db.update(listings).set({ contactMode: mode }).where(eq(listings.id, listingId)).returning();
+  if (!u) throw AppError.notFound('Annonce introuvable.');
+  await audit(db, { actorId, action: 'listing.contact_mode', targetType: 'listing', targetId: listingId, meta: { mode } });
+  return u;
+}
+
+export async function toggleFavorite(db: Db, userId: string, listingId: string, on: boolean) {
+  await getListingOr404(db, listingId);
+  if (on) await db.insert(favorites).values({ userId, listingId }).onConflictDoNothing();
+  else await db.delete(favorites).where(and(eq(favorites.userId, userId), eq(favorites.listingId, listingId)));
+}
+
+export async function listFavorites(db: Db, userId: string) {
+  const rows = await db
+    .select({ l: listings })
+    .from(favorites)
+    .innerJoin(listings, eq(listings.id, favorites.listingId))
+    .where(eq(favorites.userId, userId))
+    .orderBy(desc(favorites.createdAt));
+  const photos = await photosFor(db, rows.map((r) => r.l.id));
+  return rows.map((r) => ({ ...publicCard(r.l, photos.get(r.l.id)), available: r.l.status === 'published' }));
+}
+
+export async function reportListing(db: Db, listingId: string, reporterId: string | null, reason: string, details?: string) {
+  await getListingOr404(db, listingId);
+  const [r] = await db.insert(reports).values({ targetType: 'listing', targetId: listingId, reporterId, reason, details: details ?? null }).returning();
+  return r!;
+}
+
+// ------------------------------------------------------------------ Baromètre et cycle de vie
+
+/** Prix médian au m² par ville et type de transaction, publié seulement à partir de `minCount` annonces. */
+export async function priceBarometer(db: Db, rubric: Rubric, minCount = 5) {
+  const rows = await db
+    .select({
+      city: listings.city,
+      transaction: listings.transaction,
+      priceUnit: listings.priceUnit,
+      n: sql<number>`count(*)::int`,
+      medianPerM2: sql<number>`round(percentile_cont(0.5) within group (order by ${listings.price}::numeric / nullif(${listings.surfaceM2}, 0)))::int`,
+    })
+    .from(listings)
+    .where(and(eq(listings.rubric, rubric), isLive(), sql`${listings.price} is not null`, sql`${listings.surfaceM2} > 0`))
+    .groupBy(listings.city, listings.transaction, listings.priceUnit)
+    .having(sql`count(*) >= ${minCount}`);
+  return { minListings: minCount, items: rows };
+}
+
+/** Tâche quotidienne : rappel 7 jours avant expiration, puis expiration. */
+export async function runListingLifecycle(db: Db): Promise<{ reminded: number; expired: number }> {
+  const soon = new Date(Date.now() + 7 * 24 * 3600_000);
+  const toRemind = await db
+    .select({ l: listings, email: users.email, firstName: users.firstName })
+    .from(listings)
+    .innerJoin(users, eq(users.id, listings.ownerId))
+    .where(and(eq(listings.status, 'published'), lt(listings.expiresAt, soon), isNull(listings.expiryReminderAt)))
+    .limit(500);
+  for (const r of toRemind) {
+    const subject = 'Votre annonce Wisal expire dans 7 jours';
+    const link = `${env.WEB_URL}/mon-espace/annonces/${r.l.id}`;
+    await sendMail({
+      to: r.email,
+      subject,
+      html: layout(subject, `<p>Bonjour ${escape(r.firstName)},</p><p>Votre annonce « ${escape(r.l.title)} » expire bientôt. Prolongez-la en un clic pour rester visible.</p><p><a href="${link}" style="color:#1a1a1a">Prolonger mon annonce</a></p>`),
+      text: `Bonjour ${r.firstName},\nVotre annonce « ${r.l.title} » expire dans 7 jours. Prolongez-la : ${link}`,
+      tag: 'listing_expiry',
+    });
+    await db.update(listings).set({ expiryReminderAt: new Date() }).where(eq(listings.id, r.l.id));
+  }
+  const expired = await db
+    .update(listings)
+    .set({ status: 'expired' })
+    .where(and(eq(listings.status, 'published'), lt(listings.expiresAt, new Date())))
+    .returning({ id: listings.id });
+  return { reminded: toRemind.length, expired: expired.length };
+}

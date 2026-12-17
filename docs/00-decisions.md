@@ -216,6 +216,18 @@ Toute la chaîne (écriture double, copie, vérification, bascule, retour arriè
 - **Tableau de bord** : volume par rubrique et par source, délai moyen de premier contact, taux de SLA respecté, taux de conversion, répartition par commercial.
 - Correctif : l'outbox compare son échéance à l'horloge de la base (évite qu'un droit tout juste écrit soit traité un cycle trop tard).
 
+## Rubrique Immo livrée côté API (17/12/2026)
+
+- **Annonces génériques** (`listings`) communes à toutes les rubriques : les champs propres à chaque rubrique sont dans `details`, validés par le schéma de la rubrique. Immo est la première ; Transfer, Equip (occasion), Career… réutilisent le même socle (modération, photos, favoris, signalement, expiration).
+- **Immo** : transactions location, vente, cession de droit au bail, **location à temps partiel / partage de cabinet** ; biens local nu, plateau médical, cabinet équipé, local en centre médical, appartement ou villa à usage professionnel ; champs métier dentaire (arrivées d'eau, puissance électrique, nombre de salles, accessibilité, usage professionnel autorisé, créneaux disponibles…).
+- **Publication** : brouillon → au moins 1 photo → modération (refus motivé obligatoire) → en ligne 60 jours, rappel 7 jours avant expiration, prolongation en un clic. Agence vérifiée : publication directe. Toute modification d'une annonce publiée repasse en modération (sauf annonceur vérifié).
+- **Comptes autorisés à publier** : praticiens, agences, propriétaires, équipe Wisal.
+- **Confidentialité** : adresse exacte jamais publiée (position arrondie à ~500 m) ; contact par défaut via l'équipe Wisal (lead tracé) ; contact direct (téléphone visible pour un utilisateur connecté, consultation tracée) activable par l'équipe Wisal, annonce par annonce ou par défaut.
+- **Photos** : 20 max, 10 Mo max, JPEG/PNG/WebP/AVIF détectés par le contenu, SVG refusés, réencodage WebP 1600 px + vignette 480 px, métadonnées (dont GPS) supprimées.
+- **Recherche** : ville, quartier, transaction, type, prix, surface, ascenseur, parking, texte ; tri récent/prix/surface ; « À la une » toujours en tête (activé par l'équipe Wisal, paiement en ligne à brancher).
+- **Baromètre** : médiane du prix au m² par ville et transaction, publiée à partir de 5 annonces ; en attendant, références publiques citées (Mubawab, Agenz, IPAI de Bank Al-Maghrib).
+- **Modération** unique pour toutes les rubriques + file des signalements.
+
 ## Questions ouvertes
 
 Questions posées le 17/12/2026 pour la phase 1, à cocher une fois tranchées.

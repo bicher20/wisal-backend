@@ -1,4 +1,5 @@
 import type { ErrorRequestHandler, RequestHandler } from 'express';
+import multer from 'multer';
 import { ZodError } from 'zod';
 import { isProd } from '../../config/env.js';
 import { AppError } from '../utils/AppError.js';
@@ -15,6 +16,11 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
   }
   if (err instanceof ZodError) {
     res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Données invalides.', details: err.issues });
+    return;
+  }
+  if (err instanceof multer.MulterError) {
+    const message = err.code === 'LIMIT_FILE_SIZE' ? 'Fichier trop lourd (10 Mo maximum).' : err.code === 'LIMIT_FILE_COUNT' ? 'Trop de fichiers en une fois (10 maximum).' : 'Envoi de fichier invalide.';
+    res.status(400).json({ code: 'UPLOAD_ERROR', message });
     return;
   }
   // JSON mal formé envoyé par le client

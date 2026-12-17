@@ -26,11 +26,13 @@ export async function scheduleSlaCheck(leadId: string, dueAt: Date): Promise<voi
   await leadsQueue().add('sla-check', { leadId }, { jobId: `sla-${leadId}`, delay: Math.max(0, dueAt.getTime() - Date.now()) + 5_000 });
 }
 
-/** Tâches récurrentes : résumé quotidien à 8 h (heure du Maroc), balayage SLA toutes les 15 min. */
+/** Tâches récurrentes : résumé quotidien à 8 h (heure du Maroc), balayage SLA toutes les 15 min, annonces chaque nuit. */
 export async function registerRecurringJobs(): Promise<void> {
   const q = leadsQueue();
   await q.upsertJobScheduler('daily-digest', { pattern: '0 8 * * *', tz: 'Africa/Casablanca' }, { name: 'daily-digest' });
   await q.upsertJobScheduler('sla-sweep', { every: 15 * 60 * 1000 }, { name: 'sla-sweep' });
+  // Cycle de vie des annonces (rappels d'expiration, expiration) : chaque nuit à 3 h
+  await q.upsertJobScheduler('listing-lifecycle', { pattern: '0 3 * * *', tz: 'Africa/Casablanca' }, { name: 'listing-lifecycle' });
 }
 
 export async function closeLeadsQueue(): Promise<void> {

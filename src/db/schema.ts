@@ -1,7 +1,9 @@
 import { sql } from 'drizzle-orm';
 import {
+  bigint,
   bigserial,
   boolean,
+  doublePrecision,
   index,
   integer,
   jsonb,
@@ -397,3 +399,112 @@ export const notifications = pgTable(
 );
 
 export type Lead = typeof leads.$inferSelect;
+
+// ---------------------------------------------------------------- Annonces (toutes rubriques)
+
+export const listingStatus = pgEnum('listing_status', ['draft', 'pending_review', 'published', 'rejected', 'expired', 'archived']);
+export const contactMode = pgEnum('contact_mode', ['wisal', 'direct']);
+
+/**
+ * Annonce générique : Immo, Transfer, Equip (occasion), Career… Les champs propres à chaque
+ * rubrique sont dans `details`, validés par le schéma Zod de la rubrique.
+ */
+export const listings = pgTable(
+  'listings',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    rubric: rubric('rubric').notNull(),
+    /** Type de transaction (location, vente, cession de bail, temps partiel…). */
+    transaction: text('transaction').notNull(),
+    /** Type de bien ou d'objet. */
+    category: text('category').notNull(),
+    status: listingStatus('status').notNull().default('draft'),
+    title: text('title').notNull(),
+    slug: text('slug').notNull(),
+    description: text('description').notNull(),
+    city: text('city').notNull(),
+    district: text('district'),
+    /** Position approximative (arrondie) : l'adresse exacte n'est jamais publiée. */
+    lat: doublePrecision('lat'),
+    lng: doublePrecision('lng'),
+    addressPrivate: text('address_private'),
+    price: bigint('price', { mode: 'number' }),
+    priceUnit: text('price_unit'),
+    surfaceM2: integer('surface_m2'),
+    details: jsonb('details').notNull().default({}),
+    ownerId: uuid('owner_id')
+      .notNull()
+      .references(() => users.id),
+    organizationId: uuid('organization_id').references(() => organizations.id),
+    contactMode: contactMode('contact_mode').notNull().default('wisal'),
+    featuredUntil: timestamp('featured_until', { withTimezone: true }),
+    publishedAt: timestamp('published_at', { withTimezone: true }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+    expiryReminderAt: timestamp('expiry_reminder_at', { withTimezone: true }),
+    rejectionReason: text('rejection_reason'),
+    moderatedById: uuid('moderated_by_id'),
+    viewsCount: integer('views_count').notNull().default(0),
+    contactsCount: integer('contacts_count').notNull().default(0),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex('listings_slug_uq').on(t.slug),
+    index('listings_search_idx').on(t.rubric, t.status, t.city),
+    index('listings_owner_idx').on(t.ownerId),
+    index('listings_published_idx').on(t.publishedAt),
+    index('listings_price_idx').on(t.price),
+  ],
+);
+
+export const listingPhotos = pgTable(
+  'listing_photos',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    listingId: uuid('listing_id')
+      .notNull()
+      .references(() => listings.id, { onDelete: 'cascade' }),
+    /** Clé de stockage sans suffixe : <clé>-lg.webp et <clé>-sm.webp. */
+    storageKey: text('storage_key').notNull(),
+    width: integer('width').notNull(),
+    height: integer('height').notNull(),
+    position: integer('position').notNull().default(0),
+    createdAt: createdAt(),
+  },
+  (t) => [index('listing_photos_listing_idx').on(t.listingId, t.position)],
+);
+
+export const favorites = pgTable(
+  'favorites',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    listingId: uuid('listing_id')
+      .notNull()
+      .references(() => listings.id, { onDelete: 'cascade' }),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.listingId] })],
+);
+
+export const reportStatus = pgEnum('report_status', ['open', 'resolved', 'dismissed']);
+
+/** Signalements (annonce frauduleuse, contenu inapproprié…), traités par les modérateurs. */
+export const reports = pgTable(
+  'reports',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    targetType: text('target_type').notNull(),
+    targetId: uuid('target_id').notNull(),
+    reporterId: uuid('reporter_id').references(() => users.id, { onDelete: 'set null' }),
+    reason: text('reason').notNull(),
+    details: text('details'),
+    status: reportStatus('status').notNull().default('open'),
+    resolvedById: uuid('resolved_by_id'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('reports_status_idx').on(t.status, t.createdAt)],
+);
+
+export type Listing = typeof listings.$inferSelect;

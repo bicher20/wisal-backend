@@ -1,0 +1,143 @@
+import { Router } from 'express';
+import multer from 'multer';
+import { z } from 'zod';
+import { db } from '../../db/client.js';
+import { optionalAuth, requireAuth } from '../../shared/middlewares/auth.js';
+import { validate } from '../../shared/middlewares/validate.js';
+import { AppError } from '../../shared/utils/AppError.js';
+import * as svc from '../listings/listings.service.js';
+import { MAX_IMAGE_BYTES } from '../uploads/images.js';
+import {
+  contactListingSchema,
+  createImmoSchema,
+  IMMO_CATEGORIES,
+  IMMO_TRANSACTIONS,
+  PRICE_UNITS,
+  reportSchema,
+  searchImmoQuery,
+  updateImmoSchema,
+} from './immo.schema.js';
+
+export const immoRouter = Router();
+const idParams = z.object({ id: z.uuid() });
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_IMAGE_BYTES, files: 10, fields: 5 } });
+
+/** Comptes autorisés à publier une annonce Immo. */
+const PUBLISHER_TYPES = new Set(['practitioner', 'agency', 'owner']);
+
+async function loadEditable(id: string, userId: string) {
+  const l = await svc.getListingOr404(db, id);
+  if (l.rubric !== 'immo') throw AppError.notFound('Annonce introuvable.');
+  await svc.assertCanEdit(l, userId);
+  return l;
+}
+
+// ------------------------------------------------------------ Public
+immoRouter.get('/meta', (_req, res) => {
+  res.json({ transactions: IMMO_TRANSACTIONS, categories: IMMO_CATEGORIES, priceUnits: PRICE_UNITS });
+});
+
+immoRouter.get('/listings', validate({ query: searchImmoQuery }), async (req, res) => {
+  const q = req.validatedQuery as z.infer<typeof searchImmoQuery>;
+  const detailsFlags = [q.elevator ? 'elevator' : null, q.parking ? 'parking' : null].filter(Boolean) as string[];
+  res.set('Cache-Control', 'public, max-age=60');
+  res.json(await svc.searchListings(db, 'immo', { ...q, detailsFlags }));
+});
+
+immoRouter.get('/barometer', async (_req, res) => {
+  res.json({
+    ...(await svc.priceBarometer(db, 'immo')),
+    // Tant que Wisal n'a pas assez d'annonces, le front affiche les références publiques (en les citant)
+    externalReferences: [
+      { name: 'Mubawab — guide des prix', url: 'https://www.mubawab.ma/fr/study-guide' },
+      { name: 'Agenz — baromètre trimestriel', url: 'https://agenz.ma' },
+      { name: 'Bank Al-Maghrib — indice des prix des actifs immobiliers (IPAI)', url: 'https://www.bkam.ma' },
+    ],
+  });
+});
+
+immoRouter.get('/listings/:slug', optionalAuth, validate({ params: z.object({ slug: z.string().regex(/^[a-z0-9-]{3,120}$/) }) }), async (req, res) => {
+  res.json(await svc.getListingBySlug(db, 'immo', String(req.params.slug), req.auth?.userId));
+});
+
+immoRouter.post('/listings/:id/report', optionalAuth, validate({ params: idParams, body: reportSchema }), async (req, res) => {
+  await svc.reportListing(db, String(req.params.id), req.auth?.userId ?? null, req.body.reason, req.body.details);
+  res.status(202).json({ message: 'Merci, l’équipe Wisal va vérifier cette annonce.' });
+});
+
+// ------------------------------------------------------------ Connecté
+immoRouter.post('/listings/:id/contact', requireAuth, validate({ params: idParams, body: contactListingSchema }), async (req, res) => {
+  const lead = await svc.contactListing(db, String(req.params.id), req.auth!.userId, req.body);
+  res.status(201).json({ reference: lead.reference });
+});
+
+immoRouter.get('/listings/:id/phone', requireAuth, validate({ params: idParams }), async (req, res) => {
+  res.json(await svc.revealPhone(db, String(req.params.id), req.auth!.userId, req.ip));
+});
+
+immoRouter.post('/listings/:id/favorite', requireAuth, validate({ params: idParams }), async (req, res) => {
+  await svc.toggleFavorite(db, req.auth!.userId, String(req.params.id), true);
+  res.status(204).end();
+});
+immoRouter.delete('/listings/:id/favorite', requireAuth, validate({ params: idParams }), async (req, res) => {
+  await svc.toggleFavorite(db, req.auth!.userId, String(req.params.id), false);
+  res.status(204).end();
+});
+
+// ------------------------------------------------------------ Espace annonceur
+immoRouter.get('/my-listings', requireAuth, async (req, res) => {
+  res.json({ items: await svc.myListings(db, req.auth!.userId, 'immo') });
+});
+
+immoRouter.post('/my-listings', requireAuth, validate({ body: createImmoSchema }), async (req, res) => {
+  const [me] = await db.query.users.findMany({ where: (u, { eq }) => eq(u.id, req.auth!.userId), columns: { accountType: true, kind: true } });
+  if (!me || (me.kind !== 'staff' && !PUBLISHER_TYPES.has(me.accountType))) {
+    throw AppError.forbidden('Seuls les praticiens, agences, propriétaires et l’équipe Wisal publient des annonces Immo.');
+  }
+  const l = await svc.createListing(db, 'immo', req.auth!.userId, req.body);
+  res.status(201).json({ id: l.id, slug: l.slug, status: l.status });
+});
+
+immoRouter.patch('/my-listings/:id', requireAuth, validate({ params: idParams, body: updateImmoSchema }), async (req, res) => {
+  const l = await loadEditable(String(req.params.id), req.auth!.userId);
+  const u = await svc.updateListing(db, l, req.body, req.auth!.userId);
+  res.json({ id: u.id, status: u.status });
+});
+
+immoRouter.post('/my-listings/:id/photos', requireAuth, validate({ params: idParams }), upload.array('photos', 10), async (req, res) => {
+  const l = await loadEditable(String(req.params.id), req.auth!.userId);
+  const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+  if (files.length === 0) throw AppError.badRequest('NO_FILE', 'Aucune photo reçue.');
+  const photos = await svc.addPhotos(db, l, files.map((f) => f.buffer));
+  res.status(201).json({ items: photos.map((p) => ({ id: p.id, position: p.position })) });
+});
+
+immoRouter.delete('/my-listings/:id/photos/:photoId', requireAuth, validate({ params: z.object({ id: z.uuid(), photoId: z.uuid() }) }), async (req, res) => {
+  const l = await loadEditable(String(req.params.id), req.auth!.userId);
+  await svc.deletePhoto(db, l, String(req.params.photoId));
+  res.status(204).end();
+});
+
+immoRouter.post('/my-listings/:id/photos/order', requireAuth, validate({ params: idParams, body: z.strictObject({ ids: z.array(z.uuid()).min(1).max(20) }) }), async (req, res) => {
+  const l = await loadEditable(String(req.params.id), req.auth!.userId);
+  await svc.reorderPhotos(db, l, req.body.ids);
+  res.status(204).end();
+});
+
+immoRouter.post('/my-listings/:id/submit', requireAuth, validate({ params: idParams }), async (req, res) => {
+  const l = await loadEditable(String(req.params.id), req.auth!.userId);
+  const u = await svc.submitListing(db, l, req.auth!.userId);
+  res.json({ id: u.id, status: u.status });
+});
+
+immoRouter.post('/my-listings/:id/renew', requireAuth, validate({ params: idParams }), async (req, res) => {
+  const l = await loadEditable(String(req.params.id), req.auth!.userId);
+  const u = await svc.renewListing(db, l, req.auth!.userId);
+  res.json({ id: u.id, status: u.status, expiresAt: u.expiresAt });
+});
+
+immoRouter.post('/my-listings/:id/archive', requireAuth, validate({ params: idParams }), async (req, res) => {
+  const l = await loadEditable(String(req.params.id), req.auth!.userId);
+  const u = await svc.archiveListing(db, l, req.auth!.userId);
+  res.json({ id: u.id, status: u.status });
+});

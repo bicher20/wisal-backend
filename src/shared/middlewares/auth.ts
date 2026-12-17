@@ -20,3 +20,16 @@ export const requireAuth: RequestHandler = async (req, _res, next) => {
     next(new AppError(401, 'TOKEN_EXPIRED', 'Session expirée.'));
   }
 };
+
+/** Identifie l'utilisateur s'il est connecté, sans l'exiger (pages publiques personnalisées). */
+export const optionalAuth: RequestHandler = async (req, _res, next) => {
+  const token = req.cookies?.[ACCESS_COOKIE];
+  if (typeof token !== 'string' || !token) return next();
+  try {
+    const claims = await verifyAccess(token);
+    if (await isSessionActive(db, claims.sessionId, claims.userId)) req.auth = claims;
+  } catch {
+    /* visiteur anonyme */
+  }
+  next();
+};

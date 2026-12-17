@@ -3,6 +3,7 @@ import { db, pool } from './db/client.js';
 import { processOutboxBatch } from './modules/outbox/outbox.processor.js';
 import { LEADS_QUEUE, registerRecurringJobs, sendDailyDigest } from './modules/leads/leads.jobs.js';
 import { checkSla, overdueLeadIds } from './modules/leads/leads.service.js';
+import { runListingLifecycle } from './modules/listings/listings.service.js';
 import { deliverMail, type Mail } from './shared/email/mailer.js';
 import { QUEUES } from './shared/jobs/queues.js';
 import { bullConnection } from './shared/jobs/redis.js';
@@ -27,6 +28,7 @@ const leadsWorker = new Worker<{ leadId?: string }>(
       return;
     }
     if (job.name === 'daily-digest') return sendDailyDigest(db);
+    if (job.name === 'listing-lifecycle') return runListingLifecycle(db);
   },
   { connection: bullConnection, concurrency: 5 },
 );

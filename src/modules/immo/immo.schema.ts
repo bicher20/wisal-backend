@@ -1,0 +1,101 @@
+import { z } from 'zod';
+
+/**
+ * Rubrique Immo — champs inspirés des leaders (Mubawab, Avito Immobilier, LoopNet) et adaptés
+ * aux besoins d'un cabinet dentaire (arrivées d'eau, puissance électrique, nombre de salles…).
+ */
+export const IMMO_TRANSACTIONS = {
+  rent: 'Location',
+  sale: 'Vente',
+  lease_transfer: 'Cession de droit au bail',
+  part_time: 'Location à temps partiel / partage de cabinet',
+} as const;
+
+export const IMMO_CATEGORIES = {
+  bare_premises: 'Local nu',
+  medical_floor: 'Plateau médical',
+  equipped_cabinet: 'Cabinet déjà équipé',
+  medical_center_unit: 'Local dans un centre médical',
+  professional_apartment: 'Appartement à usage professionnel',
+  villa: 'Villa à usage professionnel',
+} as const;
+
+export const PRICE_UNITS = { month: 'par mois', total: 'prix total', half_day: 'par demi-journée' } as const;
+
+export const immoDetailsSchema = z.strictObject({
+  floor: z.number().int().min(-2).max(60).optional(),
+  elevator: z.boolean().optional(),
+  roomsPossible: z.number().int().min(1).max(30).optional(),
+  waterAndDrainage: z.boolean().optional(),
+  electricalPowerKva: z.number().min(1).max(500).optional(),
+  parking: z.boolean().optional(),
+  accessibility: z.boolean().optional(),
+  airConditioning: z.boolean().optional(),
+  streetVisibility: z.boolean().optional(),
+  professionalUseAllowed: z.boolean().optional(),
+  availableFrom: z.iso.date().optional(),
+  monthlyCharges: z.number().int().min(0).max(1_000_000).optional(),
+  depositMonths: z.number().int().min(0).max(24).optional(),
+  equipmentIncluded: z.array(z.string().trim().min(2).max(80)).max(30).optional(),
+  slotsAvailable: z.array(z.string().trim().max(40)).max(14).optional(),
+  dentalSuitable: z.boolean().default(true),
+});
+
+const listingCore = {
+  transaction: z.enum(Object.keys(IMMO_TRANSACTIONS) as [keyof typeof IMMO_TRANSACTIONS]),
+  category: z.enum(Object.keys(IMMO_CATEGORIES) as [keyof typeof IMMO_CATEGORIES]),
+  title: z.string().trim().min(10, 'Titre trop court (10 caractères min.).').max(120),
+  description: z.string().trim().min(50, 'Décrivez le bien en 50 caractères minimum.').max(6000),
+  city: z.string().trim().min(2).max(80),
+  district: z.string().trim().min(2).max(80).optional(),
+  addressPrivate: z.string().trim().max(300).optional(),
+  lat: z.number().min(20).max(36.5).optional(),
+  lng: z.number().min(-17.5).max(-0.9).optional(),
+  price: z.number().int().min(0).max(10_000_000_000).optional(),
+  priceUnit: z.enum(Object.keys(PRICE_UNITS) as [keyof typeof PRICE_UNITS]).optional(),
+  surfaceM2: z.number().int().min(5).max(100_000),
+  details: immoDetailsSchema.default({ dentalSuitable: true }),
+};
+
+export const createImmoSchema = z.strictObject(listingCore).superRefine((v, ctx) => {
+  if (v.price !== undefined && !v.priceUnit) ctx.addIssue({ code: 'custom', path: ['priceUnit'], message: 'Précisez l’unité du prix.' });
+  if (v.transaction === 'sale' && v.priceUnit && v.priceUnit !== 'total') ctx.addIssue({ code: 'custom', path: ['priceUnit'], message: 'Une vente s’affiche en prix total.' });
+});
+export const updateImmoSchema = z.strictObject(listingCore).partial();
+export type CreateImmoInput = z.infer<typeof createImmoSchema>;
+
+export const searchImmoQuery = z.object({
+  city: z.string().trim().max(80).optional(),
+  district: z.string().trim().max(80).optional(),
+  transaction: z.enum(Object.keys(IMMO_TRANSACTIONS) as [keyof typeof IMMO_TRANSACTIONS]).optional(),
+  category: z.enum(Object.keys(IMMO_CATEGORIES) as [keyof typeof IMMO_CATEGORIES]).optional(),
+  minPrice: z.coerce.number().int().min(0).optional(),
+  maxPrice: z.coerce.number().int().min(0).optional(),
+  minSurface: z.coerce.number().int().min(0).optional(),
+  maxSurface: z.coerce.number().int().min(0).optional(),
+  elevator: z.enum(['true']).optional(),
+  parking: z.enum(['true']).optional(),
+  q: z.string().trim().max(100).optional(),
+  sort: z.enum(['recent', 'price_asc', 'price_desc', 'surface_desc']).default('recent'),
+  page: z.coerce.number().int().min(1).max(500).default(1),
+  perPage: z.coerce.number().int().min(1).max(48).default(24),
+});
+
+export const contactListingSchema = z.strictObject({
+  message: z.string().trim().min(10).max(3000),
+  partnerConsent: z.boolean().default(false),
+  source: z
+    .strictObject({
+      utmSource: z.string().max(100).optional(),
+      utmMedium: z.string().max(100).optional(),
+      utmCampaign: z.string().max(150).optional(),
+      landingPage: z.string().max(500).optional(),
+      referrer: z.string().max(500).optional(),
+    })
+    .default({}),
+});
+
+export const reportSchema = z.strictObject({
+  reason: z.enum(['fraud', 'wrong_info', 'already_rented', 'inappropriate', 'duplicate', 'other']),
+  details: z.string().trim().max(1000).optional(),
+});

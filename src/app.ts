@@ -11,6 +11,9 @@ import { adminOrganizationsRouter } from './modules/organizations/organizations.
 import { crmRouter, leadsRouter } from './modules/leads/leads.routes.js';
 import { notificationsRouter } from './modules/notifications/notifications.routes.js';
 import { adminSettingsRouter } from './modules/settings/settings.routes.js';
+import { immoRouter } from './modules/immo/immo.routes.js';
+import { moderationRouter } from './modules/moderation/moderation.routes.js';
+import { favoritesRouter } from './modules/listings/favorites.routes.js';
 import { csrfProtection } from './shared/middlewares/csrf.js';
 import { errorHandler, notFound } from './shared/middlewares/errorHandler.js';
 import { globalLimiter } from './shared/middlewares/rateLimit.js';
@@ -54,6 +57,9 @@ export function createApp() {
   api.use('/notifications', notificationsRouter);
   api.use('/admin/crm', crmRouter);
   api.use('/admin/settings', adminSettingsRouter);
+  api.use('/admin/moderation', moderationRouter);
+  api.use('/immo', immoRouter);
+  api.use('/favorites', favoritesRouter);
   app.use('/api', api);
 
   app.use(notFound);
