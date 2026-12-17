@@ -18,7 +18,7 @@
 
 ## B. Questions pour le conseil juridique
 
-1. **CNDP et transferts** : le serveur est dans l'Union européenne ; Resend (emails), Google (connexion) et Cloudflare (cartes) peuvent traiter des données hors du Maroc. Quelle formalité exacte (déclaration, autorisation de transfert) et quelles garanties contractuelles avec chaque sous-traitant ?
+1. **CNDP et transferts** : le serveur est dans l'Union européenne ; Resend (emails) et Google (connexion) peuvent traiter des données hors du Maroc ; les cartes et la recherche d'adresses sont auto-hébergées sur le serveur (OpenStreetMap / Photon), sans tiers. Quelle formalité exacte (déclaration, autorisation de transfert) et quelles garanties contractuelles avec chaque sous-traitant ?
 2. **Bases légales** (art. 4 loi 09-08) proposées dans le tableau de la politique de confidentialité : à valider, notamment l'intérêt légitime pour la sécurité et le consentement pour la transmission aux partenaires.
 3. **Durées de conservation à définir** (aucune purge automatique n'existe encore ; le développement suivra la décision) :
    - demandes (leads) et messages avec l'équipe ;
@@ -48,3 +48,10 @@
 - [ ] Versions française et arabe concordantes
 - [ ] Approbation écrite du client (date, nom), puis publication depuis l'admin page par page
 - [ ] Vérifier sur le site : /mentions-legales, /confidentialite, /conditions, /cookies, /cgv et leurs équivalents /ar/…
+
+## Mise à jour du 17/12/2026 (soir)
+- Hébergement retenu : VPS SSD-M de Cap Connect, centre de données dans l'Union européenne → la déclaration CNDP doit mentionner le transfert vers l'UE (procédure « demande de transfert à l'étranger » sur cndp.ma). À confirmer par le conseil : formalité exacte et garanties contractuelles avec Cap Connect.
+- [ ] Pays exact du centre de données Cap Connect (à demander par écrit à Cap Connect).
+- [ ] Cap Connect : la sauvegarde automatique est-elle stockée dans le même centre de données ou ailleurs (pays) ?
+- Cartes : auto-hébergées (fichier PMTiles OpenStreetMap servi par le serveur Wisal) — plus de Cloudflare R2. Recherche d'adresses : Photon auto-hébergé (OpenStreetMap). Obligation : afficher l'attribution « © les contributeurs OpenStreetMap » (licence ODbL).
+- [ ] Traduction arabe du slogan « L’écosystème dentaire au Maroc » à valider par le client (proposition utilisée : « المنظومة المتكاملة لطب الأسنان بالمغرب »).

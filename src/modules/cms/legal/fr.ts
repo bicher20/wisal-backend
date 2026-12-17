@@ -18,7 +18,7 @@ export const LEGAL_FR: LegalDraft[] = [
     excerpt: 'Éditeur, hébergeur et informations légales de la plateforme Wisal.',
     html: `
 <h2>1. Éditeur de la plateforme</h2>
-<p>La plateforme Wisal, accessible à l'adresse wisal.ma et sur ses sous-domaines (ci-après « la Plateforme »), est éditée par :</p>
+<p>La plateforme Wisal.ma — « L’écosystème dentaire au Maroc », accessible à l'adresse wisal.ma et sur ses sous-domaines (ci-après « la Plateforme »), est éditée par :</p>
 <ul>
 <li>Raison sociale : ${EDITEUR}</li>
 <li>Forme juridique et capital social : [À COMPLÉTER : forme juridique, montant du capital]</li>
@@ -37,13 +37,13 @@ export const LEGAL_FR: LegalDraft[] = [
 <li>Adresse : [À COMPLÉTER : adresse de l'hébergeur]</li>
 <li>Localisation des serveurs : [À COMPLÉTER : pays du centre de données, à confirmer par Cap Connect]</li>
 </ul>
-<p>Les fichiers de cartes géographiques sont servis depuis un stockage Cloudflare R2. [À COMPLÉTER : coordonnées de Cloudflare, Inc. si le conseil le juge nécessaire]</p>
+<p>Les fonds de carte (données OpenStreetMap, © les contributeurs OpenStreetMap, licence ODbL) et le service de recherche d'adresses (Photon, à partir des données OpenStreetMap) sont hébergés sur le même serveur que la Plateforme : aucun service tiers n'intervient pour l'affichage des cartes ni pour la recherche d'adresses.</p>
 
 <h2>3. Objet de la Plateforme</h2>
 <p>Wisal est une plateforme numérique dédiée au secteur dentaire au Maroc. Elle met en relation des praticiens, étudiants, propriétaires, agences immobilières, fournisseurs et partenaires, notamment pour la recherche de locaux, la cession de cabinets, le financement et l'équipement. L'éditeur agit comme intermédiaire : il n'est pas partie aux contrats conclus entre les utilisateurs ou avec ses partenaires, sauf mention contraire.</p>
 
 <h2>4. Propriété intellectuelle</h2>
-<p>La marque Wisal, le logo, la charte graphique, les textes, la structure et les logiciels de la Plateforme sont la propriété de l'éditeur ou de ses concédants. Toute reproduction ou réutilisation, totale ou partielle, sans autorisation écrite est interdite. Les contenus publiés par les utilisateurs (annonces, photos, messages) restent leur propriété dans les conditions prévues par les Conditions d'utilisation. [À COMPLÉTER : numéro de dépôt de la marque auprès de l'OMPIC, s'il existe]</p>
+<p>La marque Wisal.ma, le logo, la charte graphique, les textes, la structure et les logiciels de la Plateforme sont la propriété de l'éditeur ou de ses concédants. Toute reproduction ou réutilisation, totale ou partielle, sans autorisation écrite est interdite. Les contenus publiés par les utilisateurs (annonces, photos, messages) restent leur propriété dans les conditions prévues par les Conditions d'utilisation. [À COMPLÉTER : numéro de dépôt de la marque auprès de l'OMPIC, s'il existe]</p>
 
 <h2>5. Signalement d'un contenu</h2>
 <p>Toute personne peut signaler une annonce ou un contenu qu'elle estime illicite, trompeur ou contraire aux règles de la Plateforme grâce au bouton « Signaler » présent sur chaque annonce, ou en écrivant à [À COMPLÉTER : adresse email de signalement]. Les signalements sont examinés par l'équipe de modération de Wisal.</p>
@@ -125,14 +125,14 @@ export const LEGAL_FR: LegalDraft[] = [
 <li>Cap Connect — hébergement du serveur (centre de données dans l'Union européenne) ;</li>
 <li>Resend — envoi des emails transactionnels [À COMPLÉTER : localisation du traitement, à vérifier] ;</li>
 <li>Google — connexion avec un compte Google, si vous choisissez cette option ;</li>
-<li>Cloudflare — diffusion des fichiers de cartes (votre navigateur leur transmet votre adresse IP lors de l'affichage d'une carte).</li>
+<li>Cartes et recherche d'adresses : hébergées sur le serveur de la Plateforme (données OpenStreetMap), sans transmission à un tiers.</li>
 </ul></li>
 <li>Les autorités, sur réquisition légale.</li>
 </ul>
 <p>Wisal ne vend ni ne loue vos données personnelles.</p>
 
 <h2>5. Transferts hors du Maroc</h2>
-<p>Le serveur de la Plateforme est situé dans l'Union européenne, et certains sous-traitants (Resend, Google, Cloudflare) peuvent traiter des données en dehors du Maroc. Ces transferts sont encadrés conformément aux articles 43 et 44 de la loi n° 09-08. [À COMPLÉTER : références de la déclaration ou de l'autorisation de transfert délivrée par la CNDP, et garanties retenues avec chaque sous-traitant]</p>
+<p>Le serveur de la Plateforme est situé dans l'Union européenne, et certains sous-traitants (Resend, Google) peuvent traiter des données en dehors du Maroc. Ces transferts sont encadrés conformément aux articles 43 et 44 de la loi n° 09-08. [À COMPLÉTER : références de la déclaration ou de l'autorisation de transfert délivrée par la CNDP, et garanties retenues avec chaque sous-traitant]</p>
 
 <h2>6. Durées de conservation</h2>
 <table>
@@ -257,7 +257,7 @@ export const LEGAL_FR: LegalDraft[] = [
 <h2>3. Services tiers</h2>
 <ul>
 <li><strong>Connexion avec Google</strong> : si vous utilisez le bouton « Continuer avec Google », Google peut déposer ses propres cookies sur son domaine, selon sa politique de confidentialité.</li>
-<li><strong>Cartes</strong> : les fonds de carte sont chargés depuis un stockage Cloudflare, sans cookie de Wisal.</li>
+<li><strong>Cartes</strong> : les fonds de carte sont servis par le serveur de la Plateforme (données OpenStreetMap), sans aucun cookie.</li>
 </ul>
 
 <h2>4. Consentement</h2>

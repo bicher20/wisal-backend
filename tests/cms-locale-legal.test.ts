@@ -99,7 +99,7 @@ describe('projets de textes légaux', () => {
       expect(drafts.map((d) => d.slug).sort()).toEqual([...LEGAL_SLUGS].sort());
       for (const d of drafts) {
         // Aucun numéro accolé à RC / ICE / IF / CNDP : seulement des repères à compléter
-        expect(d.html).not.toMatch(/\b(RC|ICE|IF|CNDP)\b[^<\[]{0,40}\d{3,}/);
+        expect(d.html).not.toMatch(/\b(RC|ICE|IF|CNDP)\b[^<[]{0,40}\d{3,}/);
         // Chaque projet signale ce qui reste à compléter ou à faire valider
         expect(d.html).toMatch(locale === 'fr' ? /\[(À COMPLÉTER|À VALIDER|SI APPLICABLE)/ : /\[(يُستكمل|يصادق|عند الاقتضاء)/);
       }
