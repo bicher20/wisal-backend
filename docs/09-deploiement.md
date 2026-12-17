@@ -6,14 +6,19 @@ Ce guide part d'un VPS vierge et va jusqu'à la mise en ligne. Tout tourne dans 
 |---|---|---|
 | caddy | HTTPS automatique (Let's Encrypt), redirections, en-têtes de sécurité | 80, 443 |
 | front | Site public Next.js (`https://wisal.ma`) | non (via Caddy) |
+| admin | Back-office Next.js (`https://admin.wisal.ma`, port interne 3200) | non (via Caddy) |
 | api | API Express (`https://api.wisal.ma`), applique les migrations au démarrage | non (via Caddy) |
 | worker | Emails, SLA des leads, résumés, alertes, publications programmées | non |
 | postgres | Bases `wisal` et `openfga` | non |
 | redis | Files de tâches | non |
 | openfga | Autorisations (clé partagée) | non |
-| clamav | Antivirus des documents privés | non |
+| clamav | Antivirus des documents privés (flux jusqu'à 60 Mo, pour les fichiers Lab de 50 Mo) | non |
 
-Adresses publiques : `https://wisal.ma` (adresse canonique, `www.wisal.ma` y redirige), `https://api.wisal.ma`, `https://media.wisal.ma` (photos publiques, domaine sans cookies), `https://admin.wisal.ma` (réservé à l'admin, page d'attente pour l'instant).
+Adresses publiques : `https://wisal.ma` (adresse canonique, `www.wisal.ma` y redirige), `https://api.wisal.ma`, `https://media.wisal.ma` (photos publiques, domaine sans cookies), `https://admin.wisal.ma` (back-office de l'équipe, jamais indexé).
+
+Limites d'envoi (Caddy) : 2 Mo pour le site et l'admin (formulaires), 110 Mo pour l'API (10 photos de 10 Mo, documents privés de 25 Mo, fichiers Lab de 50 Mo). ClamAV est configuré par le compose pour accepter des flux de 60 Mo (25 Mo par défaut) ; vérification : `$DC exec clamav grep StreamMaxLength /etc/clamav/clamd.conf`.
+
+Adresse IP des visiteurs : Caddy est le seul proxy devant l'API (`TRUST_PROXY_HOPS=1`, forcé par le compose). L'API retient l'adresse ajoutée par Caddy, jamais celle qu'un visiteur écrirait lui-même dans `X-Forwarded-For`. Les rendus serveur du site (tous depuis la même adresse interne) s'identifient par l'en-tête `X-Wisal-Internal` (jeton `API_INTERNAL_TOKEN`) et ne sont pas comptés dans la limite globale de requêtes.
 
 ## 1. Le serveur : netcup (décision du 17/12/2026)
 
@@ -120,6 +125,7 @@ En tant qu'utilisateur `wisal` :
 sudo mkdir -p /opt/wisal && sudo chown wisal:wisal /opt/wisal && cd /opt/wisal
 git clone https://github.com/bicher20/wisal-backend.git
 git clone https://github.com/bicher20/wisal-front.git      # construit sur le VPS (adresses wisal.ma figées dans l'image)
+git clone https://github.com/bicher20/wisal-admin.git      # idem pour l'admin
 cd wisal-backend
 cp .env.example .env && chmod 600 .env
 ```
@@ -133,6 +139,7 @@ Remplir `.env` (chaque secret : `openssl rand -hex 32`) :
 - `RESEND_API_KEY` (Resend → *API Keys*, droit « Sending access » sur mail.wisal.ma), `EMAIL_FROM="Wisal <noreply@mail.wisal.ma>"`
 - `GOOGLE_CLIENT_ID`, `WISAL_DOMAIN=wisal.ma`, `ACME_EMAIL=` (une adresse lue régulièrement)
 - `WISAL_VERSION=` sha du dernier commit vert de wisal-backend (ou `latest` pour le premier déploiement)
+- `API_INTERNAL_TOKEN` et `REVALIDATE_TOKEN` : secrets générés ; le compose les transmet aussi au site (variables serveur, jamais `NEXT_PUBLIC_`). Sans `API_INTERNAL_TOKEN`, les rendus du site partagent la limite d'une seule adresse IP (600 requêtes / 15 min) ; sans `REVALIDATE_TOKEN`, une page publiée dans le CMS n'apparaît qu'à l'expiration du cache.
 
 ## 6. Premier démarrage
 
@@ -151,7 +158,7 @@ $DC run --rm --no-deps api node dist/scripts/authz-bootstrap.js
 
 # 4) Vérifier le Caddyfile, construire le site puis tout démarrer (les migrations s'appliquent au démarrage de l'API)
 $DC run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile
-$DC build front
+$DC build front admin
 $DC up -d
 $DC ps          # tous les services « healthy » (ClamAV met jusqu'à 5 minutes au premier démarrage)
 
@@ -166,10 +173,10 @@ curl -sI https://wisal.ma | head -1                       # HTTP/2 200
 curl -sI https://www.wisal.ma | grep -i location           # → https://wisal.ma/
 curl -s https://api.wisal.ma/health/live                    # {"status":"ok"…}
 curl -s https://api.wisal.ma/health                         # base et Redis : {"status":"ok",…}
-curl -sI https://admin.wisal.ma | head -1                   # 503 (page d'attente)
+curl -sI https://admin.wisal.ma/connexion | head -1         # HTTP/2 200 (en-tête X-Robots-Tag: noindex)
 ```
 
-Puis dans un navigateur : créer un compte (le code arrive par email), publier une annonce test avec photos, la valider depuis l'admin quand il sera en ligne, la contacter sans compte, vérifier l'email reçu par l'équipe.
+Puis dans un navigateur : créer un compte (le code arrive par email), publier une annonce test avec photos, la valider depuis l'admin, la contacter sans compte, vérifier l'email reçu par l'équipe.
 
 ## 7. Sauvegardes
 
@@ -214,12 +221,16 @@ $DC pull api worker && $DC up -d api worker         # coupure de quelques second
 
 # Site public
 git -C ../wisal-front pull && $DC build front && $DC up -d front
+
+# Admin
+git -C ../wisal-admin pull && $DC build admin && $DC up -d admin
 ```
 
 ## 10. Retour arrière
 
 - **API / worker** : remettre l'ancien sha dans `WISAL_VERSION`, puis `$DC up -d api worker`.
 - **Site** : `git -C ../wisal-front checkout <ancien commit>` puis `$DC build front && $DC up -d front`.
+- **Admin** : `git -C ../wisal-admin checkout <ancien commit>` puis `$DC build admin && $DC up -d admin`.
 - **Si la mise à jour contenait une migration de base incompatible** avec l'ancienne version (rare ; signalé dans le message de commit), restaurer la sauvegarde faite juste avant (section 7).
 
 ## 11. Checklist de mise en ligne
