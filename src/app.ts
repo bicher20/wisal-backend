@@ -31,6 +31,8 @@ import { csrfProtection } from './shared/middlewares/csrf.js';
 import { errorHandler, notFound } from './shared/middlewares/errorHandler.js';
 import { globalLimiter } from './shared/middlewares/rateLimit.js';
 import { logger } from './shared/utils/logger.js';
+import { adminPaymentsRouter, cmiPublicRouter, paymentsRouter } from './modules/payments/payments.routes.js';
+import { adminSupplyRouter, supplyRouter } from './modules/supply/supply.routes.js';
 
 export function createApp() {
   const app = express();
@@ -52,7 +54,7 @@ export function createApp() {
       origin: [env.WEB_URL, env.ADMIN_URL],
       credentials: true,
       methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'],
-      allowedHeaders: ['Content-Type', 'X-CSRF-Token', 'X-Request-Id'],
+      allowedHeaders: ['Content-Type', 'X-CSRF-Token', 'X-Request-Id', 'X-Cart-Token'],
       maxAge: 600,
     }),
   );
@@ -69,6 +71,9 @@ export function createApp() {
       express.static(path.resolve(env.STORAGE_LOCAL_ROOT, 'public'), { index: false, dotfiles: 'deny', fallthrough: false }),
     );
   }
+
+  // Banque (CMI) : rappels et retours signés, sans cookie ni jeton CSRF — montés avant la protection CSRF
+  app.use('/api/payments/cmi', cmiPublicRouter);
 
   const api = express.Router();
   api.use(globalLimiter);
@@ -100,6 +105,10 @@ export function createApp() {
   api.use('/newsletter', newsletterRouter);
   api.use('/ads', adsRouter);
   api.use('/admin/ads', adminAdsRouter);
+  api.use('/supply', supplyRouter);
+  api.use('/admin/supply', adminSupplyRouter);
+  api.use('/payments', paymentsRouter);
+  api.use('/admin/payments', adminPaymentsRouter);
   api.use('/admin', adminRouter);
   app.use('/api', api);
 

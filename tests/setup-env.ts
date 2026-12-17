@@ -10,3 +10,7 @@ process.env.RESEND_API_KEY = '';
 process.env.MEDIA_PUBLIC_URL ??= 'http://localhost:4000/media';
 process.env.STORAGE_LOCAL_ROOT = './storage-test';
 process.env.GOOGLE_CLIENT_ID = 'wisal-test.apps.googleusercontent.com';
+// Paiement CMI : identifiants factices de test (le faux rappel bancaire est signé avec la même clé)
+process.env.CMI_CLIENT_ID = '600000000';
+process.env.CMI_STORE_KEY = 'CLE_MAGASIN_TEST';
+process.env.API_PUBLIC_URL = 'http://localhost:4000';

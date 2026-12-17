@@ -123,6 +123,23 @@ export const SETTINGS = {
   },
   /** Adresses de l'équipe qui reçoivent les alertes de nouveaux leads et le résumé quotidien. */
   'leads.teamEmails': { schema: z.array(z.email()).max(50), default: [] as string[] },
+  /** Supply : identité du vendeur affichée sur la boutique, les reçus et les devis. */
+  'supply.seller': {
+    schema: z.object({ name: z.string().min(2).max(120), legalMentions: z.string().max(500), contactEmail: z.string().max(200), contactPhone: z.string().max(40) }),
+    default: { name: 'Wisal.ma', legalMentions: '[À COMPLÉTER : raison sociale, ICE, RC, adresse du vendeur]', contactEmail: '', contactPhone: '' },
+  },
+  /** Supply : livraison gratuite au-delà d'un montant (centimes) ; frais par défaut pour une ville non listée (null = ville refusée). */
+  'supply.shipping': {
+    schema: z.object({ freeThresholdCents: z.number().int().min(0), defaultFeeCents: z.number().int().min(0).nullable() }),
+    default: { freeThresholdCents: 90_000, defaultFeeCents: 5_000 } as { freeThresholdCents: number; defaultFeeCents: number | null },
+  },
+  /** Supply : moyens de paiement proposés et durée de validité des devis. */
+  'supply.checkout': {
+    schema: z.object({ cod: z.boolean(), cmi: z.boolean(), quoteValidityDays: z.number().int().min(1).max(90) }),
+    default: { cod: true, cmi: true, quoteValidityDays: 15 },
+  },
+  /** Paiements en ligne : délai avant qu'un paiement non abouti soit considéré abandonné (stock rendu). */
+  'payments.expiryMinutes': { schema: z.number().int().min(10).max(24 * 60), default: 60 },
 } as const;
 
 export type SettingKey = keyof typeof SETTINGS;

@@ -21,13 +21,13 @@ tests:
     check:
       - user: user:sara
         object: platform:wisal
-        assertions: { can_access_admin: true, can_manage_users: true, can_moderate: true, can_manage_leads: true }
+        assertions: { can_access_admin: true, can_manage_users: true, can_moderate: true, can_manage_leads: true, can_manage_orders: true, can_manage_payments: true }
       - user: user:karim
         object: platform:wisal
-        assertions: { can_access_admin: true, can_manage_leads: true, can_moderate: false, can_manage_users: false, can_manage_catalog: true }
+        assertions: { can_access_admin: true, can_manage_leads: true, can_moderate: false, can_manage_users: false, can_manage_catalog: true, can_manage_orders: true, can_manage_payments: false }
       - user: user:nadia
         object: platform:wisal
-        assertions: { can_access_admin: true, can_moderate: true, can_manage_leads: false, can_manage_catalog: false }
+        assertions: { can_access_admin: true, can_moderate: true, can_manage_leads: false, can_manage_catalog: false, can_manage_orders: false }
       - user: user:youssef
         object: platform:wisal
         assertions: { can_access_admin: false }

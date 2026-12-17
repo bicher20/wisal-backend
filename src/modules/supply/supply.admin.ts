@@ -1,0 +1,329 @@
+/** Administration de la boutique Supply : catalogue, images, codes promo, ventes flash, villes de livraison. */
+import { randomUUID } from 'node:crypto';
+import { and, asc, count, desc, eq, inArray, ne } from 'drizzle-orm';
+import type { z } from 'zod';
+import type { Db } from '../../db/client.js';
+import {
+  supplyCategories,
+  supplyFlashSaleProducts,
+  supplyFlashSales,
+  supplyOrderItems,
+  supplyPriceTiers,
+  supplyProductImages,
+  supplyProducts,
+  supplyPromoCodes,
+  supplyReviews,
+  supplyShippingCities,
+  supplyVariants,
+} from '../../db/schema.js';
+import { storage } from '../../shared/storage/storage.js';
+import { AppError } from '../../shared/utils/AppError.js';
+import { slugify, uniqueSlug } from '../../shared/utils/slug.js';
+import { audit } from '../audit/audit.service.js';
+import { cleanHtml } from '../cms/cms.schema.js';
+import { processImage } from '../uploads/images.js';
+import type { categoryInput, flashInput, productInput, productUpdate, promoInput, shippingCityInput, variantInput } from './supply.schema.js';
+
+const MAX_IMAGES = 10;
+const pgCode = (e: unknown) => (e as { cause?: { code?: string }; code?: string }).cause?.code ?? (e as { code?: string }).code;
+
+// ------------------------------------------------------------ Catégories
+export async function createCategory(db: Db, input: z.infer<typeof categoryInput>, actorId: string) {
+  try {
+    const [c] = await db
+      .insert(supplyCategories)
+      .values({ name: input.name, slug: input.slug ?? slugify(input.name), parentId: input.parentId ?? null, position: input.position ?? 0 })
+      .returning();
+    await audit(db, { actorId, action: 'supply.category_created', targetType: 'supply_category', targetId: c!.id });
+    return c!;
+  } catch (e) {
+    if (pgCode(e) === '23505') throw AppError.conflict('SLUG_TAKEN', 'Cette adresse de catégorie existe déjà.');
+    throw e;
+  }
+}
+
+export async function updateCategory(db: Db, id: string, input: Partial<z.infer<typeof categoryInput>>, actorId: string) {
+  if (input.parentId === id) throw AppError.badRequest('INVALID_PARENT', 'Une catégorie ne peut pas être son propre parent.');
+  const [c] = await db
+    .update(supplyCategories)
+    .set({ ...(input.name ? { name: input.name } : {}), ...(input.slug ? { slug: input.slug } : {}), ...(input.parentId !== undefined ? { parentId: input.parentId } : {}), ...(input.position !== undefined ? { position: input.position } : {}) })
+    .where(eq(supplyCategories.id, id))
+    .returning();
+  if (!c) throw AppError.notFound('Catégorie introuvable.');
+  await audit(db, { actorId, action: 'supply.category_updated', targetType: 'supply_category', targetId: id });
+  return c;
+}
+
+export async function deleteCategory(db: Db, id: string, actorId: string) {
+  const [{ n }] = (await db.select({ n: count() }).from(supplyProducts).where(eq(supplyProducts.categoryId, id))) as [{ n: number }];
+  if (Number(n) > 0) throw AppError.conflict('CATEGORY_NOT_EMPTY', 'Déplacez d’abord les produits de cette catégorie.');
+  await db.delete(supplyCategories).where(eq(supplyCategories.id, id));
+  await audit(db, { actorId, action: 'supply.category_deleted', targetType: 'supply_category', targetId: id });
+}
+
+// ------------------------------------------------------------ Produits et variantes
+async function writeTiers(tx: Parameters<Parameters<Db['transaction']>[0]>[0], variantId: string, tiers: { minQty: number; unitPriceCents: number }[] | undefined, basePrice: number) {
+  if (tiers === undefined) return;
+  for (const t of tiers) if (t.unitPriceCents >= basePrice) throw AppError.badRequest('INVALID_TIER', 'Un prix dégressif doit être inférieur au prix unitaire de base.');
+  if (new Set(tiers.map((t) => t.minQty)).size !== tiers.length) throw AppError.badRequest('INVALID_TIER', 'Deux paliers ont la même quantité minimale.');
+  await tx.delete(supplyPriceTiers).where(eq(supplyPriceTiers.variantId, variantId));
+  if (tiers.length) await tx.insert(supplyPriceTiers).values(tiers.map((t) => ({ variantId, ...t })));
+}
+
+export async function createProduct(db: Db, input: z.infer<typeof productInput>, actorId: string) {
+  try {
+    return await db.transaction(async (tx) => {
+      const [p] = await tx
+        .insert(supplyProducts)
+        .values({ slug: uniqueSlug(input.name), name: input.name, brand: input.brand ?? null, description: cleanHtml(input.description ?? ''), categoryId: input.categoryId ?? null, status: input.status ?? 'draft', featured: input.featured ?? false })
+        .returning();
+      for (const [i, v] of input.variants.entries()) {
+        const [row] = await tx
+          .insert(supplyVariants)
+          .values({ productId: p!.id, sku: v.sku, label: v.label, priceCents: v.priceCents, compareAtCents: v.compareAtCents ?? null, stock: v.stock, active: v.active ?? true, position: i })
+          .returning();
+        await writeTiers(tx, row!.id, v.tiers, v.priceCents);
+      }
+      await audit(tx, { actorId, action: 'supply.product_created', targetType: 'supply_product', targetId: p!.id });
+      return p!;
+    });
+  } catch (e) {
+    if (pgCode(e) === '23505') throw AppError.conflict('SKU_TAKEN', 'Une référence (SKU) existe déjà.');
+    throw e;
+  }
+}
+
+export async function updateProduct(db: Db, id: string, input: z.infer<typeof productUpdate>, actorId: string) {
+  const patch: Partial<typeof supplyProducts.$inferInsert> = {};
+  if (input.name !== undefined) patch.name = input.name;
+  if (input.brand !== undefined) patch.brand = input.brand;
+  if (input.description !== undefined) patch.description = cleanHtml(input.description);
+  if (input.categoryId !== undefined) patch.categoryId = input.categoryId;
+  if (input.status !== undefined) patch.status = input.status;
+  if (input.featured !== undefined) patch.featured = input.featured;
+  const [p] = await db.update(supplyProducts).set(patch).where(eq(supplyProducts.id, id)).returning();
+  if (!p) throw AppError.notFound('Produit introuvable.');
+  await audit(db, { actorId, action: 'supply.product_updated', targetType: 'supply_product', targetId: id, meta: { fields: Object.keys(patch) } });
+  return p;
+}
+
+export async function addVariant(db: Db, productId: string, v: z.infer<typeof variantInput>, actorId: string) {
+  try {
+    return await db.transaction(async (tx) => {
+      const [{ n }] = (await tx.select({ n: count() }).from(supplyVariants).where(eq(supplyVariants.productId, productId))) as [{ n: number }];
+      const [row] = await tx
+        .insert(supplyVariants)
+        .values({ productId, sku: v.sku, label: v.label, priceCents: v.priceCents, compareAtCents: v.compareAtCents ?? null, stock: v.stock, active: v.active ?? true, position: Number(n) })
+        .returning();
+      await writeTiers(tx, row!.id, v.tiers, v.priceCents);
+      await audit(tx, { actorId, action: 'supply.variant_created', targetType: 'supply_variant', targetId: row!.id });
+      return row!;
+    });
+  } catch (e) {
+    if (pgCode(e) === '23505') throw AppError.conflict('SKU_TAKEN', 'Cette référence (SKU) existe déjà.');
+    if (pgCode(e) === '23503') throw AppError.notFound('Produit introuvable.');
+    throw e;
+  }
+}
+
+export async function updateVariant(db: Db, variantId: string, v: Partial<z.infer<typeof variantInput>>, actorId: string) {
+  return db.transaction(async (tx) => {
+    const [cur] = await tx.select().from(supplyVariants).where(eq(supplyVariants.id, variantId)).for('update');
+    if (!cur) throw AppError.notFound('Variante introuvable.');
+    const patch: Partial<typeof supplyVariants.$inferInsert> = {};
+    for (const k of ['sku', 'label', 'priceCents', 'compareAtCents', 'stock', 'active'] as const) if (v[k] !== undefined) (patch as Record<string, unknown>)[k] = v[k];
+    const [row] = Object.keys(patch).length ? await tx.update(supplyVariants).set(patch).where(eq(supplyVariants.id, variantId)).returning() : [cur];
+    await writeTiers(tx, variantId, v.tiers, row!.priceCents);
+    await audit(tx, { actorId, action: 'supply.variant_updated', targetType: 'supply_variant', targetId: variantId, meta: { fields: Object.keys(v), stock: v.stock } });
+    return row!;
+  });
+}
+
+export async function adminListProducts(db: Db, page: number) {
+  const rows = await db.select().from(supplyProducts).orderBy(desc(supplyProducts.updatedAt)).limit(50).offset((page - 1) * 50);
+  const vars = rows.length
+    ? await db
+        .select()
+        .from(supplyVariants)
+        .where(
+          inArray(
+            supplyVariants.productId,
+            rows.map((r) => r.id),
+          ),
+        )
+        .orderBy(asc(supplyVariants.position))
+    : [];
+  return rows.map((p) => ({ ...p, variants: vars.filter((v) => v.productId === p.id) }));
+}
+
+export async function adminGetProduct(db: Db, id: string) {
+  const [p] = await db.select().from(supplyProducts).where(eq(supplyProducts.id, id));
+  if (!p) throw AppError.notFound('Produit introuvable.');
+  const vars = await db.select().from(supplyVariants).where(eq(supplyVariants.productId, id)).orderBy(asc(supplyVariants.position));
+  const tiers = vars.length
+    ? await db
+        .select()
+        .from(supplyPriceTiers)
+        .where(
+          inArray(
+            supplyPriceTiers.variantId,
+            vars.map((v) => v.id),
+          ),
+        )
+    : [];
+  const imgs = await db.select().from(supplyProductImages).where(eq(supplyProductImages.productId, id)).orderBy(asc(supplyProductImages.position));
+  return {
+    ...p,
+    variants: vars.map((v) => ({ ...v, tiers: tiers.filter((t) => t.variantId === v.id).map((t) => ({ minQty: t.minQty, unitPriceCents: t.unitPriceCents })) })),
+    images: imgs.map((i) => ({ id: i.id, small: storage.publicUrl(`${i.storageKey}-sm.webp`), large: storage.publicUrl(`${i.storageKey}-lg.webp`), position: i.position })),
+  };
+}
+
+/** Images : réencodées en WebP (EXIF supprimé), contenu vérifié par le pipeline d'images commun. */
+export async function addImages(db: Db, productId: string, files: Buffer[], actorId: string) {
+  const [p] = await db.select({ id: supplyProducts.id }).from(supplyProducts).where(eq(supplyProducts.id, productId));
+  if (!p) throw AppError.notFound('Produit introuvable.');
+  const [{ n }] = (await db.select({ n: count() }).from(supplyProductImages).where(eq(supplyProductImages.productId, productId))) as [{ n: number }];
+  if (Number(n) + files.length > MAX_IMAGES) throw AppError.badRequest('TOO_MANY_PHOTOS', `${MAX_IMAGES} images maximum par produit.`);
+  const processed = await Promise.all(files.map(processImage));
+  const rows = [];
+  for (const [i, img] of processed.entries()) {
+    const key = `supply/${productId}/${randomUUID()}`;
+    await storage.put('public', `${key}-lg.webp`, img.large, 'image/webp');
+    await storage.put('public', `${key}-sm.webp`, img.small, 'image/webp');
+    rows.push({ productId, storageKey: key, width: img.width, height: img.height, position: Number(n) + i });
+  }
+  const inserted = await db.insert(supplyProductImages).values(rows).returning();
+  await audit(db, { actorId, action: 'supply.images_added', targetType: 'supply_product', targetId: productId, meta: { count: files.length } });
+  return inserted;
+}
+
+export async function deleteImage(db: Db, productId: string, imageId: string, actorId: string) {
+  const [img] = await db.delete(supplyProductImages).where(and(eq(supplyProductImages.id, imageId), eq(supplyProductImages.productId, productId))).returning();
+  if (!img) throw AppError.notFound('Image introuvable.');
+  await storage.delete('public', `${img.storageKey}-lg.webp`).catch(() => undefined);
+  await storage.delete('public', `${img.storageKey}-sm.webp`).catch(() => undefined);
+  await audit(db, { actorId, action: 'supply.image_deleted', targetType: 'supply_product', targetId: productId });
+}
+
+export async function reorderImages(db: Db, productId: string, ids: string[]) {
+  const imgs = await db.select({ id: supplyProductImages.id }).from(supplyProductImages).where(eq(supplyProductImages.productId, productId));
+  if (imgs.length !== ids.length || !imgs.every((i) => ids.includes(i.id))) throw AppError.badRequest('INVALID_ORDER', 'La liste doit contenir toutes les images du produit.');
+  await db.transaction(async (tx) => {
+    for (const [i, id] of ids.entries()) await tx.update(supplyProductImages).set({ position: i }).where(eq(supplyProductImages.id, id));
+  });
+}
+
+/** Suppression définitive seulement si jamais commandé ; sinon archivage (l'historique des commandes reste lisible). */
+export async function deleteProduct(db: Db, id: string, actorId: string) {
+  const [{ n }] = (await db.select({ n: count() }).from(supplyOrderItems).where(eq(supplyOrderItems.productId, id))) as [{ n: number }];
+  if (Number(n) > 0) {
+    await db.update(supplyProducts).set({ status: 'archived' }).where(eq(supplyProducts.id, id));
+    await audit(db, { actorId, action: 'supply.product_archived', targetType: 'supply_product', targetId: id });
+    return { archived: true };
+  }
+  await db.delete(supplyProducts).where(eq(supplyProducts.id, id));
+  await audit(db, { actorId, action: 'supply.product_deleted', targetType: 'supply_product', targetId: id });
+  return { archived: false };
+}
+
+// ------------------------------------------------------------ Codes promo, ventes flash, livraison
+export async function listPromos(db: Db) {
+  return db.select().from(supplyPromoCodes).orderBy(desc(supplyPromoCodes.createdAt));
+}
+
+export async function upsertPromo(db: Db, id: string | null, input: z.infer<typeof promoInput>, actorId: string) {
+  if (input.kind === 'percent' && input.value > 90) throw AppError.badRequest('INVALID_PROMO', 'Remise de 90 % maximum.');
+  if (input.startsAt && input.expiresAt && input.startsAt >= input.expiresAt) throw AppError.badRequest('INVALID_DATES', 'La date de fin doit suivre la date de début.');
+  const values = {
+    code: input.code,
+    kind: input.kind,
+    value: input.value,
+    minSubtotalCents: input.minSubtotalCents ?? 0,
+    maxUses: input.maxUses ?? null,
+    oncePerCustomer: input.oncePerCustomer ?? true,
+    startsAt: input.startsAt ?? null,
+    expiresAt: input.expiresAt ?? null,
+    active: input.active ?? true,
+  };
+  try {
+    const [row] = id ? await db.update(supplyPromoCodes).set(values).where(eq(supplyPromoCodes.id, id)).returning() : await db.insert(supplyPromoCodes).values(values).returning();
+    if (!row) throw AppError.notFound('Code promo introuvable.');
+    await audit(db, { actorId, action: id ? 'supply.promo_updated' : 'supply.promo_created', targetType: 'supply_promo', targetId: row.id, meta: { code: row.code } });
+    return row;
+  } catch (e) {
+    if (pgCode(e) === '23505') throw AppError.conflict('PROMO_EXISTS', 'Ce code promo existe déjà.');
+    if (pgCode(e) === '23514') throw AppError.badRequest('INVALID_PROMO', 'Le plafond d’utilisations est inférieur aux utilisations déjà faites.');
+    throw e;
+  }
+}
+
+export async function listFlashSales(db: Db) {
+  const sales = await db.select().from(supplyFlashSales).orderBy(desc(supplyFlashSales.startsAt));
+  const links = sales.length
+    ? await db
+        .select()
+        .from(supplyFlashSaleProducts)
+        .where(
+          inArray(
+            supplyFlashSaleProducts.flashSaleId,
+            sales.map((s) => s.id),
+          ),
+        )
+    : [];
+  return sales.map((s) => ({ ...s, productIds: links.filter((l) => l.flashSaleId === s.id).map((l) => l.productId) }));
+}
+
+export async function upsertFlashSale(db: Db, id: string | null, input: z.infer<typeof flashInput>, actorId: string) {
+  if (input.startsAt >= input.endsAt) throw AppError.badRequest('INVALID_DATES', 'La date de fin doit suivre la date de début.');
+  return db.transaction(async (tx) => {
+    const values = { name: input.name, discountPercent: input.discountPercent, startsAt: input.startsAt, endsAt: input.endsAt, active: input.active ?? true };
+    const [row] = id ? await tx.update(supplyFlashSales).set(values).where(eq(supplyFlashSales.id, id)).returning() : await tx.insert(supplyFlashSales).values(values).returning();
+    if (!row) throw AppError.notFound('Vente flash introuvable.');
+    const exist = await tx.select({ id: supplyProducts.id }).from(supplyProducts).where(inArray(supplyProducts.id, input.productIds));
+    if (exist.length !== new Set(input.productIds).size) throw AppError.badRequest('UNKNOWN_PRODUCT', 'Un produit de la liste n’existe pas.');
+    await tx.delete(supplyFlashSaleProducts).where(eq(supplyFlashSaleProducts.flashSaleId, row.id));
+    await tx.insert(supplyFlashSaleProducts).values([...new Set(input.productIds)].map((productId) => ({ flashSaleId: row.id, productId })));
+    await audit(tx, { actorId, action: id ? 'supply.flash_updated' : 'supply.flash_created', targetType: 'supply_flash_sale', targetId: row.id });
+    return row;
+  });
+}
+
+export async function listShippingCities(db: Db) {
+  return db.select().from(supplyShippingCities).orderBy(asc(supplyShippingCities.city));
+}
+
+export async function upsertShippingCity(db: Db, id: string | null, input: z.infer<typeof shippingCityInput>, actorId: string) {
+  try {
+    const values = { city: input.city, feeCents: input.feeCents, active: input.active ?? true };
+    const [row] = id ? await db.update(supplyShippingCities).set(values).where(eq(supplyShippingCities.id, id)).returning() : await db.insert(supplyShippingCities).values(values).returning();
+    if (!row) throw AppError.notFound('Ville introuvable.');
+    await audit(db, { actorId, action: 'supply.shipping_city_saved', targetType: 'supply_shipping_city', targetId: row.id, meta: { city: row.city, feeCents: row.feeCents } });
+    return row;
+  } catch (e) {
+    if (pgCode(e) === '23505') throw AppError.conflict('CITY_EXISTS', 'Cette ville a déjà un tarif.');
+    throw e;
+  }
+}
+
+export async function deleteShippingCity(db: Db, id: string, actorId: string) {
+  await db.delete(supplyShippingCities).where(eq(supplyShippingCities.id, id));
+  await audit(db, { actorId, action: 'supply.shipping_city_deleted', targetType: 'supply_shipping_city', targetId: id });
+}
+
+export async function hideReview(db: Db, reviewId: string, hidden: boolean, actorId: string) {
+  const [r] = await db.update(supplyReviews).set({ hidden }).where(eq(supplyReviews.id, reviewId)).returning();
+  if (!r) throw AppError.notFound('Avis introuvable.');
+  await audit(db, { actorId, action: hidden ? 'supply.review_hidden' : 'supply.review_shown', targetType: 'supply_review', targetId: reviewId });
+  return r;
+}
+
+export async function adminListReviews(db: Db) {
+  return db
+    .select({ id: supplyReviews.id, rating: supplyReviews.rating, comment: supplyReviews.comment, hidden: supplyReviews.hidden, createdAt: supplyReviews.createdAt, product: supplyProducts.name })
+    .from(supplyReviews)
+    .innerJoin(supplyProducts, eq(supplyProducts.id, supplyReviews.productId))
+    .where(ne(supplyReviews.rating, 0))
+    .orderBy(desc(supplyReviews.createdAt))
+    .limit(200);
+}
