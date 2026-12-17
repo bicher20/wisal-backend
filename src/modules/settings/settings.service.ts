@@ -48,6 +48,25 @@ export const SETTINGS = {
       ],
     },
   },
+  /** Taux indicatifs affichés dans le simulateur Finance (jamais présentés comme une offre). */
+  'finance.indicativeRates': {
+    schema: z.object({
+      credit: z.object({ min: z.number().min(0).max(30), max: z.number().min(0).max(30) }),
+      leasing: z.object({ min: z.number().min(0).max(30), max: z.number().min(0).max(30) }),
+      maxDebtRatio: z.number().min(0.1).max(0.7),
+      updatedLabel: z.string().max(80),
+    }),
+    default: { credit: { min: 5.5, max: 7.5 }, leasing: { min: 6, max: 8.5 }, maxDebtRatio: 0.4, updatedLabel: 'Fourchette indicative, à confirmer par le partenaire' },
+  },
+  /** Pièces à préparer pour une demande de financement, selon la situation du praticien. */
+  'finance.documentsChecklist': {
+    schema: z.record(z.enum(['installed', 'installing', 'student']), z.array(z.string().min(2).max(160)).max(30)),
+    default: {
+      installed: ['Pièce d’identité', 'Diplôme et inscription à l’Ordre', 'Trois derniers bilans ou déclarations fiscales', 'Six derniers relevés bancaires professionnels', 'Devis ou compromis de l’objet à financer'],
+      installing: ['Pièce d’identité', 'Diplôme et inscription à l’Ordre', 'Trois derniers bulletins de salaire ou attestations de revenus', 'Six derniers relevés bancaires', 'Devis ou compromis de l’objet à financer', 'Prévisionnel d’activité (si disponible)'],
+      student: ['Pièce d’identité', 'Attestation de scolarité ou diplôme', 'Devis de l’équipement ou du projet'],
+    } as Record<'installed' | 'installing' | 'student', string[]>,
+  },
   /** Délai de premier contact (minutes ouvrées) par rubrique. */
   'leads.slaMinutes': {
     schema: z.record(z.string(), z.number().int().min(5).max(10_080)),

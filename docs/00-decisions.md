@@ -243,6 +243,14 @@ Toute la chaîne (écriture double, copie, vérification, bascule, retour arriè
 - **Data room** : documents privés (PDF, images, Word, Excel ; 25 Mo ; type détecté par le contenu ; antivirus ClamAV obligatoire en production), téléchargement uniquement par **lien signé de 5 minutes lié à l'utilisateur**, journal des consultations visible du cédant.
 - **Estimation indicative** (coefficients réglables dans l'admin), **« Financer cette reprise »** (lead Finance prérempli vers l'équipe Wisal), **formules de rémunération** (3 proposées, l'équipe Wisal choisit la formule active, appliquée automatiquement).
 
+## Rubrique Finance livrée côté API (17/12/2026)
+
+- **Simulateur** public crédit / leasing : mensualité, coût total, valeur résiduelle (leasing), tableau d'amortissement complet ; **capacité d'emprunt** (taux d'endettement max réglable, 40 % par défaut).
+- **Taux indicatifs** réglables dans l'admin (crédit 5,5–7,5 %, leasing 6–8,5 % par défaut), toujours accompagnés de la mention « simulation indicative, sans valeur d'offre ».
+- **Demande de financement** → lead Finance (objet, type, montant, durée, apport, situation) ; **liste de pièces** selon la situation (réglable) ; dépôt de pièces privées par le demandeur, consultables par l'équipe Wisal via lien signé.
+- Conformément aux décisions : rémunération éventuelle par les banques non affichée ; Wisal intermédiaire, sauf l'équipement vendu directement par le client.
+- Déploiement : service ClamAV ajouté au Docker Compose (antivirus des documents).
+
 ## Questions ouvertes
 
 Questions posées le 17/12/2026 pour la phase 1, à cocher une fois tranchées.

@@ -29,6 +29,13 @@ services:
       interval: 10s
       retries: 5
 
+  clamav:
+    image: clamav/clamav:stable
+    restart: unless-stopped
+    volumes:
+      - clamdb:/var/lib/clamav
+    # Antivirus des documents privés (data rooms, pièces Finance, CV) ; non exposé
+
   openfga-migrate:
     image: openfga/openfga:v1.18.1
     command: migrate
@@ -49,7 +56,14 @@ services:
       OPENFGA_AUTHN_METHOD: preshared
       OPENFGA_AUTHN_PRESHARED_KEYS: ${OPENFGA_PRESHARED_KEY:?OPENFGA_PRESHARED_KEY manquant}
     depends_on:
-      openfga-migrate: { condition: service_completed_successfully }
+      clamav:
+    image: clamav/clamav:stable
+    restart: unless-stopped
+    volumes:
+      - clamdb:/var/lib/clamav
+    # Antivirus des documents privés (data rooms, pièces Finance, CV) ; non exposé
+
+  openfga-migrate: { condition: service_completed_successfully }
     # Aucun port exposé : accessible uniquement par l'API et le worker
 
   api:
@@ -61,9 +75,11 @@ services:
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
       OPENFGA_API_URL: http://openfga:8080
       STORAGE_LOCAL_ROOT: /app/storage
+      CLAMAV_HOST: clamav
     volumes:
       - storage:/app/storage
     depends_on:
+      clamav: { condition: service_started }
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
       openfga: { condition: service_started }
@@ -78,6 +94,7 @@ services:
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
       OPENFGA_API_URL: http://openfga:8080
       STORAGE_LOCAL_ROOT: /app/storage
+      CLAMAV_HOST: clamav
     volumes:
       - storage:/app/storage
     healthcheck:
@@ -96,6 +113,7 @@ services:
     depends_on: [api]
 
 volumes:
+  clamdb:
   pgdata:
   redisdata:
   storage:
