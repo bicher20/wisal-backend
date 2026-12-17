@@ -8,3 +8,6 @@ coverage/
 *.log
 .DS_Store
 /storage-test/
+
+# Registres de vérification (skill unlazy)
+/.unlazy/

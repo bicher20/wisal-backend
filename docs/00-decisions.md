@@ -331,6 +331,17 @@ Questions posées le 17/12/2026 pour la phase 1, à cocher une fois tranchées.
 
   Rien n’est prêt : on développe d’abord, on choisit le domaine et l’hébergeur avant la mise en ligne.
 
+## Contact d’annonce sans compte (décembre 2026)
+
+Décision prise d’après les leaders (Mubawab, Zillow, SeLoger) : un visiteur peut contacter une annonce **sans créer de compte**.
+
+- Il donne son nom, son email, son téléphone marocain et son message. Anti-abus : 10 demandes par heure par IP, 5 par heure par email, champ piège invisible `website` (réponse identique à un succès, rien n’est créé) et jeton CSRF habituel.
+- Le lead garde ses coordonnées (`guest_name`, `guest_email`, `guest_phone`) et `requester_id` reste vide ; une contrainte impose un compte ou un email.
+- Si l’email correspond déjà à un compte, la demande est rattachée à ce compte sans connexion et sans le révéler dans la réponse.
+- Quand le visiteur confirme son email à l’inscription (ou s’inscrit avec Google), ses demandes passées rejoignent son espace.
+- Il reçoit un accusé de réception qui l’invite à créer son compte (modèle modifiable `guest_lead_ack`). L’alerte équipe et le CRM affichent ses coordonnées, avec la mention « sans compte ».
+- Le parcours connecté ne change pas.
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.

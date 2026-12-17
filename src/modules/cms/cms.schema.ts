@@ -72,6 +72,7 @@ export const menuSchema = z.strictObject({
 /** Emails automatiques modifiables : clés connues et variables disponibles. */
 export const EMAIL_TEMPLATE_KEYS = {
   lead_ack: ['firstName', 'reference', 'rubric', 'link'],
+  guest_lead_ack: ['name', 'reference', 'rubric', 'link'],
   listing_expiry: ['firstName', 'title', 'link'],
   verify_email: ['firstName', 'code'],
   login_otp: ['firstName', 'code'],

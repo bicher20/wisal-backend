@@ -37,3 +37,25 @@ export const authLimiter = rateLimit({
     return `${ipKeyGenerator(req.ip ?? '')}|${email}`;
   },
 });
+
+/** Contact d'annonce sans compte : par adresse IP (plusieurs visiteurs peuvent partager une IP). */
+export const guestContactIpLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: isTest ? 30 : 10,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message,
+  store: store('guest-ip'),
+  keyGenerator: (req) => ipKeyGenerator(req.ip ?? ''),
+});
+
+/** Contact d'annonce sans compte : 5 demandes par heure et par email. */
+export const guestContactEmailLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 5,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message,
+  store: store('guest-email'),
+  keyGenerator: (req) => (typeof req.body?.email === 'string' ? req.body.email.toLowerCase().trim().slice(0, 254) : 'sans-email'),
+});

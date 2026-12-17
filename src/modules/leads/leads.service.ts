@@ -3,7 +3,7 @@ import { and, asc, desc, eq, gte, ilike, inArray, isNull, lt, lte, or, sql, type
 import type { Db, DbOrTx } from '../../db/client.js';
 import { leadEvents, leadLostReasons, leadRoutingRules, leads, leadStages, users, type Lead } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
-import { leadAckEmail, leadAlertEmail, leadEscalationEmail } from './leads.emails.js';
+import { guestLeadAckEmail, leadAckEmail, leadAlertEmail, leadEscalationEmail } from './leads.emails.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { addBusinessMinutes } from '../../shared/utils/businessHours.js';
 import { logger } from '../../shared/utils/logger.js';
@@ -53,9 +53,28 @@ async function routeAssignee(tx: DbOrTx, rubric: Rubric, city?: string): Promise
   return assignee;
 }
 
-export async function createLead(db: Db, requesterId: string, input: CreateLeadInput): Promise<Lead> {
-  const [requester] = await db.select().from(users).where(eq(users.id, requesterId));
-  if (!requester) throw AppError.unauthorized();
+/** Coordonnées d'un visiteur sans compte. */
+export type GuestContact = { name: string; email: string; phone: string };
+
+/**
+ * Création d'un lead. Le demandeur est soit un compte (identifiant), soit un visiteur sans compte.
+ * Un visiteur dont l'email correspond à un compte existant est rattaché à ce compte (sans connexion
+ * et sans le révéler dans la réponse) ; sinon le lead sera rattaché à son inscription.
+ */
+export async function createLead(db: Db, who: string | GuestContact, input: CreateLeadInput, opts: { ownerId?: string } = {}): Promise<Lead> {
+  const guest = typeof who === 'string' ? null : { ...who, email: who.email.trim().toLowerCase() };
+  let requester: { id: string; email: string; firstName: string; lastName: string } | null = null;
+  if (typeof who === 'string') {
+    const [u] = await db.select().from(users).where(eq(users.id, who));
+    if (!u) throw AppError.unauthorized();
+    requester = u;
+  } else {
+    const [u] = await db.select().from(users).where(eq(users.email, guest!.email));
+    // Compte existant (hors annonceur lui-même) : la demande apparaîtra dans son espace
+    if (u && u.status !== 'disabled' && u.id !== opts.ownerId) requester = u;
+  }
+  const requesterId = requester?.id ?? null;
+  const displayName = requester ? `${requester.firstName} ${requester.lastName}`.trim() : guest!.name;
 
   const slaMinutes = (await getSetting(db, 'leads.slaMinutes'))[input.rubric] ?? 240;
   const hours = await getSetting(db, 'leads.businessHours');
@@ -71,6 +90,9 @@ export async function createLead(db: Db, requesterId: string, input: CreateLeadI
         rubric: input.rubric,
         type: input.type,
         requesterId,
+        guestName: guest?.name ?? null,
+        guestEmail: guest?.email ?? null,
+        guestPhone: guest?.phone ?? null,
         subjectType: input.subjectType ?? null,
         subjectId: input.subjectId ?? null,
         city: input.city ?? null,
@@ -84,28 +106,30 @@ export async function createLead(db: Db, requesterId: string, input: CreateLeadI
       })
       .returning();
     const l = created!;
-    await tx.insert(leadEvents).values({ leadId: l.id, type: 'created', actorId: requesterId });
+    await tx.insert(leadEvents).values({ leadId: l.id, type: 'created', actorId: requesterId, meta: requesterId ? {} : { guest: true } });
     if (assigneeId) {
       await tx.insert(leadEvents).values({ leadId: l.id, type: 'assigned', meta: { assigneeId, auto: true } });
       await notify(tx, {
         userId: assigneeId,
         type: 'lead.assigned',
         title: `Nouveau lead ${l.reference}`,
-        body: `${input.rubric} · ${requester.firstName} ${requester.lastName}`,
+        body: `${input.rubric} · ${displayName}${requesterId ? '' : ' (sans compte)'}`,
         link: `/crm/leads/${l.id}`,
       });
     }
-    await notify(tx, {
-      userId: requesterId,
-      type: 'lead.received',
-      title: 'Demande bien reçue',
-      body: `Référence ${l.reference}. Un conseiller Wisal vous contacte rapidement.`,
-      link: `/mon-espace/demandes`,
-    });
+    if (requesterId) {
+      await notify(tx, {
+        userId: requesterId,
+        type: 'lead.received',
+        title: 'Demande bien reçue',
+        body: `Référence ${l.reference}. Un conseiller Wisal vous contacte rapidement.`,
+        link: `/mon-espace/demandes`,
+      });
+    }
     await enqueueTuples(tx, {
       writes: [
         { user: PLATFORM, relation: 'platform', object: leadRef(l.id) },
-        { user: userRef(requesterId), relation: 'requester', object: leadRef(l.id) },
+        ...(requesterId ? [{ user: userRef(requesterId), relation: 'requester', object: leadRef(l.id) }] : []),
         ...(assigneeId ? [{ user: userRef(assigneeId), relation: 'assignee', object: leadRef(l.id) }] : []),
       ],
     });
@@ -113,22 +137,46 @@ export async function createLead(db: Db, requesterId: string, input: CreateLeadI
   });
 
   // Après validation de la transaction : emails et contrôle SLA planifié
-  await afterLeadCreated(db, lead, requester).catch((err) => logger.error({ err, leadId: lead.id }, 'Suites de création du lead'));
+  const contact = { name: displayName, email: requester?.email ?? guest!.email, phone: guest?.phone ?? null };
+  await afterLeadCreated(db, lead, requester, contact).catch((err) => logger.error({ err, leadId: lead.id }, 'Suites de création du lead'));
   return lead;
 }
 
-async function afterLeadCreated(db: Db, lead: Lead, requester: { email: string; firstName: string }) {
-  const custom = await renderEmailTemplate(db, 'lead_ack', { firstName: requester.firstName, reference: lead.reference, rubric: RUBRIC_LABELS[lead.rubric], link: `${env.WEB_URL}/mon-espace/demandes` });
-  await sendMail({ to: requester.email, ...(custom ?? leadAckEmail({ firstName: requester.firstName, reference: lead.reference, rubric: lead.rubric })), tag: 'lead_ack' });
+async function afterLeadCreated(db: Db, lead: Lead, requester: { email: string; firstName: string } | null, contact: { name: string; email: string; phone: string | null }) {
+  if (requester) {
+    const custom = await renderEmailTemplate(db, 'lead_ack', { firstName: requester.firstName, reference: lead.reference, rubric: RUBRIC_LABELS[lead.rubric], link: `${env.WEB_URL}/mon-espace/demandes` });
+    await sendMail({ to: requester.email, ...(custom ?? leadAckEmail({ firstName: requester.firstName, reference: lead.reference, rubric: lead.rubric })), tag: 'lead_ack' });
+  } else {
+    // Visiteur sans compte : accusé de réception + invitation à créer un compte pour suivre la demande
+    const link = `${env.WEB_URL}/inscription`;
+    const custom = await renderEmailTemplate(db, 'guest_lead_ack', { name: contact.name, reference: lead.reference, rubric: RUBRIC_LABELS[lead.rubric], link });
+    await sendMail({ to: contact.email, ...(custom ?? guestLeadAckEmail({ name: contact.name, reference: lead.reference, rubric: lead.rubric, link })), tag: 'guest_lead_ack' });
+  }
   const recipients = new Set(await getSetting(db, 'leads.teamEmails'));
   if (lead.assigneeId) {
     const [a] = await db.select({ email: users.email }).from(users).where(eq(users.id, lead.assigneeId));
     if (a) recipients.add(a.email);
   }
   for (const to of recipients) {
-    await sendMail({ to, ...leadAlertEmail({ reference: lead.reference, rubric: lead.rubric, leadId: lead.id, slaDueAt: lead.slaDueAt }), tag: 'lead_alert' });
+    await sendMail({ to, ...leadAlertEmail({ reference: lead.reference, rubric: lead.rubric, leadId: lead.id, slaDueAt: lead.slaDueAt, contact, hasAccount: !!requester }), tag: 'lead_alert' });
   }
   await scheduleSlaCheck(lead.id, lead.slaDueAt);
+}
+
+/**
+ * À l'activation d'un compte (email confirmé ou inscription Google) : les demandes faites sans compte
+ * avec la même adresse rejoignent son espace. Renvoie le nombre de demandes rattachées.
+ */
+export async function attachGuestLeads(tx: DbOrTx, user: { id: string; email: string }): Promise<number> {
+  const attached = await tx
+    .update(leads)
+    .set({ requesterId: user.id })
+    .where(and(isNull(leads.requesterId), eq(leads.guestEmail, user.email.trim().toLowerCase())))
+    .returning({ id: leads.id });
+  if (attached.length) {
+    await enqueueTuples(tx, { writes: attached.map((l) => ({ user: userRef(user.id), relation: 'requester', object: leadRef(l.id) })) });
+  }
+  return attached.length;
 }
 
 /** Changement d'étape (glisser-déposer du pipeline). « Perdu » exige un motif. */
@@ -236,6 +284,7 @@ const leadColumns = {
   invoicedAt: leads.invoicedAt,
   createdAt: leads.createdAt,
   requester: { id: users.id, firstName: users.firstName, lastName: users.lastName, email: users.email, phone: users.phone },
+  guest: { name: leads.guestName, email: leads.guestEmail, phone: leads.guestPhone },
 };
 
 export async function listLeads(
@@ -252,13 +301,13 @@ export async function listLeads(
   if (f.overdue) where.push(and(isNull(leads.firstContactAt), isNull(leads.closedAt), lt(leads.slaDueAt, new Date()))!);
   if (f.q) {
     const like = `%${f.q.replace(/[%_]/g, '')}%`;
-    where.push(or(ilike(leads.reference, like), ilike(users.lastName, like), ilike(users.email, like), ilike(users.phone, like))!);
+    where.push(or(ilike(leads.reference, like), ilike(users.lastName, like), ilike(users.email, like), ilike(users.phone, like), ilike(leads.guestName, like), ilike(leads.guestEmail, like), ilike(leads.guestPhone, like))!);
   }
   const rows = await db
     .select(leadColumns)
     .from(leads)
     .innerJoin(leadStages, eq(leadStages.id, leads.stageId))
-    .innerJoin(users, eq(users.id, leads.requesterId))
+    .leftJoin(users, eq(users.id, leads.requesterId))
     .where(where.length ? and(...where) : undefined)
     .orderBy(desc(leads.createdAt))
     .limit(f.limit)
@@ -271,7 +320,7 @@ export async function getLead(db: Db, leadId: string) {
     .select({ ...leadColumns, message: leads.message, data: leads.data, source: leads.source, partnerConsentAt: leads.partnerConsentAt, lostReasonId: leads.lostReasonId })
     .from(leads)
     .innerJoin(leadStages, eq(leadStages.id, leads.stageId))
-    .innerJoin(users, eq(users.id, leads.requesterId))
+    .leftJoin(users, eq(users.id, leads.requesterId))
     .where(eq(leads.id, leadId));
   if (!row) throw AppError.notFound('Lead introuvable.');
   const events = await db.select().from(leadEvents).where(eq(leadEvents.leadId, leadId)).orderBy(asc(leadEvents.createdAt));

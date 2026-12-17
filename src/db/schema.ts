@@ -3,6 +3,7 @@ import {
   bigint,
   bigserial,
   boolean,
+  check,
   doublePrecision,
   index,
   integer,
@@ -364,9 +365,12 @@ export const leads = pgTable(
     rubric: rubric('rubric').notNull(),
     /** Type de demande dans la rubrique (contact_annonce, demande_financement, devis…). */
     type: text('type').notNull(),
-    requesterId: uuid('requester_id')
-      .notNull()
-      .references(() => users.id),
+    /** Compte du demandeur ; vide pour un visiteur sans compte (rattaché à son inscription avec le même email). */
+    requesterId: uuid('requester_id').references(() => users.id),
+    /** Coordonnées saisies par un visiteur sans compte (ou par un utilisateur reconnu à son email). */
+    guestName: text('guest_name'),
+    guestEmail: text('guest_email'),
+    guestPhone: text('guest_phone'),
     subjectType: text('subject_type'),
     subjectId: text('subject_id'),
     city: text('city'),
@@ -392,6 +396,8 @@ export const leads = pgTable(
     index('leads_stage_idx').on(t.stageId),
     index('leads_assignee_idx').on(t.assigneeId),
     index('leads_requester_idx').on(t.requesterId),
+    index('leads_guest_email_idx').on(t.guestEmail),
+    check('leads_requester_or_guest_ck', sql`${t.requesterId} is not null or ${t.guestEmail} is not null`),
     index('leads_rubric_created_idx').on(t.rubric, t.createdAt),
     index('leads_sla_idx').on(t.slaDueAt),
   ],

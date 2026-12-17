@@ -10,7 +10,7 @@ import { uniqueSlug } from '../../shared/utils/slug.js';
 import { env } from '../../config/env.js';
 import { audit } from '../audit/audit.service.js';
 import { check, enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
-import { createLead } from '../leads/leads.service.js';
+import { createLead, type GuestContact } from '../leads/leads.service.js';
 import type { Rubric } from '../leads/leads.schema.js';
 import { notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
@@ -363,13 +363,13 @@ export async function myListings(db: Db, ownerId: string, rubric?: Rubric) {
 export async function contactListing(
   db: Db,
   listingId: string,
-  requesterId: string,
+  requester: string | GuestContact,
   input: { message: string; partnerConsent: boolean; source: Record<string, string | undefined> },
 ) {
   const l = await getListingOr404(db, listingId);
   if (l.status !== 'published' || !l.expiresAt || l.expiresAt < new Date()) throw AppError.notFound('Annonce introuvable.');
-  if (l.ownerId === requesterId) throw AppError.badRequest('OWN_LISTING', 'Vous ne pouvez pas contacter votre propre annonce.');
-  const lead = await createLead(db, requesterId, {
+  if (l.ownerId === requester) throw AppError.badRequest('OWN_LISTING', 'Vous ne pouvez pas contacter votre propre annonce.');
+  const lead = await createLead(db, requester, {
     rubric: l.rubric,
     type: 'contact_annonce',
     subjectType: 'listing',
@@ -379,7 +379,7 @@ export async function contactListing(
     data: { listingTitle: l.title, listingSlug: l.slug, ownerId: l.ownerId },
     source: input.source,
     partnerConsent: input.partnerConsent,
-  });
+  }, { ownerId: l.ownerId });
   await db.update(listings).set({ contactsCount: sql`${listings.contactsCount} + 1` }).where(eq(listings.id, l.id));
   await notify(db, { userId: l.ownerId, type: 'listing.contact', title: 'Nouvelle demande sur votre annonce', body: l.title, link: `/mon-espace/annonces/${l.id}` });
   return lead;

@@ -56,7 +56,8 @@ Toutes les requêtes qui modifient des données envoient l'en-tête `X-CSRF-Toke
 | GET/POST | `/api/notifications` · `/read` | Notifications dans l'application |
 | GET/PUT | `/api/admin/settings/:key` | Réglages (super admin) |
 | GET | `/api/immo/meta` · `/listings` · `/listings/:slug` · `/barometer` | Immo public : recherche, fiche, baromètre |
-| POST | `/api/immo/listings/:id/contact` · `/favorite` · `/report` · GET `/phone` | Contact (lead), favoris, signalement, téléphone si contact direct |
+| POST | `/api/immo/listings/:id/contact` | Contact (lead), avec ou sans compte : un visiteur ajoute `name`, `email`, `phone` (limité à 10/h par IP et 5/h par email, champ piège `website`). Réponse `201 { reference, lead: { id, reference } }` |
+| POST | `/api/immo/listings/:id/favorite` · `/report` · GET `/phone` | Favoris, signalement, téléphone si contact direct |
 | GET/POST/PATCH | `/api/immo/my-listings…` (photos, submit, renew, archive) | Espace annonceur |
 | GET/POST | `/api/admin/moderation/listings…` · `/reports…` | Modération et signalements |
 | GET/POST | `/api/transfer/…` · `/api/admin/transfer/access-requests…` | Cessions anonymes, NDA, pré-qualification, data room, estimation, financement |

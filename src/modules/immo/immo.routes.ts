@@ -1,14 +1,17 @@
-import { Router } from 'express';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { Router, type RequestHandler } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
 import { db } from '../../db/client.js';
 import { optionalAuth, requireAuth } from '../../shared/middlewares/auth.js';
+import { guestContactEmailLimiter, guestContactIpLimiter } from '../../shared/middlewares/rateLimit.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import * as svc from '../listings/listings.service.js';
 import { MAX_IMAGE_BYTES } from '../uploads/images.js';
 import {
   contactListingSchema,
+  guestContactListingSchema,
   createImmoSchema,
   IMMO_CATEGORIES,
   IMMO_TRANSACTIONS,
@@ -65,11 +68,43 @@ immoRouter.post('/listings/:id/report', optionalAuth, validate({ params: idParam
   res.status(202).json({ message: 'Merci, l’équipe Wisal va vérifier cette annonce.' });
 });
 
+/**
+ * Contact d'une annonce, avec ou sans compte.
+ * - connecté : { message, partnerConsent, source } ;
+ * - visiteur : + { name, email, phone }, limité par IP et par email, champ piège `website`.
+ * Réponse : 201 { reference, lead: { id, reference } }.
+ */
+const guestOnly =
+  (mw: RequestHandler): RequestHandler =>
+  (req, res, next) =>
+    req.auth ? next() : mw(req, res, next);
+
+immoRouter.post(
+  '/listings/:id/contact',
+  optionalAuth,
+  validate({ params: idParams }),
+  guestOnly(guestContactIpLimiter),
+  (req, res, next) => validate({ body: req.auth ? contactListingSchema : guestContactListingSchema })(req, res, next),
+  guestOnly(guestContactEmailLimiter),
+  async (req, res) => {
+    if (req.auth) {
+      const lead = await svc.contactListing(db, String(req.params.id), req.auth.userId, req.body);
+      res.status(201).json({ reference: lead.reference, lead: { id: lead.id, reference: lead.reference } });
+      return;
+    }
+    const { name, email, phone, website, ...input } = req.body as z.infer<typeof guestContactListingSchema>;
+    if (website) {
+      // Robot : même réponse qu'un succès, rien n'est créé
+      const reference = `WSL-${new Date().getFullYear()}-${randomBytes(3).toString('hex').toUpperCase()}`;
+      res.status(202).json({ reference, lead: { id: randomUUID(), reference } });
+      return;
+    }
+    const lead = await svc.contactListing(db, String(req.params.id), { name, email, phone }, input);
+    res.status(201).json({ reference: lead.reference, lead: { id: lead.id, reference: lead.reference } });
+  },
+);
+
 // ------------------------------------------------------------ Connecté
-immoRouter.post('/listings/:id/contact', requireAuth, validate({ params: idParams, body: contactListingSchema }), async (req, res) => {
-  const lead = await svc.contactListing(db, String(req.params.id), req.auth!.userId, req.body);
-  res.status(201).json({ reference: lead.reference });
-});
 
 immoRouter.get('/listings/:id/phone', requireAuth, validate({ params: idParams }), async (req, res) => {
   res.json(await svc.revealPhone(db, String(req.params.id), req.auth!.userId, req.ip));

@@ -19,16 +19,37 @@ export function leadAckEmail(p: { firstName: string; reference: string; rubric: 
   return { subject, html, text };
 }
 
-/** Alerte équipe : un nouveau lead à traiter. */
-export function leadAlertEmail(p: { reference: string; rubric: Rubric; leadId: string; slaDueAt: Date }) {
+/** Accusé de réception pour un visiteur sans compte, avec invitation à créer son compte. */
+export function guestLeadAckEmail(p: { name: string; reference: string; rubric: Rubric; link: string }) {
+  const subject = `Votre demande ${p.reference} est bien reçue`;
+  const html = layout(
+    subject,
+    `<p>Bonjour ${escape(p.name)},</p>
+<p>Votre demande <strong>${RUBRIC_LABELS[p.rubric]}</strong> est bien enregistrée sous la référence <strong>${p.reference}</strong>. Un conseiller Wisal vous rappelle rapidement.</p>
+<p>Pour suivre votre demande, échanger avec l'équipe et recevoir des alertes, créez votre compte gratuit avec cette même adresse email : votre demande y apparaîtra automatiquement.</p>
+<p><a href="${p.link}" style="color:#1a1a1a">Créer mon compte</a></p>
+<p style="color:#71717a;font-size:13px">Vous n'êtes pas à l'origine de cette demande ? Ignorez cet email.</p>`,
+  );
+  const text = `Bonjour ${p.name},\n\nVotre demande ${RUBRIC_LABELS[p.rubric]} est enregistrée sous la référence ${p.reference}. Un conseiller Wisal vous rappelle rapidement.\nCréez votre compte avec cette adresse pour la suivre : ${p.link}`;
+  return { subject, html, text };
+}
+
+/** Alerte équipe : un nouveau lead à traiter, avec les coordonnées du demandeur. */
+export function leadAlertEmail(p: { reference: string; rubric: Rubric; leadId: string; slaDueAt: Date; contact?: { name: string; email: string; phone: string | null }; hasAccount?: boolean }) {
   const subject = `Nouveau lead ${RUBRIC_LABELS[p.rubric]} — ${p.reference}`;
+  const c = p.contact;
+  const who = c
+    ? `<p><strong>${escape(c.name)}</strong>${p.hasAccount ? '' : ' (sans compte)'}<br>${escape(c.email)}${c.phone ? `<br>${escape(c.phone)}` : ''}</p>`
+    : '';
   const html = layout(
     subject,
     `<p>Un nouveau lead <strong>${RUBRIC_LABELS[p.rubric]}</strong> vient d'arriver.</p>
+${who}
 <p>Premier contact attendu avant le <strong>${fmt(p.slaDueAt)}</strong>.</p>
 <p><a href="${crmLink(p.leadId)}" style="color:#1a1a1a">Ouvrir dans le CRM</a></p>`,
   );
-  return { subject, html, text: `${subject}\nPremier contact avant le ${fmt(p.slaDueAt)}.\n${crmLink(p.leadId)}` };
+  const whoText = c ? `\n${c.name}${p.hasAccount ? '' : ' (sans compte)'} · ${c.email}${c.phone ? ` · ${c.phone}` : ''}` : '';
+  return { subject, html, text: `${subject}${whoText}\nPremier contact avant le ${fmt(p.slaDueAt)}.\n${crmLink(p.leadId)}` };
 }
 
 export function leadEscalationEmail(p: { reference: string; rubric: Rubric; leadId: string }) {

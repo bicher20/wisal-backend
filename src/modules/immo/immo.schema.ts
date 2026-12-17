@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { email, moroccanPhone } from '../auth/auth.schema.js';
 
 /**
  * Rubrique Immo — champs inspirés des leaders (Mubawab, Avito Immobilier, LoopNet) et adaptés
@@ -93,6 +94,14 @@ export const contactListingSchema = z.strictObject({
       referrer: z.string().max(500).optional(),
     })
     .default({}),
+});
+
+/** Contact sans compte : coordonnées obligatoires ; `website` est un champ piège invisible (anti-robots). */
+export const guestContactListingSchema = contactListingSchema.extend({
+  name: z.string().trim().min(2, 'Indiquez votre nom.').max(120),
+  email,
+  phone: moroccanPhone,
+  website: z.string().max(200).optional(),
 });
 
 export const reportSchema = z.strictObject({

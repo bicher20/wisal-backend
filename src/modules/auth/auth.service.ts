@@ -1,4 +1,5 @@
 import { eq, sql } from 'drizzle-orm';
+import { attachGuestLeads } from '../leads/leads.service.js';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { memberships, organizations, users, type User } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
@@ -151,6 +152,7 @@ export async function verifyEmail(db: Db, email: string, code: string, ctx: Ctx)
       .returning();
 
     await rewardNewAccount(tx, user);
+    await attachGuestLeads(tx, active!);
 
     await audit(tx, { actorId: user.id, action: 'auth.email_verified', targetType: 'user', targetId: user.id, ip: ctx.ip });
     const tokens = await createSession(tx, active!, ctx);
@@ -315,7 +317,10 @@ export async function loginWithGoogle(db: Db, profile: GoogleProfile, ctx: Ctx):
       .set({ googleSub: profile.sub, lastLoginAt: new Date(), ...(wasPending ? { status: 'active' as const, emailVerifiedAt: new Date() } : {}) })
       .where(eq(users.id, user.id))
       .returning();
-    if (wasPending) await rewardNewAccount(tx, user);
+    if (wasPending) {
+      await rewardNewAccount(tx, user);
+      await attachGuestLeads(tx, u!);
+    }
     await audit(tx, { actorId: user.id, action: 'auth.login_google', targetType: 'user', targetId: user.id, ip: ctx.ip });
     const tokens = await createSession(tx, u!, ctx);
     return { kind: 'session' as const, user: u!, tokens, deviceToken: await trustDevice(tx, user.id, ctx.userAgent) };
@@ -338,6 +343,7 @@ export async function completeGoogleSignup(
       ctx,
     );
     await rewardNewAccount(tx, u);
+    await attachGuestLeads(tx, u);
     const tokens = await createSession(tx, u, ctx);
     return { user: u, tokens, deviceToken: await trustDevice(tx, u.id, ctx.userAgent) };
   });
