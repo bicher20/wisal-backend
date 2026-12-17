@@ -6,6 +6,7 @@ import { checkSla, overdueLeadIds } from './modules/leads/leads.service.js';
 import { runListingLifecycle } from './modules/listings/listings.service.js';
 import { publishScheduled } from './modules/cms/cms.service.js';
 import { runAlerts } from './modules/alerts/alerts.service.js';
+import { reassignNeighborhoods } from './modules/geo/geo.service.js';
 import { deliverMail, type Mail } from './shared/email/mailer.js';
 import { QUEUES } from './shared/jobs/queues.js';
 import { bullConnection } from './shared/jobs/redis.js';
@@ -33,6 +34,7 @@ const leadsWorker = new Worker<{ leadId?: string }>(
     if (job.name === 'listing-lifecycle') return runListingLifecycle(db);
     if (job.name === 'cms-publish') return publishScheduled(db);
     if (job.name === 'search-alerts') return runAlerts(db);
+    if (job.name === 'geo-reassign') return reassignNeighborhoods(db);
   },
   { connection: bullConnection, concurrency: 5 },
 );

@@ -17,6 +17,9 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 
+import { geographyPoint } from './geo-types.js';
+import { neighborhoods } from './schema/geo.js';
+
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 const updatedAt = () =>
   timestamp('updated_at', { withTimezone: true })
@@ -481,6 +484,22 @@ export const listings = pgTable(
     /** Position approximative (arrondie) : l'adresse exacte n'est jamais publiée. */
     lat: doublePrecision('lat'),
     lng: doublePrecision('lng'),
+    /**
+     * Colonnes générées par PostgreSQL depuis lat/lng (toujours synchronisées, jamais écrites par l'application) :
+     * position exacte (affectation au quartier) et position arrondie à ~500 m (seule utilisée par les recherches publiques).
+     */
+    location: geographyPoint('location').generatedAlwaysAs(
+      sql`CASE WHEN lat BETWEEN -90 AND 90 AND lng BETWEEN -180 AND 180 THEN (ST_SetSRID(ST_MakePoint(lng, lat), 4326))::geography END`,
+    ),
+    locationPublic: geographyPoint('location_public').generatedAlwaysAs(
+      sql`CASE WHEN lat BETWEEN -90 AND 90 AND lng BETWEEN -180 AND 180 THEN (ST_SetSRID(ST_MakePoint(round(lng * 200) / 200, round(lat * 200) / 200), 4326))::geography END`,
+    ),
+    /** Qualité de la position : missing, invalid (hors bornes), outside_morocco, ok. */
+    locationFlag: text('location_flag').generatedAlwaysAs(
+      sql`CASE WHEN lat IS NULL OR lng IS NULL THEN 'missing' WHEN lat NOT BETWEEN -90 AND 90 OR lng NOT BETWEEN -180 AND 180 THEN 'invalid' WHEN lat NOT BETWEEN 20 AND 36.5 OR lng NOT BETWEEN -17.5 AND -0.9 THEN 'outside_morocco' ELSE 'ok' END`,
+    ),
+    /** Quartier calculé par la base (déclencheur + recalcul par lot). */
+    neighborhoodId: uuid('neighborhood_id').references(() => neighborhoods.id, { onDelete: 'set null' }),
     addressPrivate: text('address_private'),
     price: bigint('price', { mode: 'number' }),
     priceUnit: text('price_unit'),
@@ -508,6 +527,9 @@ export const listings = pgTable(
     index('listings_owner_idx').on(t.ownerId),
     index('listings_published_idx').on(t.publishedAt),
     index('listings_price_idx').on(t.price),
+    index('listings_location_gist').using('gist', t.location),
+    index('listings_location_public_gist').using('gist', t.locationPublic),
+    index('listings_neighborhood_idx').on(t.neighborhoodId),
   ],
 );
 
@@ -928,3 +950,5 @@ export const adCampaigns = pgTable(
   },
   (t) => [index('ad_campaigns_serving_idx').on(t.placement, t.active, t.startsAt, t.endsAt)],
 );
+
+export * from './schema/geo.js';

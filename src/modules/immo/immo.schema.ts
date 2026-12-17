@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { email, moroccanPhone } from '../auth/auth.schema.js';
+import { geoSearchQuery, refineGeo } from '../geo/geo.schema.js';
 
 /**
  * Rubrique Immo — champs inspirés des leaders (Mubawab, Avito Immobilier, LoopNet) et adaptés
@@ -77,10 +78,12 @@ export const searchImmoQuery = z.object({
   elevator: z.enum(['true']).optional(),
   parking: z.enum(['true']).optional(),
   q: z.string().trim().max(100).optional(),
-  sort: z.enum(['recent', 'price_asc', 'price_desc', 'surface_desc']).default('recent'),
+  sort: z.enum(['recent', 'price_asc', 'price_desc', 'surface_desc', 'distance']).default('recent'),
   page: z.coerce.number().int().min(1).max(500).default(1),
   perPage: z.coerce.number().int().min(1).max(48).default(24),
-});
+  // Recherche géographique (PostGIS) : rayon, quartier, zone de la carte, polygone dessiné
+  ...geoSearchQuery,
+}).superRefine(refineGeo);
 
 export const contactListingSchema = z.strictObject({
   message: z.string().trim().min(10).max(3000),
