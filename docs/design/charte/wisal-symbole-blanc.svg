@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="50 150 400 245" role="img" aria-label="Wisal"><title>Wisal</title><defs>
+  <linearGradient id="gBlue1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#054A87"/><stop offset="1" stop-color="#064C8A"/></linearGradient>
+  <linearGradient id="gBlue2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#054A87"/><stop offset="0.55" stop-color="#054A87"/><stop offset="1" stop-color="#03335F"/></linearGradient>
+  <linearGradient id="gTeal" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#06A8A2"/><stop offset="1" stop-color="#039C99"/></linearGradient>
+  <linearGradient id="gMa" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#06A8A2"/><stop offset="1" stop-color="#027373"/></linearGradient>
+</defs>
+  <path d="M386 160 H437 L352 350 H300 L363 176 Q369 160 386 160 Z" fill="#06A8A2" stroke="#06A8A2" stroke-width="0" />
+  <path d="M68 168 H133 Q143 168 148 178 L232 352 Q235 360 230 367 L222 380 H162 Q152 380 148 371 L64 177 Q61 168 68 168 Z" fill="#FFFFFF"/>
+  <path d="M190 170 H255 Q265 170 270 180 L352 352 Q355 360 350 368 L344 380 H284 Q274 380 270 371 L186 179 Q183 170 190 170 Z" fill="#FFFFFF"/></svg>
