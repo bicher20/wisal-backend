@@ -244,7 +244,7 @@ const flows = {
     ok('offre retirée : candidature refusée');
   },
   async campus() {
-    const body = { title: `Forum CRUD ${stamp}`, kind: 'fair', description: 'Événement de test e2e pour valider création, modification et suppression.', city: 'Rabat', venue: 'Salle de test', startsAt: new Date(Date.now() + 20 * 86400_000).toISOString(), status: 'published' };
+    const body = { title: `Forum CRUD ${stamp}`, kind: 'fair', description: 'Événement de test e2e pour valider création, modification et suppression.', city: 'Rabat', venue: 'Salle de test', startsAt: new Date(Date.now() + 86400_000).toISOString(), status: 'published' }; // le plus proche : en tête de la liste Campus
     const e = await staff('/api/admin/campus/events', { method: 'POST', body });
     ok('création par l’équipe');
     await seeOnSite(`/campus/evenements/${e.slug}`, body.title);
@@ -534,8 +534,17 @@ const flows = {
 };
 
 await staffLogin();
+/**
+ * Compteurs de limite de débit de l'API (600 requêtes / 15 min par IP) : tout vient de 127.0.0.1 (navigateur, rendu
+ * du site, scripts) ; remis à zéro avant chaque rubrique, comme e2e-env.mjs le fait au début d'un parcours.
+ */
+function resetRateLimits() {
+  if (process.env.REDIS_DB === undefined) return;
+  execFileSync('sh', ['-c', `redis-cli -n ${Number(process.env.REDIS_DB)} --scan --pattern 'rl:*' | xargs -r redis-cli -n ${Number(process.env.REDIS_DB)} del`], { stdio: 'ignore' });
+}
 for (const r of wanted) {
   current = r;
+  resetRateLimits();
   console.log(`\n=== ${r}`);
   const t0 = Date.now();
   try {
