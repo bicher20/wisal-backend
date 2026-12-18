@@ -127,7 +127,8 @@ export async function sitemapSection(db: Db, section: SitemapSection): Promise<S
 
 /** Index : une entrée par section non vide, avec la date de la modification la plus récente. */
 export async function sitemapIndex(db: Db) {
-  const all = await Promise.all(SITEMAP_SECTIONS.map(async (name) => ({ name, items: await sitemapSection(db, name) })));
+  // Une section en erreur (table d'une branche pas encore migrée…) ne doit pas faire tomber tout le plan du site
+  const all = await Promise.all(SITEMAP_SECTIONS.map(async (name) => ({ name, items: await sitemapSection(db, name).catch(() => [] as SitemapEntry[]) })));
   return all
     .filter((s) => s.items.length > 0)
     .map((s) => ({ name: s.name, count: s.items.length, lastmod: s.items.reduce<string | null>((m, i) => (i.lastmod && (!m || i.lastmod > m) ? i.lastmod : m), null) }));
