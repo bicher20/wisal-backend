@@ -56,6 +56,34 @@ expectGroups('Aménagement pros', q(`select r::text, count(*) from pro_profiles,
 expectGroups('Aménagement galerie', q(`select rubric::text, count(*) from inspirations where is_example and status='published' group by 1`), ['design', 'build']);
 expectGroups('Actualités catégorie', q(`select c.slug, count(*) from cms_pages p join media_article_meta m on m.page_id=p.id join media_categories c on c.id=m.category_id where p.is_example and p.type='article' and p.status='published' group by 1`), ['actualites', 'installation', 'gestion-du-cabinet', 'equipement', 'formation', 'reglementation']);
 expectGroups('À la une', q(`select kind::text, count(*) from listing_promotions where is_example group by 1`), ['sponsored', 'editorial']);
+
+// Taxonomie gérée par l'équipe (taxonomy_terms) : chaque terme actif a au moins un exemple publié
+const USAGE = {
+  'career.profession': `select category, count(*) from listings where rubric='career' and ${live} group by 1`,
+  'career.contract': `select transaction, count(*) from listings where rubric='career' and ${live} group by 1`,
+  'campus.event_kind': `select kind, count(*) from campus_events where is_example and status='published' group by 1`,
+  'academy.theme': `select theme, count(*) from academy_courses where is_example and status='published' group by 1`,
+  'immo.category': `select category, count(*) from listings where rubric='immo' and ${live} group by 1`,
+  'immo.transaction': `select transaction, count(*) from listings where rubric='immo' and ${live} group by 1`,
+  'transfer.practice': `select category, count(*) from listings where rubric='transfer' and ${live} group by 1`,
+  'transfer.transaction': `select transaction, count(*) from listings where rubric='transfer' and ${live} group by 1`,
+  'design.service': `select s, count(*) from pro_profiles, unnest(services) s where is_example and status='published' and 'design'=any(rubrics) group by 1`,
+  'build.trade': `select s, count(*) from pro_profiles, unnest(services) s where is_example and status='published' and 'build'=any(rubrics) group by 1`,
+  'finance.object': `select data->>'object', count(*) from leads where is_example and rubric='finance' group by 1`,
+  'lab.work': `select w, count(*) from lab_profiles, unnest(work_types) w where is_example and published group by 1 union all select p.code, count(*) from lab_profiles lp, unnest(lp.work_types) w join taxonomy_terms c on c.scheme='lab.work' and c.code=w join taxonomy_terms p on p.id=c.parent_id where lp.is_example and lp.published group by 1`,
+};
+for (const [scheme, sql] of Object.entries(USAGE)) {
+  const terms = q(`select code from taxonomy_terms where scheme='${scheme}' and status='active'`).map((r) => r[0]);
+  if (!terms.length) continue; // taxonomie absente (base antérieure aux tags)
+  const used = new Map();
+  for (const [k, n] of q(sql)) used.set(k, (used.get(k) ?? 0) + Number(n));
+  const missing = terms.filter((t) => !used.get(t));
+  console.log(`${missing.length ? 'KO ' : 'ok '} taxonomie ${scheme} : ${terms.length - missing.length}/${terms.length} termes illustrés${missing.length ? ` (manquent : ${missing.join(', ')})` : ''}`);
+  if (missing.length) failures.push(`taxonomie ${scheme} : ${missing.join(', ')}`);
+}
+// Tags communs : offres, profils candidats, formations, articles, produits, inspirations d'exemple étiquetés
+const tagged = q(`select target::text, count(distinct coalesce(listing_id, candidate_id, course_id, page_id, product_id, inspiration_id)) from tag_links where coalesce(listing_id, candidate_id, course_id, page_id, product_id, inspiration_id) in (select id from listings where is_example union select id from academy_courses where is_example union select id from cms_pages where is_example union select id from supply_products where is_example union select id from inspirations where is_example union select id from users where is_example) group by 1`);
+expectGroups('Tags communs (contenus étiquetés)', tagged, ['listing', 'candidate', 'course', 'page', 'product', 'inspiration']);
 const demo = q(`select count(*) from users where is_example and email like 'demo.%' and totp_enabled_at is not null`)[0][0];
 console.log(`${Number(demo) >= 10 ? 'ok ' : 'KO '} comptes de démonstration (TOTP actif) : ${demo}`);
 if (Number(demo) < 10) failures.push('comptes de démonstration');

@@ -64,6 +64,7 @@ import { createImmoSchema } from '../src/modules/immo/immo.schema.js';
 import { addLabPhoto, createOrder } from '../src/modules/lab/lab.service.js';
 import { createOrderSchema, labProfileSchema } from '../src/modules/lab/lab.schema.js';
 import { createLead } from '../src/modules/leads/leads.service.js';
+import { resolveStaffTags, resolveUserTags, setContentTags } from '../src/modules/tags/tags.service.js';
 import { addPhotos, createListing } from '../src/modules/listings/listings.service.js';
 import { setMeta } from '../src/modules/media/media.service.js';
 import { createPromotion } from '../src/modules/promotions/promotions.service.js';
@@ -88,6 +89,45 @@ const ok = (s: string) => process.stdout.write(`✔ ${s}\n`);
 const DAY = 86_400_000;
 const day = (n: number) => new Date(Date.now() + n * DAY);
 const ymd = (d: Date) => d.toISOString().slice(0, 10);
+// ------------------------------------------------------------------ tags communs (vocabulaire géré par l'équipe, GET /api/tags)
+/** Compétences (facette skill) et spécialité par défaut selon le métier de l'offre ou du candidat. */
+const SKILLS_BY_PROFESSION: Record<string, string[]> = {
+  dental_assistant: ['aide-operatoire-a-quatre-mains', 'sterilisation-et-tracabilite'],
+  secretary: ['accueil-et-prise-de-rendez-vous', 'facturation-amo-et-mutuelles', 'logiciel-de-gestion-de-cabinet'],
+  dentist: ['empreinte-optique'],
+  orthodontist: ['pose-daligneurs', 'empreinte-optique'],
+  oral_surgeon: ['radiologie-numerique-et-cone-beam'],
+  radiology_tech: ['radiologie-numerique-et-cone-beam'],
+  prosthetist: ['empreinte-optique'],
+  practice_manager: ['logiciel-de-gestion-de-cabinet', 'facturation-amo-et-mutuelles'],
+  other: ['sterilisation-et-tracabilite'],
+};
+const SPECIALTY_BY_PROFESSION: Record<string, string[]> = { orthodontist: ['orthodontics'], oral_surgeon: ['surgery', 'implantology'], pediatric_dentist: ['pediatric'], prosthetist: ['prosthodontics'] };
+const specialtiesFor = (profession: string, explicit?: string[]) => (explicit?.length ? explicit : (SPECIALTY_BY_PROFESSION[profession] ?? ['general']));
+const specialtyKeys = (list: string[]) => list.map((k) => `career.specialty:${k}`);
+/** Tags des formations selon le thème (spécialités, thèmes, compétences). */
+const COURSE_TAGS: Record<string, string[]> = {
+  implantologie: ['implantologie', 'radiologie-numerique-et-cone-beam'],
+  hygiene: ['sterilisation-et-tracabilite', 'hygiene-et-asepsie'],
+  urgences: ['urgences-au-cabinet'],
+  esthetique: ['esthetique-dentaire'],
+  orthodontie: ['orthodontie', 'pose-daligneurs'],
+  gestion: ['gestion-du-cabinet', 'logiciel-de-gestion-de-cabinet'],
+  radiologie: ['imagerie-et-radioprotection', 'radiologie-numerique-et-cone-beam'],
+  pedodontie: ['pedodontie'],
+  endodontie: ['endodontie'],
+  parodontologie: ['parodontologie'],
+  prothese: ['prothese', 'empreinte-optique'],
+  chirurgie: ['chirurgie-orale'],
+};
+/** Usages cliniques (facette clinical_use) des catégories de fournitures. */
+const SUPPLY_TAGS: Record<string, string[]> = {
+  'exemple-hygiene-protection': ['protection-individuelle', 'sterilisation'],
+  'exemple-restauration-collage': ['restauration-composite', 'collage'],
+  'exemple-endodontie': ['traitement-canalaire'],
+  'exemple-empreintes': ['empreintes'],
+};
+
 const NOTE = 'Annonce d’exemple publiée pour la démonstration de Wisal : elle ne correspond à aucune offre réelle.';
 const finish = async (code = 0) => {
   await closeSiteQueue().catch(() => undefined);
@@ -238,12 +278,15 @@ for (const [i, j] of D.JOBS.entries()) {
       ...(j.salaryMax !== undefined ? { salaryMax: j.salaryMax } : {}),
       ...(j.start !== undefined ? { startDate: ymd(day(j.start)) } : {}),
       ...(j.end !== undefined ? { endDate: ymd(day(j.end)) } : {}),
-      specialties: j.specialties ?? [],
+      specialties: specialtiesFor(j.c, j.specialties),
       benefits: j.benefits ?? [],
       languages: ['fr', 'ar'],
     },
   });
-  const l = await createListing(db, 'career', A(j.by).user.id, input as never);
+  const { tags: _t, ...data } = input as typeof input & { tags?: string[] };
+  const l = await createListing(db, 'career', A(j.by).user.id, data as never);
+  const chosen = await resolveUserTags(db, 'listing', j.tags ?? SKILLS_BY_PROFESSION[j.c] ?? []);
+  await setContentTags(db, 'listing', l.id, { manual: chosen, derivedKeys: specialtyKeys(specialtiesFor(j.c, j.specialties)) });
   await markListing(l.id, 'published', i);
   n++;
 }
@@ -261,7 +304,13 @@ async function cvPdf(name: string, headline: string): Promise<Buffer> {
 }
 for (const c of D.CANDIDATES) {
   const u = A(c.who).user;
-  await upsertCandidate(db, u.id, profileSchema.parse(c.profile));
+  const profession = String(c.profile.profession);
+  const input = profileSchema.parse({ ...c.profile, specialties: specialtiesFor(profession, c.profile.specialties as string[] | undefined) });
+  const { tags: _t, ...profile } = input as typeof input & { tags?: string[] };
+  const chosen = await resolveUserTags(db, 'candidate', SKILLS_BY_PROFESSION[profession] ?? []);
+  if (chosen.some((t) => t.facet === 'skill')) profile.skills = [...new Set([...profile.skills, ...chosen.filter((t) => t.facet === 'skill').map((t) => t.labelFr)])];
+  const p = await upsertCandidate(db, u.id, profile as never);
+  await setContentTags(db, 'candidate', p.userId, { manual: chosen, derivedKeys: specialtyKeys(profile.specialties) });
 }
 const jobRows = await db.select({ id: listings.id, title: listings.title, transaction: listings.transaction }).from(listings).where(and(eq(listings.rubric, 'career'), eq(listings.isExample, true), eq(listings.status, 'published')));
 const jobByTitle = (t: string) => jobRows.find((r) => r.title === t)?.id;
@@ -334,10 +383,12 @@ for (const [i, c] of D.COURSES.entries()) {
     trainers: 'Formateur d’exemple, chirurgien-dentiste',
     ...(c.format === 'elearning' ? { elearningPrice: c.price, elearningUrl: 'https://exemple.wisal.ma/e-learning' } : {}),
   });
+  const { tags: _ct, ...courseValues } = v as typeof v & { tags?: string[] };
   const [course] = await db
     .insert(academyCourses)
-    .values({ ...(v as object), description: cleanHtml(v.description), slug, organizationId: org.orgId, createdById: org.user.id, status: 'published', submittedAt: new Date(), publishedAt: new Date(), isExample: true } as typeof academyCourses.$inferInsert)
+    .values({ ...(courseValues as object), description: cleanHtml(v.description), slug, organizationId: org.orgId, createdById: org.user.id, status: 'published', submittedAt: new Date(), publishedAt: new Date(), isExample: true } as typeof academyCourses.$inferInsert)
     .returning({ id: academyCourses.id });
+  await setContentTags(db, 'course', course!.id, { manual: await resolveUserTags(db, 'course', c.tags ?? COURSE_TAGS[c.theme] ?? []), derivedKeys: [`academy.theme:${c.theme}`] });
   if (c.format !== 'elearning') {
     for (const k of [0, 1]) {
       if (k === 1 && i % 2) continue;
@@ -431,6 +482,7 @@ for (const [ci, c] of D.SUPPLY.entries()) {
     const p = (await supplyAdmin.createProduct(db, v, redaction.id)) as { id: string };
     await db.update(supplyProducts).set({ isExample: true }).where(eq(supplyProducts.id, p.id));
     await supplyAdmin.addImages(db, p.id, [await illustration('objet', ci * 3 + pi)], redaction.id);
+    await setContentTags(db, 'product', p.id, { manual: await resolveStaffTags(db, 'product', SUPPLY_TAGS[c.slug] ?? [], 'clinical_use', redaction.id) });
     supplyIds.push(p.id);
     n++;
   }
