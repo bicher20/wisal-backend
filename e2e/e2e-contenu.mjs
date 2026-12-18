@@ -136,7 +136,10 @@ try {
   const home = pages.find((p) => p.slug === 'accueil');
   if (!home) throw new Error('page « accueil » absente (migration 0033 non appliquée ?)');
   const full = await call(`/api/admin/cms/pages/${home.id}`);
-  const original = full.blocks;
+  // Départ propre : blocs laissés par un passage interrompu de cet e2e retirés
+  const leftover = (b) => /(Salle de soins|Présentation|réuni) \d{13}|"Visite du cabinet"/.test(JSON.stringify(b));
+  const original = full.blocks.filter((b) => !leftover(b));
+  if (original.length !== full.blocks.length) await call(`/api/admin/cms/pages/${home.id}`, { method: 'PATCH', body: { blocks: original } });
   const edited = original.map((b) => (b.type === 'hero' ? { ...b, title: `Le dentaire marocain, réuni ${stamp}` } : b));
   // Aperçu avant enregistrement (page /apercu du site, session du rédacteur)
   const d = deflateRawSync(Buffer.from(JSON.stringify(edited))).toString('base64url');
