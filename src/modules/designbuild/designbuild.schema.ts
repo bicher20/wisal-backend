@@ -125,7 +125,7 @@ const profileFields = {
   priceUnit: z.enum(Object.keys(PRICE_UNITS) as [keyof typeof PRICE_UNITS]).optional(),
   yearsExperience: z.number().int().min(0).max(80).optional(),
   dentalProjectsCount: z.number().int().min(0).max(10_000).optional(),
-  website: z.url().max(300).optional(),
+  website: z.url({ protocol: /^https?$/ }).max(300).optional(),
 };
 
 function priceRefine(v: { priceMinMad?: number | undefined; priceMaxMad?: number | undefined; priceUnit?: string | undefined }, ctx: z.RefinementCtx) {
@@ -162,7 +162,7 @@ export const updateProfileSchema = z
     priceUnit: z.enum(Object.keys(PRICE_UNITS) as [keyof typeof PRICE_UNITS]).nullable(),
     yearsExperience: z.number().int().min(0).max(80).nullable(),
     dentalProjectsCount: z.number().int().min(0).max(10_000).nullable(),
-    website: z.url().max(300).nullable(),
+    website: z.url({ protocol: /^https?$/ }).max(300).nullable(),
   })
   .partial();
 
