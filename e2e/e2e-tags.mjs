@@ -9,6 +9,8 @@ import puppeteer from 'puppeteer-core';
 import { ADMIN, API, BACKEND_DIR as BACKEND, CHROME, E2E_DIR, gotoReady, logMark, otpFor, psql, SITE } from './e2e-env.mjs';
 
 const SHOTS = '/tmp/shots/tags';
+/** E2E_ADMIN_UI=0 : opérations d'administration par l'API (sans navigateur admin). */
+const ADMIN_UI = process.env.E2E_ADMIN_UI !== '0';
 mkdirSync(SHOTS, { recursive: true });
 const stamp = Date.now();
 const tag = stamp.toString(36);
@@ -97,6 +99,9 @@ const rowAction = async (rowText, action) => {
 };
 
 try {
+  const label = `Implants zygomatiques E2E ${tag}`;
+  const metier = `Hygiéniste E2E ${tag}`;
+  if (ADMIN_UI) {
   // ---- Connexion équipe + TOTP
   const logPos = logMark();
   await page.goto(`${ADMIN}/cms/tags`, { waitUntil: 'domcontentloaded' });
@@ -120,7 +125,6 @@ try {
   ok('admin : connexion équipe + double authentification, écran Tags');
 
   // ---- Créer un tag
-  const label = `Implants zygomatiques E2E ${tag}`;
   await clickText('button', 'Nouveau tag');
   await (await modalInput('Libellé')).type(label);
   await clickText('.ant-modal button', 'Enregistrer');
@@ -171,7 +175,6 @@ try {
   await shot('admin-tags');
 
   // ---- Catégories : créer un métier, visible dans les listes du site
-  const metier = `Hygiéniste E2E ${tag}`;
   await page.goto(`${ADMIN}/cms/categories`, { waitUntil: 'domcontentloaded' });
   await waitText('Métiers');
   await clickText('.ant-menu-item', 'Métiers');
@@ -189,6 +192,37 @@ try {
   await clickText('.ant-modal-confirm button', 'Supprimer');
   await until(() => psql(`select count(*) from taxonomy_terms where label_fr = ${q(metier)}`) === '0', 'catégorie supprimée');
   ok('Catégories : suppression d’une catégorie inutilisée');
+
+  } else {
+  // Mode API (E2E_ADMIN_UI=0, machine sans mémoire pour l'admin) : mêmes opérations par les routes de l'admin
+  const { api: staffApi, staffLogin } = await import('./staff-session.mjs');
+  await staffLogin();
+  const created = await staffApi('/api/admin/tags', { method: 'POST', body: { labelFr: label, facet: 'specialty' } });
+  ok('Tags (API) : création');
+  try {
+    await staffApi('/api/admin/tags', { method: 'POST', body: { labelFr: `IMPLANTS ZYGOMATIQUES e2e ${tag}`, facet: 'specialty' } });
+    throw new Error('doublon accepté');
+  } catch (e) {
+    if (!String(e.message).includes('409')) throw e;
+  }
+  ok('Tags (API) : doublon refusé (casse, pluriel)');
+  await staffApi(`/api/admin/tags/${created.id}/archive`, { method: 'POST', body: {} });
+  if ((await apiGet(`/api/tags?q=${encodeURIComponent('zygomatiques e2e ' + tag)}`)).items.length) throw new Error('un tag archivé est encore proposé');
+  await staffApi(`/api/admin/tags/${created.id}/restore`, { method: 'POST', body: {} });
+  ok('Tags (API) : archivage et restauration');
+  psql(`insert into tag_links (tag_id, target, listing_id) values (${q(created.id)}, 'listing', ${q(jobId)})`);
+  const implanto = psql(`select id from tags where slug = 'implantologie'`);
+  const preview = await staffApi(`/api/admin/tags/${created.id}/merge-preview?targetId=${implanto}`);
+  if (preview.moved !== 1) throw new Error(`aperçu inattendu ${JSON.stringify(preview)}`);
+  await staffApi(`/api/admin/tags/${created.id}/merge`, { method: 'POST', body: { targetId: implanto } });
+  if (psql(`select count(*) from tag_links where tag_id = ${q(implanto)} and listing_id = ${q(jobId)}`) !== '1') throw new Error('liaison non réaffectée');
+  ok('Tags (API) : fusion avec aperçu, liaisons réaffectées');
+  const term = await staffApi('/api/admin/taxonomy/schemes/career.profession/terms', { method: 'POST', body: { labelFr: metier } });
+  await until(async () => (await apiGet('/api/career/meta')).professions[term.code] === metier, 'métier servi par /api/career/meta');
+  await staffApi(`/api/admin/taxonomy/terms/${term.id}`, { method: 'DELETE' });
+  ok(`Catégories (API) : métier créé sans code (${term.code}), servi au site, supprimé`);
+
+  }
 
   // ---- Site : liste filtrée, fiche (puces + formations liées), page tag
   await gotoReady(page, `${SITE}/career?tag=pose-daligneurs`);
