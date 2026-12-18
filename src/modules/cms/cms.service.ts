@@ -109,6 +109,7 @@ const mediaUrl = (key: string | null | undefined) => (key ? { large: storage.pub
 
 function publicPage(p: Page) {
   return {
+    isExample: p.isExample,
     type: p.type,
     slug: p.slug,
     locale: p.locale,

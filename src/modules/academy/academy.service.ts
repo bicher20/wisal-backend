@@ -226,6 +226,7 @@ export async function cancelSession(db: Db, userId: string, sessionId: string, r
 
 const PUBLIC_COURSE = {
   id: academyCourses.id,
+  isExample: academyCourses.isExample,
   slug: academyCourses.slug,
   title: academyCourses.title,
   summary: academyCourses.summary,
@@ -339,6 +340,7 @@ export async function getCourse(db: Db, slug: string, viewerId?: string) {
 
   return {
     id: c.id,
+    isExample: c.isExample,
     slug: c.slug,
     status: c.status,
     title: c.title,

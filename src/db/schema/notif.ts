@@ -121,6 +121,8 @@ export const listingPromotions = pgTable(
     endedReason: text('ended_reason'),
     note: text('note'),
     createdById: uuid('created_by_id').references(() => users.id, { onDelete: 'set null' }),
+    /** Donnée d'exemple (démo client) : badge « Exemple », supprimée par `seed:demo -- --supprimer` ou depuis l'admin. */
+    isExample: boolean('is_example').notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

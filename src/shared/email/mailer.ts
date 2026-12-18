@@ -1,6 +1,7 @@
 import { eq, sql } from 'drizzle-orm';
 import { Resend } from 'resend';
 import { env, isTest } from '../../config/env.js';
+import { isExampleEmail } from '../example-data.js';
 import { getEmailQueue } from '../jobs/queues.js';
 import { logger } from '../utils/logger.js';
 import { resolveLogo, type InlineAttachment } from './design/assets.js';
@@ -215,6 +216,11 @@ async function journal(mail: Mail): Promise<string | undefined> {
 
 /** Finalise, journalise et met l'e-mail en file (relances automatiques en cas d'échec, reports sans perte). */
 export async function sendMail(input: Mail): Promise<DeliverResult | void> {
+  // Comptes d'exemple (démo client) : adresses fictives @exemple.wisal.ma, jamais d'envoi réel (ni de quota consommé)
+  if (isExampleEmail(input.to)) {
+    logger.info({ to: input.to, subject: input.subject, tag: input.tag, ...(env.NODE_ENV === 'development' ? { text: input.text } : {}) }, 'Email vers un compte d’exemple : non envoyé');
+    return;
+  }
   const mail = await prepareMail(input);
   const deliveryId = await journal(mail);
   const ready = { ...mail, ...(deliveryId ? { deliveryId } : {}) };

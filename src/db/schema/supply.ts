@@ -21,6 +21,8 @@ export const supplyCategories = pgTable(
     slug: text('slug').notNull(),
     name: text('name').notNull(),
     position: integer('position').notNull().default(0),
+    /** Donnée d'exemple (démo client) : badge « Exemple », supprimée par `seed:demo -- --supprimer` ou depuis l'admin. */
+    isExample: boolean('is_example').notNull().default(false),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex('supply_categories_slug_uq').on(t.slug)],
@@ -41,6 +43,8 @@ export const supplyProducts = pgTable(
     featured: boolean('featured').notNull().default(false),
     /** Taux de TVA en points de base (2000 = 20 %) : les prix saisis sont TTC, la TVA est ventilée sur les reçus et devis. */
     vatRateBp: integer('vat_rate_bp').notNull().default(2000),
+    /** Donnée d'exemple (démo client) : badge « Exemple », supprimée par `seed:demo -- --supprimer` ou depuis l'admin. */
+    isExample: boolean('is_example').notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -123,6 +127,8 @@ export const supplyPromoCodes = pgTable(
     startsAt: timestamp('starts_at', { withTimezone: true }),
     expiresAt: timestamp('expires_at', { withTimezone: true }),
     active: boolean('active').notNull().default(true),
+    /** Donnée d'exemple (démo client) : badge « Exemple », supprimée par `seed:demo -- --supprimer` ou depuis l'admin. */
+    isExample: boolean('is_example').notNull().default(false),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex('supply_promo_codes_code_uq').on(t.code), check('supply_promo_used_le_max', sql`${t.maxUses} is null or ${t.usedCount} <= ${t.maxUses}`)],
@@ -136,6 +142,8 @@ export const supplyFlashSales = pgTable('supply_flash_sales', {
   startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
   endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),
   active: boolean('active').notNull().default(true),
+  /** Donnée d'exemple (démo client) : badge « Exemple », supprimée par `seed:demo -- --supprimer` ou depuis l'admin. */
+  isExample: boolean('is_example').notNull().default(false),
   createdAt: createdAt(),
 });
 

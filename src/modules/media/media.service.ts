@@ -53,12 +53,14 @@ const cardColumns = {
   categoryName: mediaCategories.name,
   tags: mediaArticleMeta.tags,
   featured: mediaArticleMeta.featured,
+  isExample: cmsPages.isExample,
 };
 
-type CardRow = { id: string; type: Page['type']; slug: string; title: string; excerpt: string | null; coverKey: string | null; rubric: Page['rubric']; blocks: unknown; publishedAt: Date | null; categorySlug: string | null; categoryName: string | null; tags: string[] | null; featured: boolean | null };
+type CardRow = { id: string; type: Page['type']; slug: string; title: string; excerpt: string | null; coverKey: string | null; rubric: Page['rubric']; blocks: unknown; publishedAt: Date | null; categorySlug: string | null; categoryName: string | null; tags: string[] | null; featured: boolean | null; isExample: boolean };
 
 function toCard(r: CardRow) {
   return {
+    isExample: r.isExample,
     type: r.type as ArticleType,
     slug: r.slug,
     path: articlePath(r.type, r.slug),

@@ -283,6 +283,8 @@ function publicCard(l: Listing & { orgName?: string | null; orgVerified?: string
     /** Vrai seulement dans l'encart « À la une » de la recherche (voir searchListings). */
     featured: false as boolean,
     verified: l.orgVerified === 'approved',
+    /** Donnée d'exemple (démo) : badge « Exemple » sur le site. */
+    isExample: l.isExample,
     publisher: anonymous ? null : (l.orgName ?? null),
     publishedAt: l.publishedAt,
     photo: photos[0]?.small ?? null,
