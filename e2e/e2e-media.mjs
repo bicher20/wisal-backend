@@ -58,7 +58,8 @@ try {
     await go(p, `${base}/media/guides`);
     await p.waitForSelector('h1', { visible: true });
     const guides = await p.$$eval('article a[href^="/media/"]', (as) => as.map((a) => a.getAttribute('href')));
-    if (guides.length !== 1 || !guides[0].startsWith('/media/guides/')) throw new Error(`guides : ${guides}`);
+    // Seuls des guides (les données fictives de seed:fictif-dev en ajoutent, préfixe « fictif- ») ; le guide de démo est présent
+    if (!guides.length || !guides.every((g) => g.startsWith('/media/guides/')) || !guides.includes('/media/guides/ouvrir-son-cabinet-dentaire-au-maroc')) throw new Error(`guides : ${guides}`);
     if (!(await p.$eval('nav[aria-label="Rubriques des actualités"] a[aria-current="page"]', (a) => a.textContent)).includes('Guides')) throw new Error('pastille Guides non active');
     const footer = await p.$$eval('footer a', (as) => as.map((a) => a.getAttribute('href')));
     if (!footer.includes('/media') || !footer.includes('/media/guides') || footer.includes('/blog') || footer.includes('/guides')) throw new Error(`liens du pied de page : ${footer.filter((h) => /media|blog|guides/.test(h))}`);
@@ -79,7 +80,7 @@ try {
   const rss = await (await fetch(`${base}/media/rss.xml`)).text();
   const p = await b.newPage();
   const parsed = await p.evaluate((x) => { const d = new DOMParser().parseFromString(x, 'application/xml'); return { err: !!d.querySelector('parsererror'), items: [...d.querySelectorAll('item > link')].map((l) => l.textContent) }; }, rss);
-  if (parsed.err || parsed.items.length !== 3 || !parsed.items.every((l) => /^https?:\/\/.+\/media\//.test(l))) throw new Error(`RSS : ${JSON.stringify(parsed)}`);
+  if (parsed.err || parsed.items.filter((l) => !/\/fictif-/.test(l)).length !== 3 || !parsed.items.every((l) => /^https?:\/\/.+\/media\//.test(l))) throw new Error(`RSS : ${JSON.stringify(parsed)}`);
   ok(`RSS : ${parsed.items.length} éléments, XML valide`);
   if (errors.length) throw new Error(errors.join('\n'));
   console.log('E2E_MEDIA_OK');
