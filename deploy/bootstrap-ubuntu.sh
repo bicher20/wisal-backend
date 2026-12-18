@@ -28,7 +28,7 @@ fi
 
 log "Mises à jour du système"
 run "export DEBIAN_FRONTEND=noninteractive; apt-get update -q && apt-get -y -q upgrade"
-run "export DEBIAN_FRONTEND=noninteractive; apt-get -y -q install ca-certificates curl gnupg ufw fail2ban unattended-upgrades"
+run "export DEBIAN_FRONTEND=noninteractive; apt-get -y -q install ca-certificates curl gnupg ufw fail2ban unattended-upgrades age"
 
 log "Utilisateur de déploiement : $DEPLOY_USER"
 if ! id "$DEPLOY_USER" >/dev/null 2>&1; then
@@ -44,7 +44,8 @@ run "chown '$DEPLOY_USER:$DEPLOY_USER' '/home/$DEPLOY_USER/.ssh/authorized_keys'
 run "printf '%s ALL=(ALL) NOPASSWD:ALL\n' '$DEPLOY_USER' > '/etc/sudoers.d/90-$DEPLOY_USER' && chmod 440 '/etc/sudoers.d/90-$DEPLOY_USER' && visudo -cf '/etc/sudoers.d/90-$DEPLOY_USER'"
 
 log "SSH : clé uniquement, pas de connexion root"
-run "printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin no\nPubkeyAuthentication yes\n' > /etc/ssh/sshd_config.d/10-wisal.conf"
+# Durcissement complémentaire (audit sécurité 18/12) : seul l'utilisateur de déploiement, peu d'essais, pas de redirections
+run "printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin no\nPubkeyAuthentication yes\nAllowUsers %s\nMaxAuthTries 3\nLoginGraceTime 30\nX11Forwarding no\nAllowAgentForwarding no\nAllowTcpForwarding local\nPermitEmptyPasswords no\n' '$DEPLOY_USER' > /etc/ssh/sshd_config.d/10-wisal.conf"
 run "sshd -t && systemctl reload ssh"
 
 log "Pare-feu ufw (en plus du pare-feu réseau netcup)"

@@ -15,10 +15,21 @@
 	}
 }
 
+# Liste d'adresses IP autorisées pour le back-office (admin.* et /api/admin/*), facultative.
+# ADMIN_ALLOWED_IPS="196.200.1.2/32 41.250.0.0/16" dans .env ; vide = ouvert à tous (défaut), la connexion reste
+# protégée par mot de passe + double authentification. Les autres visiteurs reçoivent une page 404.
+(admin_ip) {
+	@hors_liste not remote_ip {$ADMIN_ALLOWED_IPS:0.0.0.0/0 ::/0}
+	respond @hors_liste 404
+}
+
 # Site public (Next.js)
 {$WISAL_DOMAIN} {
 	import securite
 	encode zstd gzip
+	# Route de revalidation du cache : appelée uniquement par le worker sur le réseau interne (http://front:3000)
+	@interne path /api/revalidate /api/revalidate/*
+	respond @interne 404
 	request_body {
 		max_size 2MB
 	}
@@ -37,6 +48,10 @@ api.{$WISAL_DOMAIN} {
 	encode zstd gzip
 	request_body {
 		max_size 110MB
+	}
+	# Routes de l'équipe Wisal : même liste d'adresses autorisées que admin.* (si définie)
+	route /api/admin/* {
+		import admin_ip
 	}
 	reverse_proxy api:4000 {
 		# Adresse IP réelle du visiteur pour les limites de débit et le journal d'audit
@@ -130,6 +145,7 @@ tiles.{$WISAL_DOMAIN} {
 # Back-office (wisal-admin). Jamais indexé ; les envois de fichiers passent par api.{$WISAL_DOMAIN}.
 admin.{$WISAL_DOMAIN} {
 	import securite
+	import admin_ip
 	encode zstd gzip
 	header X-Robots-Tag "noindex, nofollow"
 	request_body {
