@@ -55,7 +55,7 @@ export async function runAlerts(db: Db, now = new Date()): Promise<number> {
     if (result.total > 0) {
       const subject = `${result.total} nouvelle${result.total > 1 ? 's' : ''} annonce${result.total > 1 ? 's' : ''} pour « ${row.a.name} »`;
       const items = result.items.map((i) => `<li><a href="${env.WEB_URL}${publicPath(rubric, i.slug)}" style="color:#1a1a1a">${escape(i.title)}</a> — ${escape(i.city)}${i.price ? ` — ${i.price.toLocaleString('fr-FR')} MAD` : ''}</li>`).join('');
-      const manage = `${env.WEB_URL}/mon-espace/alertes`;
+      const manage = `${env.WEB_URL}/espace/alertes`;
       await sendMail({
         to: row.email,
         subject,
