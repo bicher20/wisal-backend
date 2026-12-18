@@ -140,4 +140,20 @@ describe('données d’exemple (démo client)', () => {
     expect(patched.body).toMatchObject({ title: 'Forum modifié', status: 'published' });
     expect((await editor.get(`/api/campus/events/${e.body.slug}`)).body.title).toBe('Forum modifié');
   });
+
+  it('Fournitures : supprimer un produit efface aussi ses images du disque (non-régression)', async () => {
+    const { existsSync } = await import('node:fs');
+    const sharp = (await import('sharp')).default;
+    const boss = await staffAgent('boss@wisal.ma', 'super_admin');
+    const p = await boss.post('/api/admin/supply/products', { name: 'Produit à supprimer', status: 'active', variants: [{ sku: 'DEL-1', label: 'Unité', priceCents: 1000, stock: 1 }] });
+    expect(p.status).toBe(201);
+    const jpeg = await sharp({ create: { width: 800, height: 600, channels: 3, background: { r: 200, g: 190, b: 180 } } }).jpeg().toBuffer();
+    await boss.a.post(`/api/admin/supply/products/${p.body.id}/images`).set('X-CSRF-Token', boss.csrf).attach('images', jpeg, 'p.jpg').expect(201);
+    const { supplyProductImages } = await import('../src/db/schema.js');
+    const [img] = await db.select().from(supplyProductImages).where(eq(supplyProductImages.productId, p.body.id));
+    const file = `./storage-test/public/${img!.storageKey}-lg.webp`;
+    expect(existsSync(file)).toBe(true);
+    await boss.a.delete(`/api/admin/supply/products/${p.body.id}`).set('X-CSRF-Token', boss.csrf).expect(200);
+    expect(existsSync(file)).toBe(false);
+  });
 });

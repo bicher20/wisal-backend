@@ -225,7 +225,13 @@ export async function deleteProduct(db: Db, id: string, actorId: string) {
     await audit(db, { actorId, action: 'supply.product_archived', targetType: 'supply_product', targetId: id });
     return { archived: true };
   }
+  // Les lignes d'images partent en cascade : leurs fichiers aussi (ils restaient sur le disque, trouvé par l'e2e CRUD)
+  const images = await db.select({ key: supplyProductImages.storageKey }).from(supplyProductImages).where(eq(supplyProductImages.productId, id));
   await db.delete(supplyProducts).where(eq(supplyProducts.id, id));
+  for (const img of images) {
+    await storage.delete('public', `${img.key}-lg.webp`).catch(() => undefined);
+    await storage.delete('public', `${img.key}-sm.webp`).catch(() => undefined);
+  }
   await audit(db, { actorId, action: 'supply.product_deleted', targetType: 'supply_product', targetId: id });
   return { archived: false };
 }
