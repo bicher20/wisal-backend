@@ -156,6 +156,11 @@ export const SETTINGS = {
     } as Record<'new_lead' | 'overdue_callback' | 'chat_message' | 'daily_summary', { enabled: boolean; recipients: string[] }>,
   },
   /** Nombre d'annonces « À la une » affichées au-dessus des résultats (0 = encart masqué). */
+  /** Titre et description SEO par rubrique (pages d'accueil des rubriques), modifiables par la rédaction. */
+  'seo.rubrics': {
+    schema: z.partialRecord(z.enum(['immo', 'transfer', 'finance', 'equip', 'career', 'campus', 'academy', 'design', 'build', 'supply', 'lab', 'media']), z.object({ title: z.string().trim().max(70).optional(), description: z.string().trim().max(170).optional(), ogImage: z.string().max(300).optional(), noindex: z.boolean().optional() })),
+    default: {} as Partial<Record<string, { title?: string; description?: string; ogImage?: string; noindex?: boolean }>>,
+  },
   'promotions.maxFeatured': { schema: z.number().int().min(0).max(3), default: 3 },
 } as const;
 
