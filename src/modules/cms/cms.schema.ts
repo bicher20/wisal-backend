@@ -91,6 +91,7 @@ export const EMAIL_TEMPLATE_KEYS = {
   listing_expiry: ['firstName', 'title', 'link'],
   verify_email: ['firstName', 'code'],
   login_otp: ['firstName', 'code'],
+  login_code: ['firstName', 'code'],
   career_application_new: ['firstName', 'jobTitle', 'candidateName', 'link'],
   career_application_status: ['firstName', 'jobTitle', 'status', 'link'],
 } as const;

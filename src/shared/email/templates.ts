@@ -33,6 +33,21 @@ export function otpEmail(params: { firstName: string; code: string; purpose: 've
   return { subject, html, text };
 }
 
+/** Connexion sans mot de passe : code demandé depuis « Recevoir un code par e-mail ». */
+export function loginCodeEmail(params: { firstName: string; code: string }) {
+  const subject = `${params.code} est votre code de connexion Wisal`;
+  const html = layout(
+    subject,
+    `<p>Bonjour ${escape(params.firstName)},</p>
+<p>Voici votre code pour vous connecter à Wisal sans mot de passe :</p>
+<p style="font-size:32px;letter-spacing:8px;font-weight:bold;margin:24px 0">${params.code}</p>
+<p>Ce code est valable 10 minutes et ne sert qu'une fois. Ne le communiquez à personne : l'équipe Wisal ne vous le demandera jamais.</p>
+<p style="color:#666">Si vous n'avez rien demandé, ignorez cet email : personne ne peut se connecter sans ce code.</p>`,
+  );
+  const text = `Bonjour ${params.firstName},\n\nCode de connexion Wisal : ${params.code}\nValable 10 minutes, à usage unique. Ne le communiquez à personne.\nSi vous n'avez rien demandé, ignorez cet email.\n\nWisal — ${env.WEB_URL}`;
+  return { subject, html, text };
+}
+
 export function loginOtpEmail(params: { firstName: string; code: string }) {
   const subject = `${params.code} est votre code de connexion Wisal`;
   const html = layout(

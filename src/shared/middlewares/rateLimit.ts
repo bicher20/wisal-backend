@@ -1,4 +1,4 @@
-import { ipKeyGenerator, rateLimit, type Options } from 'express-rate-limit';
+import { ipKeyGenerator, MemoryStore, rateLimit, type Options } from 'express-rate-limit';
 import { RedisStore, type RedisReply } from 'rate-limit-redis';
 import { timingSafeEqual } from 'node:crypto';
 import type { Request } from 'express';
@@ -146,3 +146,35 @@ export const geoUsageLimiter = rateLimit({
   store: store('geo-usage'),
   keyGenerator: (req) => ipKeyGenerator(req.ip ?? ''),
 });
+
+/**
+ * Connexion par code e-mail (sans mot de passe) : limites séparées par IP et par adresse email,
+ * en plus de `authLimiter`. La demande de code est la plus surveillée (envoi d'emails), la vérification
+ * est en plus bornée par les 5 essais par code.
+ */
+const loginCodeTestStores: MemoryStore[] = [];
+/** Tests uniquement : remet à zéro les compteurs de la connexion par code. */
+export async function resetLoginCodeLimitsForTests() {
+  await Promise.all(loginCodeTestStores.map((s) => s.resetAll()));
+}
+function loginCodeLimiter(name: string, windowMs: number, limit: number, by: 'ip' | 'email') {
+  let testStore: MemoryStore | undefined;
+  if (isTest) loginCodeTestStores.push((testStore = new MemoryStore()));
+  return rateLimit({
+    windowMs,
+    limit,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message,
+    store: testStore ?? store(name),
+    keyGenerator: (req) =>
+      by === 'ip' ? ipKeyGenerator(req.ip ?? '') : typeof req.body?.email === 'string' ? req.body.email.toLowerCase().trim().slice(0, 254) : 'sans-email',
+  });
+}
+const HOUR = 60 * 60 * 1000;
+/** 5 codes demandés par heure et par email ; 30 par heure et par IP. */
+export const loginCodeRequestEmailLimiter = loginCodeLimiter('login-code-req-email', HOUR, 5, 'email');
+export const loginCodeRequestIpLimiter = loginCodeLimiter('login-code-req-ip', HOUR, 30, 'ip');
+/** 10 vérifications par heure et par email ; 60 par heure et par IP. */
+export const loginCodeVerifyEmailLimiter = loginCodeLimiter('login-code-verify-email', HOUR, 10, 'email');
+export const loginCodeVerifyIpLimiter = loginCodeLimiter('login-code-verify-ip', HOUR, 60, 'ip');

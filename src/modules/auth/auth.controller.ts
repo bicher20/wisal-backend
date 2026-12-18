@@ -76,6 +76,23 @@ export async function loginResend(req: Request, res: Response) {
   res.status(202).json(await service.resendLoginOtp(db, challenge.userId));
 }
 
+export async function loginCodeRequest(req: Request, res: Response) {
+  res.status(202).json(await service.requestLoginCode(db, req.body.email, ctx(req)));
+}
+
+export async function loginCodeVerify(req: Request, res: Response) {
+  const result = await service.verifyLoginCode(db, req.body.email, req.body.code, ctx(req));
+  if (result.kind === 'challenge') {
+    // Équipe Wisal : la double authentification reste obligatoire (même étape que /login → /login/verify)
+    setChallengeCookie(res, await signLoginChallenge(result.userId, result.step));
+    res.status(202).json({ step: result.step });
+    return;
+  }
+  setAuthCookies(res, result.tokens.accessToken, result.tokens.refreshToken);
+  setDeviceCookie(res, result.deviceToken);
+  res.json({ user: service.publicUser(result.user) });
+}
+
 export async function mfaSetup(req: Request, res: Response) {
   res.json(await setupTotp(db, req.auth!.userId));
 }

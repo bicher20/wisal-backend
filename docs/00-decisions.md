@@ -391,6 +391,16 @@ Décision prise d’après les leaders (Mubawab, Zillow, SeLoger) : un visiteur 
 - Avant, les routes sans email dans le corps partageaient un seul compteur par IP : derrière un réseau commun (faculté, centre dentaire, NAT d’opérateur), 10 actions bloquaient tous les utilisateurs pendant 15 min.
 - Sans identité lisible, le compteur reste commun à l’IP (comportement inchangé). La limite de 5 essais par code à usage unique s’applique toujours.
 
+## Inscription et connexion simplifiées (18/12/2026, choix de Marouane)
+
+- **CGU à l’inscription** : plus de case à cocher. Une mention sous le bouton « Créer mon compte » (et sous « Continuer » de l’inscription Google) : « En créant votre compte, vous acceptez les conditions générales et la politique de confidentialité », avec liens (pratique d’Airbnb, Doctolib, Booking). L’API enregistre la preuve à la création du compte : `users.terms_accepted_at` et `users.terms_version` (versions des pages CMS `conditions` et `confidentialite`, ex. `conditions:v3;confidentialite:v2`, `brouillon-vN` tant qu’elles ne sont pas publiées). Le champ `acceptTerms` reste accepté (facultatif) pour les anciens clients ; `false` explicite est refusé. Les comptes créés avant le 18/12 n’ont pas de date enregistrée (case cochée mais non stockée). **À faire valider par le conseil (loi 09-08)** : voir `docs/legal/CHECKLIST.md`.
+- **Connexion sans mot de passe** « Recevoir un code par e-mail », en plus du mot de passe (pratique de Notion, Slack, Medium ; Doctolib garde le mot de passe) :
+  - `POST /api/auth/login/code` `{ email }` → toujours `202 { message }` (même réponse que le compte existe ou non ; compte désactivé ou inconnu : aucun email ; compte jamais confirmé : on lui renvoie son code de confirmation, que la vérification accepte et qui active le compte).
+  - `POST /api/auth/login/code/verify` `{ email, code }` → `200 { user }` + mêmes cookies que la connexion classique (`wisal_at`, `wisal_rt`, appareil de confiance `wisal_dev`) ; `202 { step: 'totp' }` + cookie d’étape pour l’équipe Wisal, qui termine par `POST /api/auth/login/verify` (TOTP ou code de secours) ; `403 MFA_SETUP_REQUIRED` pour un membre de l’équipe sans TOTP (l’email seul ne doit jamais permettre d’enrôler un second facteur) ; `400 OTP_INVALID` / `OTP_LOCKED`.
+  - Code : 6 chiffres, `crypto.randomInt`, haché, 10 minutes, usage unique, 5 essais, 60 s entre deux envois, usage dédié `login_code` (un code « nouvel appareil » reçu après le mot de passe ne permet pas de se connecter sans mot de passe).
+  - Limites : 5 demandes par heure et par email, 30 par heure et par IP ; 10 vérifications par heure et par email, 60 par IP ; en plus de la limite d’authentification et de la limite globale. Jeton CSRF exigé.
+  - Journal : `auth.login_code_requested`, `auth.login_code_failed`, `auth.login_code_totp_required`, `auth.login` (`method: email_code`). Modèle d’email modifiable `login_code`.
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.

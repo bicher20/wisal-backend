@@ -65,3 +65,6 @@
 - [ ] IF, téléphone et email de contact, email dédié aux données personnelles
 - [ ] Confirmer que la plateforme Wisal.ma est bien éditée par ALL MEDICAL (et non par une autre entité)
 - Note : l'extrait contient le numéro de CIN et la date de naissance du gérant : ces informations ne doivent figurer dans aucune page publique ni dans le code.
+
+## Mise à jour du 18/12/2026 — inscription sans case à cocher
+- [ ] **Faire valider par le conseil (loi 09-08) la mention sous le bouton d'inscription** qui remplace la case « J'accepte les CGU » : « En créant votre compte, vous acceptez les conditions générales et la politique de confidentialité » (liens vers /conditions et /confidentialite). Points à confirmer : (1) cette acceptation par l'action (« browsewrap renforcé », pratique d'Airbnb et Doctolib) suffit-elle pour les CGU et pour l'information prévue à l'art. 5 de la loi 09-08 ; (2) la preuve conservée — date de création du compte (`users.terms_accepted_at`) et versions des textes en vigueur (`users.terms_version`) — est-elle suffisante ; (3) aucun consentement séparé n'est demandé à l'inscription : les transmissions aux partenaires gardent leur consentement explicite et horodaté au moment de chaque demande. Si le conseil exige une case, la remettre est un changement d'interface seulement (l'API accepte toujours `acceptTerms`).

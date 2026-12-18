@@ -73,6 +73,10 @@ export const users = pgTable(
     deletionRequestedAt: timestamp('deletion_requested_at', { withTimezone: true }),
     /** Identifiant Google (connexion « Continuer avec Google »). */
     googleSub: text('google_sub'),
+    /** Acceptation des CGU et de la politique de confidentialité, enregistrée à la création du compte (mention sous le bouton). */
+    termsAcceptedAt: timestamp('terms_accepted_at', { withTimezone: true }),
+    /** Versions acceptées, ex. « conditions:v3;confidentialite:v2 » (« brouillon » tant que le texte n'est pas publié). */
+    termsVersion: text('terms_version'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -141,7 +145,7 @@ export const recoveryCodes = pgTable(
   (t) => [index('recovery_codes_user_idx').on(t.userId)],
 );
 
-export const otpPurpose = pgEnum('otp_purpose', ['verify_email', 'reset_password', 'login']);
+export const otpPurpose = pgEnum('otp_purpose', ['verify_email', 'reset_password', 'login', 'login_code']);
 
 export const otpCodes = pgTable(
   'otp_codes',
