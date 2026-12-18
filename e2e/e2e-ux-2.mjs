@@ -8,7 +8,7 @@
 import { execSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import puppeteer from 'puppeteer-core';
-import { ADMIN, BACKEND_DIR, CHROME, SITE, apiClient, logMark, otpFor, psql, sleep } from './e2e-env.mjs';
+import { ADMIN, BACKEND_DIR, CHROME, SITE, apiClient, logMark, otpFor, psql, sleep, gotoReady } from './e2e-env.mjs';
 import { totp } from './totp.mjs';
 
 const OUT = process.argv[2] ?? '/tmp/shots/ux2';
@@ -35,7 +35,7 @@ try {
   const email = `ux2.${stamp}@wisal.test`;
   for (const w of [390, 1440]) {
     const p = await page(w);
-    await p.goto(`${SITE}/inscription`, { waitUntil: 'networkidle2' });
+    await gotoReady(p, `${SITE}/inscription`);
     if (await p.$('input[name=acceptTerms]')) fail('case CGU encore présente');
     const notice = await p.$eval('[data-testid=terms-notice]', (n) => ({ t: n.textContent, links: [...n.querySelectorAll('a')].map((a) => a.getAttribute('href')), belowButton: n.getBoundingClientRect().top > document.querySelector('button[type=submit]').getBoundingClientRect().bottom }));
     if (!notice.t.includes('En créant votre compte, vous acceptez les conditions générales et la politique de confidentialité')) fail(`mention inattendue : ${notice.t}`);
@@ -63,7 +63,7 @@ try {
   // ---------------------------------------------------------------- 2. Connexion par code e-mail
   {
     const p = await page(390);
-    await p.goto(`${SITE}/connexion?suite=${encodeURIComponent('/career?city=Rabat')}`, { waitUntil: 'networkidle2' });
+    await gotoReady(p, `${SITE}/connexion?suite=${encodeURIComponent('/career?city=Rabat')}`);
     await shot(p, 'connexion-390');
     await p.type('input[name=email]', email);
     const mark = logMark();
@@ -89,7 +89,7 @@ try {
   {
     // adresse inconnue : même écran, aucun indice
     const p = await page(1440);
-    await p.goto(`${SITE}/connexion`, { waitUntil: 'networkidle2' });
+    await gotoReady(p, `${SITE}/connexion`);
     await p.type('input[name=email]', `inconnu.${stamp}@wisal.test`);
     await p.click('[data-testid=login-code]');
     await waitText(p, 'Si un compte existe pour');
@@ -108,7 +108,7 @@ try {
   await api('/api/auth/mfa/enable', { body: { code: totp(setup.secret) } });
   {
     const p = await page(390);
-    await p.goto(`${SITE}/connexion`, { waitUntil: 'networkidle2' });
+    await gotoReady(p, `${SITE}/connexion`);
     await p.type('input[name=email]', staffEmail);
     mark = logMark();
     await p.click('[data-testid=login-code]');
@@ -127,7 +127,7 @@ try {
   // ---------------------------------------------------------------- 3. Rubriques en français
   {
     const p = await page(1440);
-    await p.goto(SITE, { waitUntil: 'networkidle2' });
+    await gotoReady(p, SITE);
     const nav = await p.$$eval('nav[aria-label="Rubriques principales"] a', (as) => as.map((a) => [(a.querySelector('span') ?? a).textContent.trim(), a.getAttribute('href')]));
     const expected = [['Immobilier', '/immo'], ['Cession', '/transfer'], ['Financement', '/finance'], ['Équipement', '/equip'], ['Emploi', '/career'], ['Formation', '/academy'], ['Aménagement', '/design'], ['Travaux', '/build'], ['Fournitures', '/supply'], ['Campus', '/campus'], ['Laboratoires', '/lab'], ['Actualités', '/media']];
     if (JSON.stringify(nav) !== JSON.stringify(expected)) fail(`menu bureau : ${JSON.stringify(nav)}`);
@@ -157,7 +157,7 @@ try {
     }
     await p.browserContext().close();
     const m = await page(390);
-    await m.goto(SITE, { waitUntil: 'networkidle2' });
+    await gotoReady(m, SITE);
     await m.click('button[aria-label="Ouvrir le menu"]');
     await waitText(m, 'Cession de cabinets');
     const mobile = await m.$eval('nav[aria-label="Rubriques"]', (n) => ({ t: n.innerText, overflow: n.scrollWidth > n.clientWidth }));
@@ -194,7 +194,7 @@ try {
   // ---------------------------------------------------------------- 4. Données fictives et états vides
   {
     const p = await page(390);
-    await p.goto(`${SITE}/campus`, { waitUntil: 'networkidle2' });
+    await gotoReady(p, `${SITE}/campus`);
     const t = await text(p);
     if (/\(\s*0\s*\)/.test(t)) fail('« (0) » encore affiché sur Campus');
     const stages = await p.$$eval('section[aria-labelledby=stages] article, section[aria-labelledby=stages] a[href^="/career/"]', (x) => x.length);
@@ -210,26 +210,26 @@ try {
     await p.waitForFunction(() => /^\/career\/[^/]+$/.test(location.pathname), { timeout: 20000 });
     await waitText(p, 'Postuler');
     ok(`Campus : stages fictifs affichés, lien sans « (0) », liste (${n} liens) et fiche de stage ouvertes`);
-    await p.goto(`${SITE}/campus`, { waitUntil: 'networkidle2' });
+    await gotoReady(p, `${SITE}/campus`);
     const ev = await p.$eval('section[aria-labelledby=agenda] a', (a) => a.getAttribute('href'));
-    await p.goto(SITE + ev, { waitUntil: 'networkidle2' });
+    await gotoReady(p, SITE + ev);
     await waitText(p, '(fictif)');
     ok('Campus : événement fictif ouvert depuis l’agenda');
     for (const [path, needle] of [['/academy', '(fictif)'], ['/lab', '(fictif)'], ['/career?experienceLevel=junior', '(fictif)'], ['/media', '']]) {
-      await p.goto(SITE + path, { waitUntil: 'networkidle2' });
+      await gotoReady(p, SITE + path);
       if (needle && !(await text(p)).includes(needle)) fail(`${path} : données fictives absentes`);
     }
-    await p.goto(`${SITE}/academy`, { waitUntil: 'networkidle2' });
+    await gotoReady(p, `${SITE}/academy`);
     await clickText(p, 'Implantologie : premiers pas', 'a');
     await p.waitForFunction(() => location.pathname.startsWith('/academy/'), { timeout: 20000 });
     await waitText(p, 'S’inscrire').catch(() => waitText(p, 'inscri'));
-    await p.goto(`${SITE}/lab`, { waitUntil: 'networkidle2' });
+    await gotoReady(p, `${SITE}/lab`);
     await clickText(p, 'Laboratoire Zircone Plus', 'a');
     await p.waitForFunction(() => location.pathname.startsWith('/lab/'), { timeout: 20000 });
     ok('parcours validés avec les données fictives : Formation (fiche), Laboratoires (fiche), Emploi débutant, Actualités');
 
     // Liste vide → état vide utile → alerte (visiteur : connexion puis création automatique)
-    await p.goto(`${SITE}/career?city=Tanger&transaction=internship`, { waitUntil: 'networkidle2' });
+    await gotoReady(p, `${SITE}/career?city=Tanger&transaction=internship`);
     await p.waitForSelector('[data-testid=empty-state]');
     const empty = await p.$eval('[data-testid=empty-state]', (e) => ({ t: e.innerText, links: [...e.querySelectorAll('a')].map((a) => a.getAttribute('href')) }));
     if (!empty.links.includes('/career?transaction=internship') || !empty.links.includes('/career')) fail(`liens de repli : ${empty.links}`);
@@ -246,7 +246,7 @@ try {
     await p.waitForSelector('[data-testid=alert-created]', { timeout: 30000 });
     if (!(await p.evaluate(() => location.search.includes('city=Tanger')))) fail('retour sans les filtres');
     await shot(p, 'career-alerte-creee-390');
-    await p.goto(`${SITE}/espace/alertes`, { waitUntil: 'networkidle2' });
+    await gotoReady(p, `${SITE}/espace/alertes`);
     await waitText(p, 'chaque jour');
     await shot(p, 'espace-alertes-390');
     const saved = psql(`select s.rubric || '|' || (s.filters->>'city') || '|' || (s.filters->>'transaction') from saved_searches s join users u on u.id=s.user_id where u.email='${email}'`);

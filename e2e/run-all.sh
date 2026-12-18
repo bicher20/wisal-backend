@@ -3,7 +3,7 @@
 # Sans argument : tous les parcours. Code de sortie non nul si un parcours échoue (les suivants sont quand même lancés).
 cd "$(dirname "$0")" || exit 2
 : "${SITE:?SITE manquant (voir e2e.env.example)}" "${API:?API manquant}" "${DB:?DB manquant}" "${REDIS_DB:?REDIS_DB manquant}"
-ALL="register guest espace publish finance transfer equip career academy media lab legal featured design-build supply admin admin-rubriques maps backlog backlog-final ux-simple"
+ALL="register guest espace publish finance transfer equip career academy media lab legal featured design-build supply admin admin-rubriques maps backlog backlog-final ux-simple ux-2"
 LIST="${*:-$ALL}"
 node seed-e2e.mjs || exit 1
 fail=0
