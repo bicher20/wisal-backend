@@ -13,6 +13,7 @@ import { hashPassword } from '../src/modules/auth/password.js';
 import { cleanHtml } from '../src/modules/cms/cms.schema.js';
 import { createPage, setPublication, uploadMedia } from '../src/modules/cms/cms.service.js';
 import { setMeta } from '../src/modules/media/media.service.js';
+import { closeSiteQueue } from '../src/shared/revalidate.js';
 import { generateReferralCode } from '../src/shared/utils/crypto.js';
 
 if (env.NODE_ENV === 'production') {
@@ -164,4 +165,6 @@ for (const [i, a] of ARTICLES.entries()) {
   created++;
 }
 process.stdout.write(`Wisal Media : ${created} contenu(s) créé(s), ${ARTICLES.length - created} déjà présent(s).\n`);
+// La publication met en file une revalidation du site (BullMQ) : fermer la file, sinon sa connexion Redis garde le script en vie.
+await closeSiteQueue();
 await pool.end();
