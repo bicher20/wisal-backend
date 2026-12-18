@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { tagSlug } from './tags.normalize.js';
 
 export const TAG_FACETS = {
   specialty: 'Spécialité clinique',
@@ -56,9 +57,16 @@ export const staffTagsInput = z
   )
   .max(MAX_TAGS, `${MAX_TAGS} tags au maximum.`);
 
-/** Paramètre `?tag=` : un ou plusieurs slugs (`?tag=a&tag=b`). */
+/** Paramètre `?tag=` : un ou plusieurs slugs (`?tag=a&tag=b`) ; un libellé (ancien lien « stérilisation ») est converti en slug. */
+const tagParamValue = z
+  .string()
+  .trim()
+  .min(1)
+  .max(80)
+  .transform((v) => tagSlug(v))
+  .pipe(tagSlugSchema);
 export const tagQueryParam = z
-  .union([tagSlugSchema, z.array(tagSlugSchema).max(5)])
+  .union([tagParamValue, z.array(tagParamValue).max(5)])
   .transform((v) => (Array.isArray(v) ? [...new Set(v)] : [v]))
   .optional();
 

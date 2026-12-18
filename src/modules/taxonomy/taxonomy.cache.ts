@@ -11,6 +11,9 @@ const state = new Map<string, CachedTerm[]>();
 export function setScheme(scheme: string, terms: CachedTerm[]) {
   state.set(scheme, terms);
 }
+export function dropScheme(scheme: string) {
+  state.delete(scheme);
+}
 export function clearCache() {
   state.clear();
 }

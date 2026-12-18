@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isActiveCode, termCode } from '../taxonomy/taxonomy.cache.js';
+import { staffTagsInput, tagQueryParam } from '../tags/tags.schema.js';
 import { email, moroccanPhone } from '../auth/auth.schema.js';
 
 /** Services de conception (Wisal Design). */
@@ -210,7 +211,8 @@ export const inspirationSchema = z.strictObject({
   rubric,
   title: z.string().trim().min(3).max(160),
   description: z.string().trim().max(3000).default(''),
-  tags: z.array(z.string().trim().min(2).max(40)).max(10).default([]),
+  /** Tags communs : slug existant ou nouveau libellé (facette « Espace du cabinet »). */
+  tags: staffTagsInput.default([]),
   profileId: z.uuid().optional(),
   position: z.number().int().min(0).max(10_000).default(0),
 });
@@ -219,7 +221,7 @@ export const updateInspirationSchema = z
     rubric,
     title: z.string().trim().min(3).max(160),
     description: z.string().trim().max(3000),
-    tags: z.array(z.string().trim().min(2).max(40)).max(10),
+    tags: staffTagsInput,
     profileId: z.uuid().nullable(),
     position: z.number().int().min(0).max(10_000),
     status: z.enum(['draft', 'published']),
@@ -227,7 +229,7 @@ export const updateInspirationSchema = z
   .partial();
 export const listInspirationsQuery = z.object({
   rubric: rubric.optional(),
-  tag: z.string().trim().max(40).optional(),
+  tag: tagQueryParam,
   page: z.coerce.number().int().min(1).max(200).default(1),
   perPage: z.coerce.number().int().min(1).max(48).default(24),
 });

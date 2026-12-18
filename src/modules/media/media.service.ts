@@ -1,3 +1,4 @@
+import { resolveStaffTags, setContentTags, tagFilterConditions, tagsOfOne } from '../tags/tags.service.js';
 import { and, desc, eq, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { cmsPages, mediaArticleMeta, mediaCategories, users } from '../../db/schema.js';
@@ -77,11 +78,11 @@ const baseQuery = (db: Db) =>
   db.select(cardColumns).from(cmsPages).leftJoin(mediaArticleMeta, eq(mediaArticleMeta.pageId, cmsPages.id)).leftJoin(mediaCategories, eq(mediaCategories.id, mediaArticleMeta.categoryId));
 
 /** Liste publique : filtres rubrique éditoriale, mot-clé, recherche plein texte (français), mise en avant. */
-export async function listArticles(db: Db, f: { type: ArticleType | 'all'; category?: string | undefined; tag?: string | undefined; q?: string | undefined; featured?: 'true' | 'false' | undefined; page: number; perPage: number }) {
+export async function listArticles(db: Db, f: { type: ArticleType | 'all'; category?: string | undefined; tag?: string[] | undefined; q?: string | undefined; featured?: 'true' | 'false' | undefined; page: number; perPage: number }) {
   const where: SQL[] = [isPublished!];
   if (f.type !== 'all') where.push(eq(cmsPages.type, f.type));
   if (f.category) where.push(eq(mediaCategories.slug, f.category));
-  if (f.tag) where.push(sql`${f.tag} = any(${mediaArticleMeta.tags})`);
+  if (f.tag?.length) where.push(...(await tagFilterConditions(db, 'page', f.tag, sql`${cmsPages.id}`)));
   if (f.featured) where.push(f.featured === 'true' ? eq(mediaArticleMeta.featured, true) : sql`coalesce(${mediaArticleMeta.featured}, false) = false`);
   if (f.q) {
     const doc = sql`to_tsvector('french', coalesce(${cmsPages.title}, '') || ' ' || coalesce(${cmsPages.excerpt}, '') || ' ' || ${cmsPages.blocks}::text)`;
@@ -121,6 +122,9 @@ export async function getArticle(db: Db, type: ArticleType, slug: string) {
     seo: p.page.seo,
     category: p.category ? { slug: p.category.slug, name: p.category.name } : null,
     tags: p.meta?.tags ?? [],
+    /** Tags actifs avec libellé (puces cliquables vers /tags/<slug>). */
+    tagItems: await tagsOfOne(db, 'page', p.page.id),
+    id: p.page.id,
     sources: (p.meta?.sources as Source[] | undefined) ?? [],
     featured: p.meta?.featured ?? false,
     author: p.authorFirst ? { name: `${p.authorFirst} ${p.authorLast ?? ''}`.trim() } : { name: 'Rédaction Wisal' },
@@ -215,7 +219,7 @@ async function articlePage(db: Db, pageId: string) {
 export async function getMeta(db: Db, pageId: string) {
   await articlePage(db, pageId);
   const [m] = await db.select().from(mediaArticleMeta).where(eq(mediaArticleMeta.pageId, pageId));
-  return m ?? { pageId, categoryId: null, tags: [], sources: [], featured: false, updatedAt: null };
+  return { ...(m ?? { pageId, categoryId: null, tags: [], sources: [], featured: false, updatedAt: null }), tagItems: await tagsOfOne(db, 'page', pageId) };
 }
 
 export async function setMeta(db: Db, pageId: string, data: { categoryId: string | null; tags: string[]; sources: Source[]; featured: boolean }, actorId: string) {
@@ -224,11 +228,16 @@ export async function setMeta(db: Db, pageId: string, data: { categoryId: string
     const [c] = await db.select({ id: mediaCategories.id }).from(mediaCategories).where(eq(mediaCategories.id, data.categoryId));
     if (!c) throw AppError.badRequest('UNKNOWN_CATEGORY', 'Rubrique inconnue.');
   }
-  const [m] = await db
-    .insert(mediaArticleMeta)
-    .values({ pageId, ...data })
-    .onConflictDoUpdate({ target: mediaArticleMeta.pageId, set: data })
-    .returning();
-  await audit(db, { actorId, action: 'media.meta_updated', targetType: 'cms_page', targetId: pageId });
-  return m!;
+  return db.transaction(async (tx) => {
+    const chosen = await resolveStaffTags(tx, 'page', data.tags, 'theme', actorId);
+    const values = { ...data, tags: chosen.map((t) => t.slug) };
+    const [m] = await tx
+      .insert(mediaArticleMeta)
+      .values({ pageId, ...values })
+      .onConflictDoUpdate({ target: mediaArticleMeta.pageId, set: values })
+      .returning();
+    await setContentTags(tx, 'page', pageId, { manual: chosen });
+    await audit(tx, { actorId, action: 'media.meta_updated', targetType: 'cms_page', targetId: pageId });
+    return { ...m!, tagItems: await tagsOfOne(tx, 'page', pageId) };
+  });
 }

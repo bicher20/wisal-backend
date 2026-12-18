@@ -296,7 +296,7 @@ const leadColumns = {
 
 export async function listLeads(
   db: Db,
-  f: { stage?: string; rubric?: Rubric; assignee?: string; overdue?: boolean; q?: string; limit: number; offset: number },
+  f: { stage?: string; rubric?: Rubric; assignee?: string; overdue?: boolean; q?: string; label?: string; limit: number; offset: number },
   restrictToAssignee?: string,
 ) {
   const where: SQL[] = [];
@@ -305,6 +305,7 @@ export async function listLeads(
   if (f.rubric) where.push(eq(leads.rubric, f.rubric));
   if (f.assignee === 'none') where.push(isNull(leads.assigneeId));
   else if (f.assignee) where.push(eq(leads.assigneeId, f.assignee));
+  if (f.label) where.push(sql`exists (select 1 from crm_label_links cl where cl.lead_id = ${leads.id} and cl.label_id = ${f.label}::uuid)`);
   if (f.overdue) where.push(and(isNull(leads.firstContactAt), isNull(leads.closedAt), lt(leads.slaDueAt, new Date()))!);
   if (f.q) {
     const like = `%${f.q.replace(/[%_]/g, '')}%`;

@@ -9,7 +9,7 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
 import { tagSlug } from '../tags/tags.normalize.js';
-import { setScheme } from './taxonomy.cache.js';
+import { dropScheme, setScheme } from './taxonomy.cache.js';
 import { isLockedCode, SCHEMES, type SchemeDef, type Usage } from './taxonomy.registry.js';
 
 export type Term = typeof taxonomyTerms.$inferSelect;
@@ -35,7 +35,10 @@ async function ordered(db: DbOrTx, scheme: string, includeArchived = true): Prom
 export async function refreshCache(db: DbOrTx, only?: string) {
   for (const scheme of only ? [only] : Object.keys(SCHEMES)) {
     const rows = await ordered(db, scheme);
-    if (!rows.length) continue; // schéma pas encore migré : repli sur la liste historique
+    if (!rows.length) {
+      dropScheme(scheme); // schéma vide (pas encore migré) : repli sur la liste historique
+      continue;
+    }
     const byId = new Map(rows.map((r) => [r.id, r.code]));
     setScheme(
       scheme,

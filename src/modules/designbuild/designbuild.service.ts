@@ -1,3 +1,4 @@
+import { resolveStaffTags, setContentTags, tagFilterConditions, tagsOf, tagsOfOne } from '../tags/tags.service.js';
 import { isActiveCode } from '../taxonomy/taxonomy.cache.js';
 import { randomUUID } from 'node:crypto';
 import { and, arrayContains, asc, count, desc, eq, ilike, inArray, or, sql, type SQL } from 'drizzle-orm';
@@ -719,14 +720,15 @@ function publicInspiration(i: typeof inspirations.$inferSelect) {
   };
 }
 
-export async function listInspirations(db: Db, f: { rubric?: Rubric | undefined; tag?: string | undefined; page: number; perPage: number }) {
+export async function listInspirations(db: Db, f: { rubric?: Rubric | undefined; tag?: string[] | undefined; page: number; perPage: number }) {
   const where: SQL[] = [eq(inspirations.status, 'published')];
   if (f.rubric) where.push(eq(inspirations.rubric, f.rubric));
-  if (f.tag) where.push(arrayContains(inspirations.tags, [f.tag]));
+  if (f.tag?.length) where.push(...(await tagFilterConditions(db, 'inspiration', f.tag, sql`${inspirations.id}`)));
   const cond = and(...where);
   const [{ total }] = (await db.select({ total: count() }).from(inspirations).where(cond)) as [{ total: number }];
   const rows = await db.select().from(inspirations).where(cond).orderBy(asc(inspirations.position), desc(inspirations.publishedAt)).limit(f.perPage).offset((f.page - 1) * f.perPage);
-  return { items: rows.map(publicInspiration), total, page: f.page, perPage: f.perPage };
+  const chips = await tagsOf(db, 'inspiration', rows.map((r) => r.id));
+  return { items: rows.map((r) => ({ ...publicInspiration(r), tagItems: chips.get(r.id) ?? [] })), total, page: f.page, perPage: f.perPage };
 }
 
 export async function getInspiration(db: Db, slug: string) {
@@ -737,7 +739,7 @@ export async function getInspiration(db: Db, slug: string) {
     const [p] = await db.select({ slug: proProfiles.slug, name: organizations.name, status: proProfiles.status }).from(proProfiles).innerJoin(organizations, eq(organizations.id, proProfiles.organizationId)).where(eq(proProfiles.id, row.profileId));
     if (p && p.status === 'published') pro = { slug: p.slug, name: p.name };
   }
-  return { ...publicInspiration(row), pro };
+  return { ...publicInspiration(row), tagItems: await tagsOfOne(db, 'inspiration', row.id), pro };
 }
 
 export async function adminListInspirations(db: Db) {
@@ -746,22 +748,30 @@ export async function adminListInspirations(db: Db) {
 }
 
 export async function createInspiration(db: Db, staffId: string, input: { rubric: Rubric; title: string; description: string; tags: string[]; profileId?: string | undefined; position: number }) {
-  const [row] = await db
-    .insert(inspirations)
-    .values({ ...input, profileId: input.profileId ?? null, slug: `${slugify(input.title, 60)}-${randomUUID().slice(0, 6)}`, createdById: staffId })
-    .returning();
-  await audit(db, { actorId: staffId, action: 'inspiration.created', targetType: 'inspiration', targetId: row!.id });
-  return row!;
+  return db.transaction(async (tx) => {
+    const chosen = await resolveStaffTags(tx, 'inspiration', input.tags, 'space', staffId);
+    const [row] = await tx
+      .insert(inspirations)
+      .values({ ...input, tags: chosen.map((t) => t.slug), profileId: input.profileId ?? null, slug: `${slugify(input.title, 60)}-${randomUUID().slice(0, 6)}`, createdById: staffId })
+      .returning();
+    await setContentTags(tx, 'inspiration', row!.id, { manual: chosen });
+    await audit(tx, { actorId: staffId, action: 'inspiration.created', targetType: 'inspiration', targetId: row!.id });
+    return row!;
+  });
 }
 
 export async function updateInspiration(db: Db, staffId: string, id: string, data: Record<string, unknown>) {
   const [cur] = await db.select().from(inspirations).where(eq(inspirations.id, id));
   if (!cur) throw AppError.notFound('Inspiration introuvable.');
   if (data.status === 'published' && !cur.storageKey) throw AppError.badRequest('NO_IMAGE', 'Ajoutez une image avant de publier.');
-  const set = { ...data, ...(data.status === 'published' && !cur.publishedAt ? { publishedAt: new Date() } : {}) };
-  const [row] = await db.update(inspirations).set(set).where(eq(inspirations.id, id)).returning();
-  await audit(db, { actorId: staffId, action: 'inspiration.updated', targetType: 'inspiration', targetId: id, meta: { fields: Object.keys(data) } });
-  return row!;
+  return db.transaction(async (tx) => {
+    const chosen = Array.isArray(data.tags) ? await resolveStaffTags(tx, 'inspiration', data.tags as string[], 'space', staffId) : undefined;
+    const set = { ...data, ...(chosen ? { tags: chosen.map((t) => t.slug) } : {}), ...(data.status === 'published' && !cur.publishedAt ? { publishedAt: new Date() } : {}) };
+    const [row] = await tx.update(inspirations).set(set).where(eq(inspirations.id, id)).returning();
+    if (chosen) await setContentTags(tx, 'inspiration', id, { manual: chosen });
+    await audit(tx, { actorId: staffId, action: 'inspiration.updated', targetType: 'inspiration', targetId: id, meta: { fields: Object.keys(data) } });
+    return row!;
+  });
 }
 
 export async function setInspirationImage(db: Db, staffId: string, id: string, buffer: Buffer) {
