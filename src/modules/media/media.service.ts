@@ -114,6 +114,7 @@ export async function getArticle(db: Db, type: ArticleType, slug: string) {
   const faq = blocks.filter((b) => b.type === 'faq').flatMap((b) => (b.items as { question: string; answer: string }[]) ?? []);
   return {
     type,
+    isExample: p.page.isExample,
     slug: p.page.slug,
     path: articlePath(type, p.page.slug),
     title: p.page.title,

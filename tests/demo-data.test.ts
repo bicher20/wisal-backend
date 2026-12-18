@@ -49,6 +49,11 @@ describe('données d’exemple (démo client)', () => {
     expect(byId.get(exListing.id)).toBe(true);
     expect(byId.get(realListing.id)).toBe(false);
     expect((await ag.get(`/api/immo/listings/${exListing.slug}`)).body.isExample).toBe(true);
+    // Actualités : la fiche article porte aussi le marquage
+    const { createPage } = await import('../src/modules/cms/cms.service.js');
+    const page = await createPage(db, { type: 'article', slug: 'exemple-article', title: 'Article d’exemple', locale: 'fr', blocks: [], status: 'published', publishedAt: new Date(), isExample: true } as never, exListing.ownerId);
+    expect(page.id).toBeTruthy();
+    expect((await ag.get('/api/media/articles/article/exemple-article')).body.isExample).toBe(true);
     const events = await ag.get('/api/campus/events');
     expect(events.body.items[0]).toMatchObject({ slug: 'exemple-forum', isExample: true });
   });
