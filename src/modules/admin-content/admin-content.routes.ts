@@ -39,7 +39,7 @@ adminContentRouter.get('/owners', validate({ query: s.ownersQuery }), async (req
 });
 adminContentRouter.get('/organizations', validate({ query: s.organizationsQuery }), async (req, res) => {
   const q = req.validatedQuery as z.infer<typeof s.organizationsQuery>;
-  res.json({ items: await svc.searchOrganizations(db, q.q, q.type) });
+  res.json({ items: await svc.searchOrganizations(db, q.q, q.type, q.limit) });
 });
 
 // ----------------------------------------------------------------- Annonces

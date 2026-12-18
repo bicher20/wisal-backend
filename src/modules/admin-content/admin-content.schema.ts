@@ -83,7 +83,7 @@ export const trashQuery = z.object({
 });
 
 export const historyQuery = z.object({
-  targetType: z.enum(['listing', 'academy_course', 'academy_session', 'cms_page']),
+  targetType: z.enum(['listing', 'academy_course', 'academy_session', 'cms_page', 'organization']),
   targetId: z.uuid(),
 });
 
@@ -91,4 +91,5 @@ export const ownersQuery = z.object({ q: z.string().trim().min(2).max(100) });
 export const organizationsQuery = z.object({
   q: z.string().trim().max(100).optional(),
   type: z.enum(['cabinet', 'agency', 'supplier', 'lab', 'training_org', 'advertiser', 'design_firm', 'contractor']).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
 });

@@ -96,7 +96,7 @@ describe('Contenus des rubriques par l’équipe (admin-crud)', () => {
     // L'annonceur retrouve l'annonce dans son espace
     const mine = await practitioner.get('/api/immo/my-listings');
     expect(mine.body.items.map((l: { id: string }) => l.id)).toContain(id);
-    const [{ organizationId }] = await db.select({ organizationId: listings.organizationId }).from(listings).where(eq(listings.id, id));
+    const { organizationId } = (await db.select({ organizationId: listings.organizationId }).from(listings).where(eq(listings.id, id)))[0]!;
     expect(organizationId).toBe((await db.select().from(memberships).where(eq(memberships.userId, ownerId)))[0]!.organizationId);
 
     // Publication sans photo refusée, puis photo, puis publication
