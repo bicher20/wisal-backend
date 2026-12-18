@@ -109,7 +109,7 @@ adminCmsRouter.post('/menus/:key/versions/:version/restore', validate({ params: 
 
 adminCmsRouter.post('/media', mediaUpload.single('file'), async (req, res) => {
   if (!req.file) throw AppError.badRequest('NO_FILE', 'Aucune image reçue.');
-  res.status(201).json(await svc.uploadMedia(req.file.buffer));
+  res.status(201).json(await svc.uploadMedia(db, req.file.buffer, req.auth!.userId));
 });
 
 const templateKey = z.object({ key: z.enum(Object.keys(EMAIL_TEMPLATE_KEYS) as [keyof typeof EMAIL_TEMPLATE_KEYS]) });

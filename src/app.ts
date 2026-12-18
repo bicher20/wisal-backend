@@ -23,6 +23,7 @@ import { adminEquipRouter, equipRouter } from './modules/equip/equip.routes.js';
 import { accountRouter, adminVerificationsRouter } from './modules/account/account.routes.js';
 import { adminCmsRouter, cmsRouter } from './modules/cms/cms.routes.js';
 import { adminContentRouter, contentCacheMiddleware, contentRouter } from './modules/content/content.routes.js';
+import { adminMediathequeRouter } from './modules/mediatheque/mediatheque.routes.js';
 import { adminMediaRouter, mediaRouter } from './modules/media/media.routes.js';
 import { adminRouter } from './modules/admin/admin.routes.js';
 import { adminDesignBuildRouter, inspirationsRouter, projectsRouter, prosRouter } from './modules/designbuild/designbuild.routes.js';
@@ -178,6 +179,7 @@ export function createApp() {
   api.use('/admin/emails', adminEmailsRouter);
   api.use('/content', contentRouter);
   api.use('/admin/content', adminContentRouter);
+  api.use('/admin/mediatheque', adminMediathequeRouter);
   api.use('/admin', adminRouter);
   app.use('/api', api);
 

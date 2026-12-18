@@ -18,6 +18,9 @@ export const RESERVED_SLUGS = new Set(['guides', 'categorie', 'recherche', 'rss'
 const href = z.string().trim().max(500).refine((v) => v.startsWith('/') || /^https:\/\//.test(v) || /^mailto:|^tel:/.test(v), 'Lien interne (/…) ou https:// attendu.');
 const text = (max: number) => z.string().trim().max(max);
 const mediaKey = z.string().regex(/^cms\/[a-z0-9-]+$/);
+/** Liens vidéo acceptés (l'identifiant est extrait par le site) */
+export const YOUTUBE_URL = /^https:\/\/(www\.|m\.)?(youtube\.com\/(watch\?v=|shorts\/|embed\/)|youtu\.be\/|youtube-nocookie\.com\/embed\/)[A-Za-z0-9_-]{11}([?&#].*)?$/;
+export const VIMEO_URL = /^https:\/\/(www\.|player\.)?vimeo\.com\/(video\/)?\d{6,12}([/?#].*)?$/;
 
 /** Bibliothèque de blocs : l'équipe assemble des pages sans pouvoir casser le design. */
 export const blockSchema = z.discriminatedUnion('type', [
@@ -29,6 +32,8 @@ export const blockSchema = z.discriminatedUnion('type', [
     ctaLabel: text(40).optional(),
     ctaHref: href.optional(),
     image: mediaKey.optional(),
+    /** Vidéo courte hébergée en fond (muette, en boucle ; remplacée par son affiche si « réduire les animations ») */
+    video: mediaKey.optional(),
     withSearch: z.boolean().default(false),
     /** Recherche par ville : libellé pour les lecteurs d'écran et exemple affiché dans le champ */
     searchLabel: text(40).optional(),
@@ -65,6 +70,16 @@ export const blockSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('intro'), eyebrow: text(80).optional(), title: text(160).min(3), text: text(400).optional() }),
   /** Encadré de mention (mention légale, avertissement) */
   z.strictObject({ type: z.literal('notice'), label: text(60).optional(), text: text(1000).min(3) }),
+  /**
+   * Vidéo : YouTube (lue via youtube-nocookie.com) ou Vimeo (dnt), chargée seulement au clic (façade légère),
+   * ou vidéo courte hébergée par Wisal (médiathèque : MP4 compressé + affiche).
+   */
+  z
+    .strictObject({ type: z.literal('video'), source: z.enum(['youtube', 'vimeo', 'file']), url: z.string().trim().max(300).optional(), media: mediaKey.optional(), title: text(120).min(3), caption: text(200).optional() })
+    .refine((v) => (v.source === 'file' ? Boolean(v.media) : Boolean(v.url && (v.source === 'youtube' ? YOUTUBE_URL : VIMEO_URL).test(v.url))), {
+      path: ['url'],
+      message: 'Lien YouTube ou Vimeo invalide (ou vidéo de la médiathèque manquante).',
+    }),
   /** Emplacement du contenu propre à la rubrique (simulateur, annuaire, résultats) : déplaçable, jamais supprimé */
   z.strictObject({ type: z.literal('main') }),
 ]);

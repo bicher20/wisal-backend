@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { layout } from '../../shared/email/templates.js';
 import { htmlToText } from '../../shared/email/design/text.js';
 import { and, asc, desc, eq, lte, sql, type SQL } from 'drizzle-orm';
@@ -8,7 +7,7 @@ import { cmsTags, requestSiteRevalidation } from '../../shared/revalidate.js';
 import { storage } from '../../shared/storage/storage.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
-import { processImage } from '../uploads/images.js';
+import { mediaFor, uploadAsset } from '../mediatheque/mediatheque.service.js';
 import { articlePath, listCategories as mediaCategories } from '../media/media.service.js';
 import { cleanHtml, RUBRIC_PAGE_PREFIX, type Locale } from './cms.schema.js';
 
@@ -140,6 +139,8 @@ export async function getPublishedPage(db: Db, type: Page['type'], slug: string,
   if (!p) throw AppError.notFound('Page introuvable.');
   return {
     ...publicPage(p),
+    // Texte alternatif, point focal, version et adresses des images et vidéos citées (médiathèque)
+    media: await mediaFor(db, p.blocks, p.coverKey, p.seo),
     availableLocales: visible.map((r) => r.locale).sort(),
     ...(p.locale !== locale ? { requestedLocale: locale } : {}),
     ...(preview ? { status: p.status } : {}),
@@ -203,12 +204,10 @@ export async function restoreMenuVersion(db: Db, key: string, version: number, a
   return setMenu(db, key, parse(v.value), actorId);
 }
 
-export async function uploadMedia(buffer: Buffer) {
-  const img = await processImage(buffer);
-  const key = `cms/${randomUUID()}`;
-  await storage.put('public', `${key}-lg.webp`, img.large, 'image/webp');
-  await storage.put('public', `${key}-sm.webp`, img.small, 'image/webp');
-  return { key, ...mediaUrl(key)!, width: img.width, height: img.height };
+/** Image envoyée depuis un champ du CMS : enregistrée dans la médiathèque (réutilisable, remplaçable partout). */
+export async function uploadMedia(db: Db, buffer: Buffer, actorId: string) {
+  const a = await uploadAsset(db, buffer, 'image', {}, actorId);
+  return { key: a.key, large: a.large, small: a.small, width: a.width, height: a.height };
 }
 
 /** Modèle d'email modifié dans l'admin, avec variables {{prenom}} remplacées (valeurs échappées), dans l'enveloppe commune. Sinon null (texte par défaut). */

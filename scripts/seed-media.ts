@@ -155,7 +155,7 @@ let created = 0;
 for (const [i, a] of ARTICLES.entries()) {
   const [exists] = await db.select({ id: cmsPages.id }).from(cmsPages).where(and(eq(cmsPages.type, a.type), eq(cmsPages.slug, a.slug)));
   if (exists) continue;
-  const media = await uploadMedia(await coverImage(i));
+  const media = await uploadMedia(db, await coverImage(i), author!.id);
   const blocks = a.blocks.map((b) => (b.type === 'rich_text' ? { ...b, html: cleanHtml(b.html as string) } : b));
   const page = await createPage(db, { type: a.type, slug: a.slug, title: a.title, excerpt: a.excerpt, coverKey: media.key, rubric: a.rubric, city: null, blocks, seo: { noindex: false } }, author!.id);
   const [cat] = await db.select({ id: mediaCategories.id }).from(mediaCategories).where(eq(mediaCategories.slug, a.category));
