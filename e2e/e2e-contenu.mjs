@@ -6,6 +6,8 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { deflateRawSync } from 'node:zlib';
+import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import puppeteer from 'puppeteer-core';
 import { totp } from './totp.mjs';
 import { ADMIN, API, apiClient, BACKEND_DIR, CHROME, E2E_DIR, logMark, otpFor, psql, SITE, sleep } from './e2e-env.mjs';
@@ -36,6 +38,7 @@ const page = await browser.newPage();
 await page.setViewport({ width: 1440, height: 900 });
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message.slice(0, 300)));
+page.on('console', (m) => m.type() === 'error' && console.log('console:', m.text().slice(0, 300)));
 page.setDefaultTimeout(120000);
 page.setDefaultNavigationTimeout(240000);
 const waitText = (t, ms = 120000) => page.waitForFunction((t) => document.body.innerText.includes(t), { timeout: ms }, t);
@@ -80,12 +83,15 @@ try {
   for (const c of await page.cookies(API)) call.jar.set(c.name, c.value);
 
   // ------------------------------------------------------------ 1. Libellé du menu (écran « Libellés et listes »)
+  // Point de départ connu : texte d'origine (un passage précédent a pu le laisser modifié)
+  await call('/api/admin/content/entries/menu.more', { method: 'DELETE' });
   await waitText('Libellés et listes');
   await page.type('input[placeholder="Chercher un texte ou une clé"]', 'menu.more');
   await page.keyboard.press('Enter');
   await waitText('bouton qui ouvre les autres rubriques');
   await clickText('button', 'Modifier');
   await waitText('Texte d’origine : Plus');
+  await sleep(600);
   const input = await page.waitForSelector('.ant-drawer-open input#fr');
   await input.click({ clickCount: 3 });
   await input.type('Autres rubriques');
@@ -105,10 +111,14 @@ try {
   await page.keyboard.press('Enter');
   await waitText('Encore plus');
   await clickText('button', 'Modifier');
+  // Tiroir chargé (bouton actif) et ouvert avant de cliquer
+  await page.waitForFunction(() => [...document.querySelectorAll('.ant-drawer-open button')].some((b) => b.textContent?.includes('Historique') && !b.disabled));
+  await sleep(600);
   await clickText('.ant-drawer-open button', 'Historique');
-  await waitText('Version 2');
+  await waitText('Actuelle', 30000);
   await shot('1-historique');
-  await clickText('.ant-drawer-open a', 'Rétablir');
+  // Première ligne « Rétablir » = version juste avant l'actuelle (« Autres rubriques »)
+  await page.evaluate(() => [...document.querySelectorAll('.ant-drawer-open a')].find((a) => a.textContent?.trim() === 'Rétablir')?.click());
   await clickText('.ant-popconfirm button', 'Rétablir');
   await waitText('Version rétablie');
   ms = await siteShows('/', '>Autres rubriques</summary>');
@@ -153,17 +163,26 @@ try {
   ok(`retour à la version ${previous.version} de l’accueil : titre d’origine revenu en ${(ms / 1000).toFixed(1)} s`);
 
   // ------------------------------------------------------------ 3. Lien du menu (écran « Menus et pied de page »)
-  const header = (await call('/api/cms/menus/header')).items;
+  // Point de départ connu (un passage interrompu a pu laisser le libellé modifié)
+  let header = (await call('/api/cms/menus/header')).items;
+  if (header.some((l) => l.label === 'Formations continues')) {
+    header = header.map(({ label, ...l }) => (l.rubric === 'academy' ? l : { ...l, ...(label ? { label } : {}) }));
+    await call('/api/admin/cms/menus/header', { method: 'PUT', body: { items: header } });
+    header = (await call('/api/cms/menus/header')).items;
+  }
   const renamed = header.map((l) => (l.rubric === 'academy' ? { ...l, label: 'Formations continues' } : l));
   await call('/api/admin/cms/menus/header', { method: 'PUT', body: { items: renamed } });
   ms = await siteShows('/', '>Formations continues</a>');
   ok(`menu principal : « Formation » → « Formations continues » visible en ${(ms / 1000).toFixed(1)} s`);
+  await page.bringToFront();
   await page.goto(ADMIN + '/cms/menus', { waitUntil: 'domcontentloaded' });
   await waitText('Formations continues');
   await shot('3-menus');
   const mv = (await call('/api/admin/cms/menus/header/versions')).items;
-  await call(`/api/admin/cms/menus/header/versions/${mv[1]?.version ?? mv[0].version}/restore`, { method: 'POST' });
-  if (mv.length < 2) await call('/api/admin/cms/menus/header', { method: 'PUT', body: { items: header } });
+  // Version précédente = celle dont le contenu est le menu d'avant la modification
+  const prev = mv.slice(1).find((v) => JSON.stringify(v.items) === JSON.stringify(header));
+  if (prev) await call(`/api/admin/cms/menus/header/versions/${prev.version}/restore`, { method: 'POST' });
+  else await call('/api/admin/cms/menus/header', { method: 'PUT', body: { items: header } });
   ms = await siteShows('/', '>Formations continues</a>', { present: false });
   ok(`menu : version précédente rétablie en ${(ms / 1000).toFixed(1)} s`);
 
@@ -200,13 +219,68 @@ try {
   await siteShows('/transfer', 'Au-delà de 4 millions MAD', { present: false });
   ok('statut et liste d’options : textes d’origine rétablis, historique conservé');
 
+  // ------------------------------------------------------------ 6. Images et vidéos (médiathèque, #54)
+  const sendFile = async (url, buf, name, type) => {
+    const fd = new FormData();
+    fd.append('file', new Blob([buf], { type }), name);
+    fd.append('title', name);
+    return call(url, { form: fd });
+  };
+  const png = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=0x054a87:s=800x600', '-frames:v', '1', '-f', 'image2pipe', '-vcodec', 'png', '-']);
+  const img = await sendFile('/api/admin/mediatheque', png, 'cabinet.png', 'image/png');
+  await call(`/api/admin/mediatheque/${img.id}`, { method: 'PATCH', body: { alt: `Salle de soins ${stamp}`, focalX: 25, focalY: 70 } });
+  const vidFile = `${tmpdir()}/e2e-contenu-${stamp}.mp4`;
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=10:duration=3', '-c:v', 'libx264', '-preset', 'ultrafast', vidFile]);
+  const vid = await sendFile('/api/admin/mediatheque', readFileSync(vidFile), 'visite.mp4', 'video/mp4');
+  if (vid.kind !== 'video' || !vid.poster) throw new Error('vidéo non compressée');
+  ok(`médiathèque : image (texte alternatif, point focal 25 % / 70 %) et vidéo de 3 s compressée (H.264 sans son, ${vid.durationS} s, ${vid.width}×${vid.height}, affiche)`);
+  const withMedia = [
+    ...original,
+    { type: 'image', image: img.key, alt: `Salle de soins ${stamp}` },
+    { type: 'video', source: 'youtube', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', title: `Présentation ${stamp}` },
+    { type: 'video', source: 'file', media: vid.key, title: 'Visite du cabinet' },
+  ];
+  await call(`/api/admin/cms/pages/${home.id}`, { method: 'PATCH', body: { blocks: withMedia } });
+  ms = await siteShows('/', `Salle de soins ${stamp}`);
+  let h = await fetch(SITE + '/').then((r) => r.text());
+  if (!h.includes('object-position:25% 70%')) throw new Error('point focal absent du rendu');
+  if (h.includes('youtube-nocookie.com/embed')) throw new Error('lecteur YouTube chargé avant le clic');
+  if (!h.includes(`${vid.key}.mp4?v=1`)) throw new Error('vidéo hébergée absente');
+  ok(`accueil : image avec texte alternatif et point focal, vidéo YouTube en façade (aucun lecteur avant le clic), vidéo hébergée — visibles en ${(ms / 1000).toFixed(1)} s`);
+  await site.bringToFront();
+  await site.setViewport({ width: 1440, height: 900 });
+  await site.goto(SITE + '/', { waitUntil: 'domcontentloaded' });
+  const btn = await site.waitForSelector(`button[aria-label="Lire la vidéo : Présentation ${stamp}"]`);
+  await btn.evaluate((b) => b.scrollIntoView());
+  await btn.click();
+  await site.waitForSelector('iframe[src^="https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"]');
+  ok('clic sur la vidéo : lecteur youtube-nocookie.com inséré (autorisé par la CSP)');
+  const csp = (await fetch(SITE + '/')).headers.get('content-security-policy') ?? '';
+  if (!/frame-src[^;]*youtube-nocookie\.com/.test(csp) || !/frame-src[^;]*player\.vimeo\.com/.test(csp)) throw new Error('CSP sans les lecteurs vidéo');
+  await site.screenshot({ path: `${SHOTS}/6-videos.png`, fullPage: true });
+  const replaced = await sendFile(`/api/admin/mediatheque/${img.id}/replace`, execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=0xc2410c:s=800x600', '-frames:v', '1', '-f', 'image2pipe', '-vcodec', 'png', '-']), 'orange.png', 'image/png');
+  if (replaced.version !== 2) throw new Error('remplacement sans nouvelle version');
+  ms = await siteShows('/', `${encodeURIComponent(img.key + '-lg.webp?v=2').replace(/%2F/g, '%2F')}`).catch(() => siteShows('/', `${img.key}-lg.webp?v=2`));
+  ok(`image remplacée partout : nouvelle version servie par le site en ${(ms / 1000).toFixed(1)} s`);
+  const del = await call(`/api/admin/mediatheque/${img.id}`, { method: 'DELETE' }).then(() => 'supprimé', (e) => e.message);
+  if (!del.includes('409')) throw new Error('média utilisé supprimé');
+  ok('suppression d’un média utilisé refusée');
+  await call(`/api/admin/cms/pages/${home.id}`, { method: 'PATCH', body: { blocks: original } });
+  await siteShows('/', `Salle de soins ${stamp}`, { present: false });
+  await call(`/api/admin/mediatheque/${img.id}`, { method: 'DELETE' });
+  await call(`/api/admin/mediatheque/${vid.id}`, { method: 'DELETE' });
+  ok('accueil rétabli ; médias devenus inutilisés supprimés');
+
   // ------------------------------------------------------------ Tour des écrans
-  for (const [p, t] of [['/cms/blocs', 'Pages et blocs'], ['/cms/libelles', 'Libellés et listes'], ['/cms/menus', 'Menus du site'], [`/cms/pages/${home.id}`, 'Aperçu mobile']]) {
+  await page.bringToFront();
+  for (const [p, t] of [['/cms/blocs', 'Pages et blocs'], ['/cms/libelles', 'Libellés et listes'], ['/cms/menus', 'Menus du site'], ['/cms/medias', 'Médiathèque'], [`/cms/pages/${home.id}`, 'Aperçu mobile']]) {
     await page.goto(ADMIN + p, { waitUntil: 'domcontentloaded' });
     await waitText(t);
+    await page.waitForFunction(() => !document.querySelector('.ant-skeleton, .ant-spin-spinning'), { timeout: 60000 });
+    await sleep(500);
     await shot(`ecran-${p.split('/').pop()}`);
   }
-  ok('écrans Pages et blocs, Libellés et listes, Menus, éditeur (boutons d’aperçu) affichés');
+  ok('écrans Pages et blocs, Libellés et listes, Menus, Médiathèque, éditeur (boutons d’aperçu) affichés');
   const audit = psql(`select count(*) from audit_logs where action like 'content.%' or action like 'cms.menu_%' or action = 'cms.page_updated'`);
   if (Number(audit) < 6) throw new Error('journal d’audit incomplet');
   ok(`journal d’audit : ${audit} entrées de contenu`);
