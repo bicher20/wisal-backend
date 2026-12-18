@@ -472,7 +472,7 @@ try {
 
   if (want('corbeille')) {
     // Deux offres d'emploi au nom du praticien, actions groupées, export CSV, suppression définitive (super admin)
-    const titles = [`Offre groupée A E2E ${tag}`, `Offre groupée B E2E ${tag}`];
+    const titles = [`Offre ${tag} groupée A (E2E)`, `Offre ${tag} groupée B (E2E)`];
     for (const t of titles) {
       psql(
         `insert into listings (rubric, transaction, category, title, slug, description, city, owner_id, status, details) values ('career', 'cdi', 'secretary', ${q(t)}, ${q('grp-' + tag + '-' + Math.random().toString(36).slice(2, 8))}, 'Cabinet à Rabat recherche secrétaire médicale en CDI, accueil et gestion des rendez-vous, expérience appréciée.', 'Rabat', ${q(practitioner.id)}, 'draft', '{"experienceLevel":"experienced","schedule":"full_time"}')`,
@@ -481,13 +481,13 @@ try {
     await page.goto(ADMIN + '/career', { waitUntil: 'domcontentloaded' });
     await waitText(titles[0]);
     const search = await page.waitForSelector('[data-testid="listing-search"] input');
-    await search.type(`Offre groupée`);
+    await search.type(`Offre ${tag} groupée`);
     await page.keyboard.press('Enter');
     await until(async () => (await page.$$eval('.ant-table-tbody tr.ant-table-row', (rows) => rows.length)) === 2, 'filtre de recherche', 60);
     await page.$$eval('.ant-table-tbody tr.ant-table-row .ant-checkbox-input', (els) => els.forEach((e) => e.click()));
     await clickText('[data-testid="bulk-bar"] button', 'Publier');
     await confirmModal('Publier');
-    await until(() => psql(`select count(*) from listings where title like ${q('Offre groupée % E2E ' + tag)} and status = 'published'`) === '2', 'publication groupée');
+    await until(() => psql(`select count(*) from listings where title like ${q('Offre ' + tag + ' groupée %')} and status = 'published'`) === '2', 'publication groupée');
     ok('actions groupées : 2 offres publiées');
     rmSync(DL, { recursive: true, force: true });
     mkdirSync(DL, { recursive: true });
@@ -500,7 +500,7 @@ try {
     await page.$$eval('.ant-table-tbody tr.ant-table-row .ant-checkbox-input', (els) => els.forEach((e) => e.checked || e.click()));
     await clickText('[data-testid="bulk-bar"] button', 'Mettre à la corbeille');
     await confirmModal('Mettre à la corbeille');
-    await until(() => psql(`select count(*) from content_trash t join listings l on l.id = t.target_id where l.title like ${q('Offre groupée % E2E ' + tag)}`) === '2', 'corbeille groupée');
+    await until(() => psql(`select count(*) from content_trash t join listings l on l.id = t.target_id where l.title like ${q('Offre ' + tag + ' groupée %')}`) === '2', 'corbeille groupée');
     ok('actions groupées : 2 offres à la corbeille');
     const idA = psql(`select id from listings where title = ${q(titles[0])}`);
     await page.goto(ADMIN + '/corbeille', { waitUntil: 'domcontentloaded' });
