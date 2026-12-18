@@ -170,7 +170,7 @@ export const SCHEME_KEYS = Object.keys(SCHEMES) as [string, ...string[]];
 export const DEDICATED_CATEGORY_TABLES = [
   { rubric: 'equip', label: 'Équipement : catégories du catalogue', adminPath: '/equip/categories' },
   { rubric: 'supply', label: 'Fournitures : catégories du catalogue', adminPath: '/supply/categories' },
-  { rubric: 'media', label: 'Actualités : rubriques éditoriales', adminPath: '/media/categories' },
+  { rubric: 'media', label: 'Actualités : rubriques éditoriales', adminPath: '/media' },
 ];
 
 export const isLockedCode = (def: SchemeDef, code: string) => def.locked === '*' || def.locked.includes(code);
