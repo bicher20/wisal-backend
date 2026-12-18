@@ -267,7 +267,7 @@ export async function createOrder(
   for (const m of members.filter((x) => x.role === 'owner' || x.role === 'admin')) {
     await sendMail({
       to: m.email,
-      ...orderEmail({ title: 'Nouveau bon de travail', intro: `Bonjour ${m.firstName}, un praticien vous a envoyé un bon de travail sur Wisal Lab.`, reference: order.reference, workType: WORK_TYPES[input.workType]!.label, link: orderLink(order.id) }),
+      ...orderEmail({ title: 'Nouveau bon de travail', intro: `Bonjour ${m.firstName}, un praticien vous a envoyé un bon de travail sur Wisal.`, reference: order.reference, workType: WORK_TYPES[input.workType]!.label, link: orderLink(order.id) }),
       tag: 'lab_order_received',
     }).catch(() => undefined);
   }

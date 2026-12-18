@@ -8,8 +8,9 @@ export const RUBRICS = [
 export type Rubric = (typeof RUBRICS)[number];
 
 export const RUBRIC_LABELS: Record<Rubric, string> = {
-  immo: 'Immo', transfer: 'Transfer', finance: 'Finance', equip: 'Equip', career: 'Career', academy: 'Academy',
-  design: 'Design', build: 'Build', supply: 'Supply', campus: 'Campus', lab: 'Lab', media: 'Media',
+  // Libellés en français depuis le 18/12/2026 (identiques au menu du site)
+  immo: 'Immobilier', transfer: 'Cession de cabinets', finance: 'Financement', equip: 'Équipement', career: 'Emploi', academy: 'Formation',
+  design: 'Aménagement', build: 'Travaux', supply: 'Fournitures', campus: 'Campus', lab: 'Laboratoires', media: 'Actualités',
 };
 
 /** Provenance du lead (UTM, page d'arrivée, référent) : enregistrée sur chaque demande. */
