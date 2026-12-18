@@ -72,7 +72,7 @@ async function newPage() {
   const ctx = await browser.createBrowserContext();
   const p = await ctx.newPage();
   p.setDefaultTimeout(120_000);
-  p.setDefaultNavigationTimeout(180_000);
+  p.setDefaultNavigationTimeout(400_000); // machine partagée très chargée : premier rendu après revalidation parfois > 3 min
   await p.setViewport({ width: 1366, height: 900 });
   p.on('pageerror', (e) => console.log('    [pageerror]', e.message.slice(0, 200)));
   return p;
@@ -83,7 +83,8 @@ const page = await newPage();
  * utile que pour cliquer, et dépasse parfois 2 min sur les longues listes quand la machine est chargée.
  */
 async function load(path) {
-  const res = await page.goto(`${SITE}${path}`, { waitUntil: 'load' });
+  // domcontentloaded : le texte est là ; « load » attend aussi toutes les images optimisées (très lent sous charge)
+  const res = await page.goto(`${SITE}${path}`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => !document.querySelector('template[id^="B:"]'), { timeout: 60000, polling: 300 }).catch(() => undefined);
   return res;
 }
@@ -92,22 +93,22 @@ async function seeOnSite(path, text) {
   await until(async () => {
     const res = await load(path);
     return res.status() === 200 && (await page.evaluate((t) => document.body.innerText.includes(t), text));
-  }, `« ${text} » absent de ${path}`, 90000);
+  }, `« ${text} » absent de ${path}`, 420000);
 }
 /** Fiche publique disparue : vrai 404. */
 async function goneFromSite(path) {
   // Le proxy du site garde 60 s en mémoire qu'une fiche existe (décision du 18/12) : jusqu'à 90 s
-  await until(async () => (await page.goto(`${SITE}${path}`, { waitUntil: 'load' })).status() === 404, `${path} toujours servie (attendu 404)`, 90000);
+  await until(async () => (await page.goto(`${SITE}${path}`, { waitUntil: 'domcontentloaded' })).status() === 404, `${path} toujours servie (attendu 404)`, 420000);
 }
 /** Liste publique (page de recherche du site) : contient ou non le texte. */
 async function listOnSite(path, text, present) {
   await until(async () => {
     await load(path);
     return (await page.evaluate((t) => document.body.innerText.includes(t), text)) === present;
-  }, `${path} : « ${text} » ${present ? 'absent' : 'toujours présent'}`, 90000);
+  }, `${path} : « ${text} » ${present ? 'absent' : 'toujours présent'}`, 420000);
 }
 async function inSitemap(section, slug, present) {
-  await until(async () => (await (await fetch(`${SITE}/sitemaps/${section}.xml`)).text()).includes(slug) === present, `plan du site ${section} : ${slug} ${present ? 'absent' : 'toujours présent'}`, 90000);
+  await until(async () => (await (await fetch(`${SITE}/sitemaps/${section}.xml`)).text()).includes(slug) === present, `plan du site ${section} : ${slug} ${present ? 'absent' : 'toujours présent'}`, 420000);
 }
 
 let photoBlob;

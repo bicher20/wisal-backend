@@ -48,7 +48,7 @@ import {
 } from '../src/db/schema.js';
 import { createCourseSchema, createSessionSchema } from '../src/modules/academy/academy.schema.js';
 import { hashPassword } from '../src/modules/auth/password.js';
-import { orgRef, PLATFORM, userRef } from '../src/modules/authz/authz.service.js';
+import { enqueueTuples, orgRef, PLATFORM, userRef } from '../src/modules/authz/authz.service.js';
 import { writeTuples } from '../src/modules/authz/fga.js';
 import { apply, upsertProfile as upsertCandidate } from '../src/modules/career/career.service.js';
 import { campusEventSchema, createJobSchema, profileSchema } from '../src/modules/career/career.schema.js';
@@ -108,6 +108,19 @@ const lockedPassword = await hashPassword(generateToken(32)); // mot de passe in
 type Acc = { user: typeof users.$inferSelect; orgId: string | null };
 const acc = new Map<string, Acc>();
 
+/**
+ * Droits OpenFGA du propriétaire d'une structure : écrits tout de suite (les services vérifient l'accès) ET mis dans
+ * l'outbox, pour qu'une reconstruction du store à partir de l'outbox (OpenFGA en mémoire redémarré) les retrouve.
+ */
+async function grantOwner(userId: string, orgId: string) {
+  const tuples = [
+    { user: PLATFORM, relation: 'platform', object: orgRef(orgId) },
+    { user: userRef(userId), relation: 'owner', object: orgRef(orgId) },
+  ];
+  await writeTuples(tuples, []);
+  await enqueueTuples(db, { writes: tuples });
+}
+
 async function ensureAccount(local: string, firstName: string, lastName: string, accountType: string, org?: { type: string; name: string; city: string }): Promise<Acc> {
   const email = `${local}@${EXAMPLE_EMAIL_DOMAIN}`;
   let [u] = await db.select().from(users).where(eq(users.email, email));
@@ -126,14 +139,7 @@ async function ensureAccount(local: string, firstName: string, lastName: string,
       await db.insert(memberships).values({ userId: u!.id, organizationId: o!.id, role: 'owner' });
       orgId = o!.id;
     }
-    // Droits OpenFGA écrits tout de suite (idempotent) : les services vérifient l'accès à la structure
-    await writeTuples(
-      [
-        { user: PLATFORM, relation: 'platform', object: orgRef(orgId) },
-        { user: userRef(u!.id), relation: 'owner', object: orgRef(orgId) },
-      ],
-      [],
-    );
+    await grantOwner(u!.id, orgId);
   }
   const a = { user: u!, orgId };
   acc.set(local, a);
@@ -493,7 +499,7 @@ for (const [i, p] of D.PROS.entries()) {
   const prof = (await createProProfile(db, a.user.id, v as never)) as { id: string; organizationId?: string };
   const [row] = await db.update(proProfiles).set({ status: 'published', submittedAt: new Date(), publishedAt: new Date(), isExample: true }).where(eq(proProfiles.id, prof.id)).returning();
   await db.update(organizations).set({ isExample: true, verificationStatus: 'approved', verifiedAt: new Date() }).where(eq(organizations.id, row!.organizationId));
-  await writeTuples([{ user: PLATFORM, relation: 'platform', object: orgRef(row!.organizationId) }, { user: userRef(a.user.id), relation: 'owner', object: orgRef(row!.organizationId) }], []);
+  await grantOwner(a.user.id, row!.organizationId);
   await addProPhotos(db, a.user.id, prof.id, [
     { buffer: await illustration(p.rubrics.includes('design') ? 'local' : 'chantier', i), caption: 'Réalisation d’exemple' },
     { buffer: await illustration('chantier', i + 2), caption: 'Chantier d’exemple' },
