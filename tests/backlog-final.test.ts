@@ -306,7 +306,20 @@ describe('À la une acheté en ligne', () => {
     expect(all[1]!.startsAt.getTime()).toBe(all[0]!.endsAt.getTime());
 
     const [p] = await db.select().from(payments).where(eq(payments.reference, again.body.reference));
-    await boss.post(`/api/admin/payments/${p!.id}/refund`, { note: 'Remboursé dans l’espace CMI' }).expect(200);
+    // Revalidation du site configurée : le remboursement retire l'annonce de l'encart sans attendre le cache (#41)
+    const { env } = await import('../src/config/env.js');
+    const { revalidationRequests } = await import('../src/shared/revalidate.js');
+    const savedEnv = { u: env.SITE_REVALIDATE_URL, t: env.REVALIDATE_TOKEN };
+    (env as { SITE_REVALIDATE_URL?: string }).SITE_REVALIDATE_URL = 'http://site.test/api/revalidate';
+    (env as { REVALIDATE_TOKEN?: string }).REVALIDATE_TOKEN = 'r'.repeat(40);
+    revalidationRequests.length = 0;
+    try {
+      await boss.post(`/api/admin/payments/${p!.id}/refund`, { note: 'Remboursé dans l’espace CMI' }).expect(200);
+      expect(revalidationRequests.flat()).toEqual(expect.arrayContaining(['immo-listings', `immo-listing-${l.slug}`]));
+    } finally {
+      (env as { SITE_REVALIDATE_URL?: string }).SITE_REVALIDATE_URL = savedEnv.u;
+      (env as { REVALIDATE_TOKEN?: string }).REVALIDATE_TOKEN = savedEnv.t;
+    }
     const [ended] = await db.select().from(listingPromotions).where(eq(listingPromotions.id, all[1]!.id));
     expect(ended).toMatchObject({ status: 'ended', endedReason: 'rembourse' });
   });

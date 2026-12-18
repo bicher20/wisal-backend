@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import multer from 'multer';
+import { isExistenceProbe } from '../../shared/middlewares/probe.js';
 import { and, asc, desc, eq, gte, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../../db/client.js';
@@ -90,7 +91,7 @@ careerRouter.get('/jobs', validate({ query: searchJobsQuery }), async (req, res)
 });
 
 careerRouter.get('/jobs/:slug', optionalAuth, validate({ params: z.object({ slug: z.string().regex(/^[a-z0-9-]{3,120}$/) }) }), async (req, res) => {
-  const job = await listingsSvc.getListingBySlug(db, 'career', String(req.params.slug), req.auth?.userId);
+  const job = await listingsSvc.getListingBySlug(db, 'career', String(req.params.slug), req.auth?.userId, { countView: !isExistenceProbe(req) });
   // Date de fin de l'offre : JobPosting.validThrough (Google retire l'offre des résultats à cette date)
   const [row] = await db.select({ expiresAt: listings.expiresAt }).from(listings).where(eq(listings.id, job.id));
   res.json({ ...job, expiresAt: row?.expiresAt ?? null });

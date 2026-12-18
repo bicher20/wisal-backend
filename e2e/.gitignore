@@ -1,0 +1,5 @@
+node_modules/
+# Sessions équipe et état local (secrets TOTP, cookies) : jamais versionnés
+.staff-*.json
+captures/
+e2e.env

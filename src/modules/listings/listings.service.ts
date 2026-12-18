@@ -17,6 +17,7 @@ import type { Rubric } from '../leads/leads.schema.js';
 import { notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { processImage } from '../uploads/images.js';
+import { revalidateListings } from './listings.revalidate.js';
 import { defaultSeed, pickFeatured, type PromotionKind } from '../promotions/promotions.service.js';
 import { renderEmailTemplate } from '../cms/cms.service.js';
 
@@ -147,6 +148,7 @@ export async function updateListing(db: Db, listing: Listing, patch: Partial<Lis
     .where(eq(listings.id, listing.id))
     .returning();
   await audit(db, { actorId, action: 'listing.updated', targetType: 'listing', targetId: listing.id, meta: { backToReview } });
+  if (listing.status === 'published') await revalidateListings([listing, updated!]);
   return updated!;
 }
 
@@ -164,10 +166,17 @@ export async function submitListing(db: Db, listing: Listing, actorId: string, o
     .where(eq(listings.id, listing.id))
     .returning();
   await audit(db, { actorId, action: trusted ? 'listing.auto_published' : 'listing.submitted', targetType: 'listing', targetId: listing.id });
+  if (updated!.status === 'published') await revalidateListings([updated!]);
   return updated!;
 }
 
 export async function moderateListing(db: Db, input: { listingId: string; decision: 'approve' | 'reject'; reason?: string | undefined; actorId: string; ip?: string | undefined }) {
+  const updated = await moderateListingTx(db, input);
+  if (updated.status === 'published') await revalidateListings([updated]);
+  return updated;
+}
+
+function moderateListingTx(db: Db, input: { listingId: string; decision: 'approve' | 'reject'; reason?: string | undefined; actorId: string; ip?: string | undefined }) {
   return db.transaction(async (tx) => {
     const [l] = await tx.select().from(listings).where(eq(listings.id, input.listingId)).for('update');
     if (!l) throw AppError.notFound('Annonce introuvable.');
@@ -194,12 +203,14 @@ export async function renewListing(db: Db, listing: Listing, actorId: string) {
   if (!['published', 'expired'].includes(listing.status) || !listing.publishedAt) throw AppError.conflict('INVALID_STATUS', 'Seule une annonce publiée ou expirée peut être prolongée.');
   const [u] = await db.update(listings).set({ ...publishValues(), publishedAt: listing.publishedAt }).where(eq(listings.id, listing.id)).returning();
   await audit(db, { actorId, action: 'listing.renewed', targetType: 'listing', targetId: listing.id });
+  await revalidateListings([u!]);
   return u!;
 }
 
 export async function archiveListing(db: Db, listing: Listing, actorId: string) {
   const [u] = await db.update(listings).set({ status: 'archived' }).where(eq(listings.id, listing.id)).returning();
   await audit(db, { actorId, action: 'listing.archived', targetType: 'listing', targetId: listing.id });
+  if (listing.status === 'published') await revalidateListings([listing]);
   return u!;
 }
 
@@ -403,7 +414,8 @@ export async function searchListings(db: Db, rubric: Rubric, f: SearchFilters, o
 }
 
 /** Détail public par slug (ou aperçu pour l'annonceur et l'équipe si non publiée). */
-export async function getListingBySlug(db: Db, rubric: Rubric, slug: string, viewerId?: string) {
+/** `countView: false` : simple vérification d'existence (proxy 404 du site), sans compter de vue. */
+export async function getListingBySlug(db: Db, rubric: Rubric, slug: string, viewerId?: string, opts: { countView?: boolean } = {}) {
   const [row] = await db
     .select({ l: listings, orgName: organizations.name, orgVerified: organizations.verificationStatus })
     .from(listings)
@@ -415,7 +427,7 @@ export async function getListingBySlug(db: Db, rubric: Rubric, slug: string, vie
   let canEdit = false;
   if (viewerId) canEdit = l.ownerId === viewerId || (await check(viewerId, 'can_edit', listingRef(l.id)));
   if (!live && !canEdit) throw AppError.notFound('Annonce introuvable.');
-  if (live && !canEdit) await db.update(listings).set({ viewsCount: sql`${listings.viewsCount} + 1` }).where(eq(listings.id, l.id));
+  if (live && !canEdit && opts.countView !== false) await db.update(listings).set({ viewsCount: sql`${listings.viewsCount} + 1` }).where(eq(listings.id, l.id));
   const photos = (await photosFor(db, [l.id])).get(l.id) ?? [];
   return {
     ...publicCard({ ...l, orgName: row.orgName, orgVerified: row.orgVerified }, photos),
@@ -552,6 +564,7 @@ export async function runListingLifecycle(db: Db): Promise<{ reminded: number; e
     .update(listings)
     .set({ status: 'expired' })
     .where(and(eq(listings.status, 'published'), lt(listings.expiresAt, new Date())))
-    .returning({ id: listings.id });
+    .returning({ id: listings.id, rubric: listings.rubric, slug: listings.slug });
+  await revalidateListings(expired);
   return { reminded: toRemind.length, expired: expired.length };
 }

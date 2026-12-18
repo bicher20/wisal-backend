@@ -1,0 +1,38 @@
+{
+  "base": "http://localhost:18081",
+  "date": "2026-12-17T16:59:20.644Z",
+  "villes": {
+    "casablanca": {
+      "ordinateur-z12": {
+        "renduMs": 8771,
+        "requetes": 10,
+        "octets": 24315,
+        "erreursConsole": []
+      }
+    },
+    "rabat": {
+      "ordinateur-z12": {
+        "renduMs": 5876,
+        "requetes": 7,
+        "octets": 22337,
+        "erreursConsole": []
+      }
+    },
+    "marrakech": {
+      "ordinateur-z12": {
+        "renduMs": 43786,
+        "requetes": 10,
+        "octets": 23478,
+        "erreursConsole": []
+      }
+    },
+    "tanger": {
+      "ordinateur-z12": {
+        "renduMs": 5477,
+        "requetes": 10,
+        "octets": 24699,
+        "erreursConsole": []
+      }
+    }
+  }
+}

@@ -1,0 +1,12 @@
+import puppeteer from 'puppeteer-core';
+const [url, out, w = '1440', h = '1000'] = process.argv.slice(2);
+const b = await puppeteer.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox', '--disable-web-security', '--user-data-dir=/tmp/chrome-transfer'], headless: true });
+const p = await b.newPage();
+await p.setViewport({ width: +w, height: +h, isMobile: +w < 600, hasTouch: +w < 600 });
+p.on('console', (m) => m.type() === 'error' && !/401|TUNNEL|403|tile/.test(m.text()) && console.log('[console]', m.text().slice(0, 600)));
+p.on('pageerror', (e) => console.log('[pageerror]', e.message.slice(0, 600)));
+await p.goto(url, { waitUntil: 'networkidle2', timeout: 30000 });
+await new Promise((r) => setTimeout(r, 800));
+await p.screenshot({ path: out, fullPage: process.env.FULL === '1' });
+console.log('overflow', await p.evaluate(() => document.documentElement.scrollWidth > innerWidth));
+await b.close();

@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { revalidateListings } from '../listings/listings.revalidate.js';
 import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import {
@@ -201,7 +202,7 @@ export async function deleteAccount(db: Db, userId: string, password: string) {
     const others = await db.select({ n: sql<number>`count(*)::int` }).from(memberships).where(and(inArray(memberships.organizationId, owned.map((o) => o.orgId)), ne(memberships.userId, userId)));
     if ((others[0]?.n ?? 0) > 0) throw AppError.conflict('TRANSFER_OWNERSHIP', 'Transférez d’abord la propriété de vos structures aux autres membres.');
   }
-  await db.transaction(async (tx) => {
+  const removed = await db.transaction(async (tx) => {
     await tx
       .update(users)
       .set({
@@ -221,7 +222,11 @@ export async function deleteAccount(db: Db, userId: string, password: string) {
     await tx.delete(trustedDevices).where(eq(trustedDevices.userId, userId));
     await tx.delete(favorites).where(eq(favorites.userId, userId));
     await tx.delete(notifications).where(eq(notifications.userId, userId));
+    const live = await tx.select({ rubric: listings.rubric, slug: listings.slug }).from(listings).where(and(eq(listings.ownerId, userId), eq(listings.status, 'published')));
     await tx.update(listings).set({ status: 'archived', addressPrivate: null }).where(eq(listings.ownerId, userId));
     await audit(tx, { actorId: userId, action: 'account.deleted', targetType: 'user', targetId: userId });
+    return live;
   });
+  // Annonces retirées avec le compte : le site les retire tout de suite
+  await revalidateListings(removed);
 }
