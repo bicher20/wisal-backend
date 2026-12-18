@@ -551,7 +551,7 @@ export async function runListingLifecycle(db: Db): Promise<{ reminded: number; e
     .limit(500);
   for (const r of toRemind) {
     const subject = 'Votre annonce Wisal expire dans 7 jours';
-    const link = `${env.WEB_URL}/mon-espace/annonces/${r.l.id}`;
+    const link = `${env.WEB_URL}/espace/annonces`;
     const custom = await renderEmailTemplate(db, 'listing_expiry', { firstName: r.firstName, title: r.l.title, link });
     await sendMail({
       to: r.email,

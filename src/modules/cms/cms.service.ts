@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { layout } from '../../shared/email/templates.js';
+import { htmlToText } from '../../shared/email/design/text.js';
 import { and, asc, desc, eq, lte, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { cmsMenus, cmsPages, cmsPageVersions, emailTemplates, listings, products } from '../../db/schema.js';
@@ -174,14 +176,16 @@ export async function uploadMedia(buffer: Buffer) {
   return { key, ...mediaUrl(key)!, width: img.width, height: img.height };
 }
 
-/** Modèle d'email modifié dans l'admin, avec variables {{prenom}} remplacées (valeurs échappées). Sinon le texte par défaut. */
+/** Modèle d'email modifié dans l'admin, avec variables {{prenom}} remplacées (valeurs échappées), dans l'enveloppe commune. Sinon null (texte par défaut). */
 export async function renderEmailTemplate(db: DbOrTx, key: string, vars: Record<string, string>): Promise<{ subject: string; html: string; text: string } | null> {
   const [t] = await db.select().from(emailTemplates).where(eq(emailTemplates.key, key));
   if (!t) return null;
   const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
   const fill = (s: string, escape: boolean) => s.replace(/\{\{\s*(\w+)\s*\}\}/g, (_m, k: string) => (k in vars ? (escape ? esc(vars[k]!) : vars[k]!) : ''));
-  const html = cleanHtml(fill(t.body, true));
-  return { subject: fill(t.subject, false), html, text: html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() };
+  const body = cleanHtml(fill(t.body, true));
+  const subject = fill(t.subject, false);
+  // Même enveloppe que les e-mails par défaut (logo, mise en page, pied de page) ; version texte soignée
+  return { subject, html: layout(subject, body), text: htmlToText(body) };
 }
 
 export async function setEmailTemplate(db: Db, key: string, subject: string, body: string, actorId: string) {

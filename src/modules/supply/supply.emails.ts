@@ -37,7 +37,7 @@ export async function sendOrderEmail(db: DbOrTx, order: Order, kind: OrderEmailK
   const vars = { prenom: order.firstName, code: order.code, total: mad(order.totalCents), suivi: order.trackingNumber ?? '', lien: link };
   const custom = await renderEmailTemplate(db, `supply_order_${kind}`, vars);
   if (custom) {
-    await sendMail({ to: order.email, subject: custom.subject, html: layout(custom.subject, custom.html), text: custom.text, tag: `supply_order_${kind}` });
+    await sendMail({ to: order.email, subject: custom.subject, html: custom.html, text: custom.text, tag: `supply_order_${kind}` });
     return;
   }
   const d = DEFAULTS[kind];

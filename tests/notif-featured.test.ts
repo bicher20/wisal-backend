@@ -28,7 +28,7 @@ describe('notifications de l’équipe', () => {
     expect(n).toMatchObject({ category: 'new_lead', emailOutcome: 'skipped_no_recipients', link: expect.stringMatching(/^\/crm\/leads\//) });
 
     const overview = await admin.get('/api/admin/overview');
-    expect(overview.body.notificationWarnings.map((w: { category: string }) => w.category)).toEqual(['new_lead', 'overdue_callback', 'chat_message', 'daily_summary', 'map_quota']);
+    expect(overview.body.notificationWarnings.map((w: { category: string }) => w.category)).toEqual(['new_lead', 'overdue_callback', 'chat_message', 'daily_summary', 'map_quota', 'email_quota']);
 
     const feed = await admin.get('/api/admin/team-notifications/feed');
     expect(feed.body.unread).toBe(1);
@@ -61,7 +61,9 @@ describe('notifications de l’équipe', () => {
     devOutbox.length = 0;
     await dr.post('/api/leads', leadBody()).expect(201);
     expect(devOutbox.filter((m) => m.tag === 'lead_alert').map((m) => m.to).sort()).toEqual(['direction@wisal.ma', 'equipe@wisal.ma']);
-    const deliveries = await db.select().from(emailDeliveries);
+    // Le journal contient aussi les e-mails des utilisateurs (code d'inscription) : seuls ceux de l'équipe sont vérifiés ici
+    const deliveries = (await db.select().from(emailDeliveries)).filter((d) => d.audience === 'team');
+    expect(deliveries).toHaveLength(2);
     expect(deliveries.every((d) => d.status === 'sent' && d.attempts === 1 && d.category === 'new_lead')).toBe(true);
 
     // Chat désactivé : pas d'email, mais événement

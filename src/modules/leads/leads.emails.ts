@@ -13,9 +13,9 @@ export function leadAckEmail(p: { firstName: string; reference: string; rubric: 
     `<p>Bonjour ${escape(p.firstName)},</p>
 <p>Votre demande <strong>${RUBRIC_LABELS[p.rubric]}</strong> est bien enregistrée sous la référence <strong>${p.reference}</strong>.</p>
 <p>Un conseiller Wisal vous contacte rapidement. Vous pouvez suivre son avancement dans votre espace.</p>
-<p><a href="${env.WEB_URL}/mon-espace/demandes" style="color:#1a1a1a">Suivre ma demande</a></p>`,
+<p><a href="${env.WEB_URL}/espace/demandes" style="color:#1a1a1a">Suivre ma demande</a></p>`,
   );
-  const text = `Bonjour ${p.firstName},\n\nVotre demande ${RUBRIC_LABELS[p.rubric]} est enregistrée sous la référence ${p.reference}.\nUn conseiller Wisal vous contacte rapidement.\nSuivre : ${env.WEB_URL}/mon-espace/demandes`;
+  const text = `Bonjour ${p.firstName},\n\nVotre demande ${RUBRIC_LABELS[p.rubric]} est enregistrée sous la référence ${p.reference}.\nUn conseiller Wisal vous contacte rapidement.\nSuivre : ${env.WEB_URL}/espace/demandes`;
   return { subject, html, text };
 }
 

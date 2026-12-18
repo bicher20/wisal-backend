@@ -16,7 +16,7 @@ const updatedAt = () =>
 // ---------------------------------------------------------------- Notifications de l'équipe
 
 /** Catégories de notifications de l'équipe, réglables indépendamment dans l'admin. */
-export const teamNotificationCategory = pgEnum('team_notification_category', ['new_lead', 'overdue_callback', 'chat_message', 'daily_summary', 'map_quota']);
+export const teamNotificationCategory = pgEnum('team_notification_category', ['new_lead', 'overdue_callback', 'chat_message', 'daily_summary', 'map_quota', 'email_quota']);
 
 /** Sort de l'email associé à un événement (l'événement est toujours conservé dans le centre de notifications). */
 export const teamEmailOutcome = pgEnum('team_email_outcome', ['sent', 'skipped_disabled', 'skipped_no_recipients']);
@@ -53,11 +53,15 @@ export const staffNotificationReads = pgTable(
   (t) => [primaryKey({ columns: [t.notificationId, t.userId] })],
 );
 
-export const emailDeliveryStatus = pgEnum('email_delivery_status', ['queued', 'sent', 'failed']);
+/**
+ * queued : en file · deferred : reporté (plafond Resend, priorité) · sent : accepté par Resend ·
+ * delivered / bounced / complained / delivery_failed : retour du webhook Resend · failed : échec définitif · suppressed : adresse en liste de suppression.
+ */
+export const emailDeliveryStatus = pgEnum('email_delivery_status', ['queued', 'sent', 'failed', 'deferred', 'delivered', 'bounced', 'complained', 'delivery_failed', 'suppressed']);
 
 /**
- * Journal des emails de l'équipe (et des emails de test) : chaque tentative met à jour la ligne.
- * Le contenu du message n'est pas conservé, seulement l'objet et le modèle.
+ * Journal de TOUS les e-mails envoyés par la plateforme (décision #48) : chaque tentative met à jour la ligne.
+ * Contenu conservé 30 jours pour le renvoi depuis l'admin, sauf pour les codes à usage unique (jamais stockés).
  */
 export const emailDeliveries = pgTable(
   'email_deliveries',
@@ -76,10 +80,22 @@ export const emailDeliveries = pgTable(
     isTest: boolean('is_test').notNull().default(false),
     sentAt: timestamp('sent_at', { withTimezone: true }),
     lastAttemptAt: timestamp('last_attempt_at', { withTimezone: true }),
+    /** critical | business | engagement | marketing (src/shared/email/policy.ts). */
+    priority: text('priority').notNull().default('business'),
+    /** user | team : pied de page, désinscription, journal de l'équipe. */
+    audience: text('audience').notNull().default('team'),
+    deferredUntil: timestamp('deferred_until', { withTimezone: true }),
+    /** Dernier événement du webhook Resend (email.delivered, email.bounced…). */
+    lastEvent: text('last_event'),
+    lastEventAt: timestamp('last_event_at', { withTimezone: true }),
+    /** Contenu pour le renvoi ({ subject, html, text, headers }) ; nul pour les codes, purgé après 30 jours. */
+    payload: jsonb('payload').$type<{ subject: string; html: string; text: string; headers?: Record<string, string> } | null>(),
+    /** Ligne d'origine quand l'e-mail est un renvoi depuis l'admin. */
+    resentFromId: uuid('resent_from_id'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [index('email_deliveries_created_idx').on(t.createdAt), index('email_deliveries_status_idx').on(t.status, t.createdAt), index('email_deliveries_category_idx').on(t.category, t.createdAt)],
+  (t) => [index('email_deliveries_provider_idx').on(t.providerId), index('email_deliveries_created_idx').on(t.createdAt), index('email_deliveries_status_idx').on(t.status, t.createdAt), index('email_deliveries_category_idx').on(t.category, t.createdAt)],
 );
 
 // ---------------------------------------------------------------- Mises en avant « À la une »

@@ -47,6 +47,7 @@ import { adminSupplyRouter, supplyRouter } from './modules/supply/supply.routes.
 import { adminCrmLabelsRouter, adminTagsRouter, tagsRouter } from './modules/tags/tags.routes.js';
 import { adminTaxonomyRouter, taxonomyRouter } from './modules/taxonomy/taxonomy.routes.js';
 import { adminContentRouter } from './modules/admin-content/admin-content.routes.js';
+import { adminEmailsRouter, emailAssetsRouter, resendWebhookRouter, unsubscribeRouter } from './modules/emails/emails.routes.js';
 
 export function createApp() {
   const app = express();
@@ -80,6 +81,8 @@ export function createApp() {
       maxAge: 600,
     }),
   );
+  // Webhook Resend : corps brut indispensable à la vérification de la signature (Svix), donc avant express.json
+  app.use('/api/webhooks/resend', resendWebhookRouter);
   app.use(express.json({ limit: '200kb' }));
   app.use(cookieParser());
 
@@ -100,6 +103,9 @@ export function createApp() {
   app.use('/api/promotions/events', helmet.crossOriginResourcePolicy({ policy: 'cross-origin' }), promotionEventsRouter);
   // Banque (CMI) : rappels et retours signés, sans cookie ni jeton CSRF — montés avant la protection CSRF
   app.use('/api/payments/cmi', cmiPublicRouter);
+  // E-mails : logo public (repli CID si injoignable) et désinscription en un clic (RFC 8058, sans cookie ni jeton CSRF)
+  app.use('/email-assets', emailAssetsRouter);
+  app.use('/api/emails/unsubscribe', unsubscribeRouter);
 
   const api = express.Router();
   api.use(globalLimiter);
@@ -166,6 +172,7 @@ export function createApp() {
   api.use('/taxonomy', taxonomyRouter);
   api.use('/admin/taxonomy', adminTaxonomyRouter);
   api.use('/admin/content', adminContentRouter);
+  api.use('/admin/emails', adminEmailsRouter);
   api.use('/admin', adminRouter);
   app.use('/api', api);
 

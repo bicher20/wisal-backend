@@ -34,6 +34,10 @@ const schema = z
 
     RESEND_API_KEY: z.string().optional().transform((v) => (v ? v : undefined)),
     EMAIL_FROM: z.string().default('Wisal <noreply@mail.wisal.ma>'),
+    /** Adresse publique des images des e-mails (logo). Défaut : <API_PUBLIC_URL>/email-assets. Injoignable = logo joint en ligne (CID). */
+    EMAIL_ASSETS_URL: z.url().optional().or(z.literal('').transform(() => undefined)),
+    /** Secret de signature des webhooks Resend (whsec_…). Vide = webhook refusé. */
+    RESEND_WEBHOOK_SECRET: z.string().optional().transform((v) => (v ? v : undefined)),
 
     OPENFGA_API_URL: z.url(),
     OPENFGA_API_TOKEN: z.string().optional().transform((v) => (v ? v : undefined)),

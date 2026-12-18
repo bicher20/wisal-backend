@@ -69,7 +69,7 @@ adminTeamNotificationsRouter.post('/feed/read', validate({ body: z.strictObject(
 // ---- Journal des envois
 const deliveriesQuery = z.object({
   category: z.enum(svc.TEAM_CATEGORIES).optional(),
-  status: z.enum(['queued', 'sent', 'failed']).optional(),
+  status: z.enum(['queued', 'sent', 'failed', 'deferred', 'delivered', 'bounced', 'complained', 'delivery_failed', 'suppressed']).optional(),
   from: z.coerce.date().optional(),
   to: z.coerce.date().optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
