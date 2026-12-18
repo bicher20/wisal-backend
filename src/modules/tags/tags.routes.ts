@@ -4,6 +4,7 @@ import { db } from '../../db/client.js';
 import { requireAuth } from '../../shared/middlewares/auth.js';
 import { tagsLimiter } from '../../shared/middlewares/rateLimit.js';
 import { validate } from '../../shared/middlewares/validate.js';
+import { requestSiteRevalidation } from '../../shared/revalidate.js';
 import { PLATFORM, requireRelation } from '../authz/authz.service.js';
 import * as labels from './crm-labels.service.js';
 import {
@@ -51,6 +52,11 @@ tagsRouter.get('/:slug', validate({ params: z.object({ slug: tagSlugSchema }), q
 // ------------------------------------------------------------ Équipe : vocabulaire (rédaction ou modération)
 export const adminTagsRouter = Router();
 adminTagsRouter.use(requireAuth, requireRelation('can_manage_tags', () => PLATFORM));
+// Toute écriture réussie : pages tag, puces et suggestions du site revalidées (étiquette `tags`)
+adminTagsRouter.use((req, res, next) => {
+  if (req.method !== 'GET') res.on('finish', () => void (res.statusCode < 300 && requestSiteRevalidation(['tags'])));
+  next();
+});
 
 adminTagsRouter.get('/', validate({ query: adminListQuery }), async (req, res) => {
   res.json(await svc.adminList(db, req.validatedQuery as z.infer<typeof adminListQuery>));

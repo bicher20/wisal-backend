@@ -7,6 +7,7 @@ import type { Db, DbOrTx } from '../../db/client.js';
 import { taxonomyTerms } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { logger } from '../../shared/utils/logger.js';
+import { requestSiteRevalidation } from '../../shared/revalidate.js';
 import { audit } from '../audit/audit.service.js';
 import { tagSlug } from '../tags/tags.normalize.js';
 import { dropScheme, setScheme } from './taxonomy.cache.js';
@@ -45,6 +46,12 @@ export async function refreshCache(db: DbOrTx, only?: string) {
       rows.map((r) => ({ code: r.code, label: r.labelFr, parentCode: r.parentId ? (byId.get(r.parentId) ?? null) : null, status: r.status })),
     );
   }
+}
+
+/** Après une modification dans l'admin : cache local rechargé et listes du site revalidées (étiquette `taxonomy`). */
+async function afterChange(db: DbOrTx, scheme: string) {
+  await refreshCache(db, scheme);
+  await requestSiteRevalidation(['taxonomy']);
 }
 
 let timer: NodeJS.Timeout | undefined;
@@ -194,7 +201,7 @@ export async function createTerm(db: Db, scheme: string, input: TermInput, actor
     await audit(tx, { actorId, action: 'taxonomy.created', targetType: 'taxonomy_term', targetId: t!.id, meta: { scheme, code } });
     return t!;
   }).then(async (t) => {
-    await refreshCache(db, scheme);
+    await afterChange(db, scheme);
     return t;
   });
 }
@@ -208,7 +215,7 @@ export async function updateTerm(db: Db, id: string, input: Partial<Omit<TermInp
     await audit(tx, { actorId, action: 'taxonomy.updated', targetType: 'taxonomy_term', targetId: id, meta: { fields: Object.keys(input) } });
     return u!;
   }).then(async (u) => {
-    await refreshCache(db, u.scheme);
+    await afterChange(db, u.scheme);
     return u;
   });
 }
@@ -226,7 +233,7 @@ export async function reorder(db: Db, scheme: string, parentId: string | null, i
     for (const [i, id] of ids.entries()) await tx.update(taxonomyTerms).set({ sortOrder: i }).where(eq(taxonomyTerms.id, id));
     await audit(tx, { actorId, action: 'taxonomy.reordered', targetType: 'taxonomy_scheme', meta: { scheme, parentId } });
   });
-  await refreshCache(db, scheme);
+  await afterChange(db, scheme);
 }
 
 /** Déplacement sous une autre catégorie (ou à la racine), placé en fin de niveau. */
@@ -243,7 +250,7 @@ export async function move(db: Db, id: string, parentId: string | null, actorId:
     await audit(tx, { actorId, action: 'taxonomy.moved', targetType: 'taxonomy_term', targetId: id, meta: { parentId: pid } });
     return u!;
   }).then(async (u) => {
-    await refreshCache(db, u.scheme);
+    await afterChange(db, u.scheme);
     return u;
   });
 }
@@ -255,7 +262,7 @@ export async function setStatus(db: Db, id: string, status: 'active' | 'archived
   const [u] = await db.update(taxonomyTerms).set({ status }).where(eq(taxonomyTerms.id, id)).returning();
   if (status === 'archived') await db.update(taxonomyTerms).set({ status }).where(eq(taxonomyTerms.parentId, id));
   await audit(db, { actorId, action: status === 'archived' ? 'taxonomy.archived' : 'taxonomy.restored', targetType: 'taxonomy_term', targetId: id });
-  await refreshCache(db, t.scheme);
+  await afterChange(db, t.scheme);
   return u!;
 }
 
@@ -269,7 +276,7 @@ export async function deleteTerm(db: Db, id: string, actorId: string) {
   await db.update(taxonomyTerms).set({ mergedIntoId: null }).where(eq(taxonomyTerms.mergedIntoId, id));
   await db.delete(taxonomyTerms).where(eq(taxonomyTerms.id, id));
   await audit(db, { actorId, action: 'taxonomy.deleted', targetType: 'taxonomy_term', targetId: id, meta: { scheme: t.scheme, code: t.code } });
-  await refreshCache(db, t.scheme);
+  await afterChange(db, t.scheme);
 }
 
 function reassignQuery(u: Usage, from: string, to: string): SQL {
@@ -320,7 +327,7 @@ export async function merge(db: Db, sourceId: string, targetId: string, actorId:
     await audit(tx, { actorId, action: 'taxonomy.merged', targetType: 'taxonomy_term', targetId: sourceId, meta: { into: targetId, from: preview.source.code, to: preview.target.code, usage: preview.usage } });
     return { ...preview, scheme: (await termOr404(tx, targetId)).scheme };
   }).then(async (r) => {
-    await refreshCache(db, r.scheme);
+    await afterChange(db, r.scheme);
     return r;
   });
 }
