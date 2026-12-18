@@ -120,8 +120,23 @@ export async function sitemapSection(db: Db, section: SitemapSection): Promise<S
           : sql`select slug, updated_at from pro_profiles where status = 'published' and 'build' = any(rubrics::text[]) and not ('design' = any(rubrics::text[])) limit 45000`,
         (r) => `/${section}/pro/${r.slug}`,
       );
-    case 'supply':
-      return rawEntries(db, 'supply_products', sql`select slug, updated_at from supply_products where status = 'active' limit 45000`, (r) => `/supply/${r.slug}`);
+    case 'supply': {
+      // Pages catégories (/supply?categorie=<slug>, indexables côté site) : seulement celles qui contiennent au moins
+      // un produit actif, directement ou dans une sous-catégorie ; date = modification la plus récente de ces produits.
+      const categories = await rawEntries(
+        db,
+        'supply_categories',
+        sql`select c.slug, max(p.updated_at) as updated_at
+            from supply_categories c
+            join supply_categories leaf on leaf.id = c.id or leaf.parent_id = c.id
+            join supply_products p on p.category_id = leaf.id and p.status = 'active'
+            group by c.id, c.slug, c.position
+            order by c.position, c.slug`,
+        (r) => `/supply?categorie=${encodeURIComponent(String(r.slug))}`,
+      );
+      const items = await rawEntries(db, 'supply_products', sql`select slug, updated_at from supply_products where status = 'active' limit 45000`, (r) => `/supply/${r.slug}`);
+      return [...categories, ...items];
+    }
     case 'villes':
       return (await cities(db)).filter((c) => c.indexable).map((c) => ({ path: `/${c.rubric}/ville/${c.slug}`, lastmod: c.lastmod }));
   }
