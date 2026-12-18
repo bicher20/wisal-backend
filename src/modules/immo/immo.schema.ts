@@ -53,6 +53,10 @@ const listingCore = {
   addressPrivate: z.string().trim().max(300).optional(),
   lat: z.number().min(20).max(36.5).optional(),
   lng: z.number().min(-17.5).max(-0.9).optional(),
+  /** Identifiant Google du lieu choisi (seule donnée Places conservable selon les conditions Google). */
+  placeId: z.string().regex(/^[A-Za-z0-9_-]{10,300}$/).optional(),
+  /** Obligatoire dès que lat/lng sont envoyés : l'annonceur a confirmé l'épingle sur la carte. */
+  locationConfirmed: z.boolean().optional(),
   price: z.number().int().min(0).max(10_000_000_000).optional(),
   priceUnit: z.enum(Object.keys(PRICE_UNITS) as [keyof typeof PRICE_UNITS]).optional(),
   surfaceM2: z.number().int().min(5).max(100_000),

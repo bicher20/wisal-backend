@@ -5,6 +5,7 @@ import { requireAuth } from '../../shared/middlewares/auth.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { audit } from '../audit/audit.service.js';
 import { PLATFORM, requireRelation } from '../authz/authz.service.js';
+import { invalidateProviderState } from '../geo/geo.usage.js';
 import { getSetting, setSetting, SETTINGS, type SettingKey } from './settings.service.js';
 
 /** Réglages de la plateforme, modifiables par les super admins de l'équipe Wisal. */
@@ -21,6 +22,7 @@ adminSettingsRouter.get('/', async (_req, res) => {
 adminSettingsRouter.put('/:key', validate({ params: keyParams, body: z.strictObject({ value: z.unknown() }) }), async (req, res) => {
   const key = req.params.key as SettingKey;
   const value = await setSetting(db, key, req.body.value, req.auth!.userId);
+  if (key === 'geo.providers') invalidateProviderState();
   await audit(db, { actorId: req.auth!.userId, action: 'settings.updated', targetType: 'setting', targetId: key, meta: { value }, ip: req.ip });
   res.json({ key, value });
 });

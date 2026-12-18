@@ -9,7 +9,7 @@ import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
 import { getSetting, isSettingStored, setSetting } from '../settings/settings.service.js';
 
-export const TEAM_CATEGORIES = ['new_lead', 'overdue_callback', 'chat_message', 'daily_summary'] as const;
+export const TEAM_CATEGORIES = ['new_lead', 'overdue_callback', 'chat_message', 'daily_summary', 'map_quota'] as const;
 export type TeamCategory = (typeof TEAM_CATEGORIES)[number];
 export type CategoryConfig = { enabled: boolean; recipients: string[] };
 export type TeamConfig = Record<TeamCategory, CategoryConfig>;
@@ -19,6 +19,7 @@ export const CATEGORY_LABELS: Record<TeamCategory, string> = {
   overdue_callback: 'Rappels en retard',
   chat_message: 'Messages du chat',
   daily_summary: 'Résumé quotidien',
+  map_quota: 'Quota des cartes Google',
 };
 
 /**
@@ -26,7 +27,11 @@ export const CATEGORY_LABELS: Record<TeamCategory, string> = {
  * l'ancien réglage « leads.teamEmails » alimente les 4 catégories (compatibilité).
  */
 export async function getTeamConfig(db: DbOrTx): Promise<TeamConfig> {
-  if (await isSettingStored(db, 'notifications.team')) return getSetting(db, 'notifications.team');
+  if (await isSettingStored(db, 'notifications.team')) {
+    const stored = await getSetting(db, 'notifications.team');
+    // Catégorie ajoutée après coup : mêmes destinataires que le résumé quotidien tant qu'elle n'est pas réglée
+    return { ...stored, map_quota: stored.map_quota ?? stored.daily_summary };
+  }
   const legacy = await getSetting(db, 'leads.teamEmails');
   const recipients = [...new Set(legacy.map((e) => e.trim().toLowerCase()))];
   return Object.fromEntries(TEAM_CATEGORIES.map((c) => [c, { enabled: true, recipients }])) as TeamConfig;
@@ -45,7 +50,7 @@ export function configWarnings(config: TeamConfig): ConfigWarning[] {
 
 export async function updateCategory(db: Db, category: TeamCategory, input: CategoryConfig, actorId: string, ip?: string) {
   const current = await getTeamConfig(db);
-  const next = await setSetting(db, 'notifications.team', { ...current, [category]: input }, actorId);
+  const next: TeamConfig = { ...current, ...(await setSetting(db, 'notifications.team', { ...current, [category]: input }, actorId)) };
   await audit(db, { actorId, action: 'notifications.team_updated', targetType: 'setting', targetId: `notifications.team.${category}`, meta: { before: current[category], after: next[category] }, ip });
   return next;
 }

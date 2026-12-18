@@ -502,6 +502,10 @@ export const listings = pgTable(
     ),
     /** Quartier calculé par la base (déclencheur + recalcul par lot). */
     neighborhoodId: uuid('neighborhood_id').references(() => neighborhoods.id, { onDelete: 'set null' }),
+    /** Identifiant de lieu Google (seule donnée Google conservable selon ses conditions). */
+    placeId: text('place_id'),
+    /** Origine de la position : « pin_confirmed » = épingle posée et confirmée par l'annonceur. */
+    locationSource: text('location_source'),
     addressPrivate: text('address_private'),
     price: bigint('price', { mode: 'number' }),
     priceUnit: text('price_unit'),
@@ -967,3 +971,5 @@ export * from './schema/geo.js';
 export * from './schema/designbuild.js';
 export * from './schema/payments.js';
 export * from './schema/supply.js';
+
+export * from './schema/maps.js';

@@ -56,6 +56,77 @@ media.{$WISAL_DOMAIN} {
 	}
 }
 
+# Carte du Maroc (PMTiles statiques, voir docs/10-cartes.md) : fichiers construits par deploy/maps/build-morocco.sh
+# dans /srv/wisal/maps/public (monté en lecture seule sur /srv/maps). Pas de serveur de tuiles : le navigateur lit
+# l'archive par requêtes HTTP Range (206 Partial Content), gérées nativement par file_server.
+(tuiles) {
+	root * /srv/maps
+	# Jamais de compression ici : elle casserait les requêtes Range (le contenu PMTiles est déjà compressé).
+	# Aucun « encode » dans ce bloc, volontairement.
+
+	# CORS : uniquement les origines Wisal (production + développement local)
+	@cors_origine {
+		header Origin https://{$WISAL_DOMAIN}
+		header Origin https://www.{$WISAL_DOMAIN}
+		header Origin https://admin.{$WISAL_DOMAIN}
+		header Origin http://localhost:3000
+	}
+	header @cors_origine {
+		Access-Control-Allow-Origin {http.request.header.Origin}
+		Access-Control-Allow-Methods "GET, HEAD, OPTIONS"
+		Access-Control-Allow-Headers "Range, If-Match, If-None-Match, If-Modified-Since"
+		Access-Control-Expose-Headers "Content-Range, Content-Length, Accept-Ranges, ETag, Last-Modified"
+		Access-Control-Max-Age 86400
+	}
+	header Vary Origin
+	header Cross-Origin-Resource-Policy cross-origin
+	header X-Content-Type-Options nosniff
+
+	# Pré-vérification CORS du navigateur
+	@preflight {
+		method OPTIONS
+		header Origin *
+	}
+	respond @preflight 204
+
+	# Types de contenu : application/octet-stream pour .pmtiles (aucun intermédiaire ne tente de le transformer)
+	@pmtiles path *.pmtiles
+	header @pmtiles Content-Type application/octet-stream
+	@pbf path *.pbf
+	header @pbf Content-Type application/x-protobuf
+
+	# Cache : fichiers versionnés immuables ; pointeurs courants (style.json, provenance.json, current.pmtiles) courts
+	@versionne path_regexp versionne ^/(morocco|style)-[0-9]{8}\.(pmtiles|json)$
+	header @versionne Cache-Control "public, max-age=31536000, immutable"
+	@pointeurs path /style.json /provenance.json /current.pmtiles
+	header @pointeurs Cache-Control "public, max-age=300"
+	@ressources path /assets/*
+	header @ressources Cache-Control "public, max-age=604800"
+	@provenances path /provenance/*
+	header @provenances Cache-Control "public, max-age=300"
+	@demo path /demo/*
+	header @demo {
+		Cache-Control "no-store"
+		X-Robots-Tag "noindex, nofollow"
+	}
+
+	# Fichiers de travail jamais servis
+	@interdits path /.* /*.tmp /*.part
+	respond @interdits 404
+
+	# Méthodes autorisées
+	@autres not method GET HEAD OPTIONS
+	respond @autres 405
+
+	# file_server : Range/206, ETag et Last-Modified natifs ; pas de listage de répertoire
+	file_server
+}
+
+tiles.{$WISAL_DOMAIN} {
+	import securite
+	import tuiles
+}
+
 # Back-office (wisal-admin). Jamais indexé ; les envois de fichiers passent par api.{$WISAL_DOMAIN}.
 admin.{$WISAL_DOMAIN} {
 	import securite

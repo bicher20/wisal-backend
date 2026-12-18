@@ -106,3 +106,25 @@ export const labOrderLimiter = rateLimit({
   skipFailedRequests: true,
   keyGenerator: (req) => (req as { auth?: { userId: string } }).auth?.userId ?? ipKeyGenerator(req.ip ?? ''),
 });
+
+/** Recherche d'adresse : autocomplétion (une requête par frappe après délai) → 60 par minute et par IP. */
+export const geoLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: isTest ? 1000 : 60,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message,
+  store: store('geo'),
+  keyGenerator: (req) => ipKeyGenerator(req.ip ?? ''),
+});
+
+/** Signal d'affichage de carte Google (compteur de quota) : 30 par minute et par IP. Un abus ne peut que basculer plus tôt sur la carte Wisal. */
+export const geoUsageLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: isTest ? 20 : 30,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message,
+  store: store('geo-usage'),
+  keyGenerator: (req) => ipKeyGenerator(req.ip ?? ''),
+});

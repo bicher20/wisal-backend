@@ -32,6 +32,7 @@ import { adminAdsRouter, adsRouter } from './modules/ads/ads.routes.js';
 import { adminCampusRouter, campusRouter, careerRouter } from './modules/career/career.routes.js';
 import { academyRouter, adminAcademyRouter } from './modules/academy/academy.routes.js';
 import { adminGeoRouter, geoRouter } from './modules/geo/geo.routes.js';
+import { adminGeocodingRouter, geocodingRouter } from './modules/geo/geocoding.routes.js';
 import { csrfProtection } from './shared/middlewares/csrf.js';
 import { adminTeamNotificationsRouter } from './modules/team-notifications/team-notifications.routes.js';
 import { adminPromotionsRouter, promotionEventsRouter } from './modules/promotions/promotions.routes.js';
@@ -126,7 +127,11 @@ export function createApp() {
   api.use('/academy', academyRouter);
   api.use('/admin/academy', adminAcademyRouter);
   api.use('/lab', labRouter);
+  // Géo : quartiers (PostGIS) puis adresses et cartes (Google d'abord, bascule vers la carte Wisal) sur le même préfixe.
+  // Admin : les réglages cartes (droit can_access_admin) passent avant les contours de quartiers (droit can_edit_content).
   api.use('/geo', geoRouter);
+  api.use('/geo', geocodingRouter);
+  api.use('/admin/geo', adminGeocodingRouter);
   api.use('/admin/geo', adminGeoRouter);
   api.use('/pros', prosRouter);
   api.use('/projects', projectsRouter);

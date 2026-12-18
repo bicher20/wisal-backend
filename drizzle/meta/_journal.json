@@ -190,6 +190,20 @@
       "when": 1797552893223,
       "tag": "0026_supply_payments",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1797554021986,
+      "tag": "0027_maps",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1797554078458,
+      "tag": "0028_team_notification_map_quota",
+      "breakpoints": true
     }
   ]
 }

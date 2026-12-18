@@ -149,13 +149,16 @@ export const SETTINGS = {
       overdue_callback: teamCategorySchema,
       chat_message: teamCategorySchema,
       daily_summary: teamCategorySchema,
+      /** Cartes : seuil du quota gratuit Google atteint. Absent des réglages enregistrés avant son ajout : reprend « Résumé quotidien ». */
+      map_quota: teamCategorySchema.optional(),
     }),
     default: {
       new_lead: { enabled: true, recipients: [] },
       overdue_callback: { enabled: true, recipients: [] },
       chat_message: { enabled: true, recipients: [] },
       daily_summary: { enabled: true, recipients: [] },
-    } as Record<'new_lead' | 'overdue_callback' | 'chat_message' | 'daily_summary', { enabled: boolean; recipients: string[] }>,
+      map_quota: { enabled: true, recipients: [] },
+    } as Record<'new_lead' | 'overdue_callback' | 'chat_message' | 'daily_summary' | 'map_quota', { enabled: boolean; recipients: string[] }>,
   },
   /** Nombre d'annonces « À la une » affichées au-dessus des résultats (0 = encart masqué). */
   'promotions.maxFeatured': { schema: z.number().int().min(0).max(3), default: 3 },
@@ -176,6 +179,28 @@ export const SETTINGS = {
   },
   /** Paiements en ligne : délai avant qu'un paiement non abouti soit considéré abandonné (stock rendu). */
   'payments.expiryMinutes': { schema: z.number().int().min(10).max(24 * 60), default: 60 },
+  /**
+   * Cartes et adresses : mode (auto = Google tant que le seuil n'est pas atteint), seuil de bascule et
+   * plafonds gratuits mensuels par SKU Google (source : developers.google.com/maps/billing-and-pricing/pricing-categories,
+   * consultée le 17/12/2026 : 10 000 par SKU Essentials, 5 000 par SKU Pro, 1 000 par SKU Enterprise).
+   */
+  'geo.providers': {
+    schema: z.object({
+      mode: z.enum(['auto', 'google', 'selfhosted']),
+      thresholdPct: z.number().int().min(10).max(100),
+      caps: z.object({
+        dynamic_maps: z.number().int().min(0).max(10_000_000),
+        autocomplete_requests: z.number().int().min(0).max(10_000_000),
+        place_details_essentials: z.number().int().min(0).max(10_000_000),
+        geocoding: z.number().int().min(0).max(10_000_000),
+      }),
+    }),
+    default: {
+      mode: 'auto' as 'auto' | 'google' | 'selfhosted',
+      thresholdPct: 80,
+      caps: { dynamic_maps: 10_000, autocomplete_requests: 10_000, place_details_essentials: 10_000, geocoding: 10_000 },
+    },
+  },
 } as const;
 
 export type SettingKey = keyof typeof SETTINGS;

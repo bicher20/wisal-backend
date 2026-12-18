@@ -50,11 +50,30 @@ type ListingData = {
   addressPrivate?: string | undefined;
   lat?: number | undefined;
   lng?: number | undefined;
+  placeId?: string | undefined;
+  locationConfirmed?: boolean | undefined;
   price?: number | undefined;
   priceUnit?: string | undefined;
   surfaceM2?: number | undefined;
   details: Record<string, unknown>;
 };
+
+/**
+ * Position d'une annonce : uniquement l'épingle confirmée par l'annonceur (décision du 17/12/2026).
+ * Des coordonnées sans confirmation explicite sont refusées — c'est ce qui garantit qu'aucune
+ * coordonnée Google Places n'est enregistrée telle quelle. Seul le place_id Google est conservé.
+ */
+function locationValues<T extends Partial<ListingData>>(data: T) {
+  const { locationConfirmed, placeId, lat, lng, ...rest } = data;
+  const hasCoords = lat !== undefined || lng !== undefined;
+  if (!hasCoords) {
+    if (placeId !== undefined) throw AppError.badRequest('LOCATION_NOT_CONFIRMED', 'Confirmez la position sur la carte.');
+    return { rest, location: {} };
+  }
+  if (lat === undefined || lng === undefined) throw AppError.badRequest('INVALID_LOCATION', 'Latitude et longitude vont ensemble.');
+  if (locationConfirmed !== true) throw AppError.badRequest('LOCATION_NOT_CONFIRMED', 'Confirmez la position sur la carte.');
+  return { rest, location: { lat, lng, placeId: placeId ?? null, locationSource: 'pin_confirmed' as const } };
+}
 
 export async function createListing(
   db: Db,
@@ -63,6 +82,7 @@ export async function createListing(
   data: ListingData,
   extraTuples: (listingId: string) => { user: string; relation: string; object: string }[] = () => [],
 ): Promise<Listing> {
+  const { rest, location } = locationValues(data);
   return db.transaction(async (tx) => {
     const [membership] = await tx
       .select({ organizationId: memberships.organizationId })
@@ -74,11 +94,12 @@ export async function createListing(
       .insert(listings)
       .values({
         rubric,
-        ...data,
+        ...rest,
         district: data.district ?? null,
         addressPrivate: data.addressPrivate ?? null,
-        lat: data.lat ?? null,
-        lng: data.lng ?? null,
+        lat: null,
+        lng: null,
+        ...location,
         price: data.price ?? null,
         priceUnit: data.priceUnit ?? null,
         surfaceM2: data.surfaceM2 ?? null,
@@ -116,7 +137,8 @@ function publishValues() {
 
 export async function updateListing(db: Db, listing: Listing, patch: Partial<ListingData>, actorId: string): Promise<Listing> {
   if (listing.status === 'archived') throw AppError.conflict('ARCHIVED', 'Annonce archivée.');
-  const merged = { ...patch, ...(patch.details ? { details: { ...(listing.details as object), ...patch.details } } : {}) };
+  const { rest, location } = locationValues(patch);
+  const merged = { ...rest, ...location, ...(patch.details ? { details: { ...(listing.details as object), ...patch.details } } : {}) };
   // Une annonce publiée modifiée repasse en modération, sauf annonceur de confiance
   const backToReview = listing.status === 'published' && !(await isTrusted(db, listing));
   const [updated] = await db
