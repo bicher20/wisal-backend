@@ -1,11 +1,20 @@
-import { Router } from 'express';
+import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
 import { db } from '../../db/client.js';
+import { logger } from '../../shared/utils/logger.js';
 import { requireAuth } from '../../shared/middlewares/auth.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { GROUPS } from './content.registry.js';
 import * as svc from './content.service.js';
+
+/** Rafraîchit le cache des libellés (lu de façon synchrone par les /meta, e-mails et notifications). */
+export const contentCacheMiddleware: RequestHandler = (_req, _res, next) => {
+  svc
+    .refreshContentCache(db)
+    .catch((err: unknown) => logger.warn({ err }, 'Libellés : cache non rafraîchi'))
+    .finally(() => next());
+};
 
 const keyParam = z.string().regex(/^[a-z0-9_.-]{2,80}$/);
 

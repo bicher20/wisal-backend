@@ -22,7 +22,7 @@ import { financeRouter } from './modules/finance/finance.routes.js';
 import { adminEquipRouter, equipRouter } from './modules/equip/equip.routes.js';
 import { accountRouter, adminVerificationsRouter } from './modules/account/account.routes.js';
 import { adminCmsRouter, cmsRouter } from './modules/cms/cms.routes.js';
-import { adminContentRouter, contentRouter } from './modules/content/content.routes.js';
+import { adminContentRouter, contentCacheMiddleware, contentRouter } from './modules/content/content.routes.js';
 import { adminMediaRouter, mediaRouter } from './modules/media/media.routes.js';
 import { adminRouter } from './modules/admin/admin.routes.js';
 import { adminDesignBuildRouter, inspirationsRouter, projectsRouter, prosRouter } from './modules/designbuild/designbuild.routes.js';
@@ -109,6 +109,8 @@ export function createApp() {
   app.use('/api/emails/unsubscribe', unsubscribeRouter);
 
   const api = express.Router();
+  // Libellés modifiables (dictionnaire) : cache mémoire rafraîchi toutes les 30 s au plus, jamais bloquant
+  api.use(contentCacheMiddleware);
   api.use(globalLimiter);
   api.use(csrfProtection);
   api.use('/auth', authRouter);

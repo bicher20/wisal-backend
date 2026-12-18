@@ -168,6 +168,7 @@ export const CONTENT_DEFS: ContentDef[] = [
   text('paiement.aucun_debit', 'payment', 'Paiement refusé : phrase rassurante', 'Aucun montant n’a été débité.', { max: 200 }),
   text('paiement.rembourse', 'payment', 'Paiement remboursé : titre', 'Paiement remboursé', { max: 80 }),
   // ------------------------------------------------------------ Textes des pages (mise en page propre à la page)
+  text('finance.objets_titre', 'pages', 'Financement : titre de la liste « Ce que nous finançons »', 'Ce que nous finançons', { max: 80, path: '/finance' }),
   text('candidats.etiquette', 'pages', 'Espace candidats : étiquette au-dessus du titre', 'Espace candidats', { max: 60, path: '/candidats' }),
   text('candidats.titre', 'pages', 'Espace candidats : titre principal', 'Votre prochain poste dans le dentaire commence ici.', { max: 120, path: '/candidats' }),
   text('candidats.texte', 'pages', 'Espace candidats : texte d’introduction', 'Un espace dédié pour chercher un emploi ou un stage, envoyer votre CV et suivre vos candidatures, avec un profil visible seulement par les recruteurs que vous choisissez.', { max: 400, multiline: true, path: '/candidats' }),
@@ -234,8 +235,22 @@ export const CONTENT_DEFS: ContentDef[] = [
       text(`${r}.bouton`, 'pages', `${name} : bouton de demande`, d.request, { max: 40, path }),
       text(`${r}.pros`, 'pages', `${name} : nom des professionnels (titre de l’annuaire « Les … »)`, d.pros, { max: 80, path }),
       list(`${r}.etapes`, 'pages', `${name} : les 3 étapes`, 'labels', d.steps, { withDescription: true, path }),
+      text(`${r}.pro_titre`, 'pages', `${name} : question aux professionnels (bas de page)`, r === 'design' ? 'Vous êtes architecte ou designer ?' : 'Vous êtes une entreprise de travaux ?', { max: 80, path }),
     ];
   }),
+  text('designbuild.voir_pros', 'pages', 'Aménagement et Travaux : bouton vers l’annuaire', 'Voir les professionnels', { max: 40, path: '/design' }),
+  list(
+    'designbuild.garanties',
+    'pages',
+    'Aménagement et Travaux : les 3 garanties à droite du titre',
+    'labels',
+    fromRecord({ verifies: 'Professionnels vérifiés par l’équipe Wisal', conseiller: 'Un conseiller suit votre demande', gratuit: 'Gratuit et sans engagement pour les dentistes' }),
+    { path: '/design' },
+  ),
+  text('designbuild.etapes_titre', 'pages', 'Aménagement et Travaux : titre des étapes', 'Comment ça marche', { max: 80, path: '/design' }),
+  text('designbuild.annuaire_titre', 'pages', 'Aménagement et Travaux : titre de l’annuaire', 'Les {pros}', { max: 80, vars: ['pros'], path: '/design' }),
+  text('designbuild.pro_texte', 'pages', 'Aménagement et Travaux : texte pour les professionnels', 'Créez votre profil gratuitement, montrez vos réalisations de cabinets dentaires et recevez des demandes qualifiées, transmises par l’équipe Wisal.', { max: 300, multiline: true, path: '/design' }),
+  text('designbuild.pro_bouton', 'pages', 'Aménagement et Travaux : bouton pour les professionnels', 'Créer mon profil professionnel', { max: 40, path: '/design' }),
 ];
 
 export const CONTENT_INDEX = new Map(CONTENT_DEFS.map((d) => [d.key, d]));
