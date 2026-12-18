@@ -46,6 +46,7 @@ import { adminPaymentsRouter, cmiPublicRouter, paymentsRouter } from './modules/
 import { adminSupplyRouter, supplyRouter } from './modules/supply/supply.routes.js';
 import { adminCrmLabelsRouter, adminTagsRouter, tagsRouter } from './modules/tags/tags.routes.js';
 import { adminTaxonomyRouter, taxonomyRouter } from './modules/taxonomy/taxonomy.routes.js';
+import { adminContentRouter } from './modules/admin-content/admin-content.routes.js';
 
 export function createApp() {
   const app = express();
@@ -164,6 +165,7 @@ export function createApp() {
   api.use('/admin/crm-labels', adminCrmLabelsRouter);
   api.use('/taxonomy', taxonomyRouter);
   api.use('/admin/taxonomy', adminTaxonomyRouter);
+  api.use('/admin/content', adminContentRouter);
   api.use('/admin', adminRouter);
   app.use('/api', api);
 

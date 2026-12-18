@@ -37,6 +37,10 @@ type platform
     define can_manage_tags: editor or moderator
     # Catégories et sous-catégories des rubriques (taxonomie) : rédaction ou modération
     define can_manage_taxonomy: editor or moderator
+    # Contenus des rubriques (annonces, formations, pages) : création au nom d'un tiers, modification, retrait, corbeille
+    define can_manage_content: moderator or editor
+    # Suppression définitive depuis la corbeille (irréversible)
+    define can_purge_content: super_admin
 
 # Cabinet, agence, fournisseur, laboratoire, organisme de formation, annonceur…
 type organization

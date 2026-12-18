@@ -253,6 +253,13 @@
       "when": 1797594716651,
       "tag": "0035_taxonomy_reprise",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797603406068,
+      "tag": "0036_admin_crud",
+      "breakpoints": true
     }
   ]
 }

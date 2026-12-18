@@ -101,6 +101,23 @@ tests:
       - user: user:dr-hind
         object: platform:wisal
         assertions: { can_manage_tags: false, can_manage_taxonomy: false }
+  - name: contenus des rubriques (admin-crud)
+    check:
+      - user: user:sara
+        object: platform:wisal
+        assertions: { can_manage_content: true, can_purge_content: true }
+      - user: user:nadia
+        object: platform:wisal
+        assertions: { can_manage_content: true, can_purge_content: false }
+      - user: user:karim
+        object: platform:wisal
+        assertions: { can_manage_content: false, can_purge_content: false }
+      - user: user:leila
+        object: platform:wisal
+        assertions: { can_manage_content: false, can_purge_content: false }
+      - user: user:youssef
+        object: platform:wisal
+        assertions: { can_manage_content: false, can_purge_content: false }
   - name: organisation
     check:
       - user: user:youssef
