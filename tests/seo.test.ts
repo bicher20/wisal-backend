@@ -106,3 +106,12 @@ describe('SEO : réglages par rubrique et rapport', () => {
     expect((await a.get('/api/admin/seo/missing')).status).toBe(401);
   });
 });
+
+describe('SEO : offre d’emploi', () => {
+  it('la fiche publique expose la date de fin (JobPosting.validThrough)', async () => {
+    await seedListings();
+    const { a } = await agent();
+    const res = await a.get('/api/career/jobs/offre-active').expect(200);
+    expect(res.body.expiresAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  });
+});

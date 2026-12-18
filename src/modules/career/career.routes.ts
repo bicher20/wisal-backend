@@ -3,7 +3,7 @@ import multer from 'multer';
 import { and, asc, desc, eq, gte, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../../db/client.js';
-import { campusEvents } from '../../db/schema.js';
+import { campusEvents, listings } from '../../db/schema.js';
 import { optionalAuth, requireAuth } from '../../shared/middlewares/auth.js';
 import { authLimiter } from '../../shared/middlewares/rateLimit.js';
 import { validate } from '../../shared/middlewares/validate.js';
@@ -89,7 +89,10 @@ careerRouter.get('/jobs', validate({ query: searchJobsQuery }), async (req, res)
 });
 
 careerRouter.get('/jobs/:slug', optionalAuth, validate({ params: z.object({ slug: z.string().regex(/^[a-z0-9-]{3,120}$/) }) }), async (req, res) => {
-  res.json(await listingsSvc.getListingBySlug(db, 'career', String(req.params.slug), req.auth?.userId));
+  const job = await listingsSvc.getListingBySlug(db, 'career', String(req.params.slug), req.auth?.userId);
+  // Date de fin de l'offre : JobPosting.validThrough (Google retire l'offre des résultats à cette date)
+  const [row] = await db.select({ expiresAt: listings.expiresAt }).from(listings).where(eq(listings.id, job.id));
+  res.json({ ...job, expiresAt: row?.expiresAt ?? null });
 });
 
 // ------------------------------------------------------------ Candidat

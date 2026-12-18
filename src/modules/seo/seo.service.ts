@@ -115,7 +115,9 @@ export async function sitemapSection(db: Db, section: SitemapSection): Promise<S
       return rawEntries(
         db,
         'pro_profiles',
-        sql`select slug, updated_at from pro_profiles where status = 'published' and ${section}::text = any(rubrics::text[]) limit 45000`,
+        section === 'design'
+          ? sql`select slug, updated_at from pro_profiles where status = 'published' and 'design' = any(rubrics::text[]) limit 45000`
+          : sql`select slug, updated_at from pro_profiles where status = 'published' and 'build' = any(rubrics::text[]) and not ('design' = any(rubrics::text[])) limit 45000`,
         (r) => `/${section}/pro/${r.slug}`,
       );
     case 'supply':
