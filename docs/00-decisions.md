@@ -305,6 +305,36 @@ Toute la chaîne (écriture double, copie, vérification, bascule, retour arriè
 - **Newsletter** en double opt-in (email de confirmation), réponse identique que l'adresse existe ou non, désinscription en un clic par lien signé.
 - **Publicité** gérée uniquement par l'équipe Wisal : 6 emplacements (accueil, résultats de recherche, fiche annonce, guides, Equip, newsletter), campagnes datées avec priorité et rotation, ciblage par rubrique, mention « Publicité », affichages et clics comptés, lien de destination https:// enregistré par l'équipe (jamais fourni par la requête).
 
+## Rubriques intégrées dans main (18/12/2026)
+Règle de Marouane : une branche n'arrive sur `main` qu'avec la suite de tests complète, les tests OpenFGA, le build et la CI au vert. Les branches ont été fusionnées une à une dans `integration` (suite complète sur base neuve après chacune), puis `integration` dans `main`. Les migrations de chaque branche (toutes numérotées 0014) ont été renumérotées 0014 → 0026 dans l'ordre d'intégration ; détail de chaque rubrique dans `docs/rubriques/`.
+
+### Notifications de l'équipe et « À la une » (migrations 0014–0015)
+Notifications réglables par catégorie depuis l'admin (aucune adresse en dur), droit `notifications_manager`. Encart « À la une » séparé des résultats organiques, rotation par graine, mesure des expositions. → `notifications-admin.md`
+
+### Career + Campus (0016)
+Offres = annonces génériques (rubrique `career`), candidatures avec suivi par étapes, CVthèque, relances des recruteurs ; Campus pour les étudiants. → `career.md`
+
+### Textes légaux FR/AR et CMS multilingue (0017)
+Colonne `locale` sur le CMS ; 5 textes légaux FR + AR en brouillon (`npm run seed:legal`), jamais publiés sans approbation du client. → `legal.md`
+
+### Academy (0018)
+Formations en sessions datées, inscriptions, liste d'attente automatique, rappels. → `academy.md`
+
+### Media (0019–0020)
+Réutilise le CMS (articles et guides) ; ajoute les rubriques éditoriales et les métadonnées (mots-clés, sources). Les requêtes Media ne lisent que la version française du CMS. → `media.md`
+
+### Lab (0021)
+Version simple : annuaire des laboratoires vérifiés, bon de travail numérique, suivi des étapes, PDF. → `lab.md`
+
+### Recherche géographique PostGIS (0022–0024)
+Extension créée en tête de la migration 0022 ; points `geography` générés depuis `lat`/`lng` (jamais modifiés), quartiers, rayon, polygone, zone de carte, tri par distance, combinés avec l'encart « À la une ». Retour arrière : `drizzle/rollback/0022-0024_postgis.down.sql`. CI et déploiement sur l'image `postgis/postgis:16-3.5-alpine`. → `postgis.md`
+
+### Design + Build (0025)
+Annuaire de pros modéré, briefs et demandes de devis avec ou sans compte, transmission décidée par l'équipe (3 pros max, consentement du praticien), devis PDF, galerie d'inspiration. → `design-build.md`
+
+### Supply et paiements CMI (0026)
+Boutique à un seul vendeur (réglage `supply.seller`), paiement à la livraison ou carte via le CMI, module de paiement commun (packs de crédits inclus), montants en centimes entiers, droits `can_manage_orders` et `can_manage_payments`. → `supply.md`
+
 ## Questions ouvertes
 
 Questions posées le 17/12/2026 pour la phase 1, à cocher une fois tranchées.
