@@ -50,6 +50,16 @@ describe('annonce de cession', () => {
     expect(list.body.items[0].publisher).toBeNull();
   });
 
+  it('le cédant retire son annonce : elle disparaît du site ; un tiers ne peut pas la retirer', async () => {
+    const { seller, buyer, listing } = await setup();
+    expect((await buyer.post(`/api/transfer/my-listings/${listing.id}/archive`)).status).toBe(403);
+    const res = await seller.post(`/api/transfer/my-listings/${listing.id}/archive`);
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('archived');
+    expect((await buyer.a.get(`/api/transfer/listings/${listing.slug}`)).status).toBe(404);
+    expect((await buyer.a.get('/api/transfer/listings?city=Rabat')).body.items).toHaveLength(0);
+  });
+
   it('un praticien publie une cession, un repreneur une recherche', async () => {
     const buyer = await registeredAgent({ email: 'r@example.ma', accountType: 'buyer', organizationName: undefined });
     expect((await buyer.post('/api/transfer/my-listings', sale())).body.code).toBe('INVALID_TRANSACTION');
