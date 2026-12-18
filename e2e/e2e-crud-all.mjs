@@ -340,7 +340,7 @@ const flows = {
     ok('dépubliée : 404, absente de l’annuaire et du plan du site');
   },
   async designbuild() {
-    const pro = await newAccount('supplier', 'pro', null);
+    const pro = await newAccount('supplier', 'pro', 'Fournisseur CRUD');
     const created = await pro('/api/pros/me/profiles', { body: { organizationName: `Studio CRUD ${stamp}`, rubrics: ['design'], headline: 'Conception de cabinets dentaires (test e2e)', description: 'Fiche de test e2e.', services: ['space_planning'], cities: ['Casablanca'] } });
     await pro(`/api/pros/me/profiles/${created.id}/submit`, { method: 'POST' });
     await goneFromSite(`/design/pro/${created.slug}`);
