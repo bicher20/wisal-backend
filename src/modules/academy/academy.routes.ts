@@ -50,14 +50,20 @@ academyRouter.get('/sitemap', async (_req, res) => {
 });
 
 // ------------------------------------------------------------ Participant
+/** Formation payante réglée en ligne : `payment` contient le formulaire signé à poster vers la page du CMI. */
 academyRouter.post('/sessions/:id/register', requireAuth, validate({ params: idParams, body: registerSchema }), async (req, res) => {
   const r = await svc.registerToSession(db, req.auth!.userId, String(req.params.id), req.body);
-  res.status(201).json({ id: r.id, status: r.status });
+  res.status(201).json({ id: r.registration.id, status: r.registration.status, paymentDueAt: r.registration.paymentDueAt, payment: r.payment });
 });
 
 academyRouter.post('/courses/:id/enroll', requireAuth, validate({ params: idParams, body: registerSchema }), async (req, res) => {
   const r = await svc.enrollElearning(db, req.auth!.userId, String(req.params.id), req.body);
-  res.status(201).json({ id: r.id, status: r.status });
+  res.status(201).json({ id: r.registration.id, status: r.registration.status, paymentDueAt: r.registration.paymentDueAt, payment: r.payment });
+});
+
+/** Nouveau paiement par carte d'une inscription en attente de paiement (refus, onglet fermé, place libérée). */
+academyRouter.post('/registrations/:id/pay', requireAuth, validate({ params: idParams }), async (req, res) => {
+  res.status(201).json(await svc.payRegistration(db, req.auth!.userId, String(req.params.id)));
 });
 
 academyRouter.get('/my-registrations', requireAuth, async (req, res) => {
@@ -136,6 +142,19 @@ adminAcademyRouter.use(requireAuth, requireRelation('can_moderate', () => PLATFO
 adminAcademyRouter.get('/courses', validate({ query: adminCourseQuery }), async (req, res) => {
   const q = req.validatedQuery as z.infer<typeof adminCourseQuery>;
   res.json({ items: await svc.listForReview(db, q.status, q.limit, q.offset) });
+});
+
+const adminSessionsQuery = z.object({
+  status: z.enum(['scheduled', 'cancelled']).optional(),
+  when: z.enum(['upcoming', 'past', 'all']).default('upcoming'),
+  courseId: z.uuid().optional(),
+  q: z.string().trim().min(2).max(100).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+/** Toutes les sessions (toutes formations, tous statuts) avec remplissage et paiements : vue d'ensemble de l'équipe. */
+adminAcademyRouter.get('/sessions', validate({ query: adminSessionsQuery }), async (req, res) => {
+  res.json(await svc.listSessionsForAdmin(db, req.validatedQuery as z.infer<typeof adminSessionsQuery>));
 });
 
 adminAcademyRouter.post('/courses/:id/decision', validate({ params: idParams, body: decisionSchema }), async (req, res) => {

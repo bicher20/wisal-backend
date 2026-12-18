@@ -12,6 +12,7 @@ import { audit } from '../audit/audit.service.js';
 import { PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
+import { isCardPaymentAvailable } from '../payments/payments.service.js';
 import { addCredits, getBalance, ledger } from './credits.service.js';
 
 /** Côté utilisateur : solde, historique, packs disponibles et coûts. */
@@ -22,6 +23,8 @@ creditsRouter.get('/', requireAuth, async (req, res) => {
     history: await ledger(db, req.auth!.userId),
     packs: await getSetting(db, 'credits.packs'),
     costs: await getSetting(db, 'credits.costs'),
+    /** Achat par carte (CMI) possible pour les packs dont le prix est renseigné. */
+    cardPayment: isCardPaymentAvailable(),
   });
 });
 

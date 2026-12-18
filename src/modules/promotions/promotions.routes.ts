@@ -9,6 +9,24 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { RUBRICS } from '../leads/leads.schema.js';
 import * as svc from './promotions.service.js';
+import { buyPromotion, myPromotionOrders, onlineOffers } from './promotions.payments.js';
+
+/** Annonceurs : formules « À la une » vendues en ligne, achat par carte (CMI), historique de leurs achats. */
+export const promotionsRouter = Router();
+promotionsRouter.get('/offers', requireAuth, async (_req, res) => {
+  res.json(await onlineOffers(db));
+});
+promotionsRouter.get('/mine', requireAuth, async (req, res) => {
+  res.json({ items: await myPromotionOrders(db, req.auth!.userId) });
+});
+promotionsRouter.post(
+  '/listings/:id/buy',
+  requireAuth,
+  validate({ params: z.object({ id: z.uuid() }), body: z.strictObject({ offerKey: z.string().regex(/^[a-z0-9_]{2,30}$/) }) }),
+  async (req, res) => {
+    res.status(201).json(await buyPromotion(db, req.auth!.userId, String(req.params.id), req.body.offerKey));
+  },
+);
 
 /** Gestion des mises en avant « À la une » (commerciaux et modérateurs de l'équipe Wisal). */
 export const adminPromotionsRouter = Router();

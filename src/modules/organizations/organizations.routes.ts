@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { db } from '../../db/client.js';
+import { organizationType } from '../../db/schema.js';
 import { requireAuth } from '../../shared/middlewares/auth.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { PLATFORM, requireRelation } from '../authz/authz.service.js';
@@ -13,6 +14,8 @@ adminOrganizationsRouter.use(requireAuth, requireRelation('can_moderate', () => 
 
 const listQuery = z.object({
   status: z.enum(['pending', 'approved', 'rejected']).default('pending'),
+  /** Filtre par type de structure (ex. « lab » pour la file de vérification Wisal Lab). */
+  type: z.enum(organizationType.enumValues).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(25),
   offset: z.coerce.number().int().min(0).default(0),
 });
@@ -24,7 +27,7 @@ const decisionBody = z.strictObject({
 
 adminOrganizationsRouter.get('/', validate({ query: listQuery }), async (req, res) => {
   const q = req.validatedQuery as z.infer<typeof listQuery>;
-  res.json({ items: await listForReview(db, q.status, q.limit, q.offset) });
+  res.json(await listForReview(db, q.status, q.limit, q.offset, q.type));
 });
 
 adminOrganizationsRouter.post('/:id/decision', validate({ params: idParams, body: decisionBody }), async (req, res) => {

@@ -28,8 +28,11 @@ import {
   myLabs,
   orderDetail,
   postMessage,
+  staffListOrders,
   upsertProfile,
+  type StaffOrdersQuery,
 } from './lab.service.js';
+import { PLATFORM, requireRelation } from '../authz/authz.service.js';
 
 /** Wisal Lab : annuaire public, fiches des laboratoires, bons de travail et leur suivi. */
 export const labRouter = Router();
@@ -177,4 +180,19 @@ labRouter.get('/orders/:id/pdf', requireAuth, validate({ params: id }), async (r
   }
   pdf.moveDown(2).fontSize(9).fillColor('#64748b').text('Le patient est désigné par une référence interne du cabinet (loi 09-08 : aucune donnée nominative). Le règlement des travaux se fait directement entre le cabinet et le laboratoire.');
   pdf.end();
+});
+
+/** Équipe Wisal : supervision des bons de travail (liste minimisée, sans donnée patient). */
+export const adminLabRouter = Router();
+adminLabRouter.use(requireAuth, requireRelation('can_supervise_lab', () => PLATFORM));
+const staffOrdersQuery = z.object({
+  status: z.enum(['open', ...(Object.keys(ORDER_STATUSES) as [keyof typeof ORDER_STATUSES, ...(keyof typeof ORDER_STATUSES)[]])]).optional(),
+  labOrganizationId: z.uuid().optional(),
+  q: z.string().trim().min(2).max(100).optional(),
+  page: z.coerce.number().int().min(1).max(1000).default(1),
+  pageSize: z.coerce.number().int().min(10).max(100).default(20),
+});
+adminLabRouter.get('/orders', validate({ query: staffOrdersQuery }), async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  res.json(await staffListOrders(db, req.validatedQuery as StaffOrdersQuery));
 });

@@ -14,6 +14,8 @@ import { reassignNeighborhoods } from './modules/geo/geo.service.js';
 import { expireAbandonedPayments } from './modules/payments/payments.service.js';
 import './modules/payments/credit-packs.js';
 import './modules/supply/supply.service.js';
+import { expireUnpaidRegistrations } from './modules/academy/academy.payments.js';
+import './modules/promotions/promotions.payments.js';
 import { deliverMail, type Mail } from './shared/email/mailer.js';
 import { QUEUES } from './shared/jobs/queues.js';
 import { bullConnection } from './shared/jobs/redis.js';
@@ -46,7 +48,11 @@ const leadsWorker = new Worker<{ leadId?: string }>(
     if (job.name === 'career-reminders') return runApplicationReminders(db);
     if (job.name === ACADEMY_REMINDERS_JOB) return runReminders(db);
     if (job.name === 'geo-reassign') return reassignNeighborhoods(db);
-    if (job.name === 'payments-expire') return expireAbandonedPayments(db);
+    if (job.name === 'payments-expire') {
+      // Paiements abandonnés d'abord, puis inscriptions Academy restées sans paiement après leur délai
+      const expired = await expireAbandonedPayments(db);
+      return { expired, academy: await expireUnpaidRegistrations(db) };
+    }
   },
   { connection: bullConnection, concurrency: 5 },
 );

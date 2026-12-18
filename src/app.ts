@@ -29,15 +29,15 @@ import { adminChatRouter, chatRouter } from './modules/chat/chat.routes.js';
 import { alertsRouter } from './modules/alerts/alerts.routes.js';
 import { newsletterRouter } from './modules/newsletter/newsletter.routes.js';
 import { adminAdsRouter, adsRouter } from './modules/ads/ads.routes.js';
-import { adminCampusRouter, campusRouter, careerRouter } from './modules/career/career.routes.js';
+import { adminCampusRouter, adminCareerRouter, campusRouter, careerRouter } from './modules/career/career.routes.js';
 import { academyRouter, adminAcademyRouter } from './modules/academy/academy.routes.js';
 import { adminGeoRouter, geoRouter } from './modules/geo/geo.routes.js';
 import { adminGeocodingRouter, geocodingRouter } from './modules/geo/geocoding.routes.js';
 import { adminSeoRouter, seoRouter } from './modules/seo/seo.routes.js';
 import { csrfProtection } from './shared/middlewares/csrf.js';
 import { adminTeamNotificationsRouter } from './modules/team-notifications/team-notifications.routes.js';
-import { adminPromotionsRouter, promotionEventsRouter } from './modules/promotions/promotions.routes.js';
-import { labRouter } from './modules/lab/lab.routes.js';
+import { adminPromotionsRouter, promotionEventsRouter, promotionsRouter } from './modules/promotions/promotions.routes.js';
+import { adminLabRouter, labRouter } from './modules/lab/lab.routes.js';
 import { errorHandler, notFound } from './shared/middlewares/errorHandler.js';
 import { globalLimiter } from './shared/middlewares/rateLimit.js';
 import { logger } from './shared/utils/logger.js';
@@ -122,12 +122,15 @@ export function createApp() {
   api.use('/admin/ads', adminAdsRouter);
   api.use('/admin/team-notifications', adminTeamNotificationsRouter);
   api.use('/admin/promotions', adminPromotionsRouter);
+  api.use('/promotions', promotionsRouter);
   api.use('/career', careerRouter);
   api.use('/campus', campusRouter);
   api.use('/admin/campus', adminCampusRouter);
+  api.use('/admin/career', adminCareerRouter);
   api.use('/academy', academyRouter);
   api.use('/admin/academy', adminAcademyRouter);
   api.use('/lab', labRouter);
+  api.use('/admin/lab', adminLabRouter);
   // Géo : quartiers (PostGIS) puis adresses et cartes (Google d'abord, bascule vers la carte Wisal) sur le même préfixe.
   // Admin : les réglages cartes (droit can_access_admin) passent avant les contours de quartiers (droit can_edit_content).
   api.use('/geo', geoRouter);

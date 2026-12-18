@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, count, desc, eq } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { organizations } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
@@ -6,14 +6,14 @@ import { audit } from '../audit/audit.service.js';
 
 type Status = 'pending' | 'approved' | 'rejected';
 
-export async function listForReview(db: Db, status: Status, limit: number, offset: number) {
-  return db
-    .select()
-    .from(organizations)
-    .where(eq(organizations.verificationStatus, status))
-    .orderBy(desc(organizations.createdAt))
-    .limit(limit)
-    .offset(offset);
+type OrgType = (typeof organizations.$inferSelect)['type'];
+
+/** File de vérification : page demandée et nombre total (filtre facultatif par type de structure). */
+export async function listForReview(db: Db, status: Status, limit: number, offset: number, type?: OrgType) {
+  const where = and(eq(organizations.verificationStatus, status), type ? eq(organizations.type, type) : undefined);
+  const items = await db.select().from(organizations).where(where).orderBy(desc(organizations.createdAt), desc(organizations.id)).limit(limit).offset(offset);
+  const [agg] = await db.select({ total: count() }).from(organizations).where(where);
+  return { items, total: agg?.total ?? 0 };
 }
 
 /** Décision de l'équipe Wisal (boutons Approuver / Refuser de l'admin). */

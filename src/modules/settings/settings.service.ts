@@ -167,10 +167,36 @@ export const SETTINGS = {
     default: {} as Partial<Record<string, { title?: string; description?: string; ogImage?: string; noindex?: boolean }>>,
   },
   'promotions.maxFeatured': { schema: z.number().int().min(0).max(3), default: 3 },
-  /** Supply : identité du vendeur affichée sur la boutique, les reçus et les devis. */
+  /**
+   * « À la une » vendu en ligne aux annonceurs (paiement CMI) : formules durée / prix / priorité dans la rotation.
+   * Prix 0 = formule non vendue en ligne (comme les packs de crédits) : l'équipe fixe les prix dans l'admin.
+   */
+  'promotions.offers': {
+    schema: z
+      .array(z.object({ key: z.string().regex(/^[a-z0-9_]{2,30}$/), label: z.string().min(2).max(60), days: z.number().int().min(1).max(90), priceMad: z.number().int().min(0).max(100_000), priority: z.number().int().min(1).max(10) }))
+      .max(6),
+    default: [
+      { key: 'semaine', label: '7 jours', days: 7, priceMad: 0, priority: 5 },
+      { key: 'mois', label: '30 jours', days: 30, priceMad: 0, priority: 5 },
+    ] as { key: string; label: string; days: number; priceMad: number; priority: number }[],
+  },
+  /** Academy : paiement par carte des formations payantes (sinon règlement direct à l'organisateur) et délais. */
+  'academy.payments': {
+    schema: z.object({ online: z.boolean(), waitlistPayHours: z.number().int().min(2).max(168) }),
+    default: { online: true, waitlistPayHours: 48 },
+  },
+  /**
+   * Supply : identité du vendeur affichée sur la boutique, les reçus et les devis.
+   * Par défaut ALL MEDICAL SARL AU (éditeur de Wisal.ma, RC Meknès 39985) ; l'ICE est à compléter dans l'admin.
+   */
   'supply.seller': {
     schema: z.object({ name: z.string().min(2).max(120), legalMentions: z.string().max(500), contactEmail: z.string().max(200), contactPhone: z.string().max(40) }),
-    default: { name: 'Wisal.ma', legalMentions: '[À COMPLÉTER : raison sociale, ICE, RC, adresse du vendeur]', contactEmail: '', contactPhone: '' },
+    default: { name: 'ALL MEDICAL SARL AU', legalMentions: 'RC Meknès 39985 · Siège : Meknès · ICE : [à compléter]', contactEmail: '', contactPhone: '' },
+  },
+  /** Supply : TVA. Prix saisis TTC ; taux par défaut des nouveaux produits et taux appliqué aux frais de livraison (points de base). */
+  'supply.vat': {
+    schema: z.object({ defaultRateBp: z.number().int().min(0).max(10_000), shippingRateBp: z.number().int().min(0).max(10_000) }),
+    default: { defaultRateBp: 2000, shippingRateBp: 2000 },
   },
   /** Supply : livraison gratuite au-delà d'un montant (centimes) ; frais par défaut pour une ville non listée (null = ville refusée). */
   'supply.shipping': {

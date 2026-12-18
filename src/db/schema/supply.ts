@@ -39,10 +39,16 @@ export const supplyProducts = pgTable(
     categoryId: uuid('category_id').references(() => supplyCategories.id, { onDelete: 'set null' }),
     status: supplyProductStatus('status').notNull().default('draft'),
     featured: boolean('featured').notNull().default(false),
+    /** Taux de TVA en points de base (2000 = 20 %) : les prix saisis sont TTC, la TVA est ventilée sur les reçus et devis. */
+    vatRateBp: integer('vat_rate_bp').notNull().default(2000),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [uniqueIndex('supply_products_slug_uq').on(t.slug), index('supply_products_cat_status_idx').on(t.categoryId, t.status)],
+  (t) => [
+    uniqueIndex('supply_products_slug_uq').on(t.slug),
+    index('supply_products_cat_status_idx').on(t.categoryId, t.status),
+    check('supply_products_vat_rate', sql`${t.vatRateBp} between 0 and 10000`),
+  ],
 );
 
 export const supplyProductImages = pgTable(
@@ -244,6 +250,8 @@ export const supplyOrderItems = pgTable(
     unitPriceCents: integer('unit_price_cents').notNull(),
     qty: integer('qty').notNull(),
     lineTotalCents: integer('line_total_cents').notNull(),
+    /** Taux de TVA figé à la commande (points de base). */
+    vatRateBp: integer('vat_rate_bp').notNull().default(2000),
   },
   (t) => [index('supply_order_items_order_idx').on(t.orderId)],
 );
@@ -312,7 +320,8 @@ export const supplyWishlist = pgTable(
   (t) => [primaryKey({ columns: [t.userId, t.productId] })],
 );
 
-export type QuoteLine = { productName: string; variantLabel: string; sku: string; unitPriceCents: number; qty: number; lineTotalCents: number };
+/** Ligne de devis figée (TTC) ; `vatRateBp` absent sur les devis antérieurs à la TVA par produit (20 % par défaut). */
+export type QuoteLine = { productName: string; variantLabel: string; sku: string; unitPriceCents: number; qty: number; lineTotalCents: number; vatRateBp?: number };
 
 /** Devis PDF : prix figés au moment de la demande, valables un nombre de jours paramétrable. */
 export const supplyQuotes = pgTable(
@@ -328,5 +337,5 @@ export const supplyQuotes = pgTable(
     validUntil: timestamp('valid_until', { withTimezone: true }).notNull(),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex('supply_quotes_number_uq').on(t.number), index('supply_quotes_user_idx').on(t.userId, t.createdAt)],
+  (t) => [uniqueIndex('supply_quotes_number_uq').on(t.number), index('supply_quotes_user_idx').on(t.userId, t.createdAt), index('supply_quotes_created_idx').on(t.createdAt)],
 );

@@ -57,6 +57,26 @@ tests:
       - user: user:nadia
         object: platform:wisal
         assertions: { can_manage_promotions: true }
+  - name: supervision Lab et Career (backlog final)
+    check:
+      - user: user:sara
+        object: platform:wisal
+        assertions: { can_supervise_lab: true, can_supervise_career: true }
+      - user: user:nadia
+        object: platform:wisal
+        assertions: { can_supervise_lab: true, can_supervise_career: true }
+      - user: user:karim
+        object: platform:wisal
+        assertions: { can_supervise_lab: false, can_supervise_career: true }
+      - user: user:leila
+        object: platform:wisal
+        assertions: { can_supervise_lab: false, can_supervise_career: false }
+      - user: user:youssef
+        object: platform:wisal
+        assertions: { can_supervise_lab: false, can_supervise_career: false, can_manage_orders: false }
+      - user: user:hamid
+        object: platform:wisal
+        assertions: { can_supervise_lab: false }
   - name: organisation
     check:
       - user: user:youssef

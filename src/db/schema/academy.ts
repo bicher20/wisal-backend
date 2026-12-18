@@ -2,7 +2,8 @@
  * Wisal Academy : formations continues pour chirurgiens-dentistes, assistant(e)s et prothésistes.
  * Une formation (cours) appartient à un organisme de formation (organisation) ou à Wisal (organisation nulle),
  * et propose des sessions datées (présentiel ou en ligne en direct) ; l'e-learning n'a pas de date.
- * Inscriptions sans paiement en ligne : le règlement se fait directement auprès de l'organisateur.
+ * Formation payante : paiement par carte (CMI) via le module de paiement commun quand il est disponible
+ * (inscription « en attente de paiement », place réservée) ; sinon règlement direct auprès de l'organisateur.
  */
 import { sql } from 'drizzle-orm';
 import { boolean, check, index, integer, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
@@ -18,7 +19,8 @@ const updatedAt = () =>
 export const academyCourseStatus = pgEnum('academy_course_status', ['draft', 'pending_review', 'published', 'rejected', 'archived']);
 export const academyFormat = pgEnum('academy_format', ['in_person', 'live_online', 'elearning']);
 export const academySessionStatus = pgEnum('academy_session_status', ['scheduled', 'cancelled']);
-export const academyRegistrationStatus = pgEnum('academy_registration_status', ['confirmed', 'waitlisted', 'cancelled', 'attended', 'no_show']);
+/** pending_payment : place réservée en attendant le paiement par carte (annulée automatiquement après le délai). */
+export const academyRegistrationStatus = pgEnum('academy_registration_status', ['confirmed', 'waitlisted', 'cancelled', 'attended', 'no_show', 'pending_payment']);
 
 export const academyCourses = pgTable(
   'academy_courses',
@@ -116,6 +118,10 @@ export const academyRegistrations = pgTable(
     leadId: uuid('lead_id').references(() => leads.id, { onDelete: 'set null' }),
     partnerConsent: boolean('partner_consent').notNull().default(false),
     promotedAt: timestamp('promoted_at', { withTimezone: true }),
+    /** Inscription payante en attente : date limite de paiement (place rendue ensuite). */
+    paymentDueAt: timestamp('payment_due_at', { withTimezone: true }),
+    /** Payée par carte sur Wisal (module de paiement commun). */
+    paidOnline: boolean('paid_online').notNull().default(false),
     cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -127,6 +133,7 @@ export const academyRegistrations = pgTable(
       .where(sql`${t.status} <> 'cancelled'`),
     index('academy_registrations_session_idx').on(t.sessionId, t.status, t.createdAt),
     index('academy_registrations_user_idx').on(t.userId, t.createdAt),
+    index('academy_registrations_due_idx').on(t.status, t.paymentDueAt),
   ],
 );
 
