@@ -1,5 +1,5 @@
 /**
- * Articles de démonstration Wisal Media (développement uniquement) : 2 articles et 1 guide rédigés pour Wisal,
+ * Articles de démonstration (Actualités) (développement uniquement) : 2 articles et 1 guide rédigés pour Wisal,
  * sans chiffres inventés, avec couvertures générées (aucune image d'un autre site). Refusé en production.
  *   npm run seed:media
  */
@@ -107,7 +107,7 @@ const ARTICLES = [
           p('En cas de doute, faites accompagner la visite par un professionnel de l’aménagement de cabinets : son avis sur la faisabilité et le coût des travaux est souvent décisif.'),
         ].join(''),
       },
-      { type: 'cta', title: 'Des locaux adaptés aux cabinets dentaires', text: 'Parcourez les annonces de Wisal Immo.', ctaLabel: 'Voir les annonces', ctaHref: '/immo' },
+      { type: 'cta', title: 'Des locaux adaptés aux cabinets dentaires', text: 'Parcourez les annonces immobilières de Wisal.', ctaLabel: 'Voir les annonces', ctaHref: '/immo' },
     ],
   },
   {
@@ -136,7 +136,7 @@ const ARTICLES = [
         type: 'faq',
         items: [{ question: 'Qu’est-ce que le matériel d’occasion vérifié sur Wisal ?', answer: p('Ce sont des équipements dont l’état a été contrôlé avant leur mise en ligne. Les détails du contrôle figurent sur chaque annonce.') }],
       },
-      { type: 'cta', title: 'Comparer les équipements', ctaLabel: 'Ouvrir Wisal Equip', ctaHref: '/equip' },
+      { type: 'cta', title: 'Comparer les équipements', ctaLabel: 'Voir les équipements', ctaHref: '/equip' },
     ],
   },
 ];
@@ -164,7 +164,7 @@ for (const [i, a] of ARTICLES.entries()) {
   await db.update(cmsPages).set({ publishedAt: new Date(Date.now() - i * 86_400_000) }).where(eq(cmsPages.id, page.id));
   created++;
 }
-process.stdout.write(`Wisal Media : ${created} contenu(s) créé(s), ${ARTICLES.length - created} déjà présent(s).\n`);
+process.stdout.write(`Actualités : ${created} contenu(s) créé(s), ${ARTICLES.length - created} déjà présent(s).\n`);
 // La publication met en file une revalidation du site (BullMQ) : fermer la file, sinon sa connexion Redis garde le script en vie.
 await closeSiteQueue();
 await pool.end();
