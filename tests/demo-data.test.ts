@@ -1,0 +1,99 @@
+import { eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { db } from '../src/db/client.js';
+import { auditLogs, campusEvents, listings, memberships, organizations, users } from '../src/db/schema.js';
+import { createListing } from '../src/modules/listings/listings.service.js';
+import { devOutbox, sendMail } from '../src/shared/email/mailer.js';
+import { demoDataRefusal, isExampleEmail } from '../src/shared/example-data.js';
+import { agent, registeredAgent, resetDb, staffAgent } from './helpers.js';
+
+beforeEach(resetDb);
+
+const immo = (title: string) => ({
+  transaction: 'rent',
+  category: 'bare_premises',
+  title,
+  description: 'Local de démonstration avec arrivées d’eau et évacuations, proche du tramway, idéal pour un cabinet.',
+  city: 'Casablanca',
+  price: 9000,
+  priceUnit: 'month',
+  surfaceM2: 70,
+  details: { dentalSuitable: true },
+});
+
+/** Un compte d'exemple (avec sa structure) et une annonce publiée, à côté d'une vraie annonce. */
+async function seedMixed() {
+  const [ex] = await db
+    .insert(users)
+    .values({ email: 'cabinet@exemple.wisal.ma', passwordHash: 'x', firstName: 'Ex', lastName: 'Emple', phone: '+212600000000', accountType: 'practitioner', status: 'active', referralCode: 'EXDEMO01', isExample: true })
+    .returning();
+  const [org] = await db.insert(organizations).values({ type: 'cabinet', name: 'Cabinet d’exemple', isExample: true }).returning();
+  await db.insert(memberships).values({ userId: ex!.id, organizationId: org!.id, role: 'owner' });
+  const exListing = await createListing(db, 'immo', ex!.id, immo('Local d’exemple à Maârif pour cabinet') as never);
+  await db.update(listings).set({ status: 'published', publishedAt: new Date(), expiresAt: new Date(Date.now() + 86_400_000), isExample: true }).where(eq(listings.id, exListing.id));
+  await db.insert(campusEvents).values({ slug: 'exemple-forum', title: 'Forum d’exemple', kind: 'fair', description: 'Événement d’exemple pour la démonstration.', city: 'Rabat', startsAt: new Date(Date.now() + 86_400_000), status: 'published', isExample: true });
+
+  const real = await registeredAgent({ email: 'vrai@cabinet.ma' });
+  const [realUser] = await db.select().from(users).where(eq(users.email, 'vrai@cabinet.ma'));
+  const realListing = await createListing(db, 'immo', realUser!.id, immo('Vrai local à Gauthier pour cabinet dentaire') as never);
+  await db.update(listings).set({ status: 'published', publishedAt: new Date(), expiresAt: new Date(Date.now() + 86_400_000) }).where(eq(listings.id, realListing.id));
+  return { ex: ex!, exListing, realListing, real };
+}
+
+describe('données d’exemple (démo client)', () => {
+  it('le badge « Exemple » est exposé par l’API publique', async () => {
+    const { exListing, realListing } = await seedMixed();
+    const ag = await agent();
+    const search = await ag.get('/api/immo/listings');
+    const byId = new Map((search.body.items as { id: string; isExample: boolean }[]).map((i) => [i.id, i.isExample]));
+    expect(byId.get(exListing.id)).toBe(true);
+    expect(byId.get(realListing.id)).toBe(false);
+    expect((await ag.get(`/api/immo/listings/${exListing.slug}`)).body.isExample).toBe(true);
+    const events = await ag.get('/api/campus/events');
+    expect(events.body.items[0]).toMatchObject({ slug: 'exemple-forum', isExample: true });
+  });
+
+  it('suppression réservée au super-admin, confirmation saisie, journalisée, sans toucher aux vraies données', async () => {
+    const { ex, exListing, realListing } = await seedMixed();
+    const moderator = await staffAgent('modo@wisal.ma', 'moderator');
+    expect((await moderator.get('/api/admin/demo-data')).status).toBe(403);
+    expect((await moderator.post('/api/admin/demo-data/purge', { confirm: 'SUPPRIMER LES EXEMPLES' })).status).toBe(403);
+
+    const admin = await staffAgent('sara@wisal.ma', 'super_admin');
+    const counts = await admin.get('/api/admin/demo-data');
+    expect(counts.status).toBe(200);
+    expect(counts.body.counts).toMatchObject({ users: 1, organizations: 1, listings: { immo: 1 }, campusEvents: 1 });
+    expect((await admin.post('/api/admin/demo-data/purge', { confirm: 'oui' })).status).toBe(400);
+
+    const purge = await admin.post('/api/admin/demo-data/purge', { confirm: 'SUPPRIMER LES EXEMPLES' });
+    expect(purge.status).toBe(200);
+    expect(purge.body.total).toBeGreaterThanOrEqual(4);
+    expect(await db.select().from(users).where(eq(users.id, ex.id))).toHaveLength(0);
+    expect(await db.select().from(listings).where(eq(listings.id, exListing.id))).toHaveLength(0);
+    expect(await db.select().from(listings).where(eq(listings.id, realListing.id))).toHaveLength(1);
+    expect(await db.select().from(users).where(eq(users.email, 'vrai@cabinet.ma'))).toHaveLength(1);
+    const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'demo.examples_purged'));
+    expect(log?.actorId).toBeTruthy();
+    expect((await admin.get('/api/admin/demo-data')).body.total).toBe(0);
+  });
+
+  it('aucun email n’est envoyé aux adresses d’exemple', async () => {
+    devOutbox.length = 0;
+    await sendMail({ to: 'demo.praticien@exemple.wisal.ma', subject: 'Test', html: '<p>x</p>', text: 'x' });
+    expect(devOutbox).toHaveLength(0);
+    await sendMail({ to: 'vrai@cabinet.ma', subject: 'Test', html: '<p>x</p>', text: 'x' });
+    expect(devOutbox).toHaveLength(1);
+    expect(isExampleEmail('X@EXEMPLE.WISAL.MA')).toBe(true);
+    expect(isExampleEmail('x@wisal.ma')).toBe(false);
+  });
+
+  it('chargement refusé en production sauf instance de démonstration autorisée hors wisal.ma', () => {
+    const local = 'postgresql://postgres@127.0.0.1:5432/wisal';
+    expect(demoDataRefusal({ NODE_ENV: 'development', DATABASE_URL: local, WEB_URL: 'http://localhost:3000' })).toBeNull();
+    expect(demoDataRefusal({ NODE_ENV: 'development', DATABASE_URL: 'postgresql://u@db.example.net/wisal', WEB_URL: 'http://localhost:3000' })).toMatch(/pas locale/);
+    expect(demoDataRefusal({ NODE_ENV: 'production', DATABASE_URL: local, WEB_URL: 'https://demo.wisal.ma' })).toMatch(/DEMO_DATA_ALLOWED/);
+    expect(demoDataRefusal({ NODE_ENV: 'production', DATABASE_URL: local, WEB_URL: 'https://wisal.ma', DEMO_DATA_ALLOWED: 'true' })).toMatch(/site public/);
+    expect(demoDataRefusal({ NODE_ENV: 'production', DATABASE_URL: local, WEB_URL: 'https://demo.wisal.ma', API_PUBLIC_URL: 'https://api.wisal.ma', DEMO_DATA_ALLOWED: 'true' })).toMatch(/site public/);
+    expect(demoDataRefusal({ NODE_ENV: 'production', DATABASE_URL: local, WEB_URL: 'https://demo.wisal.ma', API_PUBLIC_URL: 'https://api-demo.wisal.ma', DEMO_DATA_ALLOWED: 'true' })).toBeNull();
+  });
+});

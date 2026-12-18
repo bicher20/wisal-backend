@@ -50,6 +50,7 @@ import { adminCrmLabelsRouter, adminTagsRouter, tagsRouter } from './modules/tag
 import { adminTaxonomyRouter, taxonomyRouter } from './modules/taxonomy/taxonomy.routes.js';
 import { adminContentRouter } from './modules/admin-content/admin-content.routes.js';
 import { adminEmailsRouter, emailAssetsRouter, resendWebhookRouter, unsubscribeRouter } from './modules/emails/emails.routes.js';
+import { adminDemoRouter } from './modules/demo/demo.routes.js';
 
 export function createApp() {
   const app = express();
@@ -150,6 +151,7 @@ export function createApp() {
   api.use('/campus', campusRouter);
   api.use('/admin/campus', adminCampusRouter);
   api.use('/admin/career', adminCareerRouter);
+  api.use('/admin/demo-data', adminDemoRouter);
   api.use('/academy', academyRouter);
   api.use('/admin/academy', adminAcademyRouter);
   api.use('/lab', labRouter);
