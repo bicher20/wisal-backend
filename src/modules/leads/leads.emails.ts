@@ -1,6 +1,6 @@
 import { env } from '../../config/env.js';
 import { escape, layout } from '../../shared/email/templates.js';
-import { RUBRIC_LABELS, type Rubric } from './leads.schema.js';
+import { RUBRIC_LABELS, type LeadRubric as Rubric } from './leads.schema.js';
 
 const crmLink = (leadId: string) => `${env.ADMIN_URL}/crm/leads/${leadId}`;
 const fmt = (d: Date) => new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Africa/Casablanca' }).format(d);

@@ -218,6 +218,13 @@
       "when": 1797586164583,
       "tag": "0030_ux_2",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1797589252444,
+      "tag": "0031_lead_rubric_account",
+      "breakpoints": true
     }
   ]
 }

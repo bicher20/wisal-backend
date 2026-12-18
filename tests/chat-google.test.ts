@@ -60,8 +60,23 @@ describe('demande de crédits', () => {
     const res = await dr.post('/api/credits/request', { packKey: 'pro', message: 'Je recrute deux assistantes.' });
     expect(res.status).toBe(201);
     const [lead] = await db.select().from(leads);
-    expect(lead).toMatchObject({ rubric: 'career', type: 'demande_credits' });
+    // Rubrique dédiée « Compte » (et non Career) : visible ainsi dans « Mes demandes » et filtrable dans le CRM.
+    expect(lead).toMatchObject({ rubric: 'account', type: 'demande_credits' });
     expect((await dr.post('/api/credits/request', {})).body.code).toBe('REQUEST_PENDING');
+    const mine = await dr.get('/api/leads/mine');
+    expect(mine.body.items[0]).toMatchObject({ rubric: 'account', rubricLabel: 'Compte', title: 'Achat de crédits' });
+    expect((await dr.get(`/api/leads/mine/${lead!.id}`)).body).toMatchObject({ rubric: 'account', rubricLabel: 'Compte' });
+    const sales = await staffAgent('karim@wisal.ma', 'sales');
+    const crm = await sales.get('/api/admin/crm/leads?rubric=account');
+    expect(crm.status).toBe(200);
+    expect(crm.body.items.map((l: { reference: string }) => l.reference)).toEqual([res.body.reference]);
+    expect((await sales.get('/api/admin/crm/leads?rubric=career')).body.items).toHaveLength(0);
+  });
+
+  it('le formulaire public de demande n’accepte pas la rubrique interne « account »', async () => {
+    const dr = await registeredAgent();
+    const res = await dr.post('/api/leads', { rubric: 'account', type: 'demande_credits', partnerConsent: false });
+    expect(res.status).toBe(400);
   });
 });
 

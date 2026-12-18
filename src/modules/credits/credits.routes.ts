@@ -41,7 +41,7 @@ creditsRouter.post('/request', requireAuth, validate({ body: z.strictObject({ pa
   const pack = req.body.packKey ? packs.find((p) => p.key === req.body.packKey) : undefined;
   if (req.body.packKey && !pack) throw AppError.badRequest('INVALID_PACK', 'Pack inconnu.');
   const lead = await createLead(db, userId, {
-    rubric: 'career',
+    rubric: 'account',
     type: 'demande_credits',
     message: req.body.message,
     data: { balance: await getBalance(db, userId), pack: pack ?? null },

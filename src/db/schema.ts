@@ -313,6 +313,8 @@ export const rubric = pgEnum('rubric', [
   'campus',
   'lab',
   'media',
+  /** Demandes liées au compte lui-même (crédits…) : pas une rubrique publique. */
+  'account',
 ]);
 
 export const stageKind = pgEnum('stage_kind', ['open', 'won', 'lost']);
