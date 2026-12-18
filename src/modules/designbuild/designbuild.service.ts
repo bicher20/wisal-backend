@@ -1,3 +1,4 @@
+import { isActiveCode } from '../taxonomy/taxonomy.cache.js';
 import { randomUUID } from 'node:crypto';
 import { and, arrayContains, asc, count, desc, eq, ilike, inArray, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
@@ -179,8 +180,7 @@ type ProfileInput = {
 };
 
 function checkServicesMatchRubrics(rubrics: Rubric[], services: string[]) {
-  const allowed = new Set<string>([...(rubrics.includes('design') ? Object.keys(DESIGN_SERVICES) : []), ...(rubrics.includes('build') ? Object.keys(BUILD_TRADES) : [])]);
-  const bad = services.filter((s) => !allowed.has(s));
+  const bad = services.filter((s) => !((rubrics.includes('design') && isActiveCode('design.service', s, DESIGN_SERVICES)) || (rubrics.includes('build') && isActiveCode('build.trade', s, BUILD_TRADES))));
   if (bad.length) throw AppError.badRequest('INVALID_SERVICES', 'Certains services ne correspondent pas aux rubriques choisies.', { services: bad });
 }
 

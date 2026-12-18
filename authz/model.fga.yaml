@@ -82,16 +82,16 @@ tests:
     check:
       - user: user:redac-omar
         object: platform:wisal
-        assertions: { can_manage_tags: true, can_edit_content: true, can_manage_leads: false }
+        assertions: { can_manage_tags: true, can_manage_taxonomy: true, can_edit_content: true, can_manage_leads: false }
       - user: user:nadia
         object: platform:wisal
-        assertions: { can_manage_tags: true }
+        assertions: { can_manage_tags: true, can_manage_taxonomy: true }
       - user: user:sara
         object: platform:wisal
         assertions: { can_manage_tags: true }
       - user: user:karim
         object: platform:wisal
-        assertions: { can_manage_tags: false, can_manage_leads: true }
+        assertions: { can_manage_tags: false, can_manage_taxonomy: false, can_manage_leads: true }
       - user: user:leila
         object: platform:wisal
         assertions: { can_manage_tags: false }
@@ -100,7 +100,7 @@ tests:
         assertions: { can_manage_tags: false }
       - user: user:dr-hind
         object: platform:wisal
-        assertions: { can_manage_tags: false }
+        assertions: { can_manage_tags: false, can_manage_taxonomy: false }
   - name: organisation
     check:
       - user: user:youssef

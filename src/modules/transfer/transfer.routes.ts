@@ -1,3 +1,4 @@
+import { termLabels } from '../taxonomy/taxonomy.cache.js';
 import { Router } from 'express';
 import multer from 'multer';
 import { isExistenceProbe } from '../../shared/middlewares/probe.js';
@@ -41,7 +42,7 @@ async function loadEditable(id: string, userId: string) {
 
 // ------------------------------------------------------------ Public
 transferRouter.get('/meta', (_req, res) => {
-  res.json({ transactions: TRANSFER_TRANSACTIONS, practiceTypes: PRACTICE_TYPES, revenueRanges: REVENUE_RANGES });
+  res.json({ transactions: termLabels('transfer.transaction', TRANSFER_TRANSACTIONS), practiceTypes: termLabels('transfer.practice', PRACTICE_TYPES), revenueRanges: REVENUE_RANGES });
 });
 
 transferRouter.get('/nda', (_req, res) => {

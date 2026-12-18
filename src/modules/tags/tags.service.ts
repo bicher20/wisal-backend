@@ -222,7 +222,7 @@ type Preview = { target: PublicTarget; id: string; slug: string; title: string; 
 /** Aperçus publics (titre, sous-titre, image) de contenus publiés, dans l'ordre des ids. */
 async function previews(db: DbOrTx, target: PublicTarget, ids: string[]): Promise<Preview[]> {
   if (!ids.length) return [];
-  let rows: Preview[] = [];
+  let rows: Preview[];
   if (target === 'listing') {
     rows = (await db.select({ id: listings.id, slug: listings.slug, title: listings.title, city: listings.city, kind: listings.transaction }).from(listings).where(inArray(listings.id, ids))).map((r) => ({ target, id: r.id, slug: r.slug, title: r.title, subtitle: r.city, image: null, kind: r.kind }));
   } else if (target === 'course') {
@@ -260,26 +260,40 @@ async function isPublished(db: DbOrTx, target: PublicTarget, id: string): Promis
   return r.rows.length > 0;
 }
 
+/** Libellés libres (ancienne saisie) → tags actifs existants des facettes autorisées ; les inconnus sont ignorés. */
+export async function matchExisting(db: DbOrTx, target: TagTarget, labels: string[]): Promise<Tag[]> {
+  const norms = [...new Set(labels.map(normalizeTag).filter(Boolean))];
+  if (!norms.length) return [];
+  const list = sql.join(norms.map((n) => sql`${n}`), sql`, `);
+  return db
+    .select()
+    .from(tags)
+    .where(and(eq(tags.status, 'active'), inArray(tags.facet, [...FACETS_BY_TARGET[target]]), or(sql`${tags.norm} in (${list})`, sql`${tags.synonyms} && array[${list}]::text[]`)))
+    .limit(MAX_TAGS);
+}
+
+/** Contenus publiés d'un type, classés par tags communs avec un contenu quelconque (publié ou privé, ex. profil candidat). */
+export async function suggestFor(db: DbOrTx, from: TagTarget, id: string, want: PublicTarget, limit: number) {
+  const own = await db
+    .select({ tagId: tagLinks.tagId })
+    .from(tagLinks)
+    .innerJoin(tags, eq(tags.id, tagLinks.tagId))
+    .where(and(eq(LINK_COLUMN[from], id), eq(tags.status, 'active')));
+  const ranked = await rankByTags(db, want, own.map((o) => o.tagId), from === want ? id : null, limit);
+  const items = await previews(db, want, ranked.map((r) => r.id));
+  const chips = await tagsOf(db, want, items.map((i) => i.id));
+  const score = new Map(ranked.map((r) => [r.id, r.score]));
+  return items.map((i) => ({ ...i, score: score.get(i.id) ?? 0, tags: chips.get(i.id) ?? [] }));
+}
+
 /**
  * Suggestions croisées : contenus publiés d'autres types (ou du même) qui partagent le plus de tags
  * avec le contenu de départ (publié lui aussi : rien n'est révélé d'un brouillon).
  */
 export async function related(db: Db, q: { target: PublicTarget; id: string; want: PublicTarget[]; limit: number }) {
   if (!(await isPublished(db, q.target, q.id))) throw AppError.notFound('Contenu introuvable.');
-  const own = await db
-    .select({ tagId: tagLinks.tagId })
-    .from(tagLinks)
-    .innerJoin(tags, eq(tags.id, tagLinks.tagId))
-    .where(and(eq(LINK_COLUMN[q.target], q.id), eq(tags.status, 'active')));
-  const tagIds = own.map((o) => o.tagId);
-  const groups: Partial<Record<PublicTarget, (Preview & { score: number; tags: TagChip[] })[]>> = {};
-  for (const want of [...new Set(q.want)]) {
-    const ranked = await rankByTags(db, want, tagIds, want === q.target ? q.id : null, q.limit);
-    const items = await previews(db, want, ranked.map((r) => r.id));
-    const chips = await tagsOf(db, want, items.map((i) => i.id));
-    const score = new Map(ranked.map((r) => [r.id, r.score]));
-    groups[want] = items.map((i) => ({ ...i, score: score.get(i.id) ?? 0, tags: chips.get(i.id) ?? [] }));
-  }
+  const groups: Partial<Record<PublicTarget, Awaited<ReturnType<typeof suggestFor>>>> = {};
+  for (const want of [...new Set(q.want)]) groups[want] = await suggestFor(db, q.target, q.id, want, q.limit);
   return { groups };
 }
 

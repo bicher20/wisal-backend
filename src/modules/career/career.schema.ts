@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { termCode } from '../taxonomy/taxonomy.cache.js';
+import { tagQueryParam, tagSlugsInput } from '../tags/tags.schema.js';
 
 /**
  * Rubrique Career — inspirée d'Indeed, Welcome to the Jungle, LinkedIn Jobs, ReKrute et Emploi.ma
@@ -97,14 +99,16 @@ export const jobDetailsSchema = z.strictObject({
 });
 
 const jobCore = {
-  transaction: z.enum(keys(CONTRACT_TYPES)),
-  category: z.enum(keys(PROFESSIONS)),
+  transaction: termCode('career.contract', CONTRACT_TYPES),
+  category: termCode('career.profession', PROFESSIONS),
   title: z.string().trim().min(10, 'Le titre doit contenir au moins 10 caractères.').max(120),
   description: z.string().trim().min(80, 'Décrivez le poste en au moins 80 caractères (missions, profil, cabinet).').max(8000),
   city: z.string().trim().min(2).max(80),
   district: z.string().trim().min(2).max(80).optional(),
   /** Salaire minimum (ou montant unique) dans l'unité `details.salaryPeriod`. */
   price: z.number().int().min(0).max(10_000_000).optional(),
+  /** Tags communs (spécialités et compétences) choisis dans la liste : slugs. */
+  tags: tagSlugsInput.optional(),
 };
 
 function checkJob(v: { price?: number | undefined; details?: { salaryMax?: number | undefined; startDate?: string | undefined; endDate?: string | undefined; salaryPeriod?: string | undefined } | undefined }, ctx: z.RefinementCtx) {
@@ -144,11 +148,13 @@ export const updateJobSchema = z
 
 export const searchJobsQuery = z.object({
   city: z.string().trim().max(80).optional(),
-  transaction: z.enum(keys(CONTRACT_TYPES)).optional(),
-  category: z.enum(keys(PROFESSIONS)).optional(),
+  transaction: termCode('career.contract', CONTRACT_TYPES).optional(),
+  category: termCode('career.profession', PROFESSIONS).optional(),
   experienceLevel: z.enum(keys(EXPERIENCE_LEVELS)).optional(),
   schedule: z.enum(keys(SCHEDULES)).optional(),
   q: z.string().trim().max(100).optional(),
+  /** Tags communs (`?tag=a&tag=b`) : OU dans une facette, ET entre facettes. */
+  tag: tagQueryParam,
   sort: z.enum(['recent', 'salary_desc']).default('recent'),
   page: z.coerce.number().int().min(1).max(500).default(1),
   perPage: z.coerce.number().int().min(1).max(48).default(20),
@@ -156,13 +162,13 @@ export const searchJobsQuery = z.object({
 
 export const profileSchema = z.strictObject({
   headline: z.string().trim().min(5, 'Titre trop court.').max(120),
-  profession: z.enum(keys(PROFESSIONS)),
+  profession: termCode('career.profession', PROFESSIONS),
   specialties: z.array(z.enum(keys(SPECIALTIES))).max(9).default([]),
   experienceLevel: z.enum(keys(EXPERIENCE_LEVELS)),
   yearsExperience: z.number().int().min(0).max(60).default(0),
   city: z.string().trim().min(2).max(80),
   mobilityCities: z.array(shortText(80)).max(10).default([]),
-  contractTypes: z.array(z.enum(keys(CONTRACT_TYPES))).max(6).default([]),
+  contractTypes: z.array(termCode('career.contract', CONTRACT_TYPES)).max(6).default([]),
   availableFrom: day.nullable().optional(),
   summary: z.string().trim().max(2000).nullable().optional(),
   skills: z.array(shortText(50)).max(30).default([]),
@@ -176,6 +182,8 @@ export const profileSchema = z.strictObject({
   school: z.string().trim().max(160).nullable().optional(),
   graduationYear: z.number().int().min(1960).max(2040).nullable().optional(),
   visibility: z.enum(['applications_only', 'searchable', 'hidden']).default('applications_only'),
+  /** Tags communs (spécialités et compétences) choisis dans la liste ; les compétences remplacent alors `skills`. */
+  tags: tagSlugsInput.optional(),
 });
 export type ProfileInput = z.infer<typeof profileSchema>;
 
@@ -189,13 +197,14 @@ export const applicationStatusSchema = z.strictObject({
 });
 
 export const searchCandidatesQuery = z.object({
-  profession: z.enum(keys(PROFESSIONS)).optional(),
+  profession: termCode('career.profession', PROFESSIONS).optional(),
   city: z.string().trim().max(80).optional(),
   experienceLevel: z.enum(keys(EXPERIENCE_LEVELS)).optional(),
-  contractType: z.enum(keys(CONTRACT_TYPES)).optional(),
+  contractType: termCode('career.contract', CONTRACT_TYPES).optional(),
   specialty: z.enum(keys(SPECIALTIES)).optional(),
   student: z.enum(['true', 'false']).optional(),
   q: z.string().trim().max(100).optional(),
+  tag: tagQueryParam,
   page: z.coerce.number().int().min(1).max(200).default(1),
   perPage: z.coerce.number().int().min(1).max(24).default(12),
 });
@@ -209,7 +218,7 @@ export const assistSchema = z.strictObject({
 
 export const campusEventBase = z.strictObject({
     title: z.string().trim().min(5).max(160),
-    kind: z.enum(keys(CAMPUS_EVENT_KINDS)),
+    kind: termCode('campus.event_kind', CAMPUS_EVENT_KINDS),
     description: z.string().trim().min(20).max(6000),
     city: z.string().trim().min(2).max(80),
     venue: z.string().trim().max(160).optional(),

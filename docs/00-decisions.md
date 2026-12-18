@@ -441,6 +441,21 @@ Décision de Marouane (18/12 11:40) : un vocabulaire **commun**, géré dans l'a
 - **Droits OpenFGA** : `can_manage_tags` (rédaction ou modération) pour le vocabulaire ; étiquettes CRM : `can_manage_leads`. Autocomplétion et pages publiques : limite de débit dédiée.
 - **Reprise des données** (migration) : tags Actualités et galerie, compétences des profils, spécialités Emploi, thèmes Formation → vocabulaire dédoublonné (casse, accents, pluriels) puis liaisons ; les colonnes existantes sont conservées (les articles et la galerie gardent `tags` synchronisé avec les slugs).
 
+## 18/12/2026 — Catégories et sous-catégories gérées sans code (taxonomie ; détail : docs/rubriques/tags.md)
+
+Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les catégories et sous-catégories de chaque rubrique.
+
+- **Trois dimensions, trois mécanismes** :
+  1. **Catégories (taxonomie)** : classement principal **exclusif** d'un contenu (un métier par offre, un type de bien par annonce, un thème principal par formation, un type de travail par bon Lab). Arbre catégorie → sous-catégorie, propre à une rubrique.
+  2. **Tags** : dimension **transversale et multiple**, commune à toutes les rubriques (spécialités, compétences, thèmes, usages cliniques) : filtres croisés, suggestions, alertes.
+  3. **Statuts de workflow** (brouillon, publiée, en modération, commande payée…) : **états système**, jamais éditables comme des catégories.
+- **Table unique `taxonomy_terms`** : schéma (`career.profession`, `immo.category`, `lab.work`…), parent (2 niveaux au plus), **code** stable (valeur enregistrée dans les contenus, jamais modifiée après création), slug d'URL, libellés FR/AR, description, icône facultative (liste fermée Phosphor), ordre, statut actif/archivé, titre et description SEO, `merged_into_id`, **verrou** pour les valeurs qui portent une règle métier (ex. contrat « Stage » pour Campus, « Vente »/« Location » en Immobilier, types de travaux Lab et leurs règles de dents) : un terme verrouillé se renomme, se réordonne et se traduit, mais ne se supprime, ne se fusionne ni ne se déplace pas.
+- **Les contenus gardent leurs colonnes et leurs codes** (`listings.category`, `academy_courses.theme`, `lab_orders.work_type`…) : aucune donnée réécrite, aucun écran existant cassé. Les routes `/meta` des rubriques servent désormais les libellés et l'ordre de la taxonomie (même format qu'avant) ; la validation des formulaires accepte les codes **actifs** de la taxonomie (cache mémoire rechargé toutes les 30 s et après chaque modification).
+- **Fusion** A → B : contenus réaffectés (colonnes texte, tableaux, JSON des demandes) dans une transaction, A archivé avec redirection. **Suppression** seulement d'un terme non verrouillé, sans sous-catégorie ni contenu ; sinon archiver ou fusionner. **Archivage** : le terme disparaît des formulaires et filtres ; les contenus existants le gardent (l'admin indique combien).
+- **Équipement, Fournitures et Actualités** gardent pour l'instant leurs tables dédiées (`equip_categories`, `supply_categories`, `media_categories`, clés étrangères uuid, déjà éditables dans l'admin, arbre pour Équipement et Fournitures) : l'écran « Catégories » les présente avec les autres rubriques et renvoie vers leur éditeur. Leur fusion dans `taxonomy_terms` (migration qui conserve les identifiants) est proposée en étape 2 (question à Marouane).
+- **Ce qui reste fixe dans le code** (pas des catégories) : statuts, formats (présentiel / en ligne / e-learning), unités de prix, niveaux d'expérience, tranches de chiffre d'affaires, langues : ce sont des attributs à règles ou des échelles, pas un classement éditorial.
+- Droit OpenFGA `can_manage_taxonomy` (rédaction ou modération) ; lecture publique `GET /api/taxonomy/:scheme` (arbre actif, SEO) avec limite de débit.
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.

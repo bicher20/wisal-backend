@@ -35,6 +35,8 @@ type platform
     define can_supervise_career: sales or moderator
     # Vocabulaire de tags commun (créer, renommer, fusionner, archiver) : rédaction ou modération
     define can_manage_tags: editor or moderator
+    # Catégories et sous-catégories des rubriques (taxonomie) : rédaction ou modération
+    define can_manage_taxonomy: editor or moderator
 
 # Cabinet, agence, fournisseur, laboratoire, organisme de formation, annonceur…
 type organization

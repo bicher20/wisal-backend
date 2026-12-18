@@ -48,10 +48,10 @@ export async function runAlerts(db: Db, now = new Date()): Promise<number> {
     const rubric = row.a.rubric as AlertRubric;
     const filters = parseFilters(rubric, row.a.filters) as Record<string, unknown>;
     const detailsFlags = rubric === 'immo' ? (['elevator', 'parking'] as const).filter((k) => filters[k]) : [];
-    const { experienceLevel, schedule, nearLat, nearLng, radiusM, neighborhood, neighborhoodId, bbox, polygon, ...rest } = filters as Parameters<typeof toGeoFilters>[0] & { experienceLevel?: string; schedule?: string };
+    const { experienceLevel, schedule, tag, nearLat, nearLng, radiusM, neighborhood, neighborhoodId, bbox, polygon, ...rest } = filters as Parameters<typeof toGeoFilters>[0] & { experienceLevel?: string; schedule?: string; tag?: string[] };
     const detailsEquals = rubric === 'career' ? { experienceLevel, schedule } : undefined;
     const geo = rubric === 'immo' ? toGeoFilters({ nearLat, nearLng, radiusM, neighborhood, neighborhoodId, bbox, polygon }) : undefined;
-    const result = await searchListings(db, rubric, { ...rest, geo, detailsFlags: [...detailsFlags], detailsEquals, publishedAfter: row.a.lastNotifiedAt, sort: 'recent', page: 1, perPage: 10 }, { withFeatured: false });
+    const result = await searchListings(db, rubric, { ...rest, tags: tag, geo, detailsFlags: [...detailsFlags], detailsEquals, publishedAfter: row.a.lastNotifiedAt, sort: 'recent', page: 1, perPage: 10 }, { withFeatured: false });
     if (result.total > 0) {
       const subject = `${result.total} nouvelle${result.total > 1 ? 's' : ''} annonce${result.total > 1 ? 's' : ''} pour « ${row.a.name} »`;
       const items = result.items.map((i) => `<li><a href="${env.WEB_URL}${publicPath(rubric, i.slug)}" style="color:#1a1a1a">${escape(i.title)}</a> — ${escape(i.city)}${i.price ? ` — ${i.price.toLocaleString('fr-FR')} MAD` : ''}</li>`).join('');

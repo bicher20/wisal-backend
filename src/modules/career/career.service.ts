@@ -1,3 +1,5 @@
+import { tagFilterConditions, tagsOf, tagsOfOne } from '../tags/tags.service.js';
+import { termLabel } from '../taxonomy/taxonomy.cache.js';
 import { and, asc, count, desc, eq, inArray, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm';
 import { env } from '../../config/env.js';
 import type { Db, DbOrTx } from '../../db/client.js';
@@ -313,7 +315,7 @@ function anonymousProfile(p: Profile) {
     id: p.userId,
     headline: p.headline,
     profession: p.profession,
-    professionLabel: PROFESSIONS[p.profession as keyof typeof PROFESSIONS] ?? p.profession,
+    professionLabel: termLabel('career.profession', p.profession, PROFESSIONS),
     specialties: p.specialties,
     experienceLevel: p.experienceLevel,
     yearsExperience: p.yearsExperience,
@@ -356,7 +358,7 @@ async function isUnlocked(db: DbOrTx, recruiterId: string, candidateId: string) 
 export async function searchCandidates(
   db: Db,
   recruiterId: string,
-  f: { profession?: string | undefined; city?: string | undefined; experienceLevel?: string | undefined; contractType?: string | undefined; specialty?: string | undefined; student?: 'true' | 'false' | undefined; q?: string | undefined; page: number; perPage: number },
+  f: { profession?: string | undefined; city?: string | undefined; experienceLevel?: string | undefined; contractType?: string | undefined; specialty?: string | undefined; student?: 'true' | 'false' | undefined; q?: string | undefined; tag?: string[] | undefined; page: number; perPage: number },
 ) {
   await assertRecruiter(db, recruiterId);
   const where: SQL[] = [eq(candidateProfiles.visibility, 'searchable'), eq(users.status, 'active'), ne(candidateProfiles.userId, recruiterId)];
@@ -366,6 +368,7 @@ export async function searchCandidates(
   if (f.contractType) where.push(sql`${candidateProfiles.contractTypes} @> ${JSON.stringify([f.contractType])}::jsonb`);
   if (f.specialty) where.push(sql`${candidateProfiles.specialties} @> ${JSON.stringify([f.specialty])}::jsonb`);
   if (f.student) where.push(eq(candidateProfiles.isStudent, f.student === 'true'));
+  if (f.tag?.length) where.push(...(await tagFilterConditions(db, 'candidate', f.tag, sql`${candidateProfiles.userId}`)));
   if (f.q) {
     const like = `%${f.q.replace(/[%_\\]/g, '')}%`;
     where.push(or(sql`${candidateProfiles.headline} ilike ${like}`, sql`${candidateProfiles.skills}::text ilike ${like}`)!);
@@ -388,8 +391,9 @@ export async function searchCandidates(
     ? new Set((await db.select({ c: cvUnlocks.candidateId }).from(cvUnlocks).where(and(eq(cvUnlocks.recruiterId, recruiterId), inArray(cvUnlocks.candidateId, ids)))).map((r) => r.c))
     : new Set<string>();
   const cost = (await getSetting(db, 'credits.costs')).cvUnlock;
+  const tagMap = await tagsOf(db, 'candidate', ids);
   return {
-    items: rows.map((r) => ({ ...anonymousProfile(r.p), unlocked: unlocked.has(r.p.userId) })),
+    items: rows.map((r) => ({ ...anonymousProfile(r.p), tags: tagMap.get(r.p.userId) ?? [], unlocked: unlocked.has(r.p.userId) })),
     total,
     page: f.page,
     perPage: f.perPage,
@@ -408,12 +412,12 @@ export async function candidateForRecruiter(db: Db, recruiterId: string, candida
   const applicant = !unlocked && (await isApplicantOf(db, candidateId, recruiterId));
   if (!unlocked && !applicant) {
     if (p.visibility !== 'searchable') throw AppError.notFound('Profil introuvable.');
-    return { access: 'anonymous' as const, profile: anonymousProfile(p), unlockCost: (await getSetting(db, 'credits.costs')).cvUnlock };
+    return { access: 'anonymous' as const, profile: { ...anonymousProfile(p), tags: await tagsOfOne(db, 'candidate', p.userId) }, unlockCost: (await getSetting(db, 'credits.costs')).cvUnlock };
   }
   const u = await getUser(db, candidateId);
   return {
     access: unlocked ? ('unlocked' as const) : ('applicant' as const),
-    profile: fullProfile(p),
+    profile: { ...fullProfile(p), tags: await tagsOfOne(db, 'candidate', p.userId) },
     contact: { firstName: u.firstName, lastName: u.lastName, email: u.email, phone: u.phone },
     cv: await cvMeta(db, p.cvDocumentId),
   };

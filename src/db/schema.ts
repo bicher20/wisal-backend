@@ -980,3 +980,4 @@ export * from './schema/supply.js';
 
 export * from './schema/maps.js';
 export * from './schema/tags.js';
+export * from './schema/taxonomy.js';

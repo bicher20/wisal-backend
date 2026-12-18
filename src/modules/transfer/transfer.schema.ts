@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { termCode } from '../taxonomy/taxonomy.cache.js';
 
 /** Rubrique Transfer — inspirée de BizBuySell / BizQuest (annonce anonyme, NDA, dossier) et des cessions de cabinets. */
 export const TRANSFER_TRANSACTIONS = {
@@ -46,8 +47,8 @@ export const transferDetailsSchema = z.strictObject({
 });
 
 const core = {
-  transaction: z.enum(Object.keys(TRANSFER_TRANSACTIONS) as [keyof typeof TRANSFER_TRANSACTIONS]),
-  category: z.enum(Object.keys(PRACTICE_TYPES) as [keyof typeof PRACTICE_TYPES]),
+  transaction: termCode('transfer.transaction', TRANSFER_TRANSACTIONS),
+  category: termCode('transfer.practice', PRACTICE_TYPES),
   title: z.string().trim().min(10).max(120),
   description: z.string().trim().min(50).max(6000),
   city: z.string().trim().min(2).max(80),
@@ -61,8 +62,8 @@ export const updateTransferSchema = z.strictObject({ ...core, details: transferD
 
 export const searchTransferQuery = z.object({
   city: z.string().trim().max(80).optional(),
-  transaction: z.enum(Object.keys(TRANSFER_TRANSACTIONS) as [keyof typeof TRANSFER_TRANSACTIONS]).optional(),
-  category: z.enum(Object.keys(PRACTICE_TYPES) as [keyof typeof PRACTICE_TYPES]).optional(),
+  transaction: termCode('transfer.transaction', TRANSFER_TRANSACTIONS).optional(),
+  category: termCode('transfer.practice', PRACTICE_TYPES).optional(),
   q: z.string().trim().max(100).optional(),
   revenueRange: z.enum(Object.keys(REVENUE_RANGES) as [keyof typeof REVENUE_RANGES]).optional(),
   minChairs: z.coerce.number().int().min(1).max(100).optional(),

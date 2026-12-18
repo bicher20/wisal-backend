@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isActiveCode, termCode } from '../taxonomy/taxonomy.cache.js';
 import { email, moroccanPhone } from '../auth/auth.schema.js';
 
 /** Services de conception (Wisal Design). */
@@ -45,7 +46,12 @@ export const PREMISES_STATUS = {
 
 export const PRICE_UNITS = { per_m2: 'MAD / m²', per_project: 'MAD par projet', per_day: 'MAD par jour' } as const;
 
-const SERVICE_KEYS = [...Object.keys(DESIGN_SERVICES), ...Object.keys(BUILD_TRADES)] as [string, ...string[]];
+/** Prestation d'aménagement ou corps de métier actif (taxonomie gérée dans l'admin). */
+const serviceKey = z
+  .string()
+  .trim()
+  .max(60)
+  .refine((v) => isActiveCode('design.service', v, DESIGN_SERVICES) || isActiveCode('build.trade', v, BUILD_TRADES), 'Service inconnu : choisissez dans la liste.');
 const rubric = z.enum(['design', 'build']);
 const city = z.string().trim().min(2).max(80);
 
@@ -68,7 +74,7 @@ export const designDetailsSchema = z.strictObject({
   budgetMad: z.number().int().min(0).max(100_000_000).optional(),
   timeline: z.enum(Object.keys(TIMELINES) as [keyof typeof TIMELINES]),
   premises: z.enum(Object.keys(PREMISES_STATUS) as [keyof typeof PREMISES_STATUS]),
-  services: z.array(z.enum(Object.keys(DESIGN_SERVICES) as [keyof typeof DESIGN_SERVICES])).max(10).default([]),
+  services: z.array(termCode('design.service', DESIGN_SERVICES)).max(10).default([]),
   needsRadiology: z.boolean().default(false),
 });
 
@@ -79,7 +85,7 @@ export const buildDetailsSchema = z.strictObject({
   budgetMad: z.number().int().min(0).max(100_000_000).optional(),
   timeline: z.enum(Object.keys(TIMELINES) as [keyof typeof TIMELINES]),
   premises: z.enum(Object.keys(PREMISES_STATUS) as [keyof typeof PREMISES_STATUS]),
-  trades: z.array(z.enum(Object.keys(BUILD_TRADES) as [keyof typeof BUILD_TRADES])).min(1, 'Choisissez au moins un corps de métier.').max(10),
+  trades: z.array(termCode('build.trade', BUILD_TRADES)).min(1, 'Choisissez au moins un corps de métier.').max(10),
   hasPlans: z.boolean().default(false),
 });
 
@@ -118,7 +124,7 @@ const profileFields = {
   rubrics: z.array(rubric).min(1).max(2),
   headline: z.string().trim().min(10).max(160),
   description: z.string().trim().max(5000).default(''),
-  services: z.array(z.enum(SERVICE_KEYS)).max(20).default([]),
+  services: z.array(serviceKey).max(20).default([]),
   cities: z.array(city).min(1, 'Indiquez au moins une ville desservie.').max(30),
   priceMinMad: z.number().int().min(0).max(100_000_000).optional(),
   priceMaxMad: z.number().int().min(0).max(100_000_000).optional(),
@@ -155,7 +161,7 @@ export const updateProfileSchema = z
     rubrics: profileFields.rubrics,
     headline: profileFields.headline,
     description: z.string().trim().max(5000),
-    services: z.array(z.enum(SERVICE_KEYS)).max(20),
+    services: z.array(serviceKey).max(20),
     cities: profileFields.cities,
     priceMinMad: z.number().int().min(0).max(100_000_000).nullable(),
     priceMaxMad: z.number().int().min(0).max(100_000_000).nullable(),
@@ -169,7 +175,7 @@ export const updateProfileSchema = z
 export const searchProsQuery = z.object({
   rubric: rubric.optional(),
   city: z.string().trim().max(80).optional(),
-  service: z.enum(SERVICE_KEYS).optional(),
+  service: serviceKey.optional(),
   verified: z.enum(['true']).optional(),
   q: z.string().trim().max(100).optional(),
   page: z.coerce.number().int().min(1).max(200).default(1),

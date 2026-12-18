@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { termCode } from '../taxonomy/taxonomy.cache.js';
+import { tagQueryParam, tagSlugsInput } from '../tags/tags.schema.js';
 import { sourceSchema } from '../leads/leads.schema.js';
 
 /** Thèmes de formation (libellés affichés côté site). */
@@ -38,7 +40,7 @@ const courseFields = {
   summary: text(20, 300),
   description: text(50, 8000),
   objectives: z.array(text(3, 200)).max(12),
-  theme: z.enum(keys(THEMES)),
+  theme: termCode('academy.theme', THEMES),
   audiences: z.array(z.enum(keys(AUDIENCES))).min(1).max(4),
   level: z.enum(keys(LEVELS)),
   format: z.enum(keys(FORMATS)),
@@ -48,6 +50,8 @@ const courseFields = {
   accreditation: text(2, 200).nullable(),
   elearningPrice: z.number().int().min(0).max(1_000_000).nullable(),
   elearningUrl: httpsUrl.nullable(),
+  /** Tags communs (spécialités, thèmes, compétences) choisis dans la liste : slugs. */
+  tags: tagSlugsInput,
 };
 
 export const createCourseSchema = z
@@ -63,6 +67,7 @@ export const createCourseSchema = z
     accreditation: courseFields.accreditation.optional(),
     elearningPrice: courseFields.elearningPrice.optional(),
     elearningUrl: courseFields.elearningUrl.optional(),
+    tags: courseFields.tags.optional(),
   })
   .superRefine((v, ctx) => {
     if (v.format === 'elearning' && v.elearningPrice == null) ctx.addIssue({ code: 'custom', path: ['elearningPrice'], message: 'Indiquez le prix de l’e-learning (0 si gratuit).' });
@@ -115,7 +120,7 @@ export const decisionSchema = z
 
 export const catalogQuery = z.object({
   q: z.string().trim().max(100).optional(),
-  theme: z.enum(keys(THEMES)).optional(),
+  theme: termCode('academy.theme', THEMES).optional(),
   format: z.enum(keys(FORMATS)).optional(),
   audience: z.enum(keys(AUDIENCES)).optional(),
   city: z.string().trim().max(80).optional(),
@@ -123,6 +128,7 @@ export const catalogQuery = z.object({
   to: z.coerce.date().optional(),
   maxPrice: z.coerce.number().int().min(0).optional(),
   free: z.enum(['true', 'false']).optional(),
+  tag: tagQueryParam,
   sort: z.enum(['date', 'price_asc', 'recent']).default('date'),
   page: z.coerce.number().int().min(1).max(500).default(1),
   perPage: z.coerce.number().int().min(1).max(50).default(20),
