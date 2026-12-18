@@ -71,6 +71,7 @@ import { createPromotion } from '../src/modules/promotions/promotions.service.js
 import * as supplyAdmin from '../src/modules/supply/supply.admin.js';
 import { categoryInput, flashInput, productInput as supplyProductInput, promoInput } from '../src/modules/supply/supply.schema.js';
 import { createTransferSchema } from '../src/modules/transfer/transfer.schema.js';
+import { roomRef } from '../src/modules/transfer/transfer.service.js';
 import { demoDataRefusal, EXAMPLE_EMAIL_DOMAIN } from '../src/shared/example-data.js';
 import { closeSiteQueue } from '../src/shared/revalidate.js';
 import { generateReferralCode, generateToken } from '../src/shared/utils/crypto.js';
@@ -253,7 +254,7 @@ n = 0;
 for (const [i, x] of D.TRANSFER.entries()) {
   if (await exists('transfer', x.title)) continue;
   const input = createTransferSchema.parse({ transaction: x.t, category: x.c, title: x.title, description: `${x.text}\n\n${NOTE}`, city: x.city, ...(x.price !== undefined ? { price: x.price } : {}), details: x.d });
-  const l = await createListing(db, 'transfer', A(x.by).user.id, input as never, (id) => [{ user: `listing:${id}`, relation: 'deal', object: `deal_room:${id}` }]);
+  const l = await createListing(db, 'transfer', A(x.by).user.id, input as never, (id) => [{ user: `listing:${id}`, relation: 'deal', object: roomRef(id) }]);
   await markListing(l.id, 'published', i);
   n++;
 }
