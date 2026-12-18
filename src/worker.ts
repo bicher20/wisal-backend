@@ -1,4 +1,4 @@
-import { Worker } from 'bullmq';
+import { DelayedError, Worker } from 'bullmq';
 import { db, pool } from './db/client.js';
 import { processOutboxBatch } from './modules/outbox/outbox.processor.js';
 import { LEADS_QUEUE, registerRecurringJobs, sendDailyDigest } from './modules/leads/leads.jobs.js';
@@ -17,6 +17,8 @@ import './modules/supply/supply.service.js';
 import { expireUnpaidRegistrations } from './modules/academy/academy.payments.js';
 import './modules/promotions/promotions.payments.js';
 import { deliverMail, type Mail } from './shared/email/mailer.js';
+import { EMAILS_MAINTENANCE_JOB, registerEmailJobs } from './modules/emails/emails.jobs.js';
+import { purgeOldPayloads } from './modules/emails/emails.service.js';
 import { QUEUES } from './shared/jobs/queues.js';
 import { bullConnection } from './shared/jobs/redis.js';
 import { callSiteRevalidate, SITE_QUEUE } from './shared/revalidate.js';
@@ -28,10 +30,20 @@ import { purgeExpiredTrash } from './modules/admin-content/admin-content.service
  * Processus séparé du serveur web : emails, outbox (droits OpenFGA), et plus tard
  * relances, alertes, routage des leads, résumés quotidiens.
  */
-const emailWorker = new Worker<Mail>(QUEUES.emails, async (job) => deliverMail(job.data, { attempt: job.attemptsMade + 1, maxAttempts: job.opts.attempts ?? 1 }), {
-  connection: bullConnection,
-  concurrency: 5,
-});
+const emailWorker = new Worker<Mail>(
+  QUEUES.emails,
+  async (job, token) => {
+    const r = await deliverMail(job.data, { attempt: job.attemptsMade + 1, maxAttempts: job.opts.attempts ?? 1 });
+    // Report (plafond, priorité, 429) : le travail attend la date prévue sans consommer de tentative
+    if (r.status === 'deferred' && r.deferredUntil) {
+      await job.moveToDelayed(r.deferredUntil.getTime(), token);
+      throw new DelayedError();
+    }
+    return r;
+  },
+  // Cadence Resend (2 requêtes/s sur l'offre gratuite) : au plus 2 envois par seconde
+  { connection: bullConnection, concurrency: 2, limiter: { max: 2, duration: 1000 } },
+);
 emailWorker.on('failed', (job, err) => logger.error({ err, jobId: job?.id }, 'Échec envoi email'));
 
 const leadsWorker = new Worker<{ leadId?: string }>(
@@ -51,6 +63,7 @@ const leadsWorker = new Worker<{ leadId?: string }>(
     if (job.name === ACADEMY_REMINDERS_JOB) return runReminders(db);
     if (job.name === 'geo-reassign') return reassignNeighborhoods(db);
     if (job.name === CONTENT_TRASH_PURGE_JOB) return purgeExpiredTrash(db);
+    if (job.name === EMAILS_MAINTENANCE_JOB) return purgeOldPayloads(db);
     if (job.name === 'payments-expire') {
       // Paiements abandonnés d'abord, puis inscriptions Academy restées sans paiement après leur délai
       const expired = await expireAbandonedPayments(db);
@@ -66,6 +79,7 @@ leadsWorker.on('failed', (job, err) => logger.error({ err, jobId: job?.id, name:
 void registerRecurringJobs().catch((err) => logger.error({ err }, 'Planification des tâches récurrentes'));
 void registerContentJobs().catch((err) => logger.error({ err }, 'Planification de la purge de la corbeille'));
 void registerAcademyJobs().catch((err) => logger.error({ err }, 'Planification des rappels Academy'));
+void registerEmailJobs().catch((err) => logger.error({ err }, 'Planification de la maintenance des e-mails'));
 
 let stopping = false;
 async function outboxLoop() {
