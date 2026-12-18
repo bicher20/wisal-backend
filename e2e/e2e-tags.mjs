@@ -58,8 +58,16 @@ page.on('pageerror', (e) => errors.push(e.message.slice(0, 300)));
 page.setDefaultTimeout(180000);
 page.setDefaultNavigationTimeout(300000);
 const waitText = (t, ms = 180000) => page.waitForFunction((t) => document.body.innerText.includes(t), { timeout: ms }, t);
-const clickText = async (sel, t) => {
-  const done = await page.evaluate(
+const clickText = async (sel, t, tries = 120) => {
+  for (let i = 0; i < tries; i++) {
+    if (await clickOnce(sel, t)) return;
+    await sleep(500);
+  }
+  await shot(`introuvable-${t.replace(/[^a-z]/gi, '')}`).catch(() => {});
+  throw new Error(`élément introuvable : ${sel} « ${t} »`);
+};
+const clickOnce = async (sel, t) => {
+  return page.evaluate(
     (sel, t) => {
       const el = [...document.querySelectorAll(sel)].reverse().find((x) => x.textContent?.trim().includes(t) && x.offsetParent !== null);
       if (el) el.click();
@@ -68,7 +76,6 @@ const clickText = async (sel, t) => {
     sel,
     t,
   );
-  if (!done) throw new Error(`élément introuvable : ${sel} « ${t} »`);
 };
 const shot = (n) => page.screenshot({ path: `${SHOTS}/${n}.png` });
 const modalInput = async (label) => {
@@ -81,6 +88,12 @@ const modalInput = async (label) => {
     label,
   );
   return h.asElement();
+};
+const typeIn = async (label, value) => {
+  const el = await modalInput(label);
+  await el.click({ clickCount: 3 });
+  await el.press('Backspace');
+  await el.type(String(value));
 };
 /** Ligne d'un tableau contenant un texte : clique sur un lien de cette ligne. */
 const rowAction = async (rowText, action) => {
@@ -119,21 +132,22 @@ try {
   await page.type('input#code', authenticator.generate(secret));
   await clickText('button', 'Activer');
   await waitText('Codes de secours');
-  await clickText('button', 'J’ai noté mes codes');
+  await page.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.textContent?.includes('noté mes codes')), { timeout: 60000 });
+  await clickText('button', 'noté mes codes');
   await page.waitForFunction(() => location.pathname === '/cms/tags');
   await waitText('Vocabulaire commun');
   ok('admin : connexion équipe + double authentification, écran Tags');
 
   // ---- Créer un tag
   await clickText('button', 'Nouveau tag');
-  await (await modalInput('Libellé')).type(label);
+  await typeIn('Libellé', label);
   await clickText('.ant-modal button', 'Enregistrer');
   await waitText('Tag enregistré');
   await until(() => psql(`select count(*) from tags where label_fr = ${q(label)} and status = 'active'`) === '1', 'tag créé en base');
   ok('Tags : création');
   // Doublon (même libellé normalisé) refusé avec un message clair
   await clickText('button', 'Nouveau tag');
-  await (await modalInput('Libellé')).type(`IMPLANTS ZYGOMATIQUES e2e ${tag}`);
+  await typeIn('Libellé', `IMPLANTS ZYGOMATIQUES e2e ${tag}`);
   await clickText('.ant-modal button', 'Enregistrer');
   await waitText('Ce tag existe déjà');
   await clickText('.ant-modal button', 'Annuler');
@@ -180,7 +194,7 @@ try {
   await clickText('.ant-menu-item', 'Métiers');
   await waitText('Chirurgien-dentiste');
   await clickText('button', 'Nouvelle catégorie');
-  await (await modalInput('Libellé')).type(metier);
+  await typeIn('Libellé', metier);
   await clickText('.ant-modal button', 'Enregistrer');
   await waitText('Catégorie enregistrée');
   const code = psql(`select code from taxonomy_terms where label_fr = ${q(metier)}`);
