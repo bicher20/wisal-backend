@@ -35,6 +35,8 @@ export const SETTINGS = {
       { key: 'cabinet', label: 'Cabinet', credits: 150, priceMad: 0 },
     ] as { key: string; label: string; credits: number; priceMad: number }[],
   },
+  /** Wisal Design / Build : nombre maximum de professionnels à qui une demande peut être transmise. */
+  'designbuild.maxForwards': { schema: z.number().int().min(1).max(10), default: 3 },
   'organizations.autoPublishAfterApproval': { schema: z.boolean(), default: true },
   /** Mode de contact par défaut des nouvelles annonces : via l'équipe Wisal ou direct (téléphone visible). */
   'listings.defaultContactMode': { schema: z.enum(['wisal', 'direct']), default: 'wisal' as 'wisal' | 'direct' },

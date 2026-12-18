@@ -23,6 +23,7 @@ import { accountRouter, adminVerificationsRouter } from './modules/account/accou
 import { adminCmsRouter, cmsRouter } from './modules/cms/cms.routes.js';
 import { adminMediaRouter, mediaRouter } from './modules/media/media.routes.js';
 import { adminRouter } from './modules/admin/admin.routes.js';
+import { adminDesignBuildRouter, inspirationsRouter, projectsRouter, prosRouter } from './modules/designbuild/designbuild.routes.js';
 import { adminCreditsRouter, creditsRouter } from './modules/credits/credits.routes.js';
 import { adminChatRouter, chatRouter } from './modules/chat/chat.routes.js';
 import { alertsRouter } from './modules/alerts/alerts.routes.js';
@@ -122,6 +123,10 @@ export function createApp() {
   api.use('/lab', labRouter);
   api.use('/geo', geoRouter);
   api.use('/admin/geo', adminGeoRouter);
+  api.use('/pros', prosRouter);
+  api.use('/projects', projectsRouter);
+  api.use('/inspirations', inspirationsRouter);
+  api.use('/admin/designbuild', adminDesignBuildRouter);
   api.use('/admin', adminRouter);
   app.use('/api', api);
 

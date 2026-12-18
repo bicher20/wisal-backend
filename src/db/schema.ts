@@ -169,6 +169,8 @@ export const organizationType = pgEnum('organization_type', [
   'lab',
   'training_org',
   'advertiser',
+  'design_firm', // architecte / agence de conception (Wisal Design)
+  'contractor', // entreprise de travaux (Wisal Build)
 ]);
 export const memberRole = pgEnum('member_role', ['owner', 'admin', 'member']);
 
@@ -961,3 +963,5 @@ export * from './schema/media.js';
 export * from './schema/lab.js';
 
 export * from './schema/geo.js';
+
+export * from './schema/designbuild.js';
