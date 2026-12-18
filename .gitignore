@@ -12,3 +12,4 @@ coverage/
 # Registres de vérification (skill unlazy)
 /.unlazy/
 dump.rdb
+comptes-demo.txt
