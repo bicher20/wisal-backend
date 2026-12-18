@@ -1,6 +1,6 @@
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, count, eq, gt, isNull, lt, or, sql } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
-import { recoveryCodes, users } from '../../db/schema.js';
+import { auditLogs, recoveryCodes, users } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { generateReferralCode, hashToken } from '../../shared/utils/crypto.js';
 import { decryptSecret, encryptSecret, newTotpSecret, otpauthUri, verifyTotp } from '../../shared/utils/totp.js';
@@ -16,23 +16,49 @@ export async function setupTotp(db: Db, userId: string) {
   return { secret, otpauthUri: otpauthUri(secret, u.email) };
 }
 
-/** Vérifie un code TOTP (anti-rejeu : un même code ne sert qu'une fois) ou un code de secours. */
-export async function verifySecondFactor(db: DbOrTx, userId: string, code: string): Promise<boolean> {
+/** Plafond d'échecs du second facteur par compte (toutes adresses IP confondues) sur 15 minutes glissantes. */
+export const MFA_MAX_FAILURES = 10;
+const MFA_WINDOW_MS = 15 * 60 * 1000;
+
+/**
+ * Vérifie un code TOTP (anti-rejeu : un même code ne sert qu'une fois) ou un code de secours.
+ * Échecs comptés par compte (journal d'audit) : au-delà de 10 en 15 minutes, refus même avec le bon code,
+ * pour qu'un attaquant qui connaît le mot de passe et change d'adresse IP ne puisse pas essayer les codes en masse.
+ * Mises à jour conditionnelles : deux requêtes simultanées ne peuvent pas utiliser le même code.
+ */
+export async function verifySecondFactor(db: DbOrTx, userId: string, code: string, ip?: string): Promise<boolean> {
+  const [recent] = await db
+    .select({ n: count() })
+    .from(auditLogs)
+    .where(and(eq(auditLogs.actorId, userId), eq(auditLogs.action, 'auth.mfa_failed'), gt(auditLogs.createdAt, new Date(Date.now() - MFA_WINDOW_MS))));
+  if ((recent?.n ?? 0) >= MFA_MAX_FAILURES) {
+    throw new AppError(429, 'MFA_LOCKED', 'Trop de codes erronés. Patientez 15 minutes avant de réessayer.');
+  }
+  const ok = await checkSecondFactor(db, userId, code);
+  if (!ok) await audit(db, { actorId: userId, action: 'auth.mfa_failed', targetType: 'user', targetId: userId, ip });
+  return ok;
+}
+
+async function checkSecondFactor(db: DbOrTx, userId: string, code: string): Promise<boolean> {
   const [u] = await db.select().from(users).where(eq(users.id, userId));
   if (!u?.totpSecretEnc) return false;
   if (/^\d{6}$/.test(code)) {
     const counter = verifyTotp(decryptSecret(u.totpSecretEnc), code);
-    if (counter === null || (u.totpLastCounter !== null && counter <= u.totpLastCounter)) return false;
-    await db.update(users).set({ totpLastCounter: counter }).where(eq(users.id, userId));
-    return true;
+    if (counter === null) return false;
+    const [used] = await db
+      .update(users)
+      .set({ totpLastCounter: counter })
+      .where(and(eq(users.id, userId), or(isNull(users.totpLastCounter), lt(users.totpLastCounter, counter))))
+      .returning({ id: users.id });
+    return Boolean(used);
   }
   const normalized = code.replace(/[\s-]/g, '').toUpperCase();
   const [rc] = await db
-    .select()
-    .from(recoveryCodes)
-    .where(and(eq(recoveryCodes.userId, userId), eq(recoveryCodes.codeHash, hashToken(`recovery:${normalized}`)), isNull(recoveryCodes.usedAt)));
+    .update(recoveryCodes)
+    .set({ usedAt: sql`now()` })
+    .where(and(eq(recoveryCodes.userId, userId), eq(recoveryCodes.codeHash, hashToken(`recovery:${normalized}`)), isNull(recoveryCodes.usedAt)))
+    .returning({ id: recoveryCodes.id });
   if (!rc) return false;
-  await db.update(recoveryCodes).set({ usedAt: new Date() }).where(eq(recoveryCodes.id, rc.id));
   await audit(db, { actorId: userId, action: 'mfa.recovery_code_used', targetType: 'user', targetId: userId });
   return true;
 }
