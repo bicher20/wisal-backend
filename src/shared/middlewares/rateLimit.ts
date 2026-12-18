@@ -178,3 +178,15 @@ export const loginCodeRequestIpLimiter = loginCodeLimiter('login-code-req-ip', H
 /** 10 vérifications par heure et par email ; 60 par heure et par IP. */
 export const loginCodeVerifyEmailLimiter = loginCodeLimiter('login-code-verify-email', HOUR, 10, 'email');
 export const loginCodeVerifyIpLimiter = loginCodeLimiter('login-code-verify-ip', HOUR, 60, 'ip');
+
+/** Tags : autocomplétion, pages tag et suggestions croisées (lectures publiques fréquentes), par IP ; le site (SSR) en est exempté. */
+export const tagsLimiter = rateLimit({
+  windowMs: 5 * 60 * 1000,
+  limit: isTest ? 1000 : 300,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message,
+  store: store('tags'),
+  skip: (req) => isInternalRequest(req),
+  keyGenerator: (req) => ipKeyGenerator(req.ip ?? ''),
+});

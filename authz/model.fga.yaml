@@ -6,6 +6,7 @@ tuples:
   - { user: role:commercial-casa#assignee, relation: sales, object: platform:wisal }
   - { user: user:nadia, relation: moderator, object: platform:wisal }
   - { user: user:leila, relation: notifications_manager, object: platform:wisal }
+  - { user: user:redac-omar, relation: editor, object: platform:wisal }
   - { user: platform:wisal, relation: platform, object: organization:agence-atlas }
   - { user: user:youssef, relation: owner, object: organization:agence-atlas }
   - { user: user:imane, relation: member, object: organization:agence-atlas }
@@ -77,6 +78,29 @@ tests:
       - user: user:hamid
         object: platform:wisal
         assertions: { can_supervise_lab: false }
+  - name: vocabulaire de tags (rédaction ou modération, jamais un client)
+    check:
+      - user: user:redac-omar
+        object: platform:wisal
+        assertions: { can_manage_tags: true, can_edit_content: true, can_manage_leads: false }
+      - user: user:nadia
+        object: platform:wisal
+        assertions: { can_manage_tags: true }
+      - user: user:sara
+        object: platform:wisal
+        assertions: { can_manage_tags: true }
+      - user: user:karim
+        object: platform:wisal
+        assertions: { can_manage_tags: false, can_manage_leads: true }
+      - user: user:leila
+        object: platform:wisal
+        assertions: { can_manage_tags: false }
+      - user: user:youssef
+        object: platform:wisal
+        assertions: { can_manage_tags: false }
+      - user: user:dr-hind
+        object: platform:wisal
+        assertions: { can_manage_tags: false }
   - name: organisation
     check:
       - user: user:youssef
