@@ -37,10 +37,14 @@ import { revalidateListings } from '../listings/listings.revalidate.js';
 import { createListing, LISTING_TTL_DAYS } from '../listings/listings.service.js';
 import { notify } from '../notifications/notifications.service.js';
 import { uniqueSlug } from '../../shared/utils/slug.js';
+import { resolveUserTags, setContentTags, tagsOfOne } from '../tags/tags.service.js';
 import { auditChange } from './admin-content.audit.js';
 import { LISTING_RUBRICS, type ListingRubric, type ListingQuery, type CourseQuery, rubricSchemas } from './admin-content.schema.js';
 
 export const TRASH_DAYS = 30;
+/** Tags dérivés des champs structurés (mêmes clés que les routes des rubriques). */
+const specialtyKeys = (list: unknown) => (Array.isArray(list) ? list.map((k) => `career.specialty:${String(k)}`) : undefined);
+const themeKeys = (theme: unknown) => (typeof theme === 'string' ? [`academy.theme:${theme}`] : undefined);
 const DAY = 24 * 3600_000;
 const like = (q: string) => `%${q.replace(/[%_\\]/g, '')}%`;
 const isUuid = (v: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
@@ -238,6 +242,7 @@ export async function getListing(db: Db, id: string) {
     photoItems: photos.map((p) => ({ id: p.id, large: storage.publicUrl(`${p.storageKey}-lg.webp`), small: storage.publicUrl(`${p.storageKey}-sm.webp`), width: p.width, height: p.height })),
     trash: trash ? { id: trash.id, deletedAt: trash.deletedAt, purgeAfter: trash.purgeAfter, previousStatus: trash.previousStatus, reason: trash.reason } : null,
     impact: await listingImpact(db, id),
+    tags: l.rubric === 'career' ? await tagsOfOne(db, 'listing', id) : [],
   };
 }
 
@@ -267,7 +272,7 @@ export async function createListingForOwner(
 ) {
   const owner = await ownerOr400(db, input.ownerId);
   const schemas = rubricSchemas[input.rubric];
-  const data = schemas.create.parse(input.data) as Parameters<typeof createListing>[3];
+  const { tags: tagSlugs, ...data } = schemas.create.parse(input.data) as Parameters<typeof createListing>[3] & { tags?: string[] };
   if (!schemas.ownerTypes.has(owner.accountType)) throw AppError.badRequest('OWNER_TYPE', schemas.ownerTypesMessage);
   if (input.rubric === 'transfer' && ((data.transaction === 'wanted') !== (owner.accountType === 'buyer'))) {
     throw AppError.badRequest('INVALID_TRANSACTION', 'Un praticien publie une cession, un repreneur publie une recherche.');
@@ -280,6 +285,10 @@ export async function createListingForOwner(
     if (input.organizationId) await enqueueTuples(db, { writes: [{ user: orgRef(input.organizationId), relation: 'organization', object: `listing:${l.id}` }] });
     l = u!;
   }
+  if (input.rubric === 'career') {
+    const chosen = await resolveUserTags(db, 'listing', tagSlugs ?? []);
+    await setContentTags(db, 'listing', l.id, { manual: chosen, derivedKeys: specialtyKeys((data.details as { specialties?: string[] }).specialties) ?? [] });
+  }
   await auditChange(db, { actorId, action: 'listing.created_by_staff', targetType: 'listing', targetId: l.id, after: l as unknown as Record<string, unknown>, ip, extra: { onBehalfOf: owner.id } });
   return l;
 }
@@ -287,7 +296,7 @@ export async function createListingForOwner(
 export async function updateListingByStaff(db: Db, id: string, raw: Record<string, unknown>, organizationId: string | null | undefined, actorId: string, ip?: string) {
   const before = await listingOr404(db, id);
   const schemas = rubricSchemas[before.rubric as ListingRubric];
-  const patch = schemas.update.parse(raw) as Record<string, unknown>;
+  const { tags: tagSlugs, ...patch } = schemas.update.parse(raw) as Record<string, unknown> & { tags?: string[] };
   const { rest, location } = locationPatch(patch);
   const details = rest.details ? { details: { ...(before.details as object), ...(rest.details as object) } } : {};
   if (organizationId) await checkOrganization(db, before.ownerId, organizationId);
@@ -301,6 +310,10 @@ export async function updateListingByStaff(db: Db, id: string, raw: Record<strin
       writes: organizationId ? [{ user: orgRef(organizationId), relation: 'organization', object: `listing:${id}` }] : [],
       deletes: before.organizationId ? [{ user: orgRef(before.organizationId), relation: 'organization', object: `listing:${id}` }] : [],
     });
+  }
+  if (before.rubric === 'career') {
+    const chosen = tagSlugs ? await resolveUserTags(db, 'listing', tagSlugs) : undefined;
+    await setContentTags(db, 'listing', id, { manual: chosen, derivedKeys: specialtyKeys((rest.details as { specialties?: string[] } | undefined)?.specialties) });
   }
   await auditChange(db, { actorId, action: 'listing.updated_by_staff', targetType: 'listing', targetId: id, before: before as unknown as Record<string, unknown>, after: after as unknown as Record<string, unknown>, ip });
   if (before.status === 'published') await revalidateListings([before, after!]);
@@ -452,7 +465,7 @@ export async function getCourseForStaff(db: Db, id: string) {
   const sessions = await db.select().from(academySessions).where(eq(academySessions.courseId, id)).orderBy(asc(academySessions.startsAt));
   const trash = row.trashId ? await trashOf(db, 'academy_course', id) : null;
   const { c, ...rest } = row;
-  return { ...c, ...rest, organizationName: rest.organizationName ?? 'Wisal', sessions, trash, impact: await courseImpact(db, id) };
+  return { ...c, ...rest, organizationName: rest.organizationName ?? 'Wisal', sessions, trash, impact: await courseImpact(db, id), tags: await tagsOfOne(db, 'course', id) };
 }
 
 const courseTags = (slug: string) => ['academy-courses', `academy-course-${slug}`, 'sitemap'];
@@ -464,17 +477,21 @@ export async function createCourseForOrganization(db: Db, input: Record<string, 
     if (!org) throw AppError.badRequest('ORGANIZATION_NOT_FOUND', 'Organisme introuvable.');
     if (org.type !== 'training_org') throw AppError.badRequest('NOT_TRAINING_ORG', 'Seul un organisme de formation peut proposer des formations.');
   }
-  const { organizationId: _o, ...rest } = input;
+  const { organizationId: _o, tags: tagSlugs, ...rest } = input as typeof input & { tags?: string[] };
+  const chosen = await resolveUserTags(db, 'course', tagSlugs ?? []);
   const [c] = await db
     .insert(academyCourses)
     .values({ ...(rest as object), organizationId: orgId, createdById: actorId, slug: uniqueSlug(input.title), status: 'draft' } as typeof academyCourses.$inferInsert)
     .returning();
+  await setContentTags(db, 'course', c!.id, { manual: chosen, derivedKeys: themeKeys(c!.theme) ?? [] });
   await auditChange(db, { actorId, action: 'academy.course_created_by_staff', targetType: 'academy_course', targetId: c!.id, after: c as unknown as Record<string, unknown>, ip, extra: { organizationId: orgId } });
   return c!;
 }
 
-export async function updateCourseByStaff(db: Db, id: string, input: Record<string, unknown>, actorId: string, ip?: string) {
+export async function updateCourseByStaff(db: Db, id: string, raw: Record<string, unknown>, actorId: string, ip?: string) {
+  const { tags: tagSlugs, ...input } = raw as Record<string, unknown> & { tags?: string[] };
   const before = await courseOr404(db, id);
+  const chosen = tagSlugs ? await resolveUserTags(db, 'course', tagSlugs) : undefined;
   const next = { ...before, ...input } as typeof before;
   if (next.format === 'elearning' && next.elearningPrice == null) throw AppError.badRequest('ELEARNING_PRICE', 'Indiquez le prix de l’e-learning (0 si gratuit).');
   if ('organizationId' in input && input.organizationId) {
@@ -482,6 +499,7 @@ export async function updateCourseByStaff(db: Db, id: string, input: Record<stri
     if (!org || org.type !== 'training_org') throw AppError.badRequest('NOT_TRAINING_ORG', 'Seul un organisme de formation peut proposer des formations.');
   }
   const [after] = await db.update(academyCourses).set(input as Partial<typeof before>).where(eq(academyCourses.id, id)).returning();
+  await setContentTags(db, 'course', id, { manual: chosen, derivedKeys: themeKeys(input.theme) });
   await auditChange(db, { actorId, action: 'academy.course_updated_by_staff', targetType: 'academy_course', targetId: id, before: before as unknown as Record<string, unknown>, after: after as unknown as Record<string, unknown>, ip });
   if (before.status === 'published') await requestSiteRevalidation(courseTags(after!.slug));
   return after!;

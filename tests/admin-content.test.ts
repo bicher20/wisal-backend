@@ -6,6 +6,7 @@ import { db } from '../src/db/client.js';
 import { auditLogs, contentTrash, listings, memberships, notifications, promotionOrders, users } from '../src/db/schema.js';
 import { purgeExpiredTrash } from '../src/modules/admin-content/admin-content.service.js';
 import { agent, registeredAgent, resetDb, staffAgent } from './helpers.js';
+import { seedVocabulary } from './vocab.js';
 
 beforeEach(async () => {
   await resetDb();
@@ -250,5 +251,24 @@ describe('Contenus des rubriques par l’équipe (admin-crud)', () => {
     expect(r.body.items[0]).toMatchObject({ email: 'dr.amal@example.ma', name: 'Amal Bennani' });
     expect(r.body.items[0].organizations[0]).toMatchObject({ name: 'Cabinet Dentaire Amal', role: 'owner' });
     expect((await mod.get('/api/admin/content/owners?q=mod@wisal')).body.items).toHaveLength(0);
+  });
+  it('tags : spécialités d’une offre et thème d’une formation dérivés en tags, tags choisis par slug, tag inconnu refusé', async () => {
+    await seedVocabulary();
+    await registeredAgent();
+    const ownerId = await userId('dr.amal@example.ma');
+    const editor = await staffAgent('edit@wisal.ma', 'editor');
+    const job = await editor.post('/api/admin/content/listings', { rubric: 'career', ownerId, data: internship({ details: { experienceLevel: 'student', schedule: 'full_time', specialties: ['orthodontics'] } }) });
+    expect(job.status).toBe(201);
+    const d = await editor.get(`/api/admin/content/listings/${job.body.id}`);
+    expect(d.body.tags.map((t: { label: string }) => t.label)).toContain('Orthodontie');
+    expect((await editor.post('/api/admin/content/listings', { rubric: 'career', ownerId, data: internship({ tags: ['tag-qui-n-existe-pas'] }) })).status).toBe(400);
+    await send(editor, 'patch', `/api/admin/content/listings/${job.body.id}`, { data: { details: { specialties: ['implantology'] } } }).expect(200);
+    const d2 = await editor.get(`/api/admin/content/listings/${job.body.id}`);
+    expect(d2.body.tags.map((t: { label: string }) => t.label)).toEqual(expect.arrayContaining(['Implantologie']));
+    expect(d2.body.tags.map((t: { label: string }) => t.label)).not.toContain('Orthodontie');
+    const c = await editor.post('/api/admin/content/courses', course({ organizationId: null, theme: 'orthodontie', tags: ['implantologie'] }));
+    expect(c.status).toBe(201);
+    const cd = await editor.get(`/api/admin/content/courses/${c.body.id}`);
+    expect(cd.body.tags.map((t: { label: string }) => t.label)).toEqual(expect.arrayContaining(['Orthodontie', 'Implantologie']));
   });
 });
