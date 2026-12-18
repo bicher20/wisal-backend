@@ -156,3 +156,38 @@ tests:
       - user: user:youssef
         object: lab_order:bon-1
         assertions: { can_view: false, can_participate: false, can_work: false }
+  - name: moindre privilège de l'équipe (audit sécurité 18/12)
+    check:
+      - user: user:leila
+        object: listing:immo-1
+        assertions: { can_edit: false, can_view_private: false }
+      - user: user:karim
+        object: listing:immo-1
+        assertions: { can_edit: false }
+      - user: user:nadia
+        object: listing:immo-1
+        assertions: { can_edit: true, can_moderate: true }
+      - user: user:leila
+        object: data_room:room-1
+        assertions: { can_view: false, can_manage: false }
+      - user: user:leila
+        object: document:bilan-2025
+        assertions: { can_read: false }
+      - user: user:karim
+        object: listing:job-1
+        assertions: { can_manage_applications: false }
+      - user: user:nadia
+        object: listing:job-1
+        assertions: { can_manage_applications: false }
+      - user: user:leila
+        object: organization:labo-atlas
+        assertions: { can_manage: false, can_view: true }
+      - user: user:nadia
+        object: organization:labo-atlas
+        assertions: { can_manage: true }
+      - user: user:leila
+        object: lab_order:bon-1
+        assertions: { can_view: false }
+      - user: user:nadia
+        object: lab_order:bon-1
+        assertions: { can_view: true }
