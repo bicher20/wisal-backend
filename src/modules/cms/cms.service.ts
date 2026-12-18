@@ -3,14 +3,14 @@ import { layout } from '../../shared/email/templates.js';
 import { htmlToText } from '../../shared/email/design/text.js';
 import { and, asc, desc, eq, lte, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
-import { cmsMenus, cmsPages, cmsPageVersions, emailTemplates, listings, products } from '../../db/schema.js';
+import { cmsMenus, cmsPages, cmsPageVersions, contentEntryVersions, emailTemplates, listings, products } from '../../db/schema.js';
 import { cmsTags, requestSiteRevalidation } from '../../shared/revalidate.js';
 import { storage } from '../../shared/storage/storage.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
 import { processImage } from '../uploads/images.js';
 import { articlePath, listCategories as mediaCategories } from '../media/media.service.js';
-import { cleanHtml, type Locale } from './cms.schema.js';
+import { cleanHtml, RUBRIC_PAGE_PREFIX, type Locale } from './cms.schema.js';
 
 const MAX_VERSIONS = 30;
 type Page = typeof cmsPages.$inferSelect;
@@ -25,7 +25,18 @@ async function saveVersion(tx: DbOrTx, p: Page, actorId: string) {
   await tx.execute(sql`delete from cms_page_versions where page_id = ${p.id} and version <= ${p.version - MAX_VERSIONS}`);
 }
 
+/**
+ * Page d'accueil de rubrique (« rubrique-finance »…) : exactement un bloc « Contenu de la rubrique » (simulateur, annuaire…),
+ * que l'équipe place où elle veut parmi les blocs mais ne peut pas retirer.
+ */
+function checkRubricPage(type: string, slug: string | undefined, blocks: unknown) {
+  if (type !== 'page' || !slug?.startsWith(RUBRIC_PAGE_PREFIX) || !Array.isArray(blocks)) return;
+  const n = blocks.filter((b) => (b as { type?: string }).type === 'main').length;
+  if (n !== 1) throw AppError.badRequest('VALIDATION_ERROR', 'Une page de rubrique contient exactement un bloc « Contenu de la rubrique ».');
+}
+
 export async function createPage(db: Db, data: Omit<typeof cmsPages.$inferInsert, 'id'>, actorId: string) {
+  checkRubricPage(data.type, data.slug, data.blocks ?? []);
   const [exists] = await db.select({ id: cmsPages.id }).from(cmsPages).where(and(eq(cmsPages.type, data.type), eq(cmsPages.slug, data.slug), eq(cmsPages.locale, data.locale ?? 'fr')));
   if (exists) throw AppError.conflict('SLUG_TAKEN', 'Cette adresse est déjà utilisée dans cette langue.');
   return db.transaction(async (tx) => {
@@ -40,6 +51,7 @@ export async function updatePage(db: Db, id: string, data: Partial<typeof cmsPag
   const updated = await db.transaction(async (tx) => {
     const [current] = await tx.select().from(cmsPages).where(eq(cmsPages.id, id)).for('update');
     if (!current) throw AppError.notFound('Page introuvable.');
+    checkRubricPage(current.type, data.slug ?? current.slug, data.blocks ?? current.blocks);
     if (data.slug && data.slug !== current.slug) {
       const [exists] = await tx.select({ id: cmsPages.id }).from(cmsPages).where(and(eq(cmsPages.type, current.type), eq(cmsPages.slug, data.slug), eq(cmsPages.locale, current.locale)));
       if (exists) throw AppError.conflict('SLUG_TAKEN', 'Cette adresse est déjà utilisée dans cette langue.');
@@ -157,15 +169,38 @@ export async function getPageForAdmin(db: Db, id: string) {
 
 // ------------------------------------------------------------------ Menus, médias, emails
 
+/** `exists` faux : menu jamais enregistré, le site affiche alors son menu par défaut. */
 export async function getMenu(db: Db, key: string) {
   const [m] = await db.select().from(cmsMenus).where(eq(cmsMenus.key, key));
-  return { key, items: m?.items ?? [] };
+  return { key, items: m?.items ?? [], exists: Boolean(m), updatedAt: m?.updatedAt ?? null };
 }
 
+/** Historique des menus : même table que les libellés (clé « menu:<clé> »). */
+const menuHistoryKey = (key: string) => `menu:${key}`;
+
 export async function setMenu(db: Db, key: string, items: unknown[], actorId: string) {
-  await db.insert(cmsMenus).values({ key, items, updatedById: actorId }).onConflictDoUpdate({ target: cmsMenus.key, set: { items, updatedById: actorId } });
-  await audit(db, { actorId, action: 'cms.menu_updated', targetType: 'menu', targetId: key });
+  await db.transaction(async (tx) => {
+    await tx.insert(cmsMenus).values({ key, items, updatedById: actorId }).onConflictDoUpdate({ target: cmsMenus.key, set: { items, updatedById: actorId } });
+    const hk = menuHistoryKey(key);
+    const [last] = await tx.select({ v: sql<number>`coalesce(max(${contentEntryVersions.version}), 0)::int` }).from(contentEntryVersions).where(eq(contentEntryVersions.key, hk));
+    const version = (last?.v ?? 0) + 1;
+    await tx.insert(contentEntryVersions).values({ key: hk, version, value: { items }, createdById: actorId });
+    await tx.execute(sql`delete from content_entry_versions where key = ${hk} and version <= ${version - MAX_VERSIONS}`);
+    await audit(tx, { actorId, action: 'cms.menu_updated', targetType: 'menu', targetId: key, meta: { version } });
+  });
+  await requestSiteRevalidation(['cms-menus']);
   return getMenu(db, key);
+}
+
+export async function listMenuVersions(db: Db, key: string) {
+  const rows = await db.select().from(contentEntryVersions).where(eq(contentEntryVersions.key, menuHistoryKey(key))).orderBy(desc(contentEntryVersions.version));
+  return rows.map((r) => ({ version: r.version, items: (r.value as { items: unknown[] } | null)?.items ?? [], createdById: r.createdById, createdAt: r.createdAt }));
+}
+
+export async function restoreMenuVersion(db: Db, key: string, version: number, actorId: string, parse: (v: unknown) => unknown[]) {
+  const [v] = await db.select().from(contentEntryVersions).where(and(eq(contentEntryVersions.key, menuHistoryKey(key)), eq(contentEntryVersions.version, version)));
+  if (!v) throw AppError.notFound('Version introuvable.');
+  return setMenu(db, key, parse(v.value), actorId);
 }
 
 export async function uploadMedia(buffer: Buffer) {
@@ -226,7 +261,8 @@ export async function sitemapEntries(db: Db) {
   const cities = (await cityPages(db)).filter((c) => c.indexable);
   const citySlug = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-');
   return [
-    ...pages.filter((p) => !(p.seo as { noindex?: boolean }).noindex).map((p) => ({ path: p.type === 'page' && p.slug === 'accueil' ? lang(p.locale) || '/' : `${lang(p.locale)}${pagePath(p.type, p.slug)}`, lastmod: p.updatedAt, locale: p.locale })),
+    // Pages de rubrique (« rubrique-finance ») : sections de /finance…, déjà dans le plan du site
+    ...pages.filter((p) => !(p.seo as { noindex?: boolean }).noindex && !(p.type === 'page' && p.slug.startsWith(RUBRIC_PAGE_PREFIX))).map((p) => ({ path: p.type === 'page' && p.slug === 'accueil' ? lang(p.locale) || '/' : `${lang(p.locale)}${pagePath(p.type, p.slug)}`, lastmod: p.updatedAt, locale: p.locale })),
     ...(await mediaCategories(db)).filter((c) => c.count > 0).map((c) => ({ path: `/media/categorie/${c.slug}`, lastmod: null })),
     ...live.map((l) => ({ path: `/${l.rubric}/annonce/${l.slug}`, lastmod: l.updatedAt })),
     ...prods.map((p) => ({ path: `/equip/produit/${p.slug}`, lastmod: p.updatedAt })),

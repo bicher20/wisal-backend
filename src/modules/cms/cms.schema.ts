@@ -21,18 +21,56 @@ const mediaKey = z.string().regex(/^cms\/[a-z0-9-]+$/);
 
 /** Bibliothèque de blocs : l'équipe assemble des pages sans pouvoir casser le design. */
 export const blockSchema = z.discriminatedUnion('type', [
-  z.strictObject({ type: z.literal('hero'), title: text(120).min(3), subtitle: text(300).optional(), ctaLabel: text(40).optional(), ctaHref: href.optional(), image: mediaKey.optional(), withSearch: z.boolean().default(false) }),
+  z.strictObject({
+    type: z.literal('hero'),
+    eyebrow: text(80).optional(),
+    title: text(120).min(3),
+    subtitle: text(300).optional(),
+    ctaLabel: text(40).optional(),
+    ctaHref: href.optional(),
+    image: mediaKey.optional(),
+    withSearch: z.boolean().default(false),
+    /** Recherche par ville : libellé pour les lecteurs d'écran et exemple affiché dans le champ */
+    searchLabel: text(40).optional(),
+    searchPlaceholder: text(80).optional(),
+    /** Arguments courts sous la recherche (« Annonceurs vérifiés »…) */
+    bullets: z.array(text(60).min(2)).max(5).default([]),
+    /** Tuiles de rubriques à droite du titre (nom et description suivent la liste « Rubriques » du dictionnaire) */
+    tiles: z.array(z.enum(RUBRICS)).max(4).default([]),
+  }),
   z.strictObject({ type: z.literal('rich_text'), html: z.string().max(60_000).transform(cleanHtml) }),
   z.strictObject({ type: z.literal('stats'), title: text(120).optional(), items: z.array(z.strictObject({ value: text(30).min(1), label: text(80).min(1), source: text(160).optional() })).min(1).max(6) }),
   z.strictObject({ type: z.literal('cards'), title: text(120).optional(), items: z.array(z.strictObject({ title: text(80).min(1), text: text(300).optional(), href: href.optional(), icon: text(40).optional() })).min(1).max(12) }),
   z.strictObject({ type: z.literal('faq'), title: text(120).optional(), items: z.array(z.strictObject({ question: text(200).min(3), answer: z.string().max(4000).transform(cleanHtml) })).min(1).max(40) }),
   z.strictObject({ type: z.literal('testimonials'), items: z.array(z.strictObject({ quote: text(600).min(10), author: text(80).min(2), role: text(80).optional() })).min(1).max(9) }),
   z.strictObject({ type: z.literal('cta'), title: text(120).min(3), text: text(300).optional(), ctaLabel: text(40).min(2), ctaHref: href }),
-  z.strictObject({ type: z.literal('listings'), title: text(120).optional(), rubric: z.enum(['immo', 'transfer']), city: text(80).optional(), limit: z.number().int().min(3).max(12).default(6) }),
+  z.strictObject({
+    type: z.literal('listings'),
+    title: text(120).optional(),
+    rubric: z.enum(['immo', 'transfer']),
+    city: text(80).optional(),
+    limit: z.number().int().min(3).max(12).default(6),
+    moreLabel: text(40).optional(),
+    moreHref: href.optional(),
+    emptyText: text(200).optional(),
+  }),
   z.strictObject({ type: z.literal('image'), image: mediaKey, alt: text(200).min(3), caption: text(200).optional() }),
   z.strictObject({ type: z.literal('partners'), title: text(120).optional(), items: z.array(z.strictObject({ name: text(80).min(1), logo: mediaKey.optional(), href: href.optional() })).min(1).max(24) }),
   z.strictObject({ type: z.literal('ad_slot'), placement: z.string().regex(/^[a-z0-9_]{3,40}$/) }),
+  /** Grille de rubriques (nom et description depuis le dictionnaire), badge facultatif par rubrique (« Bientôt »…) */
+  z.strictObject({ type: z.literal('rubric_grid'), title: text(120).optional(), items: z.array(z.strictObject({ rubric: z.enum(RUBRICS), badge: text(20).optional() })).min(1).max(12) }),
+  /** Étapes « Comment ça marche » */
+  z.strictObject({ type: z.literal('steps'), title: text(120).optional(), numbering: z.enum(['badge', 'label']).default('badge'), items: z.array(z.strictObject({ title: text(80).min(2), text: text(300).optional() })).min(1).max(8) }),
+  /** Introduction d'une page de rubrique : petite étiquette, titre principal (h1), texte */
+  z.strictObject({ type: z.literal('intro'), eyebrow: text(80).optional(), title: text(160).min(3), text: text(400).optional() }),
+  /** Encadré de mention (mention légale, avertissement) */
+  z.strictObject({ type: z.literal('notice'), label: text(60).optional(), text: text(1000).min(3) }),
+  /** Emplacement du contenu propre à la rubrique (simulateur, annuaire, résultats) : déplaçable, jamais supprimé */
+  z.strictObject({ type: z.literal('main') }),
 ]);
+
+/** Pages d'accueil de rubrique (blocs autour du contenu fonctionnel) : adresse « rubrique-<clé> ». */
+export const RUBRIC_PAGE_PREFIX = 'rubrique-';
 
 export const seoSchema = z
   .strictObject({
@@ -80,8 +118,30 @@ export const updatePageSchema = z.strictObject({ ...pageFields, seo: seoSchema }
 
 export const publishSchema = z.strictObject({ action: z.enum(['publish', 'schedule', 'unpublish', 'archive']), publishAt: z.coerce.date().optional() }).refine((v) => v.action !== 'schedule' || (v.publishAt && v.publishAt > new Date()), { path: ['publishAt'], message: 'Date de publication future obligatoire.' });
 
+/** Menus du site : en-tête (rubriques principales, « Plus », boutons), pied de page (colonnes de liens). */
+export const MENU_KEYS = ['header', 'header_more', 'header_actions', 'footer'] as const;
+/**
+ * Lien de menu : soit une rubrique (nom, description et adresse suivent le dictionnaire ; libellé facultatif pour un nom court),
+ * soit un libellé + une adresse. `title` = infobulle ; `description` = ligne sous le libellé (menu « Plus », menu mobile).
+ */
+const menuLink = {
+  rubric: z.enum(RUBRICS).optional(),
+  label: text(40).min(1).optional(),
+  href: href.optional(),
+  title: text(80).optional(),
+  description: text(120).optional(),
+};
+const linkOk = (v: { rubric?: string | undefined; label?: string | undefined; href?: string | undefined }) => Boolean(v.rubric || (v.label && v.href));
+const menuChild = z.strictObject(menuLink).refine(linkOk, 'Choisissez une rubrique, ou saisissez un libellé et un lien.');
 export const menuSchema = z.strictObject({
-  items: z.array(z.strictObject({ label: text(40).min(1), href, children: z.array(z.strictObject({ label: text(40).min(1), href })).max(12).default([]) })).max(12),
+  items: z
+    .array(
+      z
+        .strictObject({ ...menuLink, children: z.array(menuChild).max(12).default([]) })
+        // Colonne du pied de page : un titre suffit si elle contient des liens
+        .refine((v) => linkOk(v) || Boolean(v.label && v.children.length), 'Choisissez une rubrique, ou saisissez un libellé et un lien.'),
+    )
+    .max(12),
 });
 
 /** Emails automatiques modifiables : clés connues et variables disponibles. */

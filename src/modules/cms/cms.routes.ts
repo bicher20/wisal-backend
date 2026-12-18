@@ -8,7 +8,7 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { check, PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { RUBRICS } from '../leads/leads.schema.js';
 import { MAX_IMAGE_BYTES } from '../uploads/images.js';
-import { createPageSchema, EMAIL_TEMPLATE_KEYS, LOCALES, type Locale, emailTemplateSchema, menuSchema, publishSchema, updatePageSchema } from './cms.schema.js';
+import { createPageSchema, EMAIL_TEMPLATE_KEYS, LOCALES, MENU_KEYS, type Locale, emailTemplateSchema, menuSchema, publishSchema, updatePageSchema } from './cms.schema.js';
 import * as svc from './cms.service.js';
 
 const types = ['page', 'article', 'guide', 'faq', 'city', 'legal'] as const;
@@ -35,8 +35,8 @@ cmsRouter.get('/pages/:type/*slug', optionalAuth, async (req, res) => {
   res.json(await svc.getPublishedPage(db, type, slug, preview, locale, fallback === '1'));
 });
 
-cmsRouter.get('/menus/:key', validate({ params: z.object({ key: z.enum(['header', 'footer']) }) }), async (req, res) => {
-  res.set('Cache-Control', 'public, max-age=300');
+cmsRouter.get('/menus/:key', validate({ params: z.object({ key: z.enum(MENU_KEYS) }) }), async (req, res) => {
+  res.set('Cache-Control', 'public, max-age=60');
   res.json(await svc.getMenu(db, String(req.params.key)));
 });
 
@@ -78,8 +78,14 @@ adminCmsRouter.post('/pages/:id/versions/:version/restore', validate({ params: z
   res.json(await svc.restoreVersion(db, String(req.params.id), Number(req.params.version), req.auth!.userId));
 });
 
-adminCmsRouter.put('/menus/:key', validate({ params: z.object({ key: z.enum(['header', 'footer']) }), body: menuSchema }), async (req, res) => {
+adminCmsRouter.put('/menus/:key', validate({ params: z.object({ key: z.enum(MENU_KEYS) }), body: menuSchema }), async (req, res) => {
   res.json(await svc.setMenu(db, String(req.params.key), req.body.items, req.auth!.userId));
+});
+adminCmsRouter.get('/menus/:key/versions', validate({ params: z.object({ key: z.enum(MENU_KEYS) }) }), async (req, res) => {
+  res.json({ items: await svc.listMenuVersions(db, String(req.params.key)) });
+});
+adminCmsRouter.post('/menus/:key/versions/:version/restore', validate({ params: z.object({ key: z.enum(MENU_KEYS), version: z.coerce.number().int().min(1) }) }), async (req, res) => {
+  res.json(await svc.restoreMenuVersion(db, String(req.params.key), Number(req.params.version), req.auth!.userId, (v) => menuSchema.parse(v).items));
 });
 
 adminCmsRouter.post('/media', mediaUpload.single('file'), async (req, res) => {

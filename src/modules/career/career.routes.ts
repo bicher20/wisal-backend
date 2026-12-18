@@ -40,6 +40,7 @@ import {
   updateJobSchema,
 } from './career.schema.js';
 import * as svc from './career.service.js';
+import { listLabels, refreshContentCache } from '../content/content.service.js';
 import * as careerAdmin from './career.admin.js';
 import * as tagsSvc from '../tags/tags.service.js';
 import { termLabels } from '../taxonomy/taxonomy.cache.js';
@@ -60,16 +61,18 @@ async function loadEditableJob(id: string, userId: string) {
 
 // ------------------------------------------------------------ Public
 careerRouter.get('/meta', async (_req, res) => {
+  // Libellés modifiables dans l'admin (Contenus > Libellés et listes)
+  await refreshContentCache(db);
   res.json({
     contractTypes: termLabels('career.contract', CONTRACT_TYPES),
     professions: termLabels('career.profession', PROFESSIONS),
-    experienceLevels: EXPERIENCE_LEVELS,
-    schedules: SCHEDULES,
-    salaryPeriods: SALARY_PERIODS,
+    experienceLevels: listLabels('option.experience', EXPERIENCE_LEVELS),
+    schedules: listLabels('option.horaires', SCHEDULES),
+    salaryPeriods: listLabels('option.periode_salaire', SALARY_PERIODS),
     specialties: SPECIALTIES,
     languages: LANGUAGES,
-    benefits: BENEFITS,
-    applicationStatuses: APPLICATION_STATUSES,
+    benefits: listLabels('option.avantages', BENEFITS),
+    applicationStatuses: listLabels('statut.candidature', APPLICATION_STATUSES),
     campusEventKinds: termLabels('campus.event_kind', CAMPUS_EVENT_KINDS),
     cvUnlockCost: (await getSetting(db, 'credits.costs')).cvUnlock,
   });
