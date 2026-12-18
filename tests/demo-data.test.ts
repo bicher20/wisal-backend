@@ -130,4 +130,14 @@ describe('données d’exemple (démo client)', () => {
       (env as { REVALIDATE_TOKEN?: string }).REVALIDATE_TOKEN = saved.t;
     }
   });
+
+  it('modifier le titre d’un événement Campus ne le dépublie pas (non-régression)', async () => {
+    const editor = await staffAgent('redac2@wisal.ma', 'editor');
+    const e = await editor.post('/api/admin/campus/events', { title: 'Forum à modifier', kind: 'fair', description: 'Événement de test pour la modification partielle.', city: 'Rabat', startsAt: new Date(Date.now() + 86_400_000).toISOString(), status: 'published' });
+    expect(e.status).toBe(201);
+    const patched = await editor.a.patch(`/api/admin/campus/events/${e.body.id}`).set('X-CSRF-Token', editor.csrf).send({ title: 'Forum modifié' });
+    expect(patched.status).toBe(200);
+    expect(patched.body).toMatchObject({ title: 'Forum modifié', status: 'published' });
+    expect((await editor.get(`/api/campus/events/${e.body.slug}`)).body.title).toBe('Forum modifié');
+  });
 });
