@@ -495,6 +495,13 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Webhooks Resend** `POST /api/webhooks/resend` (signature Svix vérifiée sur le corps brut, ± 5 min, secret `RESEND_WEBHOOK_SECRET`) : délivré / rejeté / plainte / échec dans le journal ; rejet définitif → liste de suppression « bounce » (plus aucun e-mail) ; plainte → « complaint » (seuls les critiques partent encore) ; désinscription → plus d'engagement ni de marketing. Un rejet temporaire ne supprime rien. À déclarer dans Resend → Webhooks (événements `email.*`).
 - **Écran admin « E-mails »** : consommation (jour, mois, 30 jours), plafonds et mode Pro, journal filtrable avec aperçu et renvoi, liste de suppression, aperçus de tous les gabarits. Droits : consultation, renvoi et suppressions = « notifications » ; plafonds = super admin.
 - Liens des e-mails corrigés : `/mon-espace/…` (inexistant sur le site) → `/espace/…` dans les e-mails de demande, d'annonce et de chat.
+## 18/12/2026 — Contenus éditables : « rien en dur » (détail : docs/rubriques/contenu-editable.md)
+
+- **Un seul système, le CMS existant étendu** : pages par blocs (accueil, pages de rubrique autour d'un bloc « Contenu de la rubrique »), **dictionnaire** de libellés et listes (clés déclarées dans le code avec leur texte actuel comme valeur par défaut ; la base ne garde que les textes modifiés et leur historique), **menus** (en-tête, « Plus », boutons, pied de page ; un lien peut pointer vers une rubrique et suivre son nom).
+- **Jamais de page cassée** : le site garde dans le code la valeur par défaut de chaque texte et l'affiche si la clé manque ou si l'API ne répond pas. Mise à jour du site aussitôt (revalidation `content-dictionary`, `cms-menus`, `cms-page-*`).
+- **Logique dans le code, libellés dans l'admin** : statuts (valeurs figées, libellés et descriptions éditables), listes d'options validées par l'API (libellés éditables, options masquables) ; les `/meta` Career et Transfer, les e-mails de candidature et les étapes Lab suivent les libellés modifiés.
+- **Aperçu avant enregistrement** (ordinateur et mobile 390 px) : page `/apercu` du site, blocs validés et nettoyés par l'API avec la session du rédacteur (un visiteur n'y voit rien). Droit `can_edit_content` (rôle rédacteur) ; journal d'audit.
+- Reprise à l'identique (migration `contenu_seed`) : captures avant/après identiques à 390 et 1440 px ; LCP/CLS sans régression.
 
 ## Liens et ressources du projet
 
