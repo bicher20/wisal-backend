@@ -44,6 +44,13 @@ export async function login(req: Request, res: Response) {
   res.json({ user: service.publicUser(result.user) });
 }
 
+/** Compte visé par le défi de connexion (cookie signé), ou undefined s'il est absent ou invalide (clé de limite de débit). */
+export async function challengeUserId(req: Request): Promise<string | undefined> {
+  const token = req.cookies?.[CHALLENGE_COOKIE];
+  if (typeof token !== 'string' || !token) return undefined;
+  return verifyLoginChallenge(token).then((c) => c.userId, () => undefined);
+}
+
 async function readChallenge(req: Request) {
   const token = req.cookies?.[CHALLENGE_COOKIE];
   if (typeof token !== 'string' || !token) throw AppError.unauthorized('Étape de connexion expirée. Recommencez.');
