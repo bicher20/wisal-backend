@@ -275,6 +275,7 @@ export async function markInvoiced(db: Db, leadId: string, actorId: string, ip?:
 
 const leadColumns = {
   id: leads.id,
+  isExample: leads.isExample,
   reference: leads.reference,
   rubric: leads.rubric,
   type: leads.type,

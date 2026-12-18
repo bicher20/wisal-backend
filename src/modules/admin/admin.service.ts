@@ -170,7 +170,7 @@ export async function listUsers(db: Db, f: { q?: string | undefined; kind?: 'cus
   if (f.accountType) where.push(eq(users.accountType, f.accountType as 'practitioner'));
   if (f.status) where.push(eq(users.status, f.status as 'active'));
   return db
-    .select({ id: users.id, email: users.email, firstName: users.firstName, lastName: users.lastName, phone: users.phone, kind: users.kind, accountType: users.accountType, status: users.status, professionalVerification: users.professionalVerification, createdAt: users.createdAt, lastLoginAt: users.lastLoginAt })
+    .select({ id: users.id, email: users.email, firstName: users.firstName, lastName: users.lastName, phone: users.phone, kind: users.kind, accountType: users.accountType, status: users.status, professionalVerification: users.professionalVerification, createdAt: users.createdAt, lastLoginAt: users.lastLoginAt, isExample: users.isExample })
     .from(users)
     .where(and(...where))
     .orderBy(desc(users.createdAt))

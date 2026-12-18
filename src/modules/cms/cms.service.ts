@@ -160,7 +160,7 @@ export async function adminListPages(db: Db, type?: Page['type'], locale?: Local
   const where: SQL[] = [];
   if (type) where.push(eq(cmsPages.type, type));
   if (locale) where.push(eq(cmsPages.locale, locale));
-  return db.select({ id: cmsPages.id, type: cmsPages.type, slug: cmsPages.slug, locale: cmsPages.locale, title: cmsPages.title, status: cmsPages.status, publishAt: cmsPages.publishAt, version: cmsPages.version, updatedAt: cmsPages.updatedAt }).from(cmsPages).where(where.length ? and(...where) : undefined).orderBy(desc(cmsPages.updatedAt));
+  return db.select({ id: cmsPages.id, type: cmsPages.type, slug: cmsPages.slug, locale: cmsPages.locale, title: cmsPages.title, status: cmsPages.status, publishAt: cmsPages.publishAt, version: cmsPages.version, updatedAt: cmsPages.updatedAt, isExample: cmsPages.isExample }).from(cmsPages).where(where.length ? and(...where) : undefined).orderBy(desc(cmsPages.updatedAt));
 }
 
 export async function getPageForAdmin(db: Db, id: string) {
