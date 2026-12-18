@@ -1,6 +1,6 @@
 import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import { RedisStore, type RedisReply } from 'rate-limit-redis';
-import { Router, type Request } from 'express';
+import { Router, type Request, type Response } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
 import { isTest } from '../../config/env.js';
@@ -123,7 +123,9 @@ supplyRouter.get('/orders/:code/recu.pdf', optionalAuth, orderLookupLimiter, val
   const o = await svc.findOrderForViewer(db, String(req.params.code), viewer(req, q.email));
   const v = await svc.orderView(db, o);
   const seller = await getSetting(db, 'supply.seller');
+  const { shippingRateBp } = await getSetting(db, 'supply.vat');
   const pdf = await renderPdf({
+    shippingVatRateBp: shippingRateBp,
     kind: 'receipt',
     number: v.code,
     issuedAt: o.createdAt,
@@ -160,21 +162,26 @@ supplyRouter.post('/quotes', requireAuth, async (req, res) => {
 });
 supplyRouter.get('/quotes/:id/pdf', requireAuth, validate({ params: z.object({ id: z.uuid() }) }), async (req, res) => {
   const q = await svc.getQuote(db, String(req.params.id), req.auth!.userId);
-  const seller = await getSetting(db, 'supply.seller');
   const [u] = await db.query.users.findMany({ where: (t, { eq }) => eq(t.id, req.auth!.userId), limit: 1 });
+  await sendQuotePdf(res, q, { name: `${u?.firstName ?? ''} ${u?.lastName ?? ''}`.trim(), email: u?.email ?? '', phone: u?.phone ?? undefined });
+});
+
+/** Devis PDF (client ou équipe) : lignes TTC figées, ventilation HT / TVA, vendeur des réglages. */
+async function sendQuotePdf(res: Response, q: Awaited<ReturnType<typeof svc.getQuote>>, customer: { name: string; email: string; phone?: string | undefined }) {
+  const seller = await getSetting(db, 'supply.seller');
   const pdf = await renderPdf({
     kind: 'quote',
     number: q.number,
     issuedAt: q.createdAt,
     validUntil: q.validUntil,
     seller,
-    customer: { name: `${u?.firstName ?? ''} ${u?.lastName ?? ''}`.trim(), email: u?.email ?? '', phone: u?.phone ?? undefined },
+    customer: { name: customer.name, email: customer.email, ...(customer.phone ? { phone: customer.phone } : {}) },
     lines: q.lines,
     subtotalCents: q.subtotalCents,
     totalCents: q.subtotalCents,
   });
   res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="devis-${q.number}.pdf"`, 'Cache-Control': 'private, no-store' }).send(pdf);
-});
+}
 
 // ------------------------------------------------------------ Administration
 const imageUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_IMAGE_BYTES, files: 10, fields: 5 } });
@@ -274,6 +281,24 @@ adminSupplyRouter.patch('/reviews/:id', catalog, validate({ params: id, body: z.
 });
 
 /** Commandes : rôle « commercial ». */
+// Devis émis par les clients (lecture équipe commerciale) : liste paginée, PDF identique à celui du client
+const adminQuotesQuery = z.object({
+  q: z.string().trim().min(2).max(100).optional(),
+  status: z.enum(['valid', 'expired']).optional(),
+  page: z.coerce.number().int().min(1).max(1000).default(1),
+  pageSize: z.coerce.number().int().min(10).max(100).default(20),
+});
+adminSupplyRouter.get('/quotes', orders, validate({ query: adminQuotesQuery }), async (req, res) => {
+  res.json(await svc.adminListQuotes(db, req.validatedQuery as z.infer<typeof adminQuotesQuery>));
+});
+adminSupplyRouter.get('/quotes/:id', orders, validate({ params: id }), async (req, res) => {
+  res.json(await svc.adminGetQuote(db, String(req.params.id)));
+});
+adminSupplyRouter.get('/quotes/:id/pdf', orders, validate({ params: id }), async (req, res) => {
+  const r = await svc.adminGetQuote(db, String(req.params.id));
+  await sendQuotePdf(res, r.quote, r.customer);
+});
+
 adminSupplyRouter.get('/orders', orders, validate({ query: adminOrdersQuery }), async (req, res) => {
   res.json(await svc.adminListOrders(db, req.validatedQuery as z.infer<typeof adminOrdersQuery>));
 });

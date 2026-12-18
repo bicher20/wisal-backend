@@ -3,6 +3,7 @@
  * Police Helvetica intégrée : couvre les accents français ; les mentions légales du vendeur viennent des paramètres.
  */
 import PDFDocument from 'pdfkit';
+import { vatBreakdown, vatLabel } from './supply.pricing.js';
 
 const NAVY = '#02315F';
 const BLUE = '#054A87';
@@ -11,7 +12,7 @@ const GREY = '#4A5D73';
 export const mad = (cents: number) => `${new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(cents / 100).replace(/\u202f|\u00a0/g, ' ')} MAD`;
 const date = (d: Date) => new Intl.DateTimeFormat('fr-MA', { dateStyle: 'long', timeZone: 'Africa/Casablanca' }).format(d);
 
-type Line = { productName: string; variantLabel: string; sku: string; unitPriceCents: number; qty: number; lineTotalCents: number };
+type Line = { productName: string; variantLabel: string; sku: string; unitPriceCents: number; qty: number; lineTotalCents: number; vatRateBp?: number | null };
 
 export type PdfDoc = {
   kind: 'receipt' | 'quote';
@@ -26,6 +27,8 @@ export type PdfDoc = {
   shippingCents?: number;
   totalCents: number;
   paymentLabel?: string;
+  /** Taux de TVA des frais de livraison (points de base). */
+  shippingVatRateBp?: number;
 };
 
 export function renderPdf(d: PdfDoc): Promise<Buffer> {
@@ -49,10 +52,15 @@ export function renderPdf(d: PdfDoc): Promise<Buffer> {
     doc.font('Helvetica').fillColor('#0E2238').text([d.customer.name, d.customer.email, d.customer.phone, d.customer.address, d.customer.city].filter(Boolean).join('\n'), 48, y + 14, { width: 300 });
 
     y = 250;
-    const cols = { name: 48, qty: 330, unit: 380, total: 470 };
+    const cols = { name: 48, vat: 282, qty: 330, unit: 380, total: 470 };
     doc.rect(48, y, 499, 20).fill('#E6F0F8');
     doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(9);
-    doc.text('Désignation', cols.name + 6, y + 6).text('Qté', cols.qty, y + 6, { width: 40, align: 'right' }).text('Prix unitaire', cols.unit, y + 6, { width: 80, align: 'right' }).text('Total', cols.total, y + 6, { width: 71, align: 'right' });
+    doc
+      .text('Désignation', cols.name + 6, y + 6)
+      .text('TVA', cols.vat, y + 6, { width: 44, align: 'right' })
+      .text('Qté', cols.qty, y + 6, { width: 40, align: 'right' })
+      .text('P.U. TTC', cols.unit, y + 6, { width: 80, align: 'right' })
+      .text('Total TTC', cols.total, y + 6, { width: 71, align: 'right' });
     y += 26;
     doc.font('Helvetica').fillColor('#0E2238');
     for (const l of d.lines) {
@@ -61,8 +69,9 @@ export function renderPdf(d: PdfDoc): Promise<Buffer> {
         y = 48;
       }
       const label = `${l.productName} — ${l.variantLabel}\nRéf. ${l.sku}`;
-      const h = Math.max(24, doc.heightOfString(label, { width: 270 }) + 6);
-      doc.text(label, cols.name + 6, y, { width: 270 });
+      const h = Math.max(24, doc.heightOfString(label, { width: 225 }) + 6);
+      doc.text(label, cols.name + 6, y, { width: 225 });
+      doc.text(vatLabel(l.vatRateBp ?? 2000), cols.vat, y, { width: 44, align: 'right' });
       doc.text(String(l.qty), cols.qty, y, { width: 40, align: 'right' }).text(mad(l.unitPriceCents), cols.unit, y, { width: 80, align: 'right' }).text(mad(l.lineTotalCents), cols.total, y, { width: 71, align: 'right' });
       y += h;
       doc.moveTo(48, y - 3).lineTo(547, y - 3).strokeColor('#E2E8F0').stroke();
@@ -73,10 +82,18 @@ export function renderPdf(d: PdfDoc): Promise<Buffer> {
       doc.text(label, 330, y, { width: 130, align: 'right' }).text(value, cols.total - 10, y, { width: 81, align: 'right' });
       y += bold ? 18 : 15;
     };
-    row('Sous-total', mad(d.subtotalCents));
+    if (y > 640) {
+      doc.addPage();
+      y = 48;
+    }
+    row('Sous-total TTC', mad(d.subtotalCents));
     if (d.discountCents) row('Remise', `- ${mad(d.discountCents)}`);
     if (d.shippingCents !== undefined) row('Livraison', d.shippingCents ? mad(d.shippingCents) : 'Offerte');
-    row(d.kind === 'quote' ? 'Total estimé (hors livraison)' : 'Total', mad(d.totalCents), true);
+    // Ventilation HT / TVA par taux (prix TTC) : obligatoire sur les factures et reçus au Maroc
+    const vat = vatBreakdown(d.lines, d.discountCents ?? 0, d.shippingCents ?? 0, d.shippingVatRateBp);
+    row('Total HT', mad(vat.totalHtCents));
+    for (const r of vat.rates) row(`TVA ${vatLabel(r.rateBp)}${vat.rates.length > 1 ? ` (base ${mad(r.htCents)})` : ''}`, mad(r.vatCents));
+    row(d.kind === 'quote' ? 'Total TTC estimé (hors livraison)' : 'Total TTC', mad(d.totalCents), true);
     if (d.paymentLabel) {
       y += 6;
       doc.font('Helvetica').fontSize(9).fillColor(GREY).text(`Paiement : ${d.paymentLabel}`, 48, y);

@@ -19,6 +19,7 @@ import {
 import { storage } from '../../shared/storage/storage.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { slugify, uniqueSlug } from '../../shared/utils/slug.js';
+import { getSetting } from '../settings/settings.service.js';
 import { audit } from '../audit/audit.service.js';
 import { cleanHtml } from '../cms/cms.schema.js';
 import { processImage } from '../uploads/images.js';
@@ -72,10 +73,11 @@ async function writeTiers(tx: Parameters<Parameters<Db['transaction']>[0]>[0], v
 
 export async function createProduct(db: Db, input: z.infer<typeof productInput>, actorId: string) {
   try {
+    const vatRateBp = input.vatRateBp ?? (await getSetting(db, 'supply.vat')).defaultRateBp;
     return await db.transaction(async (tx) => {
       const [p] = await tx
         .insert(supplyProducts)
-        .values({ slug: uniqueSlug(input.name), name: input.name, brand: input.brand ?? null, description: cleanHtml(input.description ?? ''), categoryId: input.categoryId ?? null, status: input.status ?? 'draft', featured: input.featured ?? false })
+        .values({ slug: uniqueSlug(input.name), name: input.name, brand: input.brand ?? null, description: cleanHtml(input.description ?? ''), categoryId: input.categoryId ?? null, status: input.status ?? 'draft', featured: input.featured ?? false, vatRateBp })
         .returning();
       for (const [i, v] of input.variants.entries()) {
         const [row] = await tx
@@ -101,6 +103,7 @@ export async function updateProduct(db: Db, id: string, input: z.infer<typeof pr
   if (input.categoryId !== undefined) patch.categoryId = input.categoryId;
   if (input.status !== undefined) patch.status = input.status;
   if (input.featured !== undefined) patch.featured = input.featured;
+  if (input.vatRateBp !== undefined) patch.vatRateBp = input.vatRateBp;
   const [p] = await db.update(supplyProducts).set(patch).where(eq(supplyProducts.id, id)).returning();
   if (!p) throw AppError.notFound('Produit introuvable.');
   await audit(db, { actorId, action: 'supply.product_updated', targetType: 'supply_product', targetId: id, meta: { fields: Object.keys(patch) } });

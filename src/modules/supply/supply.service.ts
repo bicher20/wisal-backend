@@ -35,7 +35,7 @@ import { createLead } from '../leads/leads.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { createPayment, isCardPaymentAvailable, registerPayable } from '../payments/payments.service.js';
 import { sendOrderEmail } from './supply.emails.js';
-import { cityKey, totals, unitPrice, type PromoRule, type Tier } from './supply.pricing.js';
+import { cityKey, totals, unitPrice, vatBreakdown, type PromoRule, type Tier } from './supply.pricing.js';
 import type { z } from 'zod';
 import type { catalogQuery, checkoutSchema } from './supply.schema.js';
 
@@ -269,7 +269,7 @@ export async function ensureCart(db: DbOrTx, owner: CartOwner | null): Promise<{
   return { cartId: n!.id, newToken: token };
 }
 
-type Line = { variantId: string; productId: string; slug: string; productName: string; variantLabel: string; sku: string; qty: number; stock: number; unitPriceCents: number; image: string | null; available: boolean };
+type Line = { variantId: string; productId: string; slug: string; productName: string; variantLabel: string; sku: string; qty: number; stock: number; unitPriceCents: number; vatRateBp: number; image: string | null; available: boolean };
 
 async function linesFor(db: DbOrTx, items: { variantId: string; qty: number }[]): Promise<Line[]> {
   if (!items.length) return [];
@@ -308,6 +308,7 @@ async function linesFor(db: DbOrTx, items: { variantId: string; qty: number }[])
         qty: i.qty,
         stock: v.stock,
         unitPriceCents: unitPrice(v.priceCents, i.qty, tiers.get(v.id) ?? [], flash.get(p.id)?.percent ?? null),
+        vatRateBp: p.vatRateBp,
         image: images.get(p.id)?.[0]?.small ?? null,
         available,
       };
@@ -330,6 +331,7 @@ export async function cartView(db: DbOrTx, cartId: string | null) {
       qty: l.qty,
       unitPriceCents: l.unitPriceCents,
       lineTotalCents: l.unitPriceCents * l.qty,
+      vatRateBp: l.vatRateBp,
       image: l.image,
       problem: !l.available ? 'unavailable' : l.stock < l.qty ? (l.stock === 0 ? 'out_of_stock' : 'insufficient_stock') : null,
       maxQty: Math.min(999, l.stock),
@@ -426,7 +428,10 @@ export async function checkoutTotals(db: Db, owner: CartOwner | null, input: { c
   const promo = await checkPromo(db, input.promoCode, view.subtotalCents, customerKeysFor(viewer.userId, viewer.email));
   const fee = await cityFee(db, input.city);
   const { freeThresholdCents } = await getSetting(db, 'supply.shipping');
-  return { ...totals(view.items.filter((i) => !i.problem), rule(promo), fee, freeThresholdCents), promoCode: promo?.code ?? null, blockingItems: blocking.map((b) => b.variantId) };
+  const ok = view.items.filter((i) => !i.problem);
+  const t = totals(ok, rule(promo), fee, freeThresholdCents);
+  const { shippingRateBp } = await getSetting(db, 'supply.vat');
+  return { ...t, vat: vatBreakdown(ok, t.discountCents, t.shippingCents, shippingRateBp), promoCode: promo?.code ?? null, blockingItems: blocking.map((b) => b.variantId) };
 }
 
 // ------------------------------------------------------------ Commande
@@ -505,7 +510,7 @@ export async function placeOrder(db: Db, owner: CartOwner | null, input: z.infer
       })
       .returning();
     await tx.insert(supplyOrderItems).values(
-      lines.map((l) => ({ orderId: order!.id, productId: l.productId, variantId: l.variantId, productName: l.productName, variantLabel: l.variantLabel, sku: l.sku, unitPriceCents: l.unitPriceCents, qty: l.qty, lineTotalCents: l.unitPriceCents * l.qty })),
+      lines.map((l) => ({ orderId: order!.id, productId: l.productId, variantId: l.variantId, productName: l.productName, variantLabel: l.variantLabel, sku: l.sku, unitPriceCents: l.unitPriceCents, qty: l.qty, lineTotalCents: l.unitPriceCents * l.qty, vatRateBp: l.vatRateBp })),
     );
     await tx.insert(supplyOrderEvents).values({ orderId: order!.id, status: 'pending', note: input.paymentMethod === 'cmi' ? 'Commande créée, en attente du paiement par carte' : 'Commande créée, paiement à la livraison', actorId: userId });
     if (promo && promo.oncePerCustomer) {
@@ -561,7 +566,7 @@ async function orderItems(db: DbOrTx, orderId: string) {
 }
 
 export async function orderView(db: DbOrTx, order: Order) {
-  const [items, events] = await Promise.all([orderItems(db, order.id), db.select().from(supplyOrderEvents).where(eq(supplyOrderEvents.orderId, order.id)).orderBy(asc(supplyOrderEvents.createdAt))]);
+  const [items, events, vatSettings] = await Promise.all([orderItems(db, order.id), db.select().from(supplyOrderEvents).where(eq(supplyOrderEvents.orderId, order.id)).orderBy(asc(supplyOrderEvents.createdAt)), getSetting(db, 'supply.vat')]);
   return {
     code: order.code,
     status: order.status,
@@ -570,11 +575,13 @@ export async function orderView(db: DbOrTx, order: Order) {
     createdAt: order.createdAt,
     contact: { firstName: order.firstName, lastName: order.lastName, email: order.email, phone: order.phone },
     shipping: { address: order.address, city: order.city, postalCode: order.postalCode, trackingNumber: order.trackingNumber },
-    items: items.map((i) => ({ productName: i.productName, variantLabel: i.variantLabel, sku: i.sku, unitPriceCents: i.unitPriceCents, qty: i.qty, lineTotalCents: i.lineTotalCents, productId: i.productId })),
+    items: items.map((i) => ({ productName: i.productName, variantLabel: i.variantLabel, sku: i.sku, unitPriceCents: i.unitPriceCents, qty: i.qty, lineTotalCents: i.lineTotalCents, vatRateBp: i.vatRateBp, productId: i.productId })),
     subtotalCents: order.subtotalCents,
     discountCents: order.discountCents,
     shippingCents: order.shippingCents,
     totalCents: order.totalCents,
+    /** Ventilation HT / TVA (prix TTC) : taux figés à la commande, livraison au taux réglé par l'équipe. */
+    vat: vatBreakdown(items, order.discountCents, order.shippingCents, vatSettings.shippingRateBp),
     promoCode: order.promoCode,
     seller: order.sellerName,
     cancelReason: order.cancelReason,
@@ -803,7 +810,7 @@ export async function createQuote(db: Db, userId: string) {
   const ok = view.items.filter((i) => !i.problem);
   if (!ok.length) throw AppError.badRequest('CART_EMPTY', 'Ajoutez des produits disponibles au panier pour obtenir un devis.');
   const { quoteValidityDays } = await getSetting(db, 'supply.checkout');
-  const lines: QuoteLine[] = ok.map((i) => ({ productName: i.productName, variantLabel: i.variantLabel, sku: i.sku, unitPriceCents: i.unitPriceCents, qty: i.qty, lineTotalCents: i.lineTotalCents }));
+  const lines: QuoteLine[] = ok.map((i) => ({ productName: i.productName, variantLabel: i.variantLabel, sku: i.sku, unitPriceCents: i.unitPriceCents, qty: i.qty, lineTotalCents: i.lineTotalCents, vatRateBp: i.vatRateBp }));
   const year = new Date().getFullYear();
   const [q] = await db
     .insert(supplyQuotes)
@@ -816,6 +823,53 @@ export async function getQuote(db: Db, id: string, userId: string) {
   const [q] = await db.select().from(supplyQuotes).where(and(eq(supplyQuotes.id, id), eq(supplyQuotes.userId, userId)));
   if (!q) throw AppError.notFound('Devis introuvable.');
   return q;
+}
+
+/** Devis administrateur : tous les devis émis, client et montant TTC/HT, recherche par numéro ou client. */
+export async function adminListQuotes(db: Db, q: { q?: string | undefined; status?: 'valid' | 'expired' | undefined; page: number; pageSize: number }) {
+  const conds: (SQL | undefined)[] = [q.status === 'valid' ? sql`${supplyQuotes.validUntil} > now()` : q.status === 'expired' ? sql`${supplyQuotes.validUntil} <= now()` : undefined];
+  if (q.q) {
+    const like = `%${q.q.replace(/[%_\\]/g, '')}%`;
+    conds.push(or(ilike(supplyQuotes.number, like), ilike(users.email, like), ilike(users.lastName, like), ilike(users.firstName, like)));
+  }
+  const where = and(...conds);
+  const rows = await db
+    .select({ q: supplyQuotes, email: users.email, firstName: users.firstName, lastName: users.lastName, phone: users.phone })
+    .from(supplyQuotes)
+    .innerJoin(users, eq(users.id, supplyQuotes.userId))
+    .where(where)
+    .orderBy(desc(supplyQuotes.createdAt), desc(supplyQuotes.id))
+    .limit(q.pageSize)
+    .offset((q.page - 1) * q.pageSize);
+  const [agg] = await db.select({ total: count() }).from(supplyQuotes).innerJoin(users, eq(users.id, supplyQuotes.userId)).where(where);
+  const now = new Date();
+  return {
+    items: rows.map((r) => {
+      const vat = vatBreakdown(r.q.lines);
+      return {
+        id: r.q.id,
+        number: r.q.number,
+        createdAt: r.q.createdAt,
+        validUntil: r.q.validUntil,
+        expired: r.q.validUntil <= now,
+        customer: { userId: r.q.userId, name: `${r.firstName} ${r.lastName}`, email: r.email, phone: r.phone },
+        linesCount: r.q.lines.length,
+        itemsCount: r.q.lines.reduce((s2, l) => s2 + l.qty, 0),
+        totalTtcCents: r.q.subtotalCents,
+        totalHtCents: vat.totalHtCents,
+        totalVatCents: vat.totalVatCents,
+      };
+    }),
+    total: agg?.total ?? 0,
+    page: q.page,
+    pageSize: q.pageSize,
+  };
+}
+
+export async function adminGetQuote(db: Db, id: string) {
+  const [r] = await db.select({ q: supplyQuotes, u: users }).from(supplyQuotes).innerJoin(users, eq(users.id, supplyQuotes.userId)).where(eq(supplyQuotes.id, id));
+  if (!r) throw AppError.notFound('Devis introuvable.');
+  return { quote: r.q, customer: { name: `${r.u.firstName} ${r.u.lastName}`, email: r.u.email, phone: r.u.phone ?? undefined }, vat: vatBreakdown(r.q.lines) };
 }
 
 export async function myQuotes(db: Db, userId: string) {

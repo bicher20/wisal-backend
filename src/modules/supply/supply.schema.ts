@@ -61,6 +61,9 @@ export const variantInput = z.strictObject({
   tiers: z.array(tier).max(6).optional(),
 });
 
+/** Taux de TVA marocains autorisés (points de base) : 0, 7, 10, 14 ou 20 %. */
+const vatRateBp = z.union([z.literal(0), z.literal(700), z.literal(1000), z.literal(1400), z.literal(2000)], { message: 'Taux de TVA invalide (0, 7, 10, 14 ou 20 %).' });
+
 export const productInput = z.strictObject({
   name: z.string().trim().min(3).max(160),
   brand: z.string().trim().max(80).nullable().optional(),
@@ -68,6 +71,8 @@ export const productInput = z.strictObject({
   categoryId: z.uuid().nullable().optional(),
   status: z.enum(['draft', 'active', 'archived']).optional(),
   featured: z.boolean().optional(),
+  /** Absent : taux par défaut des réglages (supply.vat). */
+  vatRateBp: vatRateBp.optional(),
   variants: z.array(variantInput).min(1).max(30),
 });
 // Mise à jour : champs indépendants, sans valeurs par défaut réappliquées
@@ -78,6 +83,7 @@ export const productUpdate = z.strictObject({
   categoryId: z.uuid().nullable().optional(),
   status: z.enum(['draft', 'active', 'archived']).optional(),
   featured: z.boolean().optional(),
+  vatRateBp: vatRateBp.optional(),
 });
 export const variantUpdate = variantInput.partial();
 
