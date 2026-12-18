@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# VOIE DE SECOURS SANS DOKPLOY (en production : service « sauvegarde » de deploy/dokploy/).
 # Sauvegarde quotidienne Wisal : bases PostgreSQL (wisal + openfga) et fichiers (volume storage).
 # À lancer depuis la racine du dépôt, par cron (voir docs/09-deploiement.md) :
 #   30 3 * * * cd /opt/wisal/wisal-backend && ./deploy/backup.sh >> /var/log/wisal-backup.log 2>&1

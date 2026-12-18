@@ -65,6 +65,19 @@ jobs:
       - name: Build
         run: npm run build
 
+  # Configuration de déploiement Dokploy : compose, routage Traefik simulé, doc des variables, scripts shell
+  deploiement:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Compose et routage Traefik
+        run: |
+          python3 -c "import yaml" 2>/dev/null || pip install --quiet pyyaml
+          docker network create dokploy-network >/dev/null 2>&1 || true
+          python3 deploy/dokploy/tests/verifier-config.py
+      - name: Scripts shell (shellcheck)
+        run: shellcheck -x deploy/*.sh deploy/dokploy/sauvegarde/*.sh deploy/dokploy/tests/*.sh
+
   image:
     needs: qualite
     runs-on: ubuntu-latest

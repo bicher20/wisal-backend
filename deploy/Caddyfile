@@ -1,3 +1,5 @@
+# VOIE DE SECOURS SANS DOKPLOY (annexe A de docs/09-deploiement.md) — en production, le routage est dans
+# deploy/dokploy/traefik/wisal.yml (Traefik de Dokploy).
 # Caddy : HTTPS automatique (Let's Encrypt) pour {$WISAL_DOMAIN} (wisal.ma) et ses sous-domaines.
 # Adresse canonique du site : https://wisal.ma (www redirige vers le domaine nu).
 {

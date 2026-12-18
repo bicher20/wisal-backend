@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""Vérification statique de la configuration Dokploy de Wisal (sans démon Docker ni Traefik) :
+
+1. le compose (rendu par `docker compose config`, ou passé en JSON) : aucun port publié, durcissement, réseaux,
+   alias, santé, volumes nommés, moindre privilège des variables ;
+2. le fichier dynamique Traefik (traefik/wisal.yml) : références de middlewares/services, certificats, et une
+   SIMULATION du choix de routeur de Traefik (règles Host/Path/PathPrefix/Method, priorités) sur des requêtes types.
+
+Usage : python3 deploy/dokploy/tests/verifier-config.py   → CONFIG_DOKPLOY_OK
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+
+import yaml
+
+ICI = os.path.dirname(os.path.abspath(__file__))
+DOK = os.path.dirname(ICI)
+erreurs = []
+
+
+def verifier(cond, message):
+    print(("  ok  " if cond else "  KO  ") + message)
+    if not cond:
+        erreurs.append(message)
+
+
+# ------------------------------------------------------------------ 1. Compose
+print("Compose")
+sortie = subprocess.run(
+    ["docker", "compose", "-f", os.path.join(DOK, "docker-compose.yml"), "--env-file", os.path.join(DOK, "env.exemple"),
+     "--profile", "secours", "config", "--format", "json"],
+    capture_output=True, text=True)
+verifier(sortie.returncode == 0, "docker compose config sans erreur" + ("" if sortie.returncode == 0 else " : " + sortie.stderr[:300]))
+if sortie.returncode != 0:
+    sys.exit(1)
+c = json.loads(sortie.stdout)
+svc = c["services"]
+attendus = {"postgres", "redis", "openfga-migrate", "openfga", "clamav", "api", "worker", "statique", "photon", "sauvegarde"}
+verifier(set(svc) == attendus, f"services attendus ({', '.join(sorted(attendus))})")
+verifier(all(not s.get("ports") for s in svc.values()), "aucun port publié sur l'hôte")
+verifier(all("no-new-privileges:true" in (s.get("security_opt") or []) for s in svc.values()), "no-new-privileges partout")
+for n in ("api", "worker", "statique", "sauvegarde"):
+    verifier("ALL" in (svc[n].get("cap_drop") or []), f"{n} : cap_drop ALL")
+    verifier(svc[n].get("read_only") is True, f"{n} : système de fichiers en lecture seule")
+for n in ("statique", "sauvegarde"):
+    verifier(svc[n].get("user") == "1000:1000", f"{n} : utilisateur non root 1000")
+for n, s in svc.items():
+    if n != "openfga-migrate":
+        verifier(bool(s.get("healthcheck", {}).get("test")), f"{n} : healthcheck")
+reseaux = c["networks"]
+verifier(reseaux["backend"].get("internal") is True, "réseau backend interne (sans Internet)")
+verifier(reseaux["dokploy-network"].get("external") is True, "dokploy-network externe (Traefik de Dokploy)")
+for n in ("postgres", "redis", "openfga", "openfga-migrate"):
+    verifier(set(svc[n]["networks"]) == {"backend"}, f"{n} : réseau interne uniquement")
+for n in ("clamav", "photon"):
+    verifier("dokploy-network" not in svc[n]["networks"] and "backend" not in svc[n]["networks"], f"{n} : ni Traefik ni bases")
+verifier("dokploy-network" not in svc["sauvegarde"]["networks"], "sauvegarde : pas sur le réseau de Traefik")
+alias = {n: (svc[n]["networks"].get("dokploy-network") or {}).get("aliases") or [] for n in ("api", "statique")}
+verifier("wisal-api" in alias["api"], "alias wisal-api sur dokploy-network")
+verifier("wisal-statique" in alias["statique"], "alias wisal-statique sur dokploy-network")
+verifier({"4000"} <= set(map(str, svc["api"].get("expose", []))), "api expose 4000")
+verifier({"8080", "8081"} <= set(map(str, svc["statique"].get("expose", []))), "statique expose 8080 et 8081")
+for nom in ("pgdata", "redisdata", "clamdb", "storage", "photondata", "sauvegardes"):
+    verifier(nom in c.get("volumes", {}), f"volume nommé {nom}")
+verifier(any(v.get("source") == "storage" and v.get("read_only") for v in svc["statique"]["volumes"]), "statique : stockage en lecture seule")
+verifier(any(v.get("source") == "storage" and v.get("read_only") for v in svc["sauvegarde"]["volumes"]), "sauvegarde : stockage en lecture seule")
+verifier(all(not (v.get("type") == "bind" and not v["source"].startswith("/")) for s in svc.values() for v in s.get("volumes", [])),
+         "aucun fichier du dépôt monté par chemin relatif")
+env_api = svc["api"]["environment"]
+verifier(not any(k.startswith("BACKUP_") for k in env_api), "api : aucune variable de sauvegarde (moindre privilège)")
+verifier(env_api.get("TRUST_PROXY_HOPS") == "1", "api : 1 proxy de confiance (Traefik)")
+verifier(env_api.get("NODE_ENV") == "production", "api : NODE_ENV=production")
+verifier(env_api.get("CLAMAV_HOST") == "clamav", "api : antivirus obligatoire")
+verifier("POSTGRES_PASSWORD" not in env_api and "PGPASSWORD" not in env_api, "api : mot de passe PostgreSQL seulement dans DATABASE_URL")
+verifier(svc["worker"]["image"] == svc["api"]["image"], "worker et API : même image")
+verifier("secours" in svc["photon"].get("profiles", []), "photon : profil « secours » (éteint par défaut)")
+# Publication automatique du modèle OpenFGA au démarrage (sans OPENFGA_MODEL_ID à saisir) : l'échec bloque le démarrage
+import tempfile
+verifier("OPENFGA_MODEL_ID" not in env_api, "api : OPENFGA_MODEL_ID jamais saisi (déterminé au démarrage)")
+with tempfile.TemporaryDirectory() as faux:
+    open(os.path.join(faux, "node"), "w").write(
+        "#!/bin/sh\ncase \"$1\" in dist/scripts/authz-sync.js) [ -n \"$ECHEC\" ] && exit 1;"
+        " echo 'export OPENFGA_MODEL_ID=01ABCDEFGHJKMNPQRSTVWXYZ02' ;; *) echo \"lance $1 modele=$OPENFGA_MODEL_ID\" ;; esac\n")
+    os.chmod(os.path.join(faux, "node"), 0o755)
+    for n, attendu in (("api", "lance dist/src/server.js modele=01ABCDEFGHJKMNPQRSTVWXYZ02"), ("worker", "lance dist/src/worker.js modele=01ABCDEFGHJKMNPQRSTVWXYZ02")):
+        cmd = svc[n]["command"]
+        verifier(cmd[:2] == ["sh", "-c"] and "authz-sync.js" in cmd[2], f"{n} : publication du modèle OpenFGA avant le démarrage")
+        script = cmd[2].replace("$$", "$")
+        ok_run = subprocess.run(["sh", "-c", script], env={"PATH": faux + ":/usr/bin:/bin", "ECHEC": ""}, capture_output=True, text=True)
+        verifier(ok_run.returncode == 0 and attendu in ok_run.stdout, f"{n} : démarre avec l'identifiant de modèle publié")
+        ko_run = subprocess.run(["sh", "-c", script], env={"PATH": faux + ":/usr/bin:/bin", "ECHEC": "1"}, capture_output=True, text=True)
+        verifier(ko_run.returncode != 0 and "lance" not in ko_run.stdout, f"{n} : ne démarre pas si la publication échoue")
+dep = svc["sauvegarde"].get("depends_on", {})
+verifier("api" in dep and "api" in svc["statique"].get("depends_on", {}), "le volume storage est créé par l'API (propriétaire uid 1000)")
+brut = open(os.path.join(DOK, "docker-compose.yml"), encoding="utf-8").read()
+vars_compose = set(re.findall(r"\$\{([A-Z0-9_]+)", brut))
+vars_exemple = set(re.findall(r"^#?\s*([A-Z0-9_]+)=", open(os.path.join(DOK, "env.exemple"), encoding="utf-8").read(), re.M))
+internes = {"SITE_REVALIDATE_URL", "PHOTON_URL", "TILES_HOST_DIR", "BACKUP_NFS_HOST_DIR"}
+manquantes = sorted(vars_compose - vars_exemple - internes)
+verifier(not manquantes, "chaque variable du compose figure dans env.exemple" + (f" (manquantes : {manquantes})" if manquantes else ""))
+
+doc = open(os.path.join(DOK, "..", "..", "docs", "09-deploiement.md"), encoding="utf-8").read()
+non_doc = sorted(v for v in vars_compose - internes if v not in doc)
+verifier(not non_doc, "chaque variable du compose est expliquée dans docs/09-deploiement.md" + (f" (absentes : {non_doc})" if non_doc else ""))
+for motif in ("AGE-SECRET-KEY-1", "re_[A-Za-z0-9]{20}", "AIza[0-9A-Za-z_-]{30}"):
+    verifier(not re.search(motif, open(os.path.join(DOK, "env.exemple"), encoding="utf-8").read() + doc), f"aucun secret réel ({motif}) dans env.exemple ni la doc")
+
+# ------------------------------------------------------------------ 2. Traefik
+print("Traefik (traefik/wisal.yml)")
+t = yaml.safe_load(open(os.path.join(DOK, "traefik", "wisal.yml"), encoding="utf-8"))["http"]
+routeurs, mws, services = t["routers"], t["middlewares"], t["services"]
+for nom, r in routeurs.items():
+    for m in r.get("middlewares", []):
+        verifier(m in mws, f"{nom} : middleware {m} défini")
+    verifier(r["service"] in services or r["service"] == "noop@internal", f"{nom} : service {r['service']} défini")
+    if "websecure" in r["entryPoints"]:
+        verifier(r.get("tls", {}).get("certResolver") == "letsencrypt", f"{nom} : certificat Let's Encrypt (résolveur Dokploy)")
+hotes = set(re.findall(r"Host\(`([^`]+)`\)", " ".join(r["rule"] for r in routeurs.values())))
+verifier(hotes == {"wisal.ma", "www.wisal.ma", "api.wisal.ma", "admin.wisal.ma", "media.wisal.ma", "tiles.wisal.ma"}, "6 noms publics routés")
+urls = {n: s["loadBalancer"]["servers"][0]["url"] for n, s in services.items()}
+verifier(urls == {"wisal-site": "http://wisal-front:3000", "wisal-admin": "http://wisal-admin:3200", "wisal-api": "http://wisal-api:4000",
+                  "wisal-media": "http://wisal-statique:8080", "wisal-tuiles": "http://wisal-statique:8081"},
+         "services : noms Dokploy (wisal-front, wisal-admin) et alias du compose")
+verifier(mws["wisal-corps-api"]["buffering"]["maxRequestBodyBytes"] == 110 * 1024 * 1024, "API : envois limités à 110 Mio")
+verifier(mws["wisal-securite"]["headers"]["stsSeconds"] >= 31536000 and mws["wisal-securite"]["headers"]["contentTypeNosniff"], "HSTS 1 an + nosniff")
+verifier(mws["wisal-interdit"]["ipAllowList"]["sourceRange"] == ["127.0.0.1/32"], "middleware de refus systématique")
+verifier(mws["wisal-admin-ip"]["ipAllowList"]["sourceRange"] == ["0.0.0.0/0", "::/0"], "liste d'IP admin ouverte par défaut (facultative)")
+verifier("rateLimit" in mws["wisal-debit-site"], "limite de débit du site")
+
+
+def evaluer(regle, hote, chemin, methode):
+    """Traduit une règle Traefik (Host, Path, PathPrefix, Method, &&, ||, parenthèses) en expression Python."""
+    expr = regle
+    expr = re.sub(r"Host\(`([^`]+)`\)", lambda m: repr(hote == m.group(1)), expr)
+    expr = re.sub(r"PathPrefix\(`([^`]+)`\)", lambda m: repr(chemin.startswith(m.group(1))), expr)
+    expr = re.sub(r"Path\(`([^`]+)`\)", lambda m: repr(chemin == m.group(1)), expr)
+    expr = re.sub(r"Method\(`([^`]+)`\)", lambda m: repr(methode == m.group(1)), expr)
+    expr = expr.replace("&&", " and ").replace("||", " or ")
+    assert re.fullmatch(r"[\sA-Za-z()]*", expr), f"règle non reconnue : {regle}"
+    return eval(expr)  # noqa: S307 — expression réduite à True/False/and/or/parenthèses (contrôlé ci-dessus)
+
+
+def router(entree, hote, chemin, methode="GET"):
+    candidats = []
+    for nom, r in routeurs.items():
+        if entree in r["entryPoints"] and evaluer(r["rule"], hote, chemin, methode):
+            # Priorité Traefik : explicite, sinon longueur de la règle
+            candidats.append((r.get("priority", len(r["rule"])), nom))
+    return max(candidats)[1] if candidats else None
+
+
+def chaine(nom):
+    return routeurs[nom].get("middlewares", []) if nom else []
+
+
+cas = [
+    ("websecure", "wisal.ma", "/", "GET", "wisal-site"),
+    ("websecure", "wisal.ma", "/api/revalidate", "POST", "wisal-site-revalidation"),
+    ("websecure", "wisal.ma", "/api/revalidate/tag", "POST", "wisal-site-revalidation"),
+    ("websecure", "wisal.ma", "/api/revalidatex", "GET", "wisal-site"),
+    ("websecure", "www.wisal.ma", "/immo", "GET", "wisal-www"),
+    ("websecure", "api.wisal.ma", "/api/immo/listings", "GET", "wisal-api"),
+    ("websecure", "api.wisal.ma", "/api/immo/listings", "POST", "wisal-api-envois"),
+    ("websecure", "api.wisal.ma", "/api/files/abc", "GET", "wisal-api"),
+    ("websecure", "api.wisal.ma", "/api/admin/overview", "GET", "wisal-api-admin"),
+    ("websecure", "api.wisal.ma", "/api/admin/users", "POST", "wisal-api-admin"),
+    ("websecure", "api.wisal.ma", "/api/administrateur", "GET", "wisal-api"),
+    ("websecure", "admin.wisal.ma", "/connexion", "GET", "wisal-admin"),
+    ("websecure", "media.wisal.ma", "/immo/a.webp", "GET", "wisal-media"),
+    ("websecure", "tiles.wisal.ma", "/current.pmtiles", "GET", "wisal-tuiles"),
+    ("websecure", "pirate.example", "/", "GET", None),
+    ("web", "wisal.ma", "/", "GET", "wisal-http"),
+    ("web", "tiles.wisal.ma", "/x", "GET", "wisal-http"),
+]
+for entree, hote, chemin, methode, attendu in cas:
+    obtenu = router(entree, hote, chemin, methode)
+    verifier(obtenu == attendu, f"{entree} {methode} {hote}{chemin} → {attendu} (obtenu {obtenu})")
+verifier("wisal-interdit" in chaine("wisal-site-revalidation"), "revalidation refusée depuis Internet")
+verifier("wisal-admin-ip" in chaine("wisal-admin") and "wisal-admin-ip" in chaine("wisal-api-admin"), "liste d'IP sur admin.* et /api/admin/*")
+verifier("wisal-admin-ip" not in chaine("wisal-api") and "wisal-admin-ip" not in chaine("wisal-site"), "liste d'IP absente du public")
+verifier("wisal-debit-site" in chaine("wisal-site"), "limite de débit devant le site")
+verifier("wisal-noindex" in chaine("wisal-admin"), "admin non indexé")
+verifier("wisal-corps-api" in chaine("wisal-api-envois") and "wisal-corps-api" not in chaine("wisal-api"),
+         "limite de taille sur les envois seulement (téléchargements en flux intacts)")
+verifier(all("wisal-compression" not in chaine(n) for n in ("wisal-media", "wisal-tuiles")), "pas de compression sur media/tuiles (Range)")
+verifier(all("wisal-securite" in chaine(n) for n, r in routeurs.items() if "websecure" in r["entryPoints"]), "en-têtes de sécurité sur tous les routeurs HTTPS")
+verifier(chaine("wisal-http") == ["wisal-vers-https"], "HTTP redirigé vers HTTPS")
+
+if erreurs:
+    print(f"{len(erreurs)} échec(s)")
+    sys.exit(1)
+print("CONFIG_DOKPLOY_OK")

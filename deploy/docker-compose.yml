@@ -1,3 +1,5 @@
+# VOIE DE SECOURS SANS DOKPLOY (annexe A de docs/09-deploiement.md) — la production utilise deploy/dokploy/.
+# Ne jamais lancer ce fichier sur un serveur où Dokploy tourne (conflit sur 80/443).
 # Déploiement Wisal sur un VPS (wisal.ma) — voir docs/09-deploiement.md
 #   docker compose -f deploy/docker-compose.yml --env-file .env up -d
 # Les secrets sont dans .env à la racine du dépôt (jamais commité). Aucun port exposé sauf 80/443 (Caddy).
