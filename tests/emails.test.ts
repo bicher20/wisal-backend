@@ -17,7 +17,9 @@ afterEach(() => setMailTransport());
 
 const mail = (over: Partial<Mail> = {}): Mail => ({ to: 'dr.salma@exemple.ma', subject: 'Sujet', html: layout('Sujet', '<p>Bonjour</p>'), text: 'Bonjour', tag: 'lead_ack', ...over });
 const setUsage = async (day: number, month = day) => {
-  await db.insert(emailUsage).values([{ kind: 'day', period: dayPeriod(), count: day }, { kind: 'month', period: monthPeriod(), count: month }]).onConflictDoNothing();
+  for (const [kind, period, count] of [['day', dayPeriod(), day], ['month', monthPeriod(), month]] as const) {
+    await db.insert(emailUsage).values({ kind, period, count }).onConflictDoUpdate({ target: [emailUsage.kind, emailUsage.period], set: { count } });
+  }
 };
 const lastRow = async () => (await db.select().from(emailDeliveries)).sort((a, b) => +b.createdAt - +a.createdAt)[0]!;
 
@@ -30,7 +32,7 @@ describe('journal de tous les e-mails', () => {
     expect(code.subject).not.toMatch(/\d{6}/);
     await sendMail(mail());
     const ack = await lastRow();
-    expect(ack).toMatchObject({ template: 'lead_ack', priority: 'normal', status: 'sent' });
+    expect(ack).toMatchObject({ template: 'lead_ack', priority: 'business', status: 'sent' });
     expect(ack.payload?.html).toContain('Édité par ALL MEDICAL SARL AU');
     const usage = await db.select().from(emailUsage);
     expect(usage.find((u) => u.kind === 'day')?.count).toBe(2);
@@ -38,6 +40,28 @@ describe('journal de tous les e-mails', () => {
 });
 
 describe('offre gratuite Resend : plafonds et priorités', () => {
+  it('marketing reporté dès 50 % du jour ; engagement envoyé jusqu’à 80 % ; priorité explicite prioritaire sur le tag', async () => {
+    await setUsage(50, 50);
+    expect(await sendMail(mail({ tag: 'newsletter' }))).toMatchObject({ status: 'deferred' });
+    expect(await sendMail(mail({ tag: 'search_alert' }))).toMatchObject({ status: 'sent' });
+    expect(await sendMail(mail({ tag: 'lead_ack', priority: 'marketing' }))).toMatchObject({ status: 'deferred' });
+    expect((await lastRow()).priority).toBe('marketing');
+  });
+
+  it('mode Pro : plus de limite par jour, seul le plafond du mois compte ; pas d’alerte quotidienne', async () => {
+    const admin = await staffAgent('sara@wisal.ma', 'super_admin');
+    await setUsage(150, 150);
+    expect((await quotaDecision(db, 'business')).defer).toBe(true);
+    await setSetting(db, 'emails.quota', { proMode: true, dailyCap: 100, monthlyCap: 50000, engagementDeferPct: 80, marketingDeferPct: 50, alertPct: 80 }, admin.id);
+    expect((await quotaDecision(db, 'marketing')).defer).toBe(false);
+    await recordSent(db);
+    expect(await db.select().from(staffNotifications).where(eq(staffNotifications.category, 'email_quota'))).toHaveLength(0);
+    await db.update(emailUsage).set({ count: 50000 }).where(eq(emailUsage.kind, 'month'));
+    expect(await quotaDecision(db, 'business')).toMatchObject({ defer: true, until: nextPeriodStart('month') });
+    const usage = await admin.get('/api/admin/emails/usage');
+    expect(usage.body.config.proMode).toBe(true);
+  });
+
   it('priorité faible reportée au lendemain au-delà de 80 % du jour ; normale et critique envoyées', async () => {
     await setUsage(80, 80);
     const low = await sendMail(mail({ tag: 'search_alert' }));
@@ -54,20 +78,22 @@ describe('offre gratuite Resend : plafonds et priorités', () => {
     expect(await sendMail(mail({ tag: 'lead_ack' }))).toMatchObject({ status: 'deferred' });
     expect(await sendMail(mail({ tag: 'supply_order_confirmed' }))).toMatchObject({ status: 'sent' });
     expect(await sendMail(mail({ tag: 'reset_password' }))).toMatchObject({ status: 'sent' });
-    const monthly = await quotaDecision(db, 'normal', new Date());
+    const monthly = await quotaDecision(db, 'business', new Date());
     expect(monthly.defer).toBe(true);
     await db.delete(emailUsage);
     await setUsage(0, 3000);
-    const d = await quotaDecision(db, 'normal');
+    const d = await quotaDecision(db, 'business');
     expect(d).toMatchObject({ defer: true, until: nextPeriodStart('month') });
   });
 
   it('plafonds réglables : un plafond relevé débloque les envois', async () => {
     await setUsage(100, 100);
-    expect((await quotaDecision(db, 'normal')).defer).toBe(true);
+    expect((await quotaDecision(db, 'business')).defer).toBe(true);
     const admin = await staffAgent('sara@wisal.ma', 'super_admin');
+    await setSetting(db, 'emails.quota', { dailyCap: 1000, monthlyCap: 50000, engagementDeferPct: 80, marketingDeferPct: 50, alertPct: 80 }, admin.id);
+    // Ancien format enregistré (lowDeferPct) : relu avec les valeurs par défaut des nouveaux champs
     await setSetting(db, 'emails.quota', { dailyCap: 1000, monthlyCap: 50000, lowDeferPct: 80, alertPct: 80 }, admin.id);
-    expect((await quotaDecision(db, 'normal')).defer).toBe(false);
+    expect((await quotaDecision(db, 'business')).defer).toBe(false);
   });
 
   it('alerte de l’équipe à 80 % : une seule fois par période, dans le centre de notifications', async () => {
@@ -189,7 +215,7 @@ describe('écran admin « E-mails »', () => {
     expect((await sales.get('/api/admin/emails/usage')).status).toBe(403);
     expect((await client.get('/api/admin/emails/usage')).status).toBe(403);
     expect((await sales.get('/api/admin/emails/deliveries')).status).toBe(403);
-    const put = await manager.a.put('/api/admin/emails/quota').set('X-CSRF-Token', manager.csrf).send({ dailyCap: 500, monthlyCap: 15000, lowDeferPct: 80, alertPct: 80 });
+    const put = await manager.a.put('/api/admin/emails/quota').set('X-CSRF-Token', manager.csrf).send({ dailyCap: 500, monthlyCap: 15000, engagementDeferPct: 80, marketingDeferPct: 50, alertPct: 80 });
     expect(put.status).toBe(403);
     // Aperçus : toute l'équipe
     expect((await sales.get('/api/admin/emails/previews/login_code')).status).toBe(200);
@@ -199,19 +225,20 @@ describe('écran admin « E-mails »', () => {
 
   it('plafonds modifiés par le super admin (validation stricte, audit), consommation, journal filtré', async () => {
     const admin = await staffAgent('sara@wisal.ma', 'super_admin');
-    const bad = await admin.a.put('/api/admin/emails/quota').set('X-CSRF-Token', admin.csrf).send({ dailyCap: 0, monthlyCap: 3000, lowDeferPct: 80, alertPct: 80 });
+    const bad = await admin.a.put('/api/admin/emails/quota').set('X-CSRF-Token', admin.csrf).send({ dailyCap: 0, monthlyCap: 3000, engagementDeferPct: 80, marketingDeferPct: 50, alertPct: 80 });
     expect(bad.status).toBe(400);
-    const extra = await admin.a.put('/api/admin/emails/quota').set('X-CSRF-Token', admin.csrf).send({ dailyCap: 100, monthlyCap: 3000, lowDeferPct: 80, alertPct: 80, autre: 1 });
+    const extra = await admin.a.put('/api/admin/emails/quota').set('X-CSRF-Token', admin.csrf).send({ dailyCap: 100, monthlyCap: 3000, engagementDeferPct: 80, marketingDeferPct: 50, alertPct: 80, autre: 1 });
     expect(extra.status).toBe(400);
-    const ok = await admin.a.put('/api/admin/emails/quota').set('X-CSRF-Token', admin.csrf).send({ dailyCap: 500, monthlyCap: 15000, lowDeferPct: 70, alertPct: 90 });
+    const ok = await admin.a.put('/api/admin/emails/quota').set('X-CSRF-Token', admin.csrf).send({ dailyCap: 500, monthlyCap: 15000, engagementDeferPct: 70, marketingDeferPct: 40, alertPct: 90 });
     expect(ok.status).toBe(200);
     expect(ok.body.day.cap).toBe(500);
-    expect(ok.body.config.lowDeferPct).toBe(70);
+    expect(ok.body.config.engagementDeferPct).toBe(70);
+    expect(ok.body.config.proMode).toBe(false);
     await sendMail(mail({ tag: 'search_alert', to: 'x@exemple.ma' }));
     const usage = await admin.get('/api/admin/emails/usage');
     expect(usage.body.day.count).toBeGreaterThanOrEqual(1);
     expect(usage.body.month.cap).toBe(15000);
-    const low = await admin.get('/api/admin/emails/deliveries?priority=low');
+    const low = await admin.get('/api/admin/emails/deliveries?priority=engagement');
     expect(low.body.total).toBe(1);
     expect(low.body.items[0]).toMatchObject({ template: 'search_alert', resendable: true });
     const search = await admin.get('/api/admin/emails/deliveries?q=x@exemple');
@@ -258,7 +285,7 @@ describe('écran admin « E-mails »', () => {
     const keys = await admin.get('/api/admin/emails/previews');
     expect(keys.body.items.map((i: { key: string }) => i.key)).toEqual(expect.arrayContaining(['login_code', 'notification', 'search_alert', 'template:lead_ack']));
     const p = await admin.get('/api/admin/emails/previews/search_alert');
-    expect(p.body).toMatchObject({ priority: 'low', audience: 'user' });
+    expect(p.body).toMatchObject({ priority: 'engagement', audience: 'user' });
     expect(p.body.headers['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
     expect(p.body.html).toContain('data:image/png;base64,');
     expect((await admin.get('/api/admin/emails/previews/template:lead_ack')).status).toBe(404);

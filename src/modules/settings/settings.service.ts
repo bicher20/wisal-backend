@@ -18,18 +18,21 @@ const teamCategorySchema = z.object({
 
 export const SETTINGS = {
   /**
-   * Plafonds d'envoi d'e-mails (offre gratuite Resend : 100/jour, 3 000/mois ; passage en Pro = relever les plafonds).
-   * lowDeferPct : au-delà de ce % du plafond du jour, les e-mails de priorité faible sont reportés au lendemain.
+   * Plafonds d'envoi d'e-mails (offre gratuite Resend : 100/jour, 3 000/mois).
+   * proMode : offre Pro de Resend (pas de limite par jour) → seul le plafond mensuel s'applique (50 000 sur l'offre Pro).
+   * engagementDeferPct / marketingDeferPct : au-delà de ce % du plafond du jour (ou du mois), ces e-mails sont reportés.
    * alertPct : alerte de l'équipe (centre de notifications) au franchissement de ce % du jour ou du mois.
    */
   'emails.quota': {
     schema: z.object({
+      proMode: z.boolean().default(false),
       dailyCap: z.number().int().min(1).max(1_000_000),
       monthlyCap: z.number().int().min(1).max(10_000_000),
-      lowDeferPct: z.number().int().min(10).max(100),
+      engagementDeferPct: z.number().int().min(10).max(100).default(80),
+      marketingDeferPct: z.number().int().min(10).max(100).default(50),
       alertPct: z.number().int().min(10).max(100),
     }),
-    default: { dailyCap: 100, monthlyCap: 3000, lowDeferPct: 80, alertPct: 80 },
+    default: { proMode: false, dailyCap: 100, monthlyCap: 3000, engagementDeferPct: 80, marketingDeferPct: 50, alertPct: 80 },
   },
   /** Career : relance du recruteur quand une candidature reste sans réponse (jours). */
   'career.applicationReminderDays': { schema: z.number().int().min(1).max(30), default: 3 },

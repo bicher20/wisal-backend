@@ -7,7 +7,7 @@ import { EMAIL_COLORS as C } from '../src/shared/email/design/theme.js';
 import { inlineLogoForPreview, logoBuffer, resolveLogo, setAssetsProbe } from '../src/shared/email/design/assets.js';
 import { layout, loginCodeEmail } from '../src/shared/email/templates.js';
 import { prepareMail } from '../src/shared/email/mailer.js';
-import { audienceFor, isCodeTag, journalSubject, priorityFor } from '../src/shared/email/policy.js';
+import { audienceFor, isCodeTag, journalSubject, normalizePriority, priorityFor } from '../src/shared/email/policy.js';
 import { signSvix, verifySvix } from '../src/modules/emails/emails.webhook.js';
 import { unsubscribeToken, verifyUnsubscribeToken } from '../src/modules/emails/emails.unsubscribe.js';
 
@@ -116,9 +116,11 @@ describe('finalisation et pied de page', () => {
     expect(m.text).toContain('édité par ALL MEDICAL SARL AU, Meknès');
   });
 
-  it('non transactionnel (priorité faible) : lien et en-têtes de désinscription en un clic', async () => {
+  it('non transactionnel (engagement, marketing) : lien et en-têtes de désinscription en un clic', async () => {
+    const mk = await prepareMail({ to: 'c@exemple.ma', subject: 'Offre', html: layout('Offre', '<p>Nouveautés</p>'), text: 'Nouveautés', tag: 'lead_ack', priority: 'marketing' });
+    expect(mk.headers?.['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
     const m = await prepareMail({ to: 'b@exemple.ma', subject: 'Alerte', html: layout('Alerte', '<p>Nouvelles annonces</p>'), text: 'Nouvelles annonces', tag: 'search_alert' });
-    expect(m.priority).toBe('low');
+    expect(m.priority).toBe('engagement');
     expect(m.headers?.['List-Unsubscribe']).toMatch(/^<http.+\/api\/emails\/unsubscribe\?t=.+>$/);
     expect(m.headers?.['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
     expect(m.html).toContain('Se désinscrire');
@@ -155,9 +157,15 @@ describe('classement des e-mails', () => {
     expect(priorityFor('reset_password')).toBe('critical');
     expect(priorityFor('supply_order_confirmed')).toBe('critical');
     expect(priorityFor('lab_order_status')).toBe('critical');
-    expect(priorityFor('lead_ack')).toBe('normal');
-    expect(priorityFor('search_alert')).toBe('low');
-    expect(priorityFor('daily_digest')).toBe('low');
+    expect(priorityFor('lead_ack')).toBe('business');
+    expect(priorityFor('academy_reminder_d1')).toBe('business');
+    expect(priorityFor('search_alert')).toBe('engagement');
+    expect(priorityFor('daily_digest')).toBe('engagement');
+    expect(priorityFor('newsletter')).toBe('marketing');
+    expect(priorityFor('campaign_rentree')).toBe('marketing');
+    expect(normalizePriority('normal')).toBe('business');
+    expect(normalizePriority('low')).toBe('engagement');
+    expect(normalizePriority('n-importe')).toBeUndefined();
     expect(audienceFor('lead_alert')).toBe('team');
     expect(audienceFor('lead_ack')).toBe('user');
     expect(isCodeTag('staff_invite')).toBe(true);

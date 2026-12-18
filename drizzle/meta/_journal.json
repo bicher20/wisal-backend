@@ -260,6 +260,13 @@
       "when": 1797603406068,
       "tag": "0036_admin_crud",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797615444088,
+      "tag": "0037_emails",
+      "breakpoints": true
     }
   ]
 }

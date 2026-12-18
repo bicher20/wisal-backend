@@ -18,6 +18,7 @@ import * as svc from './emails.service.js';
 import { previewKeys, renderDraftPreview, renderPreview } from './emails.previews.js';
 import { verifyUnsubscribeToken } from './emails.unsubscribe.js';
 import { verifySvix } from './emails.webhook.js';
+import { EMAIL_PRIORITIES } from '../../shared/email/policy.js';
 
 // ------------------------------------------------------------------ Logo des e-mails (public, mis en cache)
 
@@ -66,7 +67,7 @@ unsubscribeRouter.get('/', (req, res) => {
   res.type('html').send(
     page(
       'Se désinscrire',
-      `Ne plus recevoir les e-mails non essentiels de Wisal.ma (alertes de recherche, résumés, newsletter) à l’adresse <strong>${escapeHtml(email)}</strong> ? Les e-mails liés à votre compte (codes de connexion, commandes, reçus) continueront d’arriver.`,
+      `Ne plus recevoir les e-mails non essentiels de Wisal.ma (alertes de recherche, résumés, newsletter, offres) à l’adresse <strong>${escapeHtml(email)}</strong> ? Les e-mails liés à votre compte (codes de connexion, commandes, reçus) continueront d’arriver.`,
       `<form method="post"><input type="hidden" name="t" value="${escapeHtml(String(req.query.t))}"><button type="submit">Confirmer la désinscription</button></form>`,
     ),
   );
@@ -100,7 +101,7 @@ adminEmailsRouter.put('/quota', settingsRight, validate({ body: SETTINGS['emails
 
 const deliveriesQuery = z.object({
   status: z.enum(svc.DELIVERY_STATUSES).optional(),
-  priority: z.enum(['critical', 'normal', 'low']).optional(),
+  priority: z.enum(EMAIL_PRIORITIES).optional(),
   audience: z.enum(['user', 'team']).optional(),
   template: z.string().max(80).optional(),
   q: z.string().trim().max(120).optional(),

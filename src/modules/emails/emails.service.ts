@@ -4,7 +4,7 @@ import type { Db, DbOrTx } from '../../db/client.js';
 import { emailDeliveries, emailSuppressions, emailUsage } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { logger } from '../../shared/utils/logger.js';
-import type { EmailPriority } from '../../shared/email/policy.js';
+import { normalizePriority, type EmailPriority } from '../../shared/email/policy.js';
 import { audit } from '../audit/audit.service.js';
 import { getSetting } from '../settings/settings.service.js';
 
@@ -32,19 +32,24 @@ export async function usageCounts(db: DbOrTx, now = new Date()) {
 
 export type QuotaDecision = { defer: false } | { defer: true; until: Date; reason: string };
 
+const LABEL: Record<EmailPriority, string> = { critical: 'critique', business: 'business', engagement: 'engagement', marketing: 'marketing' };
+
 /**
- * Règles :
- * - critique : toujours envoyé ;
- * - normal : reporté quand le plafond du jour (→ lendemain) ou du mois (→ mois suivant) est atteint ;
- * - faible : reporté au lendemain au-delà de lowDeferPct % du jour, au mois suivant au-delà de lowDeferPct % du mois.
+ * Règles (voir src/shared/email/policy.ts) :
+ * - critical : toujours envoyé ;
+ * - business : reporté quand le plafond du jour (→ lendemain) ou du mois (→ mois suivant) est atteint ;
+ * - engagement / marketing : reportés au-delà de engagementDeferPct / marketingDeferPct % du plafond du jour ou du mois.
+ * Mode Pro (offre Pro de Resend, sans limite par jour) : seul le plafond du mois compte.
  */
 export async function quotaDecision(db: DbOrTx, priority: EmailPriority, now = new Date()): Promise<QuotaDecision> {
   if (priority === 'critical') return { defer: false };
   const cfg = await getSetting(db, 'emails.quota');
   const { day, month } = await usageCounts(db, now);
-  const pct = priority === 'low' ? cfg.lowDeferPct / 100 : 1;
-  if (month >= cfg.monthlyCap * pct) return { defer: true, until: nextPeriodStart('month', now), reason: `Plafond mensuel ${priority === 'low' ? `(${cfg.lowDeferPct} % pour la priorité faible) ` : ''}atteint : ${month}/${cfg.monthlyCap}` };
-  if (day >= cfg.dailyCap * pct) return { defer: true, until: nextPeriodStart('day', now), reason: `Plafond du jour ${priority === 'low' ? `(${cfg.lowDeferPct} % pour la priorité faible) ` : ''}atteint : ${day}/${cfg.dailyCap}` };
+  const pctNum = priority === 'engagement' ? cfg.engagementDeferPct : priority === 'marketing' ? cfg.marketingDeferPct : 100;
+  const pct = pctNum / 100;
+  const share = pctNum < 100 ? `(${pctNum} % pour la priorité ${LABEL[priority]}) ` : '';
+  if (month >= cfg.monthlyCap * pct) return { defer: true, until: nextPeriodStart('month', now), reason: `Plafond mensuel ${share}atteint : ${month}/${cfg.monthlyCap}` };
+  if (!cfg.proMode && day >= cfg.dailyCap * pct) return { defer: true, until: nextPeriodStart('day', now), reason: `Plafond du jour ${share}atteint : ${day}/${cfg.dailyCap}` };
   return { defer: false };
 }
 
@@ -63,6 +68,7 @@ export async function recordSent(db: Db, now = new Date()): Promise<{ day: numbe
   const month = await bump(db, 'month', monthPeriod(now), 1);
   const cfg = await getSetting(db, 'emails.quota');
   for (const [kind, value, cap] of [['day', day, cfg.dailyCap], ['month', month, cfg.monthlyCap]] as const) {
+    if (kind === 'day' && cfg.proMode) continue; // offre Pro : pas de limite par jour
     if (value >= (cap * cfg.alertPct) / 100) await maybeAlert(db, kind, kind === 'day' ? dayPeriod(now) : monthPeriod(now), value, cap, cfg.alertPct);
   }
   return { day, month };
@@ -89,7 +95,7 @@ async function maybeAlert(db: Db, kind: 'day' | 'month', period: string, value: 
   if (!marked.length) return;
   const label = kind === 'day' ? `du jour (${period})` : `du mois (${period})`;
   const subject = `E-mails Wisal : ${Math.round((value / cap) * 100)} % du plafond ${label} atteint`;
-  const summary = `${value} e-mails envoyés sur ${cap} autorisés ${label} (seuil d’alerte : ${alertPct} %). Les e-mails de priorité faible (résumés, alertes de recherche, newsletter) sont reportés ; les codes, commandes et reçus partent toujours. Passer en offre Pro chez Resend puis relever les plafonds dans l’admin (E-mails) si cela se répète.`;
+  const summary = `${value} e-mails envoyés sur ${cap} autorisés ${label} (seuil d’alerte : ${alertPct} %). Les e-mails « engagement » et « marketing » (alertes de recherche, résumés, newsletter) sont reportés ; les codes, commandes et reçus partent toujours. Si cela se répète : passer en offre Pro chez Resend puis activer le « mode Pro » dans l’admin (E-mails).`;
   logger.warn({ emails: { kind, period, value, cap } }, 'quota e-mails : seuil atteint');
   await audit(db, { actorId: null, action: 'emails.quota_threshold', targetType: 'emails', targetId: `${kind}:${period}`, meta: { value, cap, alertPct } });
   try {
@@ -119,7 +125,7 @@ export async function usageReport(db: DbOrTx, now = new Date()) {
   const pct = (v: number, cap: number) => Math.round((v / cap) * 1000) / 10;
   return {
     config: cfg,
-    day: { period: dayPeriod(now), count: day, cap: cfg.dailyCap, pct: pct(day, cfg.dailyCap), lowDeferred: day >= (cfg.dailyCap * cfg.lowDeferPct) / 100 },
+    day: { period: dayPeriod(now), count: day, cap: cfg.dailyCap, pct: pct(day, cfg.dailyCap), engagementDeferred: !cfg.proMode && day >= (cfg.dailyCap * cfg.engagementDeferPct) / 100, marketingDeferred: !cfg.proMode && day >= (cfg.dailyCap * cfg.marketingDeferPct) / 100 },
     month: { period: monthPeriod(now), count: month, cap: cfg.monthlyCap, pct: pct(month, cfg.monthlyCap) },
     deferred,
     history: last30,
@@ -128,7 +134,12 @@ export async function usageReport(db: DbOrTx, now = new Date()) {
 
 // ------------------------------------------------------------------ Liste de suppression
 
-const BLOCKS: Record<string, EmailPriority[]> = { bounce: ['critical', 'normal', 'low'], complaint: ['normal', 'low'], manual: ['normal', 'low'], unsubscribe: ['low'] };
+const BLOCKS: Record<string, EmailPriority[]> = {
+  bounce: ['critical', 'business', 'engagement', 'marketing'],
+  complaint: ['business', 'engagement', 'marketing'],
+  manual: ['business', 'engagement', 'marketing'],
+  unsubscribe: ['engagement', 'marketing'],
+};
 
 /** Raison du blocage si l'adresse ne doit pas recevoir un e-mail de cette priorité, sinon null. */
 export async function suppressionFor(db: DbOrTx, email: string, priority: EmailPriority): Promise<string | null> {
@@ -245,7 +256,7 @@ export async function resendDelivery(db: Db, id: string, actorId: string, ip?: s
       html: row.payload.html,
       text: row.payload.text,
       tag: row.template,
-      priority: row.priority as EmailPriority,
+      priority: normalizePriority(row.priority) ?? 'business',
       audience: row.audience as 'user' | 'team',
       ...(row.payload.headers ? { headers: row.payload.headers } : {}),
       prepared: true,

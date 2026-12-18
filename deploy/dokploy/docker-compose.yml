@@ -63,6 +63,10 @@ x-backend-env: &backend-env
   TRUST_PROXY_HOPS: "1"
   RESEND_API_KEY: ${RESEND_API_KEY:?RESEND_API_KEY manquant}
   EMAIL_FROM: ${EMAIL_FROM:-Wisal <noreply@mail.wisal.ma>}
+  # Signature du webhook Resend (statuts délivré/rejeté, liste de suppression) ; vide = webhook refusé (503)
+  RESEND_WEBHOOK_SECRET: ${RESEND_WEBHOOK_SECRET:-}
+  # Logo des e-mails : vide = https://api.<domaine>/email-assets (servi par l'API ; repli en pièce jointe si injoignable)
+  EMAIL_ASSETS_URL: ${EMAIL_ASSETS_URL:-}
   GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
   CLAMAV_HOST: clamav
   CLAMAV_PORT: "3310"

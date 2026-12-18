@@ -6,7 +6,9 @@ import { logger } from '../utils/logger.js';
 import { resolveLogo, type InlineAttachment } from './design/assets.js';
 import { FOOTER_SLOT, renderFooter } from './design/shell.js';
 import { frameText } from './design/text.js';
-import { audienceFor, isBulk, isCodeTag, journalSubject, priorityFor, type EmailAudience, type EmailPriority } from './policy.js';
+import { audienceFor, isBulk, isCodeTag, journalSubject, normalizePriority, priorityFor, type EmailAudience, type EmailPriority } from './policy.js';
+
+export { EMAIL_PRIORITIES, type EmailPriority } from './policy.js';
 
 export type Mail = {
   to: string;
@@ -16,7 +18,10 @@ export type Mail = {
   tag?: string;
   /** Ligne du journal des envois (créée par sendMail si absente). */
   deliveryId?: string;
-  /** Déduites du tag si absentes (src/shared/email/policy.ts). */
+  /**
+   * critical | business | engagement | marketing — déduite du tag si absente (src/shared/email/policy.ts).
+   * Règle : choisir la priorité la plus basse qui reste juste, pour garder le quota aux e-mails qui rapportent.
+   */
   priority?: EmailPriority;
   audience?: EmailAudience;
   /** En-têtes ajoutés (List-Unsubscribe pour les e-mails non transactionnels). */
@@ -84,7 +89,7 @@ export const preferencesUrl = (audience: EmailAudience) => (audience === 'team' 
  */
 export async function prepareMail(mail: Mail): Promise<Mail> {
   if (mail.prepared) return mail;
-  const priority = mail.priority ?? priorityFor(mail.tag);
+  const priority = normalizePriority(mail.priority) ?? priorityFor(mail.tag);
   const audience = mail.audience ?? audienceFor(mail.tag);
   let unsubscribeUrl: string | undefined;
   const headers = { ...(mail.headers ?? {}) };
@@ -148,7 +153,7 @@ export async function deliverMail(input: Mail, attempt = { attempt: 1, maxAttemp
 
   const decision = await quota.quotaDecision(db, priority);
   if (decision.defer) {
-    const until = new Date(decision.until.getTime() + jitter(priority === 'low' ? 120 : 30));
+    const until = new Date(decision.until.getTime() + jitter(priority === 'business' ? 30 : 120));
     if (mail.deliveryId) await recordAttempt(mail.deliveryId, { deferred: until, reason: decision.reason });
     return { status: 'deferred', deferredUntil: until };
   }

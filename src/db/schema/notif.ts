@@ -80,8 +80,8 @@ export const emailDeliveries = pgTable(
     isTest: boolean('is_test').notNull().default(false),
     sentAt: timestamp('sent_at', { withTimezone: true }),
     lastAttemptAt: timestamp('last_attempt_at', { withTimezone: true }),
-    /** critical | normal | low (src/shared/email/policy.ts). */
-    priority: text('priority').notNull().default('normal'),
+    /** critical | business | engagement | marketing (src/shared/email/policy.ts). */
+    priority: text('priority').notNull().default('business'),
     /** user | team : pied de page, désinscription, journal de l'équipe. */
     audience: text('audience').notNull().default('team'),
     deferredUntil: timestamp('deferred_until', { withTimezone: true }),
