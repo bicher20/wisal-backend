@@ -7,8 +7,13 @@ export const RUBRICS = [
 ] as const;
 export type Rubric = (typeof RUBRICS)[number];
 
-export const RUBRIC_LABELS: Record<Rubric, string> = {
+/** Rubriques d'un lead : les rubriques publiques + « account » (demandes liées au compte, ex. crédits). */
+export const LEAD_RUBRICS = [...RUBRICS, 'account'] as const;
+export type LeadRubric = (typeof LEAD_RUBRICS)[number];
+
+export const RUBRIC_LABELS: Record<LeadRubric, string> = {
   // Libellés en français depuis le 18/12/2026 (identiques au menu du site)
+  account: 'Compte',
   immo: 'Immobilier', transfer: 'Cession de cabinets', finance: 'Financement', equip: 'Équipement', career: 'Emploi', academy: 'Formation',
   design: 'Aménagement', build: 'Travaux', supply: 'Fournitures', campus: 'Campus', lab: 'Laboratoires', media: 'Actualités',
 };
@@ -68,7 +73,7 @@ export const LEAD_TYPE_LABELS: Record<string, string> = {
 
 export const adminListQuery = z.object({
   stage: z.string().max(40).optional(),
-  rubric: z.enum(RUBRICS).optional(),
+  rubric: z.enum(LEAD_RUBRICS).optional(),
   assignee: z.union([z.uuid(), z.literal('none'), z.literal('me')]).optional(),
   overdue: z.coerce.boolean().optional(),
   q: z.string().trim().max(100).optional(),
@@ -112,7 +117,7 @@ export const lostReasonUpsertSchema = z.strictObject({
 });
 
 const routingFields = {
-  rubric: z.enum(RUBRICS),
+  rubric: z.enum(LEAD_RUBRICS),
   city: z.string().trim().min(2).max(80).nullable(),
   assigneeIds: z.array(z.uuid()).min(1).max(50),
   priority: z.number().int().min(0).max(1000),

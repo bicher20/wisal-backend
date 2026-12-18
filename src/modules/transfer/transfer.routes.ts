@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import multer from 'multer';
+import { isExistenceProbe } from '../../shared/middlewares/probe.js';
 import { z } from 'zod';
 import { db } from '../../db/client.js';
 import { optionalAuth, requireAuth } from '../../shared/middlewares/auth.js';
@@ -63,7 +64,7 @@ transferRouter.get('/listings', validate({ query: searchTransferQuery }), async 
 });
 
 transferRouter.get('/listings/:slug', optionalAuth, validate({ params: z.object({ slug: z.string().regex(/^[a-z0-9-]{3,120}$/) }) }), async (req, res) => {
-  res.json(await listingsSvc.getListingBySlug(db, 'transfer', String(req.params.slug), req.auth?.userId));
+  res.json(await listingsSvc.getListingBySlug(db, 'transfer', String(req.params.slug), req.auth?.userId, { countView: !isExistenceProbe(req) }));
 });
 
 // ------------------------------------------------------------ Repreneur

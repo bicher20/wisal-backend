@@ -4,6 +4,7 @@ import type { Db } from '../../db/client.js';
 import { listingPromotions, listings, promotionExposures } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
+import { revalidateListingIds } from '../listings/listings.revalidate.js';
 
 /**
  * Mises en avant « À la une ».
@@ -84,6 +85,7 @@ export async function createPromotion(db: Db, input: PromotionInput, actorId: st
     .values({ listingId: input.listingId, kind: input.kind, priority: input.priority, startsAt, endsAt: input.endsAt, note: input.note ?? null, createdById: actorId })
     .returning();
   await audit(db, { actorId, action: 'promotion.created', targetType: 'listing_promotion', targetId: p!.id, meta: { listingId: input.listingId, kind: input.kind, priority: input.priority, startsAt, endsAt: input.endsAt }, ip });
+  await revalidateListingIds(db, [input.listingId]);
   return p!;
 }
 
@@ -116,6 +118,8 @@ export async function updatePromotion(
   };
   const [u] = await db.update(listingPromotions).set(values).where(eq(listingPromotions.id, id)).returning();
   await audit(db, { actorId, action: 'promotion.updated', targetType: 'listing_promotion', targetId: id, meta: { before: { kind: p.kind, priority: p.priority, startsAt: p.startsAt, endsAt: p.endsAt, status: p.status }, patch }, ip });
+  // Pause, arrêt ou modification : l'encart « À la une » du site se met à jour tout de suite
+  await revalidateListingIds(db, [p.listingId]);
   return u!;
 }
 
@@ -123,6 +127,7 @@ export async function deletePromotion(db: Db, id: string, actorId: string, ip?: 
   const p = await getPromotionOr404(db, id);
   await db.delete(listingPromotions).where(eq(listingPromotions.id, id));
   await audit(db, { actorId, action: 'promotion.deleted', targetType: 'listing_promotion', targetId: id, meta: { listingId: p.listingId, kind: p.kind }, ip });
+  await revalidateListingIds(db, [p.listingId]);
 }
 
 export async function listPromotions(
@@ -188,6 +193,7 @@ export async function featureFromModeration(db: Db, listingId: string, days: num
       .where(and(eq(listingPromotions.listingId, listingId), inArray(listingPromotions.status, ['active', 'paused'])))
       .returning({ id: listingPromotions.id });
     await audit(db, { actorId, action: 'listing.featured', targetType: 'listing', targetId: listingId, meta: { days, ended: ended.length } });
+    if (ended.length) await revalidateListingIds(db, [listingId]);
     return { ended: ended.length };
   }
   return createPromotion(db, { listingId, kind, priority: 5, endsAt: new Date(Date.now() + days * 24 * 3600_000) }, actorId);
@@ -232,7 +238,7 @@ export async function endStalePromotions(db: Db) {
     .update(listingPromotions)
     .set({ status: 'ended', endedReason: 'expiree' })
     .where(and(inArray(listingPromotions.status, ['active', 'paused']), lte(listingPromotions.endsAt, sql`now()`)))
-    .returning({ id: listingPromotions.id });
+    .returning({ id: listingPromotions.id, listingId: listingPromotions.listingId });
   const unavailable = await db
     .update(listingPromotions)
     .set({ status: 'ended', endedReason: 'annonce_indisponible' })
@@ -242,7 +248,8 @@ export async function endStalePromotions(db: Db) {
         sql`exists (select 1 from ${listings} where ${listings.id} = ${listingPromotions.listingId} and (${listings.status} <> 'published' or ${listings.expiresAt} is null or ${listings.expiresAt} <= now()))`,
       ),
     )
-    .returning({ id: listingPromotions.id });
+    .returning({ id: listingPromotions.id, listingId: listingPromotions.listingId });
+  await revalidateListingIds(db, [...expired, ...unavailable].map((r) => r.listingId));
   return { expired: expired.length, unavailable: unavailable.length };
 }
 

@@ -13,7 +13,7 @@ import { enqueueTuples, PLATFORM, userRef } from '../authz/authz.service.js';
 import { notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { scheduleSlaCheck } from './leads.jobs.js';
-import { LEAD_TYPE_LABELS, RUBRIC_LABELS, type CreateLeadInput, type Rubric } from './leads.schema.js';
+import { LEAD_TYPE_LABELS, RUBRIC_LABELS, type CreateLeadInput, type LeadRubric as Rubric } from './leads.schema.js';
 import { listDocuments } from '../documents/documents.service.js';
 import { renderEmailTemplate } from '../cms/cms.service.js';
 import { env } from '../../config/env.js';
@@ -63,7 +63,7 @@ export type GuestContact = { name: string; email: string; phone: string };
  * Un visiteur dont l'email correspond à un compte existant est rattaché à ce compte (sans connexion
  * et sans le révéler dans la réponse) ; sinon le lead sera rattaché à son inscription.
  */
-export async function createLead(db: Db, who: string | GuestContact, input: CreateLeadInput, opts: { ownerId?: string } = {}): Promise<Lead> {
+export async function createLead(db: Db, who: string | GuestContact, input: Omit<CreateLeadInput, 'rubric'> & { rubric: Rubric }, opts: { ownerId?: string } = {}): Promise<Lead> {
   const guest = typeof who === 'string' ? null : { ...who, email: who.email.trim().toLowerCase() };
   let requester: { id: string; email: string; firstName: string; lastName: string } | null = null;
   if (typeof who === 'string') {
@@ -369,6 +369,7 @@ export async function listMyLeads(db: Db, requesterId: string) {
     id: r.id,
     reference: r.reference,
     rubric: r.rubric,
+    rubricLabel: RUBRIC_LABELS[r.rubric],
     type: r.type,
     title: leadTitle(r),
     createdAt: r.createdAt,

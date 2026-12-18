@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Router, type RequestHandler } from 'express';
+import { isExistenceProbe } from '../../shared/middlewares/probe.js';
 import multer from 'multer';
 import { z } from 'zod';
 import { db } from '../../db/client.js';
@@ -63,7 +64,7 @@ immoRouter.get('/barometer', async (_req, res) => {
 });
 
 immoRouter.get('/listings/:slug', optionalAuth, validate({ params: z.object({ slug: z.string().regex(/^[a-z0-9-]{3,120}$/) }) }), async (req, res) => {
-  res.json(await svc.getListingBySlug(db, 'immo', String(req.params.slug), req.auth?.userId));
+  res.json(await svc.getListingBySlug(db, 'immo', String(req.params.slug), req.auth?.userId, { countView: !isExistenceProbe(req) }));
 });
 
 immoRouter.post('/listings/:id/report', optionalAuth, validate({ params: idParams, body: reportSchema }), async (req, res) => {

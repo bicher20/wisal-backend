@@ -6,7 +6,7 @@ import { leads, leadStages } from '../../db/schema.js';
 import { bullConnection } from '../../shared/jobs/redis.js';
 import { notifyTeam } from '../team-notifications/team-notifications.service.js';
 import { dailyDigestEmail } from './leads.emails.js';
-import type { Rubric } from './leads.schema.js';
+import type { LeadRubric as Rubric } from './leads.schema.js';
 
 export const LEADS_QUEUE = 'leads';
 let queue: Queue | undefined;

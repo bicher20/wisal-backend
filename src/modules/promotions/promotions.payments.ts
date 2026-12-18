@@ -5,6 +5,7 @@
  *   (les achats successifs s'enchaînent sans se chevaucher).
  * - L'annonce doit rester en ligne pendant toute la durée achetée (sinon : prolonger l'annonce d'abord).
  */
+import { revalidateListingIds } from '../listings/listings.revalidate.js';
 import { and, desc, eq, inArray, max } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { listingPromotions, listings, promotionOrders, users } from '../../db/schema.js';
@@ -101,6 +102,7 @@ registerPayable('promotion', {
       .returning();
     await tx.update(promotionOrders).set({ status: 'paid', promotionId: promo!.id }).where(eq(promotionOrders.id, orderId));
     await audit(tx, { actorId: o.userId, action: 'promotion.purchased', targetType: 'listing_promotion', targetId: promo!.id, meta: { listingId: o.listingId, offer: o.offerKey, days: o.days, amountCents: o.priceCents, payment: payment.reference } });
+    await revalidateListingIds(tx, [o.listingId]);
     await notify(tx, { userId: o.userId, type: 'promotion.purchased', title: 'Votre annonce est à la une', body: `${o.label} — paiement accepté.`, link: '/espace/annonces' });
   },
   async onFailed(tx, orderId, payment) {
@@ -112,7 +114,11 @@ registerPayable('promotion', {
     const [o] = await tx.select().from(promotionOrders).where(eq(promotionOrders.id, orderId)).for('update');
     if (!o) return;
     await tx.update(promotionOrders).set({ status: 'cancelled' }).where(eq(promotionOrders.id, orderId));
-    if (o.promotionId) await tx.update(listingPromotions).set({ status: 'ended', endedReason: 'rembourse' }).where(eq(listingPromotions.id, o.promotionId));
+    if (o.promotionId) {
+      await tx.update(listingPromotions).set({ status: 'ended', endedReason: 'rembourse' }).where(eq(listingPromotions.id, o.promotionId));
+      // Remboursée : retirée de l'encart « À la une » du site sans attendre l'expiration du cache
+      await revalidateListingIds(tx, [o.listingId]);
+    }
   },
   async describe(db, orderId) {
     const [o] = await db.select({ label: promotionOrders.label, days: promotionOrders.days, status: promotionOrders.status, title: listings.title }).from(promotionOrders).innerJoin(listings, eq(listings.id, promotionOrders.listingId)).where(eq(promotionOrders.id, orderId));

@@ -1,0 +1,11 @@
+import puppeteer from 'puppeteer-core';
+const b = await puppeteer.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'], headless: true });
+const p = await b.newPage();
+await p.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+p.on('pageerror', (e) => console.log('[pageerror]', e.message.slice(0, 300)));
+await p.goto('http://localhost:3000/inscription', { waitUntil: 'networkidle2' });
+await p.screenshot({ path: '/tmp/shots/insc-select.png' });
+await p.click('button[aria-haspopup="listbox"]').catch((e) => console.log('trigger', e.message));
+await new Promise((r) => setTimeout(r, 600));
+await p.screenshot({ path: '/tmp/shots/insc-select-open.png' });
+await b.close();
