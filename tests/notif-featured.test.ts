@@ -284,11 +284,13 @@ describe('à la une', () => {
 
     // Mesure : sendBeacon text/plain, sans jeton CSRF
     const anon = await agent();
-    await anon.a
+    const beacon = await anon.a
       .post('/api/promotions/events')
       .set('Content-Type', 'text/plain')
       .send(JSON.stringify({ events: [{ promotionId: p.id, type: 'impression' }, { promotionId: p.id, type: 'impression' }, { promotionId: p.id, type: 'click' }] }))
       .expect(204);
+    // Réponse lisible par une requête « no-cors » du site (sinon erreur ERR_BLOCKED_BY_RESPONSE en console)
+    expect(beacon.headers['cross-origin-resource-policy']).toBe('cross-origin');
     await anon.a.post('/api/promotions/events').set('Content-Type', 'text/plain').send('pas du json').expect(400);
     const [exp] = await db.select().from(promotionExposures);
     expect(exp).toMatchObject({ impressions: 2, clicks: 1 });

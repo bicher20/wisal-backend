@@ -83,8 +83,10 @@ export function createApp() {
     );
   }
 
-  // Mesure de l'encart « À la une » (sendBeacon) : hors CSRF, voir promotions.routes.ts
-  app.use('/api/promotions/events', promotionEventsRouter);
+  // Mesure de l'encart « À la une » (sendBeacon) : hors CSRF, voir promotions.routes.ts.
+  // sendBeacon part en « no-cors » depuis le site : avec la politique CORP « same-origin » de helmet, le navigateur
+  // bloque la réponse et affiche une erreur en console sur chaque page avec l'encart. La réponse ne contient aucune donnée.
+  app.use('/api/promotions/events', helmet.crossOriginResourcePolicy({ policy: 'cross-origin' }), promotionEventsRouter);
   // Banque (CMI) : rappels et retours signés, sans cookie ni jeton CSRF — montés avant la protection CSRF
   app.use('/api/payments/cmi', cmiPublicRouter);
 
