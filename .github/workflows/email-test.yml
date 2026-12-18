@@ -68,3 +68,4 @@ jobs:
           WEB_URL: https://wisal.ma
           ADMIN_URL: https://admin.wisal.ma
           API_PUBLIC_URL: https://api.wisal.ma
+          MEDIA_PUBLIC_URL: https://media.wisal.ma
