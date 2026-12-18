@@ -33,6 +33,7 @@ import { adminCampusRouter, campusRouter, careerRouter } from './modules/career/
 import { academyRouter, adminAcademyRouter } from './modules/academy/academy.routes.js';
 import { adminGeoRouter, geoRouter } from './modules/geo/geo.routes.js';
 import { adminGeocodingRouter, geocodingRouter } from './modules/geo/geocoding.routes.js';
+import { adminSeoRouter, seoRouter } from './modules/seo/seo.routes.js';
 import { csrfProtection } from './shared/middlewares/csrf.js';
 import { adminTeamNotificationsRouter } from './modules/team-notifications/team-notifications.routes.js';
 import { adminPromotionsRouter, promotionEventsRouter } from './modules/promotions/promotions.routes.js';
@@ -141,6 +142,8 @@ export function createApp() {
   api.use('/admin/supply', adminSupplyRouter);
   api.use('/payments', paymentsRouter);
   api.use('/admin/payments', adminPaymentsRouter);
+  api.use('/seo', seoRouter);
+  api.use('/admin/seo', adminSeoRouter);
   api.use('/admin', adminRouter);
   app.use('/api', api);
 
