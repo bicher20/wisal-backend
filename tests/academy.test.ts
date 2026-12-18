@@ -1,12 +1,16 @@
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/db/client.js';
-import { academyRegistrations, academySessions, leads } from '../src/db/schema.js';
+import { academyRegistrations, academySessions, leads, settings } from '../src/db/schema.js';
 import { runReminders } from '../src/modules/academy/academy.service.js';
 import { devOutbox } from '../src/shared/email/mailer.js';
 import { agent, flushOutbox, registeredAgent, resetDb, staffAgent } from './helpers.js';
 
-beforeEach(resetDb);
+// Règlement direct auprès de l'organisateur (paiement en ligne désactivé) : le paiement par carte est couvert par backlog-final.test.ts
+beforeEach(async () => {
+  await resetDb();
+  await db.insert(settings).values({ key: 'academy.payments', value: { online: false, waitlistPayHours: 48 } });
+});
 
 const day = 24 * 3600_000;
 const inDays = (n: number) => new Date(Date.now() + n * day).toISOString();

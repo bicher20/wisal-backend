@@ -1,0 +1,94 @@
+/**
+ * Academy ⇄ module de paiement commun : objet payable « academy_registration » (inscription à une formation payante).
+ * - La place est réservée à l'inscription (« en attente de paiement ») ; seul le rappel signé de la banque la confirme.
+ * - Une inscription annulée ou déjà réglée n'est jamais capturée (pas de double débit).
+ * - Délai dépassé sans paiement : l'inscription est annulée, la place rendue et la liste d'attente avance (tâche du worker).
+ */
+import { and, eq, lt, sql } from 'drizzle-orm';
+import type { Db } from '../../db/client.js';
+import { academyCourses, academyRegistrations, academySessions } from '../../db/schema.js';
+import { logger } from '../../shared/utils/logger.js';
+import { notify } from '../notifications/notifications.service.js';
+import { hasLivePayment, registerPayable } from '../payments/payments.service.js';
+import { afterRegistration, notifyPromoted, promoteWaitlist } from './academy.service.js';
+
+registerPayable('academy_registration', {
+  async canCapture(tx, registrationId) {
+    const [r] = await tx.select({ status: academyRegistrations.status }).from(academyRegistrations).where(eq(academyRegistrations.id, registrationId)).for('update');
+    return r?.status === 'pending_payment';
+  },
+  async onPaid(tx, registrationId) {
+    const [r] = await tx.select().from(academyRegistrations).where(eq(academyRegistrations.id, registrationId)).for('update');
+    if (!r || r.status !== 'pending_payment') return;
+    await tx.update(academyRegistrations).set({ status: 'confirmed', paidOnline: true, paymentDueAt: null }).where(eq(academyRegistrations.id, registrationId));
+  },
+  async afterPaid(db, registrationId) {
+    const [row] = await db
+      .select({ r: academyRegistrations, c: academyCourses, s: academySessions })
+      .from(academyRegistrations)
+      .innerJoin(academyCourses, eq(academyCourses.id, academyRegistrations.courseId))
+      .leftJoin(academySessions, eq(academySessions.id, academyRegistrations.sessionId))
+      .where(eq(academyRegistrations.id, registrationId));
+    if (!row || row.r.status !== 'confirmed') return;
+    await afterRegistration(db, row.r.userId, row.c, row.s, row.r, { message: row.r.message ?? undefined, partnerConsent: row.r.partnerConsent, source: {} });
+  },
+  // Refus de la carte : la place reste réservée jusqu'au délai, le participant peut réessayer depuis son espace.
+  // Abandon : la tâche expireUnpaidRegistrations annule l'inscription (une fois qu'aucun paiement n'est plus en cours).
+  async onRefunded(tx, registrationId) {
+    const [r] = await tx.select().from(academyRegistrations).where(eq(academyRegistrations.id, registrationId)).for('update');
+    if (!r || r.status === 'cancelled') return;
+    const s = r.sessionId ? (await tx.select().from(academySessions).where(eq(academySessions.id, r.sessionId)).for('update'))[0] : null;
+    await tx.update(academyRegistrations).set({ status: 'cancelled', cancelledAt: new Date() }).where(eq(academyRegistrations.id, registrationId));
+    if (s && ['confirmed', 'attended', 'no_show', 'pending_payment'].includes(r.status)) {
+      await tx.update(academySessions).set({ seatsTaken: sql`greatest(${academySessions.seatsTaken} - 1, 0)` }).where(eq(academySessions.id, s.id));
+    }
+  },
+  async describe(db, registrationId) {
+    const [row] = await db
+      .select({ status: academyRegistrations.status, title: academyCourses.title, slug: academyCourses.slug })
+      .from(academyRegistrations)
+      .innerJoin(academyCourses, eq(academyCourses.id, academyRegistrations.courseId))
+      .where(eq(academyRegistrations.id, registrationId));
+    return row ? { registration: { status: row.status, courseTitle: row.title, courseSlug: row.slug } } : {};
+  },
+});
+
+/**
+ * Inscriptions « en attente de paiement » dont le délai est dépassé et sans paiement encore en cours à la banque :
+ * annulées, place rendue, liste d'attente avancée et prévenue. Tâche récurrente (après l'expiration des paiements).
+ */
+export async function expireUnpaidRegistrations(db: Db, now = new Date()): Promise<number> {
+  const due = await db
+    .select({ id: academyRegistrations.id })
+    .from(academyRegistrations)
+    .where(and(eq(academyRegistrations.status, 'pending_payment'), lt(academyRegistrations.paymentDueAt, now)))
+    .limit(200);
+  let n = 0;
+  for (const { id } of due) {
+    try {
+      const res = await db.transaction(async (tx) => {
+        const [r0] = await tx.select().from(academyRegistrations).where(eq(academyRegistrations.id, id));
+        // Verrou dans l'ordre session → inscription, comme les autres chemins
+        const s = r0?.sessionId ? (await tx.select().from(academySessions).where(eq(academySessions.id, r0.sessionId)).for('update'))[0] : null;
+        const [r] = await tx.select().from(academyRegistrations).where(eq(academyRegistrations.id, id)).for('update');
+        if (!r || r.status !== 'pending_payment' || !r.paymentDueAt || r.paymentDueAt >= now) return null;
+        if (await hasLivePayment(tx, 'academy_registration', id)) return null;
+        await tx.update(academyRegistrations).set({ status: 'cancelled', cancelledAt: now, paymentDueAt: null }).where(eq(academyRegistrations.id, id));
+        let promoted: Awaited<ReturnType<typeof promoteWaitlist>> = [];
+        if (s) {
+          const [after] = await tx.update(academySessions).set({ seatsTaken: sql`greatest(${academySessions.seatsTaken} - 1, 0)` }).where(eq(academySessions.id, s.id)).returning();
+          promoted = await promoteWaitlist(tx, after!);
+        }
+        return { userId: r.userId, courseId: r.courseId, promoted };
+      });
+      if (!res) continue;
+      n++;
+      const [c] = await db.select({ title: academyCourses.title }).from(academyCourses).where(eq(academyCourses.id, res.courseId));
+      await notify(db, { userId: res.userId, type: 'academy.registration_expired', title: 'Inscription annulée faute de paiement', body: c?.title ?? '', link: '/espace/academy' });
+      await notifyPromoted(db, res.promoted);
+    } catch (err) {
+      logger.error({ err, registrationId: id }, 'Expiration d’une inscription Academy non payée');
+    }
+  }
+  return n;
+}
