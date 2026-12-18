@@ -9,9 +9,11 @@ import { logger } from '../../shared/utils/logger.js';
 import { PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { cmiCallbackReply, cmiConfig } from './cmi.js';
 import { buyCreditPack } from './credit-packs.js';
-import { handleCallback, handleReturn, listPayments, markRefunded, paymentEventsFor, paymentStatus } from './payments.service.js';
+import { handleCallback, handleReturn, listPayments, markRefunded, paymentEventsFor, paymentStatus, type PaymentListQuery } from './payments.service.js';
 // Objets payables branchés sur le module (chaque import enregistre son gestionnaire)
 import '../supply/supply.service.js';
+import '../academy/academy.payments.js';
+import '../promotions/promotions.payments.js';
 
 /** Corps « clé=valeur » envoyé par le CMI → dictionnaire de chaînes (dernière valeur si un champ est répété). */
 const toParams = (body: unknown): Record<string, string> => {
@@ -83,11 +85,13 @@ adminPaymentsRouter.get(
     query: z.object({
       status: z.enum(['created', 'paid', 'failed', 'expired', 'cancelled', 'refunded']).optional(),
       payableType: z.enum(['supply_order', 'credit_pack', 'promotion', 'academy_registration']).optional(),
+      q: z.string().trim().min(2).max(100).optional(),
       page: z.coerce.number().int().min(1).max(1000).default(1),
+      pageSize: z.coerce.number().int().min(10).max(100).default(50),
     }),
   }),
   async (req, res) => {
-    res.json({ items: await listPayments(db, req.validatedQuery as Parameters<typeof listPayments>[1]) });
+    res.json(await listPayments(db, req.validatedQuery as PaymentListQuery));
   },
 );
 adminPaymentsRouter.get('/:id/events', requireRelation('can_manage_orders', () => PLATFORM), validate({ params: z.object({ id: z.uuid() }) }), async (req, res) => {

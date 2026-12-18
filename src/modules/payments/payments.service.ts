@@ -9,7 +9,7 @@
  * - statut d'un paiement consultable seulement par son titulaire (compte ou email), pas par la seule référence.
  */
 import { randomBytes } from 'node:crypto';
-import { and, desc, eq, lt, sql } from 'drizzle-orm';
+import { and, count, desc, eq, ilike, inArray, lt, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { paymentEvents, payments } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
@@ -30,6 +30,11 @@ export type PayableHandler = {
   onRefunded?(tx: DbOrTx, payableId: string, payment: Payment): Promise<void>;
   /** Effets externes (emails, lead CRM) après validation de la transaction : une erreur ici n'annule pas le paiement. */
   afterPaid?(db: Db, payableId: string): Promise<void>;
+  /**
+   * Dernier contrôle avant capture (rappel signé, bon montant) : `false` = l'objet ne peut plus être payé
+   * (inscription annulée, déjà réglée par un autre paiement…) → paiement refusé, la banque ne capture pas.
+   */
+  canCapture?(tx: DbOrTx, payableId: string, payment: Payment): Promise<boolean>;
   /** Résumé public de l'objet payé (page de retour). */
   describe?(db: DbOrTx, payableId: string): Promise<Record<string, unknown>>;
 };
@@ -141,13 +146,19 @@ export async function handleCallback(db: Db, params: Record<string, string>): Pr
       await logEvent(tx, { paymentId: p.id, reference, source: 'callback', hashValid, outcome: 'declined', payload: params });
       return false;
     }
+    const handler = handlers.get(p.payableType);
+    if (!handler) throw new Error(`Aucun gestionnaire de paiement pour ${p.payableType}`);
+    if (handler.canCapture && !(await handler.canCapture(tx, p.payableId, p))) {
+      await tx.update(payments).set({ status: 'failed', failureReason: 'not_capturable', procReturnCode: params.ProcReturnCode ?? null }).where(eq(payments.id, p.id));
+      await logEvent(tx, { paymentId: p.id, reference, source: 'callback', hashValid, outcome: 'not_capturable', payload: params });
+      logger.warn({ reference, payableType: p.payableType }, 'Paiement refusé : l’objet ne peut plus être payé');
+      return false;
+    }
     const [paid] = await tx
       .update(payments)
       .set({ status: 'paid', paidAt: new Date(), providerTransId: params.TransId ?? null, procReturnCode: '00' })
       .where(eq(payments.id, p.id))
       .returning();
-    const handler = handlers.get(p.payableType);
-    if (!handler) throw new Error(`Aucun gestionnaire de paiement pour ${p.payableType}`);
     await handler.onPaid(tx, p.payableId, paid!);
     await logEvent(tx, { paymentId: p.id, reference, source: 'callback', hashValid, outcome: 'paid', payload: params });
     paidNow = paid!;
@@ -235,10 +246,52 @@ export async function markRefunded(db: Db, paymentId: string, actorId: string, n
   });
 }
 
-export async function listPayments(db: Db, q: { status?: Payment['status']; payableType?: PayableType; page: number }) {
-  const where = and(q.status ? eq(payments.status, q.status) : undefined, q.payableType ? eq(payments.payableType, q.payableType) : undefined);
-  const rows = await db.select().from(payments).where(where).orderBy(desc(payments.createdAt)).limit(50).offset((q.page - 1) * 50);
-  return rows;
+export type PaymentListQuery = { status?: Payment['status'] | undefined; payableType?: PayableType | undefined; q?: string | undefined; page: number; pageSize: number };
+
+/** Liste paginée de l'admin : page demandée, nombre total et somme des montants pour les filtres choisis. */
+export async function listPayments(db: Db, q: PaymentListQuery) {
+  const conds: (SQL | undefined)[] = [q.status ? eq(payments.status, q.status) : undefined, q.payableType ? eq(payments.payableType, q.payableType) : undefined];
+  if (q.q) {
+    const like = `%${q.q.replace(/[%_\\]/g, '')}%`;
+    conds.push(or(ilike(payments.reference, like), ilike(payments.payerEmail, like)));
+  }
+  const where = and(...conds);
+  const items = await db.select().from(payments).where(where).orderBy(desc(payments.createdAt), desc(payments.id)).limit(q.pageSize).offset((q.page - 1) * q.pageSize);
+  const [agg] = await db.select({ total: count(), amountCents: sql<string>`coalesce(sum(${payments.amountCents}), 0)` }).from(payments).where(where);
+  return { items, total: agg?.total ?? 0, amountCents: Number(agg?.amountCents ?? 0), page: q.page, pageSize: q.pageSize };
+}
+
+/** Paiements encore « en attente » d'un objet payable (hors `exceptId`) : la banque peut encore les valider. */
+export async function hasLivePayment(db: DbOrTx, payableType: PayableType, payableId: string, exceptId?: string): Promise<boolean> {
+  const rows = await db
+    .select({ id: payments.id })
+    .from(payments)
+    .where(and(eq(payments.payableType, payableType), eq(payments.payableId, payableId), eq(payments.status, 'created'), exceptId ? ne(payments.id, exceptId) : undefined))
+    .limit(1);
+  return rows.length > 0;
+}
+
+/**
+ * Annule les paiements en attente d'un objet (inscription annulée, place confirmée hors ligne…) : un rappel tardif
+ * de la banque répondra « FAILURE » et la pré-autorisation ne sera pas capturée.
+ */
+export async function cancelPendingPayments(tx: DbOrTx, payableType: PayableType, payableId: string, reason: string): Promise<number> {
+  const rows = await tx
+    .update(payments)
+    .set({ status: 'cancelled', failureReason: reason.slice(0, 200) })
+    .where(and(eq(payments.payableType, payableType), eq(payments.payableId, payableId), eq(payments.status, 'created')))
+    .returning({ id: payments.id, reference: payments.reference });
+  if (rows.length) await tx.insert(paymentEvents).values(rows.map((r) => ({ paymentId: r.id, reference: r.reference, source: 'cancel', outcome: 'cancelled', payload: { reason: reason.slice(0, 200) } })));
+  return rows.length;
+}
+
+/** Paiement payé d'un objet (pour l'afficher ou le rembourser). */
+export async function paidPaymentsFor(db: DbOrTx, payableType: PayableType, payableIds: string[]) {
+  if (!payableIds.length) return [];
+  return db
+    .select({ id: payments.id, payableId: payments.payableId, reference: payments.reference, amountCents: payments.amountCents, paidAt: payments.paidAt, status: payments.status })
+    .from(payments)
+    .where(and(eq(payments.payableType, payableType), inArray(payments.payableId, payableIds), inArray(payments.status, ['paid', 'refunded'])));
 }
 
 export async function paymentEventsFor(db: Db, paymentId: string) {
