@@ -102,7 +102,7 @@ export function moderationEmail(p: { firstName: string; course: AcademyCourse; a
   const html = layout(
     subject,
     `<p>Bonjour ${escape(p.firstName)},</p>
-<p>${p.approved ? 'Votre formation est en ligne sur Wisal Academy.' : 'L’équipe Wisal n’a pas pu publier votre formation en l’état.'}</p>
+<p>${p.approved ? 'Votre formation est en ligne sur Wisal.' : 'L’équipe Wisal n’a pas pu publier votre formation en l’état.'}</p>
 ${p.reason ? `<p>Motif : ${escape(p.reason)}</p>` : ''}
 <p><a href="${link}" style="color:#1a1a1a">${p.approved ? 'Voir la formation' : 'Corriger et renvoyer'}</a></p>`,
   );

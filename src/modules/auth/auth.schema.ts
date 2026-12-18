@@ -21,6 +21,13 @@ export const moroccanPhone = z
   .transform((v) => v.replace(/^00212/, '+212').replace(/^0(?=[5-7]\d{8}$)/, '+212'))
   .refine((v) => /^\+212[5-7]\d{8}$/.test(v), 'Numéro de téléphone marocain invalide.');
 
+/**
+ * Ancienne case « J'accepte les CGU » (décision du 18/12/2026 : remplacée par une mention sous le bouton).
+ * Champ facultatif conservé pour les anciens clients ; l'acceptation est enregistrée à la création du compte.
+ * Une valeur `false` explicite reste refusée : le client a dit ne pas accepter.
+ */
+const acceptTermsCompat = z.literal(true, { message: 'La création d’un compte vaut acceptation des conditions d’utilisation.' }).optional();
+
 const otpCode = z.string().trim().regex(/^\d{6}$/, 'Le code contient 6 chiffres.');
 
 /** Types de comptes ouverts à l'inscription publique (l'équipe Wisal est créée depuis l'admin). */
@@ -58,7 +65,7 @@ export const registerSchema = z
     organizationName: z.string().trim().min(2).max(160).optional(),
     city: z.string().trim().min(2).max(80).optional(),
     referralCode: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{8}$/).optional(),
-    acceptTerms: z.literal(true, { message: 'Vous devez accepter les conditions d’utilisation.' }),
+    acceptTerms: acceptTermsCompat,
   })
   .superRefine((v, ctx) => {
     if (v.accountType in ORG_FOR_ACCOUNT && !v.organizationName) {
@@ -69,6 +76,8 @@ export const registerSchema = z
 export const verifyEmailSchema = z.strictObject({ email, code: otpCode });
 export const resendSchema = z.strictObject({ email });
 export const loginSchema = z.strictObject({ email, password: z.string().min(1).max(128) });
+export const loginCodeRequestSchema = z.strictObject({ email });
+export const loginCodeVerifySchema = z.strictObject({ email, code: otpCode });
 export const forgotSchema = z.strictObject({ email });
 export const resetSchema = z.strictObject({ email, code: otpCode, password });
 
@@ -87,7 +96,7 @@ export const googleCompleteSchema = z
     organizationName: z.string().trim().min(2).max(160).optional(),
     city: z.string().trim().min(2).max(80).optional(),
     referralCode: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{8}$/).optional(),
-    acceptTerms: z.literal(true, { message: 'Vous devez accepter les conditions d’utilisation.' }),
+    acceptTerms: acceptTermsCompat,
   })
   .superRefine((v, ctx) => {
     if (v.accountType in ORG_FOR_ACCOUNT && !v.organizationName) ctx.addIssue({ code: 'custom', path: ['organizationName'], message: 'Nom de la structure obligatoire.' });

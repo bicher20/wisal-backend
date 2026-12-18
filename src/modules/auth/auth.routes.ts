@@ -1,9 +1,9 @@
 import { Router } from 'express';
 import { requireAuth } from '../../shared/middlewares/auth.js';
-import { authLimiter, createAuthLimiter } from '../../shared/middlewares/rateLimit.js';
+import { authLimiter, createAuthLimiter, loginCodeRequestEmailLimiter, loginCodeRequestIpLimiter, loginCodeVerifyEmailLimiter, loginCodeVerifyIpLimiter } from '../../shared/middlewares/rateLimit.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import * as c from './auth.controller.js';
-import { forgotSchema, googleCompleteSchema, googleSchema, loginSchema, registerSchema, resendSchema, resetSchema, secondStepSchema, verifyEmailSchema } from './auth.schema.js';
+import { forgotSchema, googleCompleteSchema, loginCodeRequestSchema, loginCodeVerifySchema, googleSchema, loginSchema, registerSchema, resendSchema, resetSchema, secondStepSchema, verifyEmailSchema } from './auth.schema.js';
 
 export const authRouter = Router();
 /** Seconde étape de connexion (code seul) : limite comptée par IP et par compte du défi signé. */
@@ -16,6 +16,9 @@ authRouter.post('/resend-verification', authLimiter, validate({ body: resendSche
 authRouter.post('/login', authLimiter, validate({ body: loginSchema }), c.login);
 authRouter.post('/login/verify', challengeLimiter, validate({ body: secondStepSchema }), c.loginVerify);
 authRouter.post('/login/resend', challengeLimiter, c.loginResend);
+// Connexion sans mot de passe : « Recevoir un code par e-mail » (limites par IP puis par email, après validation)
+authRouter.post('/login/code', loginCodeRequestIpLimiter, authLimiter, validate({ body: loginCodeRequestSchema }), loginCodeRequestEmailLimiter, c.loginCodeRequest);
+authRouter.post('/login/code/verify', loginCodeVerifyIpLimiter, authLimiter, validate({ body: loginCodeVerifySchema }), loginCodeVerifyEmailLimiter, c.loginCodeVerify);
 authRouter.post('/mfa/setup', requireAuth, c.mfaSetup);
 authRouter.post('/mfa/enable', requireAuth, authLimiter, validate({ body: secondStepSchema }), c.mfaEnable);
 authRouter.post('/google', authLimiter, validate({ body: googleSchema }), c.google);

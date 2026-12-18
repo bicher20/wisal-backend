@@ -176,10 +176,10 @@ export const LEGAL_FR: LegalDraft[] = [
 
 <h2>2. Services proposés</h2>
 <ul>
-<li><strong>Wisal Immo</strong> : annonces de locaux, plateaux médicaux et cabinets à louer ou à vendre.</li>
-<li><strong>Wisal Transfer</strong> : mise en relation confidentielle entre cédants et repreneurs de cabinets, avec engagement de confidentialité et salle de données.</li>
-<li><strong>Wisal Finance</strong> : simulateurs et transmission de demandes de financement à des partenaires.</li>
-<li><strong>Wisal Equip</strong> : catalogue d'équipements, comparateur et demandes de devis.</li>
+<li><strong>Immobilier</strong> : annonces de locaux, plateaux médicaux et cabinets à louer ou à vendre.</li>
+<li><strong>Cession de cabinets</strong> : mise en relation confidentielle entre cédants et repreneurs de cabinets, avec engagement de confidentialité et salle de données.</li>
+<li><strong>Financement</strong> : simulateurs et transmission de demandes de financement à des partenaires.</li>
+<li><strong>Équipement</strong> : catalogue d'équipements, comparateur et demandes de devis.</li>
 <li>Autres rubriques (emploi, formation, conception, travaux, consommables, étudiants, laboratoires, actualités) au fur et à mesure de leur ouverture.</li>
 <li>Espace personnel : demandes, messages avec l'équipe Wisal, favoris, alertes, crédits.</li>
 </ul>
@@ -204,10 +204,10 @@ export const LEGAL_FR: LegalDraft[] = [
 <h2>5. Prises de contact</h2>
 <p>Selon l'annonce, les demandes sont traitées par l'équipe Wisal, qui vous rappelle, ou transmises directement à l'annonceur. Il est interdit d'utiliser les coordonnées obtenues à d'autres fins que la demande concernée, notamment pour de la prospection non sollicitée.</p>
 
-<h2>6. Wisal Transfer : confidentialité</h2>
+<h2>6. Cession de cabinets : confidentialité</h2>
 <p>L'accès au dossier complet d'un cabinet est subordonné à l'acceptation d'un engagement de confidentialité. Les informations reçues ne peuvent être utilisées que pour étudier la reprise. Toute violation peut entraîner la fermeture du compte, sans préjudice de poursuites.</p>
 
-<h2>7. Wisal Finance</h2>
+<h2>7. Financement</h2>
 <p>Les simulations sont indicatives et ne constituent pas une offre de crédit. Wisal n'est pas un établissement de crédit : avec votre accord, l'équipe Wisal transmet votre demande à des partenaires financiers qui restent seuls décisionnaires. [À COMPLÉTER : statut réglementaire de l'activité d'intermédiation, à vérifier par le conseil au regard de la loi bancaire]</p>
 
 <h2>8. Crédits</h2>

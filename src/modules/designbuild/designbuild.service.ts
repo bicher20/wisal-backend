@@ -37,7 +37,7 @@ export type Rubric = 'design' | 'build';
 export const MAX_PORTFOLIO_PHOTOS = 20;
 export const PRO_ORG_TYPES = ['design_firm', 'contractor'] as const;
 const LEAD_TYPES: Record<Rubric, string> = { design: 'brief_conception', build: 'devis_travaux' };
-export const RUBRIC_NAMES: Record<Rubric, string> = { design: 'Wisal Design', build: 'Wisal Build' };
+export const RUBRIC_NAMES: Record<Rubric, string> = { design: 'Aménagement', build: 'Travaux' };
 
 const photoUrls = (key: string) => ({ large: storage.publicUrl(`${key}-lg.webp`), small: storage.publicUrl(`${key}-sm.webp`) });
 

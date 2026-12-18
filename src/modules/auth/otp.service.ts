@@ -4,7 +4,7 @@ import { otpCodes } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { generateOtp, hashToken, safeEqual } from '../../shared/utils/crypto.js';
 
-type Purpose = 'verify_email' | 'reset_password' | 'login';
+type Purpose = 'verify_email' | 'reset_password' | 'login' | 'login_code';
 
 export const OTP_TTL_MIN = 10;
 export const OTP_MAX_ATTEMPTS = 5;

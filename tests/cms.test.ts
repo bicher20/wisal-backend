@@ -100,7 +100,7 @@ describe('menus et emails modifiables', () => {
     const mail = devOutbox.find((m) => m.tag === 'lead_ack')!;
     expect(mail.subject).toMatch(/^Merci <b>Amal<\/b> ! Réf\. WSL-/);
     expect(mail.html).toContain('&lt;b&gt;Amal&lt;/b&gt;');
-    expect(mail.html).toContain('demande Immo reçue');
+    expect(mail.html).toContain('demande Immobilier reçue');
   });
 });
 

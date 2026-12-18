@@ -157,7 +157,7 @@ labRouter.get('/orders/:id/pdf', requireAuth, validate({ params: id }), async (r
   const pdf = new PDFDocument({ size: 'A4', margin: 50, info: { Title: `Bon de travail ${o.reference}`, Author: 'Wisal.ma' } });
   pdf.pipe(res);
   const navy = '#02315F';
-  pdf.fillColor(navy).font('Helvetica-Bold').fontSize(18).text('Bon de travail — Wisal Lab');
+  pdf.fillColor(navy).font('Helvetica-Bold').fontSize(18).text('Bon de travail — Wisal');
   pdf.moveDown(0.3).font('Helvetica').fontSize(11).fillColor('#334155').text(`Référence ${o.reference} · créé le ${new Date(o.createdAt).toLocaleDateString('fr-FR', { timeZone: 'Africa/Casablanca' })}`);
   pdf.moveDown();
   const row = (label: string, value: string | null | undefined) => {

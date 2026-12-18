@@ -3,7 +3,7 @@ import { attachGuestLeads } from '../leads/leads.service.js';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { memberships, organizations, users, type User } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
-import { loginOtpEmail, otpEmail } from '../../shared/email/templates.js';
+import { loginCodeEmail, loginOtpEmail, otpEmail } from '../../shared/email/templates.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { generateReferralCode, generateToken } from '../../shared/utils/crypto.js';
 import type { GoogleProfile } from './google.js';
@@ -20,6 +20,7 @@ import { hashPassword, verifyPassword } from './password.js';
 import { createSession, revokeAllSessions, type LoginStep, type Tokens } from './session.service.js';
 import { forgetDevices, isTrustedDevice, trustDevice } from './devices.service.js';
 import { verifySecondFactor } from '../mfa/mfa.service.js';
+import { currentTermsVersion } from './terms.js';
 
 type Ctx = { ip?: string | undefined; userAgent?: string | undefined };
 
@@ -73,6 +74,9 @@ async function insertUserWithOrg(tx: DbOrTx, input: NewAccount, ctx: Ctx): Promi
       status: input.status ?? 'pending_email',
       emailVerifiedAt: input.status === 'active' ? new Date() : null,
       googleSub: input.googleSub ?? null,
+      // Créer son compte vaut acceptation (mention sous le bouton) : on garde la preuve (date + versions des textes)
+      termsAcceptedAt: new Date(),
+      termsVersion: await currentTermsVersion(tx),
     })
     .returning();
   const u = user!;
@@ -228,6 +232,77 @@ export async function resendLoginOtp(db: Db, userId: string) {
   const code = await issueOtp(db, user.id, 'login');
   await sendMail({ to: user.email, ...loginOtpEmail({ firstName: user.firstName, code }), tag: 'login_otp' });
   return GENERIC_SENT;
+}
+
+// ------------------------------------------------------------------ Connexion par code e-mail (sans mot de passe)
+
+/**
+ * « Recevoir un code par e-mail » : envoie un code de connexion à usage unique (10 minutes, haché, 5 essais).
+ * Réponse identique que le compte existe ou non. Seuls les comptes actifs reçoivent un code ; un compte
+ * en attente de confirmation reçoit à la place son code de confirmation (même écran côté site).
+ */
+export async function requestLoginCode(db: Db, email: string, ctx: Ctx) {
+  const user = await findByEmail(db, email);
+  if (!user || user.status === 'disabled') {
+    await audit(db, { actorId: user?.id ?? null, action: 'auth.login_code_requested', ip: ctx.ip, meta: { email, sent: false } });
+    return GENERIC_SENT;
+  }
+  if (user.status === 'pending_email') {
+    await resendVerification(db, user.email);
+    await audit(db, { actorId: user.id, action: 'auth.login_code_requested', targetType: 'user', targetId: user.id, ip: ctx.ip, meta: { sent: 'verify_email' } });
+    return GENERIC_SENT;
+  }
+  try {
+    const code = await issueOtp(db, user.id, 'login_code');
+    const custom = await renderEmailTemplate(db, 'login_code', { firstName: user.firstName, code });
+    await sendMail({ to: user.email, ...(custom ?? loginCodeEmail({ firstName: user.firstName, code })), tag: 'login_code' });
+    await audit(db, { actorId: user.id, action: 'auth.login_code_requested', targetType: 'user', targetId: user.id, ip: ctx.ip, meta: { sent: true } });
+  } catch (err) {
+    // Délai entre deux codes non écoulé : même réponse (le site affiche son propre compte à rebours)
+    if (!(err instanceof AppError && err.status === 429)) throw err;
+  }
+  return GENERIC_SENT;
+}
+
+export type LoginCodeResult =
+  | { kind: 'session'; user: User; tokens: Tokens; deviceToken: string }
+  | { kind: 'challenge'; step: 'totp'; userId: string };
+
+/**
+ * Vérifie le code de connexion. Le code prouve l'accès à l'email (premier facteur) :
+ * - client : session ouverte (mêmes cookies que la connexion par mot de passe), appareil de confiance ;
+ * - équipe Wisal : la double authentification (TOTP) reste exigée ensuite ; un membre de l'équipe sans TOTP
+ *   activé doit passer par son mot de passe (l'email seul ne doit jamais suffire à enrôler un second facteur).
+ */
+export async function verifyLoginCode(db: Db, email: string, code: string, ctx: Ctx): Promise<LoginCodeResult> {
+  const user = await findByEmail(db, email);
+  // Compte jamais confirmé : le code reçu est son code de confirmation, qui active le compte et ouvre la session
+  if (user?.status === 'pending_email') return { kind: 'session', ...(await verifyEmail(db, email, code, ctx)) };
+  if (!user || user.status !== 'active') {
+    await audit(db, { actorId: user?.id ?? null, action: 'auth.login_code_failed', ip: ctx.ip, meta: { email, reason: 'compte' } });
+    throw AppError.badRequest('OTP_INVALID', 'Code invalide ou expiré.');
+  }
+  try {
+    // Hors transaction : un essai raté doit rester compté
+    await consumeOtp(db, user.id, 'login_code', code);
+  } catch (err) {
+    await audit(db, { actorId: user.id, action: 'auth.login_code_failed', targetType: 'user', targetId: user.id, ip: ctx.ip, meta: { reason: err instanceof AppError ? err.code : 'erreur' } });
+    throw err;
+  }
+  if (user.totpEnabledAt) {
+    await audit(db, { actorId: user.id, action: 'auth.login_code_totp_required', targetType: 'user', targetId: user.id, ip: ctx.ip });
+    return { kind: 'challenge', step: 'totp', userId: user.id };
+  }
+  if (user.kind === 'staff') {
+    await audit(db, { actorId: user.id, action: 'auth.login_code_failed', targetType: 'user', targetId: user.id, ip: ctx.ip, meta: { reason: 'staff_sans_totp' } });
+    throw new AppError(403, 'MFA_SETUP_REQUIRED', 'L’équipe Wisal se connecte avec son mot de passe pour activer la double authentification.');
+  }
+  return db.transaction(async (tx) => {
+    await tx.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, user.id));
+    await audit(tx, { actorId: user.id, action: 'auth.login', targetType: 'user', targetId: user.id, ip: ctx.ip, meta: { method: 'email_code', mfa: false } });
+    const tokens = await createSession(tx, user, ctx);
+    return { kind: 'session' as const, user, tokens, deviceToken: await trustDevice(tx, user.id, ctx.userAgent) };
+  });
 }
 
 export async function forgotPassword(db: Db, email: string) {
