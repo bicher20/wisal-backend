@@ -22,7 +22,7 @@ Items de `BACKLOG-API.md` traités : #16/#23 (CMI Academy et « À la une »), #
 ## TVA Supply (#24/#28)
 
 - `supply_products.vat_rate_bp` (points de base, 2000 = 20 %, défaut du réglage `supply.vat.defaultRateBp`) ; taux autorisés 0, 7, 10, 14, 20 %. Prix saisis **TTC**.
-- Taux figé sur chaque ligne de commande et de devis. Ventilation `vat` (HT / TVA par taux / TTC) dans la commande, les totaux du panier et les devis ; remise répartie au prorata, livraison au taux `supply.vat.shippingRateBp` (20 % par défaut, **à confirmer par le comptable**).
+- Taux figé sur chaque ligne de commande et de devis. Ventilation `vat` (HT / TVA par taux / TTC) dans la commande, les totaux du panier et les devis ; remise répartie au prorata, livraison au taux `supply.vat.shippingRateBp` (20 %). **Confirmé par Marouane le 18/12 : 20 % sur tous les produits, prix TTC, même logique qu'allmedicaldental** ; le champ par produit reste disponible.
 - Reçu et devis PDF : colonne TVA, « Total HT », « TVA x % », « Total TTC ». Vendeur par défaut : **ALL MEDICAL SARL AU** (RC Meknès 39985, ICE à compléter dans l'admin).
 - Admin : `GET /api/admin/supply/quotes` (`q`, `status=valid|expired`, `page`, `pageSize` → `{ items, total }`), `GET /:id`, `GET /:id/pdf` — droit `can_manage_orders`.
 
@@ -40,6 +40,6 @@ Nouvelles relations dans `authz/model.fga` : `can_supervise_lab`, `can_supervise
 
 ## Questions pour Marouane
 
-1. Taux de TVA des frais de livraison (20 % retenu par prudence) et ICE d'ALL MEDICAL à renseigner.
+1. ICE d'ALL MEDICAL à renseigner dans l'admin (Supply > Livraison, vendeur et TVA). TVA : 20 % confirmé.
 2. Prix des formules « À la une » (7 et 30 jours prévues, prix à fixer) et des packs de crédits.
 3. Formations : Wisal encaisse pour le compte de l'organisme — modalités de reversement et de remboursement (aujourd'hui manuels) à contractualiser.
