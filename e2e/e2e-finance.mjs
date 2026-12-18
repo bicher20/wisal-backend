@@ -56,9 +56,12 @@ try {
   // 3. Étape projet
   const amount = await p.$eval('input[name=amount]', (e) => e.value);
   if (!/800/.test(amount.replace(/\s/g, ''))) throw new Error('montant non prérempli : ' + amount);
-  const selects = await p.$$('button[aria-haspopup="listbox"]');
-  await selects[0].click(); await new Promise((r) => setTimeout(r, 400)); await click('Équipement'); await new Promise((r) => setTimeout(r, 300));
-  await selects[1].click(); await new Promise((r) => setTimeout(r, 400)); await click('En cours d’installation'); await new Promise((r) => setTimeout(r, 300));
+  // Listes déroulantes visibles, relues avant chaque clic ; le choix est cliqué parmi les options de la liste
+  // (depuis le 18/12 la rubrique s'appelle aussi « Équipement » dans le menu : un clic sur le texte seul ouvrirait /equip)
+  const openSelect = (i) => p.evaluate((i) => [...document.querySelectorAll('button[aria-haspopup="listbox"]')].filter((e) => e.offsetParent)[i].click(), i);
+  const pickOption = async (t) => { if (!(await p.evaluate((t) => { const o = [...document.querySelectorAll('[role=option]')].find((x) => x.textContent?.trim().startsWith(t)); o?.click(); return !!o; }, t))) throw new Error('option introuvable : ' + t); };
+  await openSelect(0); await new Promise((r) => setTimeout(r, 400)); await pickOption('Équipement'); await new Promise((r) => setTimeout(r, 300));
+  await openSelect(1); await new Promise((r) => setTimeout(r, 400)); await pickOption('En cours d’installation'); await new Promise((r) => setTimeout(r, 300));
   await p.screenshot({ path: `/tmp/shots/fin-projet-${W}.png`, fullPage: true });
   await p.type('input[name=city]', 'Rabat');
   await click('Continuer vers les pièces');

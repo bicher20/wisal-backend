@@ -44,11 +44,23 @@ export const E2E_DIR = path.dirname(fileURLToPath(import.meta.url));
 /**
  * Attente d'une page prête, sans « networkidle2 » : le build de production précharge les liens visibles et Chrome
  * diffère puis abandonne ces requêtes, si bien que le réseau n'est parfois jamais « calme ». On attend l'évènement
- * load, puis l'hydratation React (un lien, bouton ou champ porte ses gestionnaires), puis un court calme réseau
+ * load, la fin du streaming (plus de frontière Suspense en attente), l'hydratation React des liens, boutons et champs
+ * du contenu (hors cartes), puis un court calme réseau
  * facultatif (5 s au plus) pour laisser arriver les données des composants clients.
  */
 export async function hydrated(page, { timeout = 120000 } = {}) {
-  await page.waitForFunction(() => [...document.querySelectorAll('a,button,input')].some((el) => Object.keys(el).some((k) => k.startsWith('__reactProps'))), { timeout });
+  await page.waitForFunction(
+    () => {
+      const hydratedEl = (el) => Object.keys(el).some((k) => k.startsWith('__reactProps'));
+      // Contenu encore en streaming (frontière Suspense non résolue) : pas prêt
+      if (document.querySelector('template[id^="B:"]')) return false;
+      if (![...document.querySelectorAll('a,button,input')].some(hydratedEl)) return false;
+      // Tous les éléments interactifs du contenu hydratés (hors cartes : leurs boutons sont créés par la bibliothèque)
+      const own = [...document.querySelectorAll('main a, main button, main input, main select, main textarea')].filter((el) => !el.closest('.leaflet-container, .maplibregl-map, .gm-style, [data-e2e-ignore-hydration]'));
+      return own.every(hydratedEl);
+    },
+    { timeout, polling: 200 },
+  );
   await page.waitForNetworkIdle({ idleTime: 300, timeout: 5000 }).catch(() => {});
 }
 export async function gotoReady(page, url, { timeout = 120000 } = {}) {

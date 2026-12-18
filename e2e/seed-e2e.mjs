@@ -54,4 +54,6 @@ for (const [i, c] of ['#E6EAEE', '#ECE7DF'].entries()) {
 if (!existsSync('/tmp/db-realisation.jpg')) await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900"><rect width="1200" height="900" fill="#EEF2F6"/><rect x="200" y="300" width="800" height="300" fill="#CBD5E1"/></svg>')).jpeg().toFile('/tmp/db-realisation.jpg');
 if (!existsSync('/tmp/db-devis.pdf')) throw new Error('/tmp/db-devis.pdf absent (PDF de devis du parcours Design + Build)');
 ok('fichiers d’entrée présents');
+// Données fictives des rubriques encore vides (Campus, Emploi, Formation…) : e2e-ux-2 (décision du 18/12, jamais en production)
+ok(run('npm', ['run', '-s', 'seed:fictif-dev']).split('\n').pop());
 console.log('SEED_E2E_OK');
