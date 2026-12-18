@@ -341,6 +341,13 @@ Google Maps JS + Places tant que l'usage du mois reste sous 80 % du quota gratui
 ### SEO/GEO
 Plan du site par rubrique (`/api/seo/sitemap`), pages villes indexées à partir de 3 annonces, réglages SEO par rubrique (`seo.rubrics`), rapport « Contenus sans description ». Pas de migration.
 
+## Backlog final : paiements CMI, TVA Supply, listes de l’équipe (18/12/2026)
+
+- Formations Academy payantes réglées **par carte sur Wisal** (place réservée « en attente de paiement », confirmée par le rappel signé du CMI) ; liste d’attente promue avec 48 h pour payer ; désactivable (`academy.payments.online`), le règlement direct à l’organisateur reste alors en vigueur.
+- « À la une » achetable par l’annonceur depuis son espace (formules `promotions.offers`, prix fixés par l’équipe ; non vendues tant que le prix vaut 0).
+- Supply : prix TTC, TVA par produit (défaut 20 %), ventilation HT/TVA sur reçus et devis ; vendeur par défaut ALL MEDICAL SARL AU.
+- Listes de l’équipe lues dans les tables métier (plus dans le journal d’audit) ; nouvelles relations OpenFGA `can_supervise_lab` (modération) et `can_supervise_career` (commerciaux, modération). Détails : `docs/rubriques/backlog-final.md`.
+
 ## Questions ouvertes
 
 Questions posées le 17/12/2026 pour la phase 1, à cocher une fois tranchées.
