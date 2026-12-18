@@ -42,12 +42,16 @@ function customer(kind, orgType, orgName) {
   if (orgType) {
     const oid = psql(`insert into organizations (type, name, city, verification_status) values (${q(orgType)}, ${q(orgName)}, 'Casablanca', 'approved') returning id`).split('\n')[0];
     psql(`insert into memberships (user_id, organization_id, role) values (${q(uid)}, ${q(oid)}, 'owner')`);
+    // Droits OpenFGA comme à l'inscription (traités par le worker via l'outbox)
+    const tuples = { writes: [{ user: 'platform:wisal', relation: 'platform', object: `organization:${oid}` }, { user: `user:${uid}`, relation: 'owner', object: `organization:${oid}` }], deletes: [] };
+    psql(`insert into outbox (topic, payload) values ('authz.tuples', ${q(JSON.stringify(tuples))}::jsonb)`);
     return { email, id: uid, orgId: oid };
   }
   return { email, id: uid };
 }
 const practitioner = customer('practitioner', 'cabinet', `Cabinet Sourire E2E ${tag}`);
 const trainer = customer('training_org', 'training_org', `Institut Atlas E2E ${tag}`);
+const labOwner = customer('lab', 'lab', `Laboratoire Rif E2E ${tag}`);
 ok('comptes clients (praticien + organisme de formation)');
 
 const sharpPkg = createRequire(path.join(BACKEND, 'package.json'))('sharp');
@@ -60,6 +64,9 @@ const page = await browser.newPage();
 await page.setViewport({ width: 1440, height: 950 });
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message.slice(0, 300)));
+const consoleLines = [];
+page.on('console', (m) => ['error', 'warn'].includes(m.type()) && consoleLines.push(m.text().slice(0, 300)));
+page.on('requestfailed', (r) => consoleLines.push(`échec réseau ${r.method()} ${r.url()}`));
 page.setDefaultTimeout(120000);
 page.setDefaultNavigationTimeout(240000);
 const DL = path.join('/tmp/admincrud-dl', tag);
@@ -93,7 +100,8 @@ async function formItem(label) {
     await page.waitForFunction(
       (label) => {
         const items = [...document.querySelectorAll('.ant-modal-wrap .ant-form-item, .ant-drawer-open .ant-form-item')].filter((x) => x.offsetParent !== null);
-        return items.find((x) => x.querySelector('label')?.textContent?.trim() === label) ?? null;
+        const it = items.find((x) => x.querySelector('label')?.textContent?.trim() === label);
+        return it && it.querySelector('input, textarea') ? it : null;
       },
       { timeout: 30000 },
       label,
@@ -170,7 +178,21 @@ const siteHas = async (url, text) => {
   if (!res) return false;
   return res.status === 200 && (await res.text()).includes(text);
 };
-const tab = (name) => clickText('.ant-drawer-open .ant-tabs-tab', name);
+/** Onglet du tiroir ouvert : clic DOM sur le bouton d'onglet, puis attente de sa sélection. */
+async function tab(name) {
+  await page.waitForFunction(
+    (name) => {
+      const tabs = [...document.querySelectorAll('.ant-drawer .ant-tabs-tab')].filter((x) => x.offsetParent !== null && x.textContent.trim().startsWith(name));
+      const t = tabs.at(-1);
+      if (!t) return false;
+      if (t.classList.contains('ant-tabs-tab-active')) return true;
+      (t.querySelector('[role=tab]') ?? t).click();
+      return false;
+    },
+    { timeout: 60000, polling: 500 },
+    name,
+  );
+}
 
 // ------------------------------------------------------------------ Connexion équipe (mot de passe + code email + TOTP)
 async function login() {
@@ -206,7 +228,7 @@ async function listingFlow({ rubric, adminPath, tabName, title, fill, publicPath
   if (tabName) await clickText('.ant-tabs-tab', tabName);
   await clickText('button', 'Nouvelle annonce');
   await waitText('Compte de l’annonceur');
-  await choose('Compte de l’annonceur', practitioner.email, practitioner.email.slice(0, 20));
+  await choose('Compte de l’annonceur', practitioner.email, practitioner.email);
   await fill();
   await shot(`${rubric}-1-creation`);
   await submitAndWait('button', 'Créer en brouillon', drawer, 'Annonceur :');
@@ -350,7 +372,7 @@ try {
     await page.goto(ADMIN + '/academy', { waitUntil: 'domcontentloaded' });
     await clickText('button', 'Nouvelle formation');
     await waitText('Organisme de formation');
-    await choose('Organisme de formation', `Institut Atlas E2E ${tag}`, 'Institut');
+    await choose('Organisme de formation', `Institut Atlas E2E ${tag}`, `Atlas E2E ${tag}`);
     await typeIn('Titre', title);
     await typeIn('Résumé', 'Une journée de travaux pratiques en endodontie mécanisée.');
     await typeIn('Programme détaillé', 'Programme : diagnostic, mise en forme canalaire mécanisée, irrigation, obturation, cas cliniques et travaux pratiques sur dents extraites.');
@@ -380,8 +402,16 @@ try {
     await typeIn('Ville (présentiel)', 'Casablanca');
     await typeIn('Prix (MAD)', '1800');
     await typeIn('Places', '12');
-    await clickText('.ant-modal-wrap button', 'Enregistrer', '.ant-modal-wrap');
-    await until(() => psql(`select count(*) from academy_sessions where course_id = ${q(id)}`) === '1', 'session créée');
+    await shot('academy-session-avant');
+    await confirmModal('Enregistrer');
+    await sleep(2500);
+    await shot('academy-session-apres');
+    try {
+      await until(() => psql(`select count(*) from academy_sessions where course_id = ${q(id)}`) === '1', 'session créée', 60);
+    } catch (e) {
+      const errs = await page.evaluate(() => [...document.querySelectorAll('.ant-form-item-explain-error, .ant-message-notice')].map((x) => x.textContent.trim()).filter(Boolean));
+      throw new Error(`${e.message} : ${errs.join(' | ') || 'aucune erreur visible'}`);
+    }
     ok('academy : session ajoutée');
     await tab('Publication');
     await clickText('button', 'Publier', drawer);
@@ -404,6 +434,40 @@ try {
     await shot('academy-historique');
     await page.keyboard.press('Escape');
     done('academy');
+  }
+
+  if (want('lab')) {
+    // Fiche d'un laboratoire modifiée et publiée par l'équipe (présentation, travaux, photo), visible sur le site
+    const labName = `Laboratoire Rif E2E ${tag}`;
+    await page.goto(ADMIN + '/lab', { waitUntil: 'domcontentloaded' });
+    await clickText('.ant-tabs-tab', 'Fiches (modifier)');
+    const search = (await page.waitForFunction(() => [...document.querySelectorAll('input[placeholder="Nom du laboratoire"]')].find((x) => x.offsetParent !== null) ?? null)).asElement();
+    await search.type(`Rif E2E ${tag}`);
+    await page.keyboard.press('Enter');
+    await clickText('a', labName);
+    await waitText('Présentation');
+    await typeIn('Présentation', 'Laboratoire de prothèse fixe et amovible à Casablanca : céramique, zircone, CFAO, livraison en 5 jours.');
+    await choose('Travaux réalisés', 'Couronne');
+    await page.evaluate(() => {
+      const item = [...document.querySelectorAll('.ant-drawer-body .ant-form-item')].find((x) => x.textContent.includes('Fiche publiée'));
+      const sw = item?.querySelector('button[role=switch]');
+      if (sw && sw.getAttribute('aria-checked') !== 'true') sw.click();
+    });
+    await clickText('button', 'Enregistrer', drawer);
+    await until(() => psql(`select published from lab_profiles where organization_id = ${q(labOwner.orgId)}`) === 't', 'fiche publiée');
+    ok('lab : fiche modifiée et publiée par l’équipe');
+    await tab('Photos');
+    const input = await page.waitForSelector('.ant-drawer-open input[type=file]');
+    await input.uploadFile(photo);
+    await until(() => Number(psql(`select count(*) from lab_profile_photos where organization_id = ${q(labOwner.orgId)}`)) === 1, 'photo du laboratoire');
+    ok('lab : photo ajoutée');
+    const slug = psql(`select slug from lab_profiles where organization_id = ${q(labOwner.orgId)}`);
+    await until(() => siteHas(`/lab/${slug}`, labName), 'fiche visible sur le site', 240);
+    ok('lab : fiche visible sur le site');
+    await tab('Historique');
+    await waitText('Fiche enregistrée', 30000);
+    await page.keyboard.press('Escape');
+    done('lab');
   }
 
   if (want('corbeille')) {
@@ -455,6 +519,8 @@ try {
 } catch (e) {
   failed = true;
   console.error('✘', e.message);
+  if (consoleLines.length) console.error('console :', consoleLines.slice(-8).join(' || '));
+  if (errors.length) console.error('pageerror :', errors.slice(-5).join(' || '));
   await shot(`echec-${tag}`).catch(() => undefined);
 } finally {
   await browser.close();
