@@ -202,7 +202,7 @@ const flows = {
       apiBase: 'immo/my-listings',
       minePath: 'immo/my-listings',
       sitePath: '/immo/annonce',
-      listPath: `/immo?ville=Casablanca`,
+      listPath: '/immo?city=Casablanca',
       photoNeeded: true,
       publisher: () => newAccount('practitioner', 'immo', 'Cabinet CRUD Immo'),
       body: { transaction: 'rent', category: 'bare_premises', title: `Local CRUD ${stamp} à Maârif`, description: 'Local de test e2e avec arrivées d’eau et évacuations, proche du tramway, idéal pour un cabinet dentaire.', city: 'Casablanca', district: 'Maârif', price: 9900, priceUnit: 'month', surfaceM2: 72, details: { dentalSuitable: true } },
@@ -415,6 +415,8 @@ const flows = {
     // Revente d'un praticien : modération (refus avec motif puis approbation)
     const doc = await newAccount('practitioner', 'equip', 'Cabinet CRUD Equip');
     const r = await doc('/api/equip/my-resales', { body: { categoryId: catId, name: `Revente CRUD ${stamp}`, description: 'Autoclave de test e2e en bon état, révisé l’an dernier, vendu avec ses accessoires.', condition: 'used', basePrice: 15000 } });
+    // deux photos exigées pour la vérification
+    await doc(`/api/equip/my-resales/${r.id}/photos`, { form: await photo() });
     await doc(`/api/equip/my-resales/${r.id}/photos`, { form: await photo() });
     await doc(`/api/equip/my-resales/${r.id}/submit`, { method: 'POST' });
     await staff(`/api/admin/equip/resales/${r.id}/verify`, { method: 'POST', body: { decision: 'reject', reason: 'Indiquez l’année d’achat.' } });
@@ -447,7 +449,7 @@ const flows = {
     const city = psql(`select city from listings where id='${id}'`);
     const p = await staff('/api/admin/promotions', { method: 'POST', body: { listingId: id, kind: 'editorial', priority: 10, endsAt: new Date(Date.now() + 7 * 86400_000).toISOString() } });
     const inBlock = async () => {
-      await load(`/immo?ville=${encodeURIComponent(city)}`);
+      await load(`/immo?city=${encodeURIComponent(city)}`);
       return page.evaluate((t) => [...document.querySelectorAll('[data-featured-list] li')].some((li) => li.innerText.includes(t)), title);
     };
     // Rotation pondérée : jusqu'à 3 annonces affichées parmi les éligibles ; on vérifie l'éligibilité par l'API puis l'affichage
