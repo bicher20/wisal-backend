@@ -39,9 +39,12 @@ import { notify } from '../notifications/notifications.service.js';
 import { uniqueSlug } from '../../shared/utils/slug.js';
 import { resolveUserTags, setContentTags, tagsOfOne } from '../tags/tags.service.js';
 import { auditChange } from './admin-content.audit.js';
+import { MORE_TRASH_TYPES } from './admin-content.trash-types.js';
+import { putInTrash, TRASH_DAYS, trashOf } from './admin-content.trash.js';
+
+export { TRASH_DAYS };
 import { LISTING_RUBRICS, type ListingRubric, type ListingQuery, type CourseQuery, rubricSchemas } from './admin-content.schema.js';
 
-export const TRASH_DAYS = 30;
 /** Tags dérivés des champs structurés (mêmes clés que les routes des rubriques). */
 const specialtyKeys = (list: unknown) => (Array.isArray(list) ? list.map((k) => `career.specialty:${String(k)}`) : undefined);
 const themeKeys = (theme: unknown) => (typeof theme === 'string' ? [`academy.theme:${theme}`] : undefined);
@@ -98,20 +101,6 @@ async function ownerOr400(db: DbOrTx, ownerId: string) {
 
 // ======================================================================= Corbeille (commun)
 
-async function trashOf(db: DbOrTx, targetType: string, targetId: string) {
-  const [t] = await db.select().from(contentTrash).where(and(eq(contentTrash.targetType, targetType), eq(contentTrash.targetId, targetId)));
-  return t ?? null;
-}
-
-async function putInTrash(tx: DbOrTx, e: { targetType: string; targetId: string; rubric: string; title: string; previousStatus: string; reason?: string | undefined; snapshot: unknown; actorId: string }) {
-  if (await trashOf(tx, e.targetType, e.targetId)) throw AppError.conflict('ALREADY_IN_TRASH', 'Ce contenu est déjà dans la corbeille.');
-  const [t] = await tx
-    .insert(contentTrash)
-    .values({ targetType: e.targetType, targetId: e.targetId, rubric: e.rubric, title: e.title, previousStatus: e.previousStatus, reason: e.reason ?? null, snapshot: e.snapshot as object, deletedById: e.actorId, purgeAfter: new Date(Date.now() + TRASH_DAYS * DAY) })
-    .returning();
-  return t!;
-}
-
 export async function listTrash(db: Db, q: { type?: string | undefined; rubric?: string | undefined; q?: string | undefined; limit: number; offset: number }) {
   const where = and(q.type ? eq(contentTrash.targetType, q.type) : undefined, q.rubric ? eq(contentTrash.rubric, q.rubric) : undefined, q.q ? ilike(contentTrash.title, like(q.q)) : undefined);
   const [rows, [total]] = await Promise.all([
@@ -133,6 +122,8 @@ export async function restoreFromTrash(db: Db, trashId: string, actorId: string,
   if (t.targetType === 'listing') return restoreListing(db, t.targetId, actorId, ip);
   if (t.targetType === 'academy_course') return restoreCourse(db, t.targetId, actorId, ip);
   if (t.targetType === 'cms_page') return restorePage(db, t.targetId, actorId, ip);
+  const more = MORE_TRASH_TYPES[t.targetType];
+  if (more) return more.restore(db, t.targetId, actorId, ip);
   throw AppError.badRequest('UNKNOWN_TYPE', 'Type de contenu inconnu.');
 }
 
@@ -142,6 +133,8 @@ export async function purgeFromTrash(db: Db, trashId: string, actorId: string | 
   if (t.targetType === 'listing') await purgeListing(db, t, actorId, ip);
   else if (t.targetType === 'academy_course') await purgeCourse(db, t, actorId, ip);
   else if (t.targetType === 'cms_page') await purgePage(db, t, actorId, ip);
+  else if (MORE_TRASH_TYPES[t.targetType]) await MORE_TRASH_TYPES[t.targetType]!.purge(db, t, actorId, ip);
+  else throw AppError.badRequest('UNKNOWN_TYPE', 'Type de contenu inconnu.');
   return { purged: true };
 }
 

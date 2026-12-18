@@ -25,6 +25,7 @@ import {
 } from './equip.schema.js';
 import * as svc from './equip.service.js';
 import { archiveProduct, deleteProduct, republishProduct } from '../listings/listings.delete.js';
+import * as trashSvc from '../admin-content/admin-content.catalog.js';
 
 const idParams = z.object({ id: z.uuid() });
 const photoUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_IMAGE_BYTES, files: 10, fields: 5 } });
@@ -174,6 +175,7 @@ const adminList = z.object({
   status: z.enum(['draft', 'pending_review', 'published', 'rejected', 'archived']).optional(),
   seller: z.enum(['wisal', 'practitioner']).optional(),
   q: z.string().trim().max(100).optional(),
+  trash: z.enum(['exclude', 'only']).default('exclude'),
   limit: z.coerce.number().int().min(1).max(200).default(50),
   offset: z.coerce.number().int().min(0).default(0),
 });
@@ -221,3 +223,22 @@ adminEquipRouter.post(
     res.json({ id: p.id, status: p.status, verifiedByWisal: p.verifiedByWisal });
   },
 );
+
+// Équipe Wisal (ADMIN-CRUD-2) : revente au nom d'un praticien, suppression douce (corbeille 30 jours) et restauration
+const trashReason = z.strictObject({ reason: z.string().trim().min(3).max(500).optional() });
+adminEquipRouter.post('/resales', catalog, validate({ body: resaleSchema.extend({ ownerId: z.uuid() }).strict() }), async (req, res) => {
+  const p = await trashSvc.createResaleForPractitioner(db, req.body, req.auth!.userId, req.ip);
+  res.status(201).json({ id: p.id, slug: p.slug, status: p.status });
+});
+adminEquipRouter.post('/resales/:id/submit', catalog, validate({ params: idParams }), async (req, res) => {
+  const p = await trashSvc.submitResaleByStaff(db, String(req.params.id), req.auth!.userId, req.ip);
+  res.json({ id: p.id, status: p.status });
+});
+adminEquipRouter.delete('/products/:id', catalog, validate({ params: idParams, body: trashReason }), async (req, res) => {
+  const p = await trashSvc.trashEquipProduct(db, String(req.params.id), req.body?.reason, req.auth!.userId, req.ip);
+  res.json({ id: p.id, status: p.status, inTrash: true });
+});
+adminEquipRouter.post('/products/:id/restore', catalog, validate({ params: idParams }), async (req, res) => {
+  const p = await trashSvc.restoreEquipProduct(db, String(req.params.id), req.auth!.userId, req.ip);
+  res.json({ id: p.id, status: p.status });
+});
