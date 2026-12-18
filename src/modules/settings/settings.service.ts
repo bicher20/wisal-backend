@@ -17,6 +17,20 @@ const teamCategorySchema = z.object({
 });
 
 export const SETTINGS = {
+  /**
+   * Plafonds d'envoi d'e-mails (offre gratuite Resend : 100/jour, 3 000/mois ; passage en Pro = relever les plafonds).
+   * lowDeferPct : au-delà de ce % du plafond du jour, les e-mails de priorité faible sont reportés au lendemain.
+   * alertPct : alerte de l'équipe (centre de notifications) au franchissement de ce % du jour ou du mois.
+   */
+  'emails.quota': {
+    schema: z.object({
+      dailyCap: z.number().int().min(1).max(1_000_000),
+      monthlyCap: z.number().int().min(1).max(10_000_000),
+      lowDeferPct: z.number().int().min(10).max(100),
+      alertPct: z.number().int().min(10).max(100),
+    }),
+    default: { dailyCap: 100, monthlyCap: 3000, lowDeferPct: 80, alertPct: 80 },
+  },
   /** Career : relance du recruteur quand une candidature reste sans réponse (jours). */
   'career.applicationReminderDays': { schema: z.number().int().min(1).max(30), default: 3 },
   'credits.welcome': { schema: z.number().int().min(0).max(1000), default: 5 },
@@ -151,6 +165,8 @@ export const SETTINGS = {
       daily_summary: teamCategorySchema,
       /** Cartes : seuil du quota gratuit Google atteint. Absent des réglages enregistrés avant son ajout : reprend « Résumé quotidien ». */
       map_quota: teamCategorySchema.optional(),
+      /** E-mails : seuil d'alerte du plafond Resend (jour ou mois) atteint. Absent : reprend « Résumé quotidien ». */
+      email_quota: teamCategorySchema.optional(),
     }),
     default: {
       new_lead: { enabled: true, recipients: [] },
@@ -158,7 +174,8 @@ export const SETTINGS = {
       chat_message: { enabled: true, recipients: [] },
       daily_summary: { enabled: true, recipients: [] },
       map_quota: { enabled: true, recipients: [] },
-    } as Record<'new_lead' | 'overdue_callback' | 'chat_message' | 'daily_summary' | 'map_quota', { enabled: boolean; recipients: string[] }>,
+      email_quota: { enabled: true, recipients: [] },
+    } as Record<'new_lead' | 'overdue_callback' | 'chat_message' | 'daily_summary' | 'map_quota' | 'email_quota', { enabled: boolean; recipients: string[] }>,
   },
   /** Nombre d'annonces « À la une » affichées au-dessus des résultats (0 = encart masqué). */
   /** Titre et description SEO par rubrique (pages d'accueil des rubriques), modifiables par la rédaction. */

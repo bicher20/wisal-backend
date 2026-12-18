@@ -983,3 +983,4 @@ export * from './schema/tags.js';
 export * from './schema/taxonomy.js';
 
 export * from './schema/admin-content.js';
+export * from './schema/emails.js';
