@@ -59,19 +59,37 @@ export const valuationLimiter = rateLimit({
   keyGenerator: (req) => ipKeyGenerator(req.ip ?? ''),
 });
 
-/** Limite renforcée : connexion, inscription, OTP, mot de passe oublié. Clé = IP + email. */
-export const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: isTest ? 1000 : 10,
-  standardHeaders: 'draft-8',
-  legacyHeaders: false,
-  message,
-  store: store('auth'),
-  keyGenerator: (req) => {
-    const email = typeof req.body?.email === 'string' ? req.body.email.toLowerCase().trim() : '';
-    return `${ipKeyGenerator(req.ip ?? '')}|${email}`;
-  },
-});
+/** Identité du compte visé quand la requête ne contient ni email ni session (ex. défi de connexion signé). */
+export type AuthIdentity = (req: Request) => Promise<string | undefined> | string | undefined;
+
+/**
+ * Clé de la limite renforcée : IP + identité du compte visé, pour qu'une IP partagée (réseau d'une faculté,
+ * d'un centre dentaire, NAT d'opérateur) ne bloque pas tous ses utilisateurs à la fois.
+ * Identité = email du corps, sinon utilisateur connecté (requireAuth avant le limiteur), sinon `identify`
+ * (compte du défi de connexion). Sans identité : IP seule, comme avant.
+ */
+export async function authLimitKey(req: Request, identify?: AuthIdentity): Promise<string> {
+  const ip = ipKeyGenerator(req.ip ?? '');
+  const email = typeof req.body?.email === 'string' ? req.body.email.toLowerCase().trim() : '';
+  if (email) return `${ip}|${email}`;
+  if (req.auth?.userId) return `${ip}|u:${req.auth.userId}`;
+  const id = identify ? await Promise.resolve(identify(req)).catch(() => undefined) : undefined;
+  return id ? `${ip}|u:${id}` : `${ip}|`;
+}
+
+/** Limite renforcée : connexion, inscription, OTP, mot de passe oublié, actions sensibles. 10 / 15 min par IP et par compte. */
+export function createAuthLimiter(identify?: AuthIdentity, limit = isTest ? 1000 : 10) {
+  return rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message,
+    store: store('auth'),
+    keyGenerator: (req) => authLimitKey(req, identify),
+  });
+}
+export const authLimiter = createAuthLimiter();
 
 /** Contact d'annonce sans compte : par adresse IP (plusieurs visiteurs peuvent partager une IP). */
 export const guestContactIpLimiter = rateLimit({

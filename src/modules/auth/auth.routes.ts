@@ -1,19 +1,21 @@
 import { Router } from 'express';
 import { requireAuth } from '../../shared/middlewares/auth.js';
-import { authLimiter } from '../../shared/middlewares/rateLimit.js';
+import { authLimiter, createAuthLimiter } from '../../shared/middlewares/rateLimit.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import * as c from './auth.controller.js';
 import { forgotSchema, googleCompleteSchema, googleSchema, loginSchema, registerSchema, resendSchema, resetSchema, secondStepSchema, verifyEmailSchema } from './auth.schema.js';
 
 export const authRouter = Router();
+/** Seconde étape de connexion (code seul) : limite comptée par IP et par compte du défi signé. */
+const challengeLimiter = createAuthLimiter(c.challengeUserId);
 
 authRouter.get('/csrf', c.csrf);
 authRouter.post('/register', authLimiter, validate({ body: registerSchema }), c.register);
 authRouter.post('/verify-email', authLimiter, validate({ body: verifyEmailSchema }), c.verifyEmail);
 authRouter.post('/resend-verification', authLimiter, validate({ body: resendSchema }), c.resendVerification);
 authRouter.post('/login', authLimiter, validate({ body: loginSchema }), c.login);
-authRouter.post('/login/verify', authLimiter, validate({ body: secondStepSchema }), c.loginVerify);
-authRouter.post('/login/resend', authLimiter, c.loginResend);
+authRouter.post('/login/verify', challengeLimiter, validate({ body: secondStepSchema }), c.loginVerify);
+authRouter.post('/login/resend', challengeLimiter, c.loginResend);
 authRouter.post('/mfa/setup', requireAuth, c.mfaSetup);
 authRouter.post('/mfa/enable', requireAuth, authLimiter, validate({ body: secondStepSchema }), c.mfaEnable);
 authRouter.post('/google', authLimiter, validate({ body: googleSchema }), c.google);

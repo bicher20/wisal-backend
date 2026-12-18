@@ -385,6 +385,12 @@ Décision prise d’après les leaders (Mubawab, Zillow, SeLoger) : un visiteur 
 - Il reçoit un accusé de réception qui l’invite à créer son compte (modèle modifiable `guest_lead_ack`). L’alerte équipe et le CRM affichent ses coordonnées, avec la mention « sans compte ».
 - Le parcours connecté ne change pas.
 
+## 18/12/2026 — Limite renforcée par IP et par compte (correctif e2e)
+
+- La limite renforcée (10 essais / 15 min : connexion, codes, activation de la double authentification, candidature Career, déblocage de CV, mot de passe…) est comptée **par IP et par compte visé** : email du formulaire, sinon utilisateur connecté, sinon compte du défi de connexion signé (`/login/verify`, `/login/resend`).
+- Avant, les routes sans email dans le corps partageaient un seul compteur par IP : derrière un réseau commun (faculté, centre dentaire, NAT d’opérateur), 10 actions bloquaient tous les utilisateurs pendant 15 min.
+- Sans identité lisible, le compteur reste commun à l’IP (comportement inchangé). La limite de 5 essais par code à usage unique s’applique toujours.
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.
