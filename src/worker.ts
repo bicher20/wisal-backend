@@ -17,6 +17,7 @@ import './modules/supply/supply.service.js';
 import { deliverMail, type Mail } from './shared/email/mailer.js';
 import { QUEUES } from './shared/jobs/queues.js';
 import { bullConnection } from './shared/jobs/redis.js';
+import { callSiteRevalidate, SITE_QUEUE } from './shared/revalidate.js';
 import { logger } from './shared/utils/logger.js';
 
 /**
@@ -49,6 +50,9 @@ const leadsWorker = new Worker<{ leadId?: string }>(
   },
   { connection: bullConnection, concurrency: 5 },
 );
+// Revalidation du site après publication (reprises exponentielles en cas d'échec)
+const siteWorker = new Worker<{ tags: string[] }>(SITE_QUEUE, async (job) => callSiteRevalidate(job.data.tags), { connection: bullConnection, concurrency: 2 });
+siteWorker.on('failed', (job, err) => logger.warn({ err, jobId: job?.id }, 'Échec revalidation du site'));
 leadsWorker.on('failed', (job, err) => logger.error({ err, jobId: job?.id, name: job?.name }, 'Échec tâche leads'));
 void registerRecurringJobs().catch((err) => logger.error({ err }, 'Planification des tâches récurrentes'));
 void registerAcademyJobs().catch((err) => logger.error({ err }, 'Planification des rappels Academy'));
@@ -70,7 +74,7 @@ logger.info('Worker Wisal démarré');
 
 async function shutdown() {
   stopping = true;
-  await Promise.allSettled([emailWorker.close(), leadsWorker.close()]);
+  await Promise.allSettled([emailWorker.close(), leadsWorker.close(), siteWorker.close()]);
   await pool.end();
   process.exit(0);
 }

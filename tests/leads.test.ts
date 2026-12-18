@@ -220,3 +220,17 @@ describe('règles d’attribution', () => {
     expect(patched.body).toMatchObject({ city: 'Rabat', priority: 5, active: false });
   });
 });
+
+describe('espace personnel : détail d’une demande', () => {
+  it('liste avec intitulé, détail réservé à l’auteur, pièces ajoutables pour un financement', async () => {
+    const dr = await registeredAgent();
+    const other = await registeredAgent({ email: 'autre@example.ma' });
+    const { body } = await dr.post('/api/leads', leadBody()).expect(201);
+    const mine = await dr.get('/api/leads/mine');
+    expect(mine.body.items[0].title).toBe('Demande de financement');
+    const detail = await dr.get(`/api/leads/mine/${body.id}`);
+    expect(detail.status).toBe(200);
+    expect(detail.body).toMatchObject({ reference: body.reference, rubric: 'finance', status: 'received', canAddDocuments: true, documents: [], data: { montant: 350000 } });
+    expect((await other.get(`/api/leads/mine/${body.id}`)).status).toBe(404);
+  });
+});

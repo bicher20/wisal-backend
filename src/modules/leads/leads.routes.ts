@@ -1,9 +1,11 @@
+import { randomBytes } from 'node:crypto';
 import { Router } from 'express';
 import { asc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../../db/client.js';
 import { leadLostReasons, leadRoutingRules, leadStages } from '../../db/schema.js';
-import { requireAuth } from '../../shared/middlewares/auth.js';
+import { optionalAuth, requireAuth } from '../../shared/middlewares/auth.js';
+import { guestContactEmailLimiter, guestContactIpLimiter } from '../../shared/middlewares/rateLimit.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
@@ -13,6 +15,7 @@ import {
   adminListQuery,
   assignSchema,
   createLeadSchema,
+  guestLeadSchema,
   lostReasonUpsertSchema,
   routingRulePatchSchema,
   routingRuleSchema,
@@ -26,15 +29,42 @@ const idParams = z.object({ id: z.uuid() });
 
 // ------------------------------------------------------------ Côté praticien
 export const leadsRouter = Router();
-leadsRouter.use(requireAuth);
 
-leadsRouter.post('/', validate({ body: createLeadSchema }), async (req, res) => {
-  const lead = await svc.createLead(db, req.auth!.userId, req.body);
-  res.status(201).json({ id: lead.id, reference: lead.reference });
+/**
+ * Nouvelle demande. Connecté : tout type. Visiteur : seulement les types de GUEST_LEAD_TYPES
+ * (ex. cession_cabinet), avec { name, email, phone }, limité par IP et par email, champ piège `website`.
+ */
+leadsRouter.post(
+  '/',
+  optionalAuth,
+  (req, res, next) => (req.auth ? next() : guestContactIpLimiter(req, res, next)),
+  (req, res, next) => validate({ body: req.auth ? createLeadSchema : guestLeadSchema })(req, res, next),
+  (req, res, next) => (req.auth ? next() : guestContactEmailLimiter(req, res, next)),
+  async (req, res) => {
+    if (req.auth) {
+      const lead = await svc.createLead(db, req.auth.userId, req.body);
+      res.status(201).json({ id: lead.id, reference: lead.reference });
+      return;
+    }
+    const { name, email, phone, website, ...input } = req.body as z.infer<typeof guestLeadSchema>;
+    if (website) {
+      // Robot : même réponse qu'un succès, rien n'est créé
+      res.status(202).json({ id: null, reference: `WSL-${new Date().getFullYear()}-${randomBytes(3).toString('hex').toUpperCase()}` });
+      return;
+    }
+    const lead = await svc.createLead(db, { name, email, phone }, input);
+    res.status(201).json({ id: null, reference: lead.reference });
+  },
+);
+
+leadsRouter.get('/mine', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  res.json({ items: await svc.listMyLeads(db, req.auth!.userId) });
 });
 
-leadsRouter.get('/mine', async (req, res) => {
-  res.json({ items: await svc.listMyLeads(db, req.auth!.userId) });
+leadsRouter.get('/mine/:id', requireAuth, validate({ params: idParams }), async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  res.json(await svc.getMyLead(db, req.auth!.userId, String(req.params.id)));
 });
 
 // ------------------------------------------------------------ CRM (équipe Wisal)

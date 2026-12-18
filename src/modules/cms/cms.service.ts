@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, lte, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { cmsMenus, cmsPages, cmsPageVersions, emailTemplates, listings, products } from '../../db/schema.js';
+import { cmsTags, requestSiteRevalidation } from '../../shared/revalidate.js';
 import { storage } from '../../shared/storage/storage.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
@@ -34,7 +35,7 @@ export async function createPage(db: Db, data: Omit<typeof cmsPages.$inferInsert
 }
 
 export async function updatePage(db: Db, id: string, data: Partial<typeof cmsPages.$inferInsert>, actorId: string) {
-  return db.transaction(async (tx) => {
+  const updated = await db.transaction(async (tx) => {
     const [current] = await tx.select().from(cmsPages).where(eq(cmsPages.id, id)).for('update');
     if (!current) throw AppError.notFound('Page introuvable.');
     if (data.slug && data.slug !== current.slug) {
@@ -44,8 +45,11 @@ export async function updatePage(db: Db, id: string, data: Partial<typeof cmsPag
     const [p] = await tx.update(cmsPages).set({ ...data, version: current.version + 1, updatedById: actorId }).where(eq(cmsPages.id, id)).returning();
     await saveVersion(tx, p!, actorId);
     await audit(tx, { actorId, action: 'cms.page_updated', targetType: 'cms_page', targetId: id, meta: { version: p!.version } });
-    return p!;
+    return { page: p!, previousSlug: current.slug, wasPublished: current.status === 'published' };
   });
+  // Page déjà en ligne modifiée : le site doit servir la nouvelle version (et oublier l'ancienne adresse)
+  if (updated.wasPublished) await requestSiteRevalidation([...cmsTags(updated.page), ...cmsTags({ type: updated.page.type, slug: updated.previousSlug })]);
+  return updated.page;
 }
 
 export async function listVersions(db: Db, id: string) {
@@ -71,6 +75,7 @@ export async function setPublication(db: Db, id: string, action: 'publish' | 'sc
   const [p] = await db.update(cmsPages).set(values).where(eq(cmsPages.id, id)).returning();
   if (!p) throw AppError.notFound('Page introuvable.');
   await audit(db, { actorId, action: `cms.page_${action}`, targetType: 'cms_page', targetId: id, meta: publishAt ? { publishAt } : undefined });
+  if (action !== 'schedule') await requestSiteRevalidation(cmsTags(p));
   return p;
 }
 
@@ -80,7 +85,8 @@ export async function publishScheduled(db: Db): Promise<number> {
     .update(cmsPages)
     .set({ status: 'published', publishedAt: sql`coalesce(${cmsPages.publishAt}, now())` })
     .where(and(eq(cmsPages.status, 'scheduled'), lte(cmsPages.publishAt, new Date())))
-    .returning({ id: cmsPages.id });
+    .returning({ id: cmsPages.id, type: cmsPages.type, slug: cmsPages.slug });
+  if (rows.length) await requestSiteRevalidation(rows.flatMap(cmsTags));
   return rows.length;
 }
 

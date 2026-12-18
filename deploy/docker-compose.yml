@@ -19,6 +19,10 @@ x-backend-env: &backend-env
   STORAGE_LOCAL_ROOT: /app/storage
   CLAMAV_HOST: clamav
   NODE_ENV: production
+  # Caddy est le seul proxy devant l'API : 1 saut de confiance pour l'adresse IP réelle
+  TRUST_PROXY_HOPS: "1"
+  # Le worker appelle la route de revalidation du site par le réseau interne
+  SITE_REVALIDATE_URL: http://front:3000/api/revalidate
 
 services:
   postgres:
@@ -67,6 +71,14 @@ services:
   clamav:
     image: clamav/clamav:1.4
     restart: unless-stopped
+    # Flux acceptés jusqu'à 60 Mo (fichiers Lab de 50 Mo ; 25 Mo par défaut dans clamd), puis démarrage normal de l'image
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        sed -i -E '/^#?[[:space:]]*StreamMaxLength/d' /etc/clamav/clamd.conf
+        echo 'StreamMaxLength 60M' >> /etc/clamav/clamd.conf
+        exec /init
     volumes:
       - clamdb:/var/lib/clamav
     healthcheck:
@@ -176,6 +188,10 @@ services:
     restart: unless-stopped
     environment:
       API_INTERNAL_URL: http://api:4000
+      # Rendus serveur : jeton partagé avec l'API (exemption de la limite globale), jamais exposé au navigateur
+      API_INTERNAL_TOKEN: ${API_INTERNAL_TOKEN:-}
+      # Revalidation immédiate des pages après publication dans le CMS (appelée par le worker)
+      REVALIDATE_TOKEN: ${REVALIDATE_TOKEN:-}
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/connexion || exit 1"]
       interval: 30s
@@ -189,7 +205,34 @@ services:
         limits: { memory: 768M }
     logging: *logging
 
-  # L'admin (wisal-admin) n'est pas encore développé : admin.<domaine> affiche une page d'attente (Caddyfile).
+  # Back-office (wisal-admin, Next.js, port 3200). Comme le site, les NEXT_PUBLIC_* sont figées à la construction :
+  # l'image est construite sur le VPS depuis le dépôt wisal-admin cloné à côté de wisal-backend
+  # (l'image générique de la CI, ghcr.io/bicher20/wisal-admin, sert aux tests et ne connaît pas le domaine).
+  admin:
+    image: ghcr.io/bicher20/wisal-admin:${WISAL_ADMIN_VERSION:-local}
+    build:
+      context: ${WISAL_ADMIN_DIR:-../../wisal-admin}
+      args:
+        NEXT_PUBLIC_API_URL: https://api.${WISAL_DOMAIN:?WISAL_DOMAIN manquant}
+        NEXT_PUBLIC_SITE_URL: https://${WISAL_DOMAIN:?WISAL_DOMAIN manquant}
+        NEXT_PUBLIC_MEDIA_URL: https://media.${WISAL_DOMAIN:?WISAL_DOMAIN manquant}
+    pull_policy: build
+    restart: unless-stopped
+    environment:
+      API_INTERNAL_URL: http://api:4000
+      PORT: "3200"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3200/connexion || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    depends_on:
+      api: { condition: service_healthy }
+    deploy:
+      resources:
+        limits: { memory: 512M }
+    logging: *logging
 
   caddy:
     image: caddy:2.10-alpine
@@ -215,6 +258,7 @@ services:
     depends_on:
       api: { condition: service_healthy }
       front: { condition: service_started }
+      admin: { condition: service_started }
     deploy:
       resources:
         limits: { memory: 256M }

@@ -30,7 +30,8 @@ www.{$WISAL_DOMAIN} {
 	redir https://{$WISAL_DOMAIN}{uri} permanent
 }
 
-# API : jusqu'à 10 photos de 10 Mo par envoi, documents privés de 25 Mo
+# API : jusqu'à 10 photos de 10 Mo par envoi, documents privés de 25 Mo, fichiers Lab de 50 Mo
+# (ClamAV accepte des flux de 60 Mo : voir le service clamav du compose)
 api.{$WISAL_DOMAIN} {
 	import securite
 	encode zstd gzip
@@ -55,9 +56,13 @@ media.{$WISAL_DOMAIN} {
 	}
 }
 
-# Back-office : réservé (application wisal-admin à venir). Non indexé.
+# Back-office (wisal-admin). Jamais indexé ; les envois de fichiers passent par api.{$WISAL_DOMAIN}.
 admin.{$WISAL_DOMAIN} {
 	import securite
+	encode zstd gzip
 	header X-Robots-Tag "noindex, nofollow"
-	respond "Wisal — espace d'administration bientôt disponible." 503
+	request_body {
+		max_size 2MB
+	}
+	reverse_proxy admin:3200
 }

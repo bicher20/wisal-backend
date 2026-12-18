@@ -12,6 +12,19 @@ const schema = z
     WEB_URL: z.url(),
     ADMIN_URL: z.url(),
     COOKIE_DOMAIN: z.string().optional().transform((v) => (v ? v : undefined)),
+    /**
+     * Jeton partagé avec le serveur du site (rendu côté serveur) : ses requêtes portent l'en-tête
+     * X-Wisal-Internal et échappent à la limite globale (elles viennent toutes de la même IP).
+     */
+    API_INTERNAL_TOKEN: z.string().min(32, 'API_INTERNAL_TOKEN : 32 caractères minimum').optional().or(z.literal('').transform(() => undefined)),
+    /**
+     * Nombre de proxys de confiance devant l'API (Express « trust proxy »). Production : 1 (Caddy).
+     * L'IP du visiteur est lue dans X-Forwarded-For uniquement au-delà de ces proxys.
+     */
+    TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(1),
+    /** Revalidation immédiate du site après publication d'un contenu (route /api/revalidate du site). */
+    SITE_REVALIDATE_URL: z.url().optional().or(z.literal('').transform(() => undefined)),
+    REVALIDATE_TOKEN: z.string().min(32, 'REVALIDATE_TOKEN : 32 caractères minimum').optional().or(z.literal('').transform(() => undefined)),
 
     DATABASE_URL: z.string().startsWith('postgres'),
     REDIS_URL: z.string().startsWith('redis'),

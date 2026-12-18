@@ -13,7 +13,8 @@ import { enqueueTuples, PLATFORM, userRef } from '../authz/authz.service.js';
 import { notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { scheduleSlaCheck } from './leads.jobs.js';
-import { RUBRIC_LABELS, type CreateLeadInput, type Rubric } from './leads.schema.js';
+import { LEAD_TYPE_LABELS, RUBRIC_LABELS, type CreateLeadInput, type Rubric } from './leads.schema.js';
+import { listDocuments } from '../documents/documents.service.js';
 import { renderEmailTemplate } from '../cms/cms.service.js';
 import { env } from '../../config/env.js';
 
@@ -334,9 +335,32 @@ export async function getLead(db: Db, leadId: string) {
 }
 
 /** Vue praticien : ses demandes avec un statut simple. */
+function leadTitle(r: { rubric: Rubric; type: string; data: unknown }) {
+  const d = (r.data ?? {}) as { listingTitle?: unknown; products?: { name?: unknown }[]; title?: unknown };
+  const label = LEAD_TYPE_LABELS[r.type] ?? `Demande ${RUBRIC_LABELS[r.rubric]}`;
+  const subject =
+    typeof d.listingTitle === 'string' ? d.listingTitle
+    : Array.isArray(d.products) && typeof d.products[0]?.name === 'string' ? d.products[0].name + (d.products.length > 1 ? ` (+${d.products.length - 1})` : '')
+    : typeof d.title === 'string' ? d.title
+    : null;
+  return subject ? `${label} — ${subject}`.slice(0, 200) : label;
+}
+
+function myStatus(r: { kind: string; stage: string; firstContactAt: Date | null }) {
+  return r.kind !== 'open' ? 'closed' : r.stage === 'transferred' ? 'transferred' : r.stage === 'offer' ? 'answered' : r.firstContactAt ? 'in_progress' : 'received';
+}
+
+/** Données de la demande montrées au demandeur : jamais les identifiants internes (annonceur, vendeur). */
+function publicLeadData(data: unknown): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...((data ?? {}) as Record<string, unknown>) };
+  delete out.ownerId;
+  if (Array.isArray(out.products)) out.products = (out.products as Record<string, unknown>[]).map((p) => ({ id: p.id, name: p.name, brand: p.brand }));
+  return out;
+}
+
 export async function listMyLeads(db: Db, requesterId: string) {
   const rows = await db
-    .select({ id: leads.id, reference: leads.reference, rubric: leads.rubric, type: leads.type, stage: leadStages.key, kind: leadStages.kind, firstContactAt: leads.firstContactAt, createdAt: leads.createdAt })
+    .select({ id: leads.id, reference: leads.reference, rubric: leads.rubric, type: leads.type, data: leads.data, stage: leadStages.key, kind: leadStages.kind, firstContactAt: leads.firstContactAt, createdAt: leads.createdAt })
     .from(leads)
     .innerJoin(leadStages, eq(leadStages.id, leads.stageId))
     .where(eq(leads.requesterId, requesterId))
@@ -346,10 +370,40 @@ export async function listMyLeads(db: Db, requesterId: string) {
     reference: r.reference,
     rubric: r.rubric,
     type: r.type,
+    title: leadTitle(r),
     createdAt: r.createdAt,
-    status:
-      r.kind !== 'open' ? 'closed' : r.stage === 'transferred' ? 'transferred' : r.stage === 'offer' ? 'answered' : r.firstContactAt ? 'in_progress' : 'received',
+    status: myStatus(r),
   }));
+}
+
+/** Détail d'une demande pour son auteur (espace personnel). */
+export async function getMyLead(db: Db, requesterId: string, id: string) {
+  const [r] = await db
+    .select({ l: leads, stage: leadStages.key, kind: leadStages.kind })
+    .from(leads)
+    .innerJoin(leadStages, eq(leadStages.id, leads.stageId))
+    .where(and(eq(leads.id, id), eq(leads.requesterId, requesterId)));
+  if (!r) throw AppError.notFound('Demande introuvable.');
+  const l = r.l;
+  const status = myStatus({ kind: r.kind, stage: r.stage, firstContactAt: l.firstContactAt });
+  return {
+    id: l.id,
+    reference: l.reference,
+    rubric: l.rubric,
+    rubricLabel: RUBRIC_LABELS[l.rubric],
+    type: l.type,
+    title: leadTitle(l),
+    status,
+    city: l.city,
+    message: l.message,
+    data: publicLeadData(l.data),
+    createdAt: l.createdAt,
+    firstContactAt: l.firstContactAt,
+    closedAt: l.closedAt,
+    documents: await listDocuments(db, 'lead', l.id),
+    // Pièces complémentaires : demandes de financement encore ouvertes
+    canAddDocuments: l.rubric === 'finance' && status !== 'closed',
+  };
 }
 
 /** Indicateurs du tableau de bord CRM. */

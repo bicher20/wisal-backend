@@ -260,6 +260,17 @@ function publicCard(l: Listing & { orgName?: string | null; orgVerified?: string
     ...(l.rubric === 'career'
       ? { job: { experienceLevel: d.experienceLevel ?? null, schedule: d.schedule ?? null, salaryMax: priceVisible ? (d.salaryMax ?? null) : null, salaryPeriod: priceVisible ? (d.salaryPeriod ?? null) : null, startDate: d.startDate ?? null } }
       : {}),
+    // Cession : chiffres clés non identifiants pour la carte
+    ...(anonymous ? { keyFigures: transferKeyFigures(l.details) } : {}),
+  };
+}
+
+function transferKeyFigures(details: unknown) {
+  const d = (details ?? {}) as { revenueRange?: unknown; chairs?: unknown; yearsActive?: unknown };
+  return {
+    revenueRange: typeof d.revenueRange === 'string' ? d.revenueRange : null,
+    chairs: typeof d.chairs === 'number' ? d.chairs : null,
+    yearsActive: typeof d.yearsActive === 'number' ? d.yearsActive : null,
   };
 }
 
@@ -275,6 +286,9 @@ export type SearchFilters = {
   detailsFlags?: string[];
   /** Égalité sur un champ texte de `details` (ex. niveau d'expérience d'une offre). Clés contrôlées par le schéma de la rubrique. */
   detailsEquals?: Record<string, string | undefined>;
+  /** Cession : tranche de CA et nombre minimal de fauteuils (dans details). */
+  revenueRange?: string | undefined;
+  minChairs?: number | undefined;
   q?: string | undefined;
   /** Alertes : seulement les annonces publiées après cette date. */
   publishedAfter?: Date | undefined;
@@ -299,6 +313,10 @@ async function searchConditions(db: Db, rubric: Rubric, f: SearchFilters): Promi
   if (f.publishedAfter) where.push(gt(listings.publishedAt, f.publishedAfter));
   for (const flag of f.detailsFlags ?? []) where.push(sql`(${listings.details}->>${flag})::boolean = true`);
   for (const [key, value] of Object.entries(f.detailsEquals ?? {})) if (value !== undefined) where.push(sql`${listings.details}->>${key} = ${value}`);
+  if (f.revenueRange) where.push(sql`${listings.details}->>'revenueRange' = ${f.revenueRange}`);
+  if (f.minChairs !== undefined) where.push(sql`(case when jsonb_typeof(${listings.details}->'chairs') = 'number' then (${listings.details}->>'chairs')::int else null end) >= ${f.minChairs}`);
+  // Cession : un prix masqué ne doit pas être révélé par le filtre « prix max »
+  if (rubric === 'transfer' && f.maxPrice !== undefined) where.push(sql`(${listings.details}->>'priceVisible')::boolean = true`);
   if (f.q) {
     const like = `%${f.q.replace(/[%_\\]/g, '')}%`;
     where.push(or(ilike(listings.title, like), ilike(listings.description, like), ilike(listings.district, like))!);

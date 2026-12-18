@@ -46,8 +46,9 @@ export function createApp() {
   const app = express();
 
   app.disable('x-powered-by');
-  // Derrière Caddy : une seule couche de proxy de confiance (IP réelle pour les limites)
-  app.set('trust proxy', 1);
+  // Derrière Caddy : nombre exact de proxys de confiance (TRUST_PROXY_HOPS, 1 en production).
+  // L'IP du visiteur est l'adresse ajoutée par ce proxy ; un X-Forwarded-For forgé par le client est ignoré.
+  app.set('trust proxy', env.TRUST_PROXY_HOPS);
 
   app.use(
     pinoHttp({
@@ -62,7 +63,7 @@ export function createApp() {
       origin: [env.WEB_URL, env.ADMIN_URL],
       credentials: true,
       methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'],
-      allowedHeaders: ['Content-Type', 'X-CSRF-Token', 'X-Request-Id', 'X-Cart-Token'],
+      allowedHeaders: ['Content-Type', 'X-CSRF-Token', 'X-Request-Id', 'X-Cart-Token'], // X-Wisal-Internal n'est jamais envoyé par un navigateur
       maxAge: 600,
     }),
   );

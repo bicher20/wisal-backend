@@ -6,7 +6,8 @@ import { storage } from '../../shared/storage/storage.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { uniqueSlug } from '../../shared/utils/slug.js';
 import { audit } from '../audit/audit.service.js';
-import { createLead } from '../leads/leads.service.js';
+import { createLead, type GuestContact } from '../leads/leads.service.js';
+import { CONDITIONS } from './equip.schema.js';
 import { notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { processImage } from '../uploads/images.js';
@@ -77,7 +78,16 @@ async function photosFor(db: DbOrTx, ids: string[]) {
   return map;
 }
 
-function card(p: Product, ctx: PricingCtx, photos: { small: string }[] = []) {
+type CategoryRef = { slug: string; name: string };
+
+async function categoriesFor(db: DbOrTx, ids: string[]): Promise<Map<string, CategoryRef>> {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return new Map();
+  const rows = await db.select({ id: equipCategories.id, slug: equipCategories.slug, name: equipCategories.name }).from(equipCategories).where(inArray(equipCategories.id, unique));
+  return new Map(rows.map((r) => [r.id, { slug: r.slug, name: r.name }]));
+}
+
+function card(p: Product, ctx: PricingCtx, photos: { small: string }[] = [], categories?: Map<string, CategoryRef>) {
   return {
     id: p.id,
     slug: p.slug,
@@ -85,6 +95,8 @@ function card(p: Product, ctx: PricingCtx, photos: { small: string }[] = []) {
     brand: p.brand,
     model: p.model,
     condition: p.condition,
+    conditionLabel: CONDITIONS[p.condition as keyof typeof CONDITIONS] ?? p.condition,
+    category: categories?.get(p.categoryId) ?? null,
     priceMode: p.priceMode,
     price: displayPrice(p, ctx),
     sellerType: p.sellerType,
@@ -131,8 +143,9 @@ export async function searchCatalog(
   const total = items.length;
   const pageItems = items.slice((f.page - 1) * f.perPage, f.page * f.perPage);
   const photos = await photosFor(db, pageItems.map((i) => i.p.id));
+  const cats = await categoriesFor(db, pageItems.map((i) => i.p.categoryId));
   const brands = [...new Set(rows.map((r) => r.brand).filter(Boolean))].sort() as string[];
-  return { items: pageItems.map((i) => card(i.p, ctx, photos.get(i.p.id))), total, page: f.page, perPage: f.perPage, pages: Math.ceil(total / f.perPage), brands };
+  return { items: pageItems.map((i) => card(i.p, ctx, photos.get(i.p.id), cats)), total, page: f.page, perPage: f.perPage, pages: Math.ceil(total / f.perPage), brands };
 }
 
 export async function getProduct(db: Db, slug: string, viewer?: { id: string; canManage: boolean }) {
@@ -150,15 +163,16 @@ export async function getProduct(db: Db, slug: string, viewer?: { id: string; ca
     .where(and(eq(products.categoryId, p.categoryId), eq(products.status, 'published'), ne(products.id, p.id)))
     .limit(4);
   const relPhotos = await photosFor(db, related.map((r) => r.id));
+  const cats = new Map<string, CategoryRef>(cat ? [[cat.id, { slug: cat.slug, name: cat.name }]] : []);
   return {
-    ...card(p, ctx, photos),
+    ...card(p, ctx, photos, cats),
     description: p.description,
     specs: p.specs,
     warrantyMonths: p.warrantyMonths,
     services: p.services,
     photos,
     breadcrumb: [parent, cat].filter(Boolean).map((c) => ({ slug: c!.slug, name: c!.name })),
-    related: related.map((r) => card(r, ctx, relPhotos.get(r.id))),
+    related: related.map((r) => card(r, ctx, relPhotos.get(r.id), cats)),
     ...(viewer?.canManage ? { status: p.status, basePrice: p.basePrice, coefficient: p.coefficient, sku: p.sku, source: p.source } : {}),
   };
 }
@@ -187,13 +201,13 @@ export async function compare(db: Db, ids: string[]) {
 /** Demande de devis, de démonstration ou de rappel : lead Equip traité par l'équipe Wisal (fournisseurs jamais nommés). */
 export async function requestQuote(
   db: Db,
-  userId: string,
+  who: string | GuestContact,
   input: { productIds: string[]; action: 'quote' | 'demo' | 'callback'; message?: string | undefined; city?: string | undefined; preferredSlots: string[]; wantsFinancing: boolean; partnerConsent: boolean; source: Record<string, string> },
 ) {
   const rows = await db.select().from(products).where(and(inArray(products.id, input.productIds), eq(products.status, 'published')));
   if (rows.length !== new Set(input.productIds).size) throw AppError.badRequest('UNKNOWN_PRODUCT', 'Produit introuvable dans la sélection.');
   const type = { quote: 'demande_devis', demo: 'demande_demo', callback: 'demande_rappel' }[input.action];
-  return createLead(db, userId, {
+  return createLead(db, who, {
     rubric: 'equip',
     type,
     subjectType: 'product',
