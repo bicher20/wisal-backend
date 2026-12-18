@@ -3,6 +3,7 @@
  * Règles clés : prix recalculés côté serveur, stock réservé atomiquement à la commande (jamais négatif), accès d'un invité
  * à sa commande par code + email uniquement.
  */
+import { tagFilterConditions } from '../tags/tags.service.js';
 import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { and, asc, avg, count, desc, eq, gte, ilike, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
@@ -167,6 +168,7 @@ export async function searchCatalog(db: Db, q: z.infer<typeof catalogQuery>) {
   const minPrice = sql`(select min(v.price_cents) from ${supplyVariants} v where v.product_id = ${supplyProducts.id} and v.active)`;
   if (q.prixMin !== undefined) conds.push(sql`${minPrice} >= ${q.prixMin * 100}`);
   if (q.prixMax !== undefined) conds.push(sql`${minPrice} <= ${q.prixMax * 100}`);
+  if (q.tag?.length) conds.push(...(await tagFilterConditions(db, 'product', q.tag, sql`${supplyProducts.id}`)));
   if (q.enStock) conds.push(sql`exists (select 1 from ${supplyVariants} v where v.product_id = ${supplyProducts.id} and v.active and v.stock > 0)`);
   if (q.promo)
     conds.push(

@@ -1,6 +1,7 @@
 import { env } from './config/env.js';
 import { createApp } from './app.js';
-import { pool } from './db/client.js';
+import { db, pool } from './db/client.js';
+import { startCacheRefresh } from './modules/taxonomy/taxonomy.service.js';
 import { closeQueues } from './shared/jobs/queues.js';
 import { closeLeadsQueue } from './modules/leads/leads.jobs.js';
 import { redis } from './shared/jobs/redis.js';
@@ -10,6 +11,8 @@ import { logger } from './shared/utils/logger.js';
 const server = createApp().listen(env.PORT, () => {
   logger.info(`API Wisal démarrée sur le port ${env.PORT}`);
 });
+// Catégories gérées dans l'admin : cache des codes actifs (validation et listes /meta)
+startCacheRefresh(db);
 
 // Arrêt propre : on termine les requêtes en cours avant de fermer les connexions
 function shutdown(signal: string) {

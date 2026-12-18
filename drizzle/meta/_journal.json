@@ -225,6 +225,34 @@
       "when": 1797589252444,
       "tag": "0031_lead_rubric_account",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797593989522,
+      "tag": "0032_tags",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1797594012579,
+      "tag": "0033_tags_reprise",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1797594715933,
+      "tag": "0034_taxonomy",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1797594716651,
+      "tag": "0035_taxonomy_reprise",
+      "breakpoints": true
     }
   ]
 }

@@ -1,3 +1,4 @@
+import { termLabels } from '../taxonomy/taxonomy.cache.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Router, type RequestHandler } from 'express';
 import { isExistenceProbe } from '../../shared/middlewares/probe.js';
@@ -39,7 +40,7 @@ async function loadEditable(id: string, userId: string) {
 
 // ------------------------------------------------------------ Public
 immoRouter.get('/meta', (_req, res) => {
-  res.json({ transactions: IMMO_TRANSACTIONS, categories: IMMO_CATEGORIES, priceUnits: PRICE_UNITS });
+  res.json({ transactions: termLabels('immo.transaction', IMMO_TRANSACTIONS), categories: termLabels('immo.category', IMMO_CATEGORIES), priceUnits: PRICE_UNITS });
 });
 
 immoRouter.get('/listings', validate({ query: searchImmoQuery }), async (req, res) => {

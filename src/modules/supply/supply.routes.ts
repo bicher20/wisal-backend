@@ -1,3 +1,4 @@
+import * as tagsSvc from '../tags/tags.service.js';
 import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import { RedisStore, type RedisReply } from 'rate-limit-redis';
 import { Router, type Request, type Response } from 'express';
@@ -76,7 +77,8 @@ supplyRouter.get('/products', validate({ query: catalogQuery }), async (req, res
 
 supplyRouter.get('/products/:slug', optionalAuth, validate({ params: productSlug }), async (req, res) => {
   const v = req.auth ? { userId: req.auth.userId, canManage: await check(req.auth.userId, 'can_manage_catalog', PLATFORM) } : undefined;
-  res.json(await svc.getProduct(db, String(req.params.slug), v));
+  const p = await svc.getProduct(db, String(req.params.slug), v);
+  res.json({ ...p, tagItems: await tagsSvc.tagsOfOne(db, 'product', p.id) });
 });
 
 supplyRouter.post('/products/:slug/reviews', requireAuth, validate({ params: productSlug, body: reviewSchema }), async (req, res) => {
@@ -211,13 +213,21 @@ adminSupplyRouter.get('/products', catalog, validate({ query: z.object({ page: z
   res.json({ items: await admin.adminListProducts(db, (req.validatedQuery as { page: number }).page) });
 });
 adminSupplyRouter.post('/products', catalog, validate({ body: productInput }), async (req, res) => {
-  res.status(201).json(await admin.createProduct(db, req.body, req.auth!.userId));
+  const { tags, ...input } = req.body as z.infer<typeof productInput>;
+  const chosen = tags ? await tagsSvc.resolveStaffTags(db, 'product', tags, 'clinical_use', req.auth!.userId) : undefined;
+  const p = await admin.createProduct(db, input, req.auth!.userId);
+  if (chosen) await tagsSvc.setContentTags(db, 'product', p.id, { manual: chosen });
+  res.status(201).json(p);
 });
 adminSupplyRouter.get('/products/:id', catalog, validate({ params: id }), async (req, res) => {
-  res.json(await admin.adminGetProduct(db, String(req.params.id)));
+  res.json({ ...(await admin.adminGetProduct(db, String(req.params.id))), tagItems: await tagsSvc.tagsOfOne(db, 'product', String(req.params.id)) });
 });
 adminSupplyRouter.patch('/products/:id', catalog, validate({ params: id, body: productUpdate }), async (req, res) => {
-  res.json(await admin.updateProduct(db, String(req.params.id), req.body, req.auth!.userId));
+  const { tags, ...input } = req.body as z.infer<typeof productUpdate>;
+  const chosen = tags ? await tagsSvc.resolveStaffTags(db, 'product', tags, 'clinical_use', req.auth!.userId) : undefined;
+  const p = await admin.updateProduct(db, String(req.params.id), input, req.auth!.userId);
+  if (chosen) await tagsSvc.setContentTags(db, 'product', String(req.params.id), { manual: chosen });
+  res.json(p);
 });
 adminSupplyRouter.delete('/products/:id', catalog, validate({ params: id }), async (req, res) => {
   res.json(await admin.deleteProduct(db, String(req.params.id), req.auth!.userId));

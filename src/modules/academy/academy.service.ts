@@ -1,3 +1,4 @@
+import { tagFilterConditions } from '../tags/tags.service.js';
 import { and, asc, desc, eq, gt, inArray, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import {
@@ -261,6 +262,7 @@ export async function searchCourses(db: Db, q: CatalogQuery) {
   if (q.theme) where.push(eq(academyCourses.theme, q.theme));
   if (q.format) where.push(eq(academyCourses.format, q.format));
   if (q.audience) where.push(sql`${q.audience} = any(${academyCourses.audiences})`);
+  if (q.tag?.length) where.push(...(await tagFilterConditions(db, 'course', q.tag, sql`${academyCourses.id}`)));
   if (q.q) {
     const like = `%${q.q.replace(/[%_\\]/g, (m) => `\\${m}`)}%`;
     where.push(or(sql`${academyCourses.title} ilike ${like}`, sql`${academyCourses.summary} ilike ${like}`, sql`${academyCourses.trainers} ilike ${like}`, sql`${organizations.name} ilike ${like}`)!);

@@ -1,3 +1,4 @@
+import { termLabels } from '../taxonomy/taxonomy.cache.js';
 import { Router } from 'express';
 import multer from 'multer';
 import { eq } from 'drizzle-orm';
@@ -20,7 +21,7 @@ const DISCLAIMER = 'Simulation indicative, sans valeur d’offre. Le taux, la du
 
 financeRouter.get('/meta', async (_req, res) => {
   const rates = await getSetting(db, 'finance.indicativeRates');
-  res.json({ objects: FINANCE_OBJECTS, types: FINANCE_TYPES, situations: SITUATIONS, indicativeRates: rates, disclaimer: DISCLAIMER });
+  res.json({ objects: termLabels('finance.object', FINANCE_OBJECTS), types: FINANCE_TYPES, situations: SITUATIONS, indicativeRates: rates, disclaimer: DISCLAIMER });
 });
 
 financeRouter.get('/documents-checklist', validate({ query: z.object({ situation: z.enum(['installed', 'installing', 'student']) }) }), async (req, res) => {

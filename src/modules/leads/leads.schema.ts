@@ -77,6 +77,8 @@ export const adminListQuery = z.object({
   assignee: z.union([z.uuid(), z.literal('none'), z.literal('me')]).optional(),
   overdue: z.coerce.boolean().optional(),
   q: z.string().trim().max(100).optional(),
+  /** Étiquette interne du CRM. */
+  label: z.uuid().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
   offset: z.coerce.number().int().min(0).default(0),
 });

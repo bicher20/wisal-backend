@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { staffTagsInput, tagQueryParam } from '../tags/tags.schema.js';
 
 export const ARTICLE_TYPES = ['article', 'guide'] as const;
 export type ArticleType = (typeof ARTICLE_TYPES)[number];
@@ -12,7 +13,8 @@ const slug = z
 export const listArticlesQuery = z.object({
   type: z.enum([...ARTICLE_TYPES, 'all']).default('all'),
   category: slug.optional(),
-  tag: z.string().trim().toLowerCase().max(40).optional(),
+  /** Tags communs (`?tag=a&tag=b`). */
+  tag: tagQueryParam,
   q: z.string().trim().max(100).optional(),
   featured: z.enum(['true', 'false']).optional(),
   page: z.coerce.number().int().min(1).max(500).default(1),
@@ -32,20 +34,11 @@ export const categoryUpdate = z.strictObject({
   sortOrder: z.number().int().min(0).max(1000).optional(),
 });
 
-const tag = z
-  .string()
-  .trim()
-  .toLowerCase()
-  .min(2)
-  .max(40)
-  .regex(/^[\p{L}\p{N}][\p{L}\p{N} '’-]*$/u, 'Mot-clé : lettres, chiffres, espaces et tirets.');
 
 export const metaInput = z.strictObject({
   categoryId: z.uuid().nullable(),
-  tags: z
-    .array(tag)
-    .max(12)
-    .transform((t) => [...new Set(t)]),
+  /** Tags communs : slug existant ou nouveau libellé (créé par l'équipe dans la facette « Thème »). */
+  tags: staffTagsInput,
   sources: z.array(z.strictObject({ label: z.string().trim().min(2).max(160), url: z.url({ protocol: /^https$/ }).max(500) })).max(20),
   featured: z.boolean(),
 });

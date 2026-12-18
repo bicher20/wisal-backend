@@ -1,3 +1,4 @@
+import { cachedTerms } from '../taxonomy/taxonomy.cache.js';
 import { Router } from 'express';
 import multer from 'multer';
 import PDFDocument from 'pdfkit';
@@ -42,10 +43,18 @@ const fileUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize:
 const id = z.object({ id: z.uuid() });
 const orgParams = z.object({ orgId: z.uuid() });
 
+/** Libellés et ordre des types de travaux : taxonomie (écran « Catégories » de l'admin) ; règles (dents) : code. */
+function labWorkMeta() {
+  const terms = cachedTerms('lab.work');
+  if (!terms) return { workCategories: WORK_CATEGORIES, workTypes: WORK_TYPES };
+  const workCategories = Object.fromEntries(terms.filter((t) => !t.parentCode && t.code in WORK_CATEGORIES).map((t) => [t.code, t.label]));
+  const workTypes = Object.fromEntries(terms.filter((t) => t.parentCode && t.code in WORK_TYPES).map((t) => [t.code, { ...WORK_TYPES[t.code]!, label: t.label }]));
+  return { workCategories, workTypes };
+}
+
 labRouter.get('/meta', (_req, res) => {
   res.json({
-    workCategories: WORK_CATEGORIES,
-    workTypes: WORK_TYPES,
+    ...labWorkMeta(),
     materials: MATERIALS,
     shadeSystems: SHADE_SYSTEMS,
     statuses: ORDER_STATUSES,

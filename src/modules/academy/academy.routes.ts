@@ -27,21 +27,27 @@ import * as svc from './academy.service.js';
 const idParams = z.object({ id: z.uuid() });
 
 // ------------------------------------------------------------ Public
+import * as tagsSvc from '../tags/tags.service.js';
+import { termLabels } from '../taxonomy/taxonomy.cache.js';
+
 export const academyRouter = Router();
 
 academyRouter.get('/meta', async (_req, res) => {
   res.set('Cache-Control', 'public, max-age=300');
-  res.json({ themes: THEMES, formats: FORMATS, audiences: AUDIENCES, levels: LEVELS, languages: LANGUAGES, cities: await svc.upcomingCities(db) });
+  res.json({ themes: termLabels('academy.theme', THEMES), formats: FORMATS, audiences: AUDIENCES, levels: LEVELS, languages: LANGUAGES, cities: await svc.upcomingCities(db) });
 });
 
 academyRouter.get('/courses', validate({ query: catalogQuery }), async (req, res) => {
   res.set('Cache-Control', 'public, max-age=60');
-  res.json(await svc.searchCourses(db, req.validatedQuery as CatalogQuery));
+  const r = await svc.searchCourses(db, req.validatedQuery as CatalogQuery);
+  const map = await tagsSvc.tagsOf(db, 'course', r.items.map((i) => i.id));
+  res.json({ ...r, items: r.items.map((i) => ({ ...i, tags: map.get(i.id) ?? [] })) });
 });
 
 academyRouter.get('/courses/:slug', optionalAuth, validate({ params: z.object({ slug: z.string().regex(/^[a-z0-9-]{2,200}$/) }) }), async (req, res) => {
   res.set('Cache-Control', 'private, no-store');
-  res.json(await svc.getCourse(db, String(req.params.slug), req.auth?.userId));
+  const c = await svc.getCourse(db, String(req.params.slug), req.auth?.userId);
+  res.json({ ...c, tags: await tagsSvc.tagsOfOne(db, 'course', c.id) });
 });
 
 academyRouter.get('/sitemap', async (_req, res) => {
@@ -84,17 +90,27 @@ academyRouter.get('/manage/courses', requireAuth, async (req, res) => {
   res.json({ items: await svc.myCourses(db, req.auth!.userId) });
 });
 
+const themeKeys = (theme: string | undefined) => (theme ? [`academy.theme:${theme}`] : undefined);
+
 academyRouter.post('/manage/courses', requireAuth, validate({ body: createCourseSchema }), async (req, res) => {
-  const c = await svc.createCourse(db, req.auth!.userId, req.body);
-  res.status(201).json(c);
+  const { tags: tagSlugs, ...input } = req.body as z.infer<typeof createCourseSchema>;
+  const chosen = await tagsSvc.resolveUserTags(db, 'course', tagSlugs ?? []);
+  const c = await svc.createCourse(db, req.auth!.userId, input);
+  await tagsSvc.setContentTags(db, 'course', c.id, { manual: chosen, derivedKeys: themeKeys(c.theme) ?? [] });
+  res.status(201).json({ ...c, tags: await tagsSvc.tagsOfOne(db, 'course', c.id) });
 });
 
 academyRouter.get('/manage/courses/:id', requireAuth, validate({ params: idParams }), async (req, res) => {
-  res.json(await svc.managedCourseDetail(db, req.auth!.userId, String(req.params.id)));
+  const d = await svc.managedCourseDetail(db, req.auth!.userId, String(req.params.id));
+  res.json({ ...d, tags: await tagsSvc.tagsOfOne(db, 'course', String(req.params.id)) });
 });
 
 academyRouter.patch('/manage/courses/:id', requireAuth, validate({ params: idParams, body: updateCourseSchema }), async (req, res) => {
-  res.json(await svc.updateCourse(db, req.auth!.userId, String(req.params.id), req.body));
+  const { tags: tagSlugs, ...input } = req.body as z.infer<typeof updateCourseSchema>;
+  const chosen = tagSlugs ? await tagsSvc.resolveUserTags(db, 'course', tagSlugs) : undefined;
+  const c = await svc.updateCourse(db, req.auth!.userId, String(req.params.id), input);
+  await tagsSvc.setContentTags(db, 'course', c.id, { manual: chosen, derivedKeys: themeKeys(input.theme) });
+  res.json({ ...c, tags: await tagsSvc.tagsOfOne(db, 'course', c.id) });
 });
 
 academyRouter.post('/manage/courses/:id/submit', requireAuth, validate({ params: idParams }), async (req, res) => {

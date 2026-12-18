@@ -1,3 +1,4 @@
+import { tagFilterConditions } from '../tags/tags.service.js';
 import { randomUUID } from 'node:crypto';
 import { and, asc, count, desc, eq, gt, gte, ilike, inArray, lt, lte, isNull, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
@@ -325,6 +326,8 @@ export type SearchFilters = {
   q?: string | undefined;
   /** Alertes : seulement les annonces publiées après cette date. */
   publishedAfter?: Date | undefined;
+  /** Tags communs (slugs) : OU dans une facette, ET entre facettes. */
+  tags?: string[] | undefined;
   sort: 'recent' | 'price_asc' | 'price_desc' | 'surface_desc' | 'distance';
   /** Filtres géographiques (PostGIS) : rayon, quartier, zone de carte, polygone. */
   geo?: GeoFilters | undefined;
@@ -355,6 +358,7 @@ async function searchConditions(db: Db, rubric: Rubric, f: SearchFilters): Promi
     where.push(or(ilike(listings.title, like), ilike(listings.description, like), ilike(listings.district, like))!);
   }
   if (f.geo) where.push(...(await geoConditions(db, f.geo, f.city)));
+  if (f.tags?.length) where.push(...(await tagFilterConditions(db, 'listing', f.tags, sql`${listings.id}`)));
   return where;
 }
 

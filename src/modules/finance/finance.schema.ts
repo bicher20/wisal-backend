@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { termCode } from '../taxonomy/taxonomy.cache.js';
 
 export const FINANCE_OBJECTS = {
   premises: 'Achat du local',
@@ -31,7 +32,7 @@ export const capacitySchema = z.strictObject({
 });
 
 export const financeRequestSchema = z.strictObject({
-  object: z.enum(Object.keys(FINANCE_OBJECTS) as [keyof typeof FINANCE_OBJECTS]),
+  object: termCode('finance.object', FINANCE_OBJECTS),
   type: z.enum(['credit', 'leasing', 'unknown']).default('unknown'),
   amount: z.number().int().min(10_000).max(100_000_000),
   durationMonths: z.number().int().min(6).max(300).optional(),

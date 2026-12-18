@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { staffTagsInput, tagQueryParam } from '../tags/tags.schema.js';
 import { moroccanPhone } from '../auth/auth.schema.js';
 
 const slug = z.string().regex(/^[a-z0-9-]{2,120}$/);
@@ -14,6 +15,8 @@ export const catalogQuery = z.object({
   prixMax: z.coerce.number().int().min(0).optional(),
   enStock: z.enum(['1']).optional(),
   promo: z.enum(['1']).optional(),
+  /** Tags communs (usages cliniques, spécialités) : `?tag=a&tag=b`. */
+  tag: tagQueryParam,
   tri: z.enum(SORTS).default('pertinence'),
   page: z.coerce.number().int().min(1).max(500).default(1),
 });
@@ -73,6 +76,8 @@ export const productInput = z.strictObject({
   featured: z.boolean().optional(),
   /** Absent : taux par défaut des réglages (supply.vat). */
   vatRateBp: vatRateBp.optional(),
+  /** Tags communs : slug existant ou nouveau libellé (facette « Usage clinique »). */
+  tags: staffTagsInput.optional(),
   variants: z.array(variantInput).min(1).max(30),
 });
 // Mise à jour : champs indépendants, sans valeurs par défaut réappliquées
@@ -84,6 +89,7 @@ export const productUpdate = z.strictObject({
   status: z.enum(['draft', 'active', 'archived']).optional(),
   featured: z.boolean().optional(),
   vatRateBp: vatRateBp.optional(),
+  tags: staffTagsInput.optional(),
 });
 export const variantUpdate = variantInput.partial();
 

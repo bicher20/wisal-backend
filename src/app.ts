@@ -44,6 +44,8 @@ import { globalLimiter } from './shared/middlewares/rateLimit.js';
 import { logger, safeLogUrl, safeRequestId } from './shared/utils/logger.js';
 import { adminPaymentsRouter, cmiPublicRouter, paymentsRouter } from './modules/payments/payments.routes.js';
 import { adminSupplyRouter, supplyRouter } from './modules/supply/supply.routes.js';
+import { adminCrmLabelsRouter, adminTagsRouter, tagsRouter } from './modules/tags/tags.routes.js';
+import { adminTaxonomyRouter, taxonomyRouter } from './modules/taxonomy/taxonomy.routes.js';
 
 export function createApp() {
   const app = express();
@@ -157,6 +159,11 @@ export function createApp() {
   api.use('/admin/payments', adminPaymentsRouter);
   api.use('/seo', seoRouter);
   api.use('/admin/seo', adminSeoRouter);
+  api.use('/tags', tagsRouter);
+  api.use('/admin/tags', adminTagsRouter);
+  api.use('/admin/crm-labels', adminCrmLabelsRouter);
+  api.use('/taxonomy', taxonomyRouter);
+  api.use('/admin/taxonomy', adminTaxonomyRouter);
   api.use('/admin', adminRouter);
   app.use('/api', api);
 

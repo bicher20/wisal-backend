@@ -1,3 +1,4 @@
+import { labelsOf } from '../tags/crm-labels.service.js';
 import { randomBytes } from 'node:crypto';
 import { Router } from 'express';
 import { asc, eq } from 'drizzle-orm';
@@ -83,12 +84,14 @@ crmRouter.get('/leads', validate({ query: adminListQuery }), async (req, res) =>
   const userId = req.auth!.userId;
   const all = await canManageAll(userId);
   const filters = { ...q, assignee: q.assignee === 'me' ? userId : q.assignee };
-  res.json({ items: await svc.listLeads(db, filters, all ? undefined : userId) });
+  const items = await svc.listLeads(db, filters, all ? undefined : userId);
+  const labelMap = await labelsOf(db, 'lead', items.map((i) => i.id));
+  res.json({ items: items.map((i) => ({ ...i, labels: labelMap.get(i.id) ?? [] })) });
 });
 
 crmRouter.get('/leads/:id', validate({ params: idParams }), async (req, res) => {
   await assertLeadAccess(req.auth!.userId, String(req.params.id));
-  res.json(await svc.getLead(db, String(req.params.id)));
+  res.json({ ...(await svc.getLead(db, String(req.params.id))), labels: (await labelsOf(db, 'lead', [String(req.params.id)])).get(String(req.params.id)) ?? [] });
 });
 
 crmRouter.post('/leads/:id/stage', validate({ params: idParams, body: stageChangeSchema }), async (req, res) => {

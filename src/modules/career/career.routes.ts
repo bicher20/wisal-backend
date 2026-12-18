@@ -41,6 +41,8 @@ import {
 } from './career.schema.js';
 import * as svc from './career.service.js';
 import * as careerAdmin from './career.admin.js';
+import * as tagsSvc from '../tags/tags.service.js';
+import { termLabels } from '../taxonomy/taxonomy.cache.js';
 
 export const careerRouter = Router();
 const idParams = z.object({ id: z.uuid() });
@@ -59,8 +61,8 @@ async function loadEditableJob(id: string, userId: string) {
 // ------------------------------------------------------------ Public
 careerRouter.get('/meta', async (_req, res) => {
   res.json({
-    contractTypes: CONTRACT_TYPES,
-    professions: PROFESSIONS,
+    contractTypes: termLabels('career.contract', CONTRACT_TYPES),
+    professions: termLabels('career.profession', PROFESSIONS),
     experienceLevels: EXPERIENCE_LEVELS,
     schedules: SCHEDULES,
     salaryPeriods: SALARY_PERIODS,
@@ -68,7 +70,7 @@ careerRouter.get('/meta', async (_req, res) => {
     languages: LANGUAGES,
     benefits: BENEFITS,
     applicationStatuses: APPLICATION_STATUSES,
-    campusEventKinds: CAMPUS_EVENT_KINDS,
+    campusEventKinds: termLabels('campus.event_kind', CAMPUS_EVENT_KINDS),
     cvUnlockCost: (await getSetting(db, 'credits.costs')).cvUnlock,
   });
 });
@@ -83,29 +85,50 @@ careerRouter.get('/jobs', validate({ query: searchJobsQuery }), async (req, res)
       category: q.category,
       q: q.q,
       detailsEquals: { experienceLevel: q.experienceLevel, schedule: q.schedule },
+      tags: q.tag,
       sort: q.sort === 'salary_desc' ? 'price_desc' : 'recent',
       page: q.page,
       perPage: q.perPage,
-    }),
+    }).then(withJobTags),
   );
+});
+
+/** Ajoute les tags (puces cliquables) aux cartes d'offres. */
+async function withJobTags<T extends { items: { id: string }[]; featured?: { id: string }[] }>(r: T): Promise<T> {
+  const ids = [...r.items.map((i) => i.id), ...(r.featured ?? []).map((i) => i.id)];
+  const map = await tagsSvc.tagsOf(db, 'listing', ids);
+  return { ...r, items: r.items.map((i) => ({ ...i, tags: map.get(i.id) ?? [] })), ...(r.featured ? { featured: r.featured.map((i) => ({ ...i, tags: map.get(i.id) ?? [] })) } : {}) };
+}
+
+const specialtyKeys = (list: string[] | undefined) => list?.map((k) => `career.specialty:${k}`);
+
+/** Offres pour vous : offres publiées classées par tags communs avec le profil candidat (spécialités, compétences). */
+careerRouter.get('/jobs/for-me', requireAuth, validate({ query: z.object({ limit: z.coerce.number().int().min(1).max(12).default(6) }) }), async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  res.json({ items: await tagsSvc.suggestFor(db, 'candidate', req.auth!.userId, 'listing', (req.validatedQuery as { limit: number }).limit) });
 });
 
 careerRouter.get('/jobs/:slug', optionalAuth, validate({ params: z.object({ slug: z.string().regex(/^[a-z0-9-]{3,120}$/) }) }), async (req, res) => {
   const job = await listingsSvc.getListingBySlug(db, 'career', String(req.params.slug), req.auth?.userId, { countView: !isExistenceProbe(req) });
   // Date de fin de l'offre : JobPosting.validThrough (Google retire l'offre des résultats à cette date)
   const [row] = await db.select({ expiresAt: listings.expiresAt }).from(listings).where(eq(listings.id, job.id));
-  res.json({ ...job, expiresAt: row?.expiresAt ?? null });
+  res.json({ ...job, expiresAt: row?.expiresAt ?? null, tags: await tagsSvc.tagsOfOne(db, 'listing', job.id) });
 });
 
 // ------------------------------------------------------------ Candidat
 careerRouter.get('/profile', requireAuth, async (req, res) => {
   const p = await svc.getProfile(db, req.auth!.userId);
-  res.json({ profile: p, cv: p ? await svc.cvMeta(db, p.cvDocumentId) : null });
+  res.json({ profile: p, cv: p ? await svc.cvMeta(db, p.cvDocumentId) : null, tags: p ? await tagsSvc.tagsOfOne(db, 'candidate', p.userId) : [] });
 });
 
 careerRouter.put('/profile', requireAuth, validate({ body: profileSchema }), async (req, res) => {
-  const p = await svc.upsertProfile(db, req.auth!.userId, req.body);
-  res.json({ profile: p, cv: await svc.cvMeta(db, p.cvDocumentId) });
+  const { tags: tagSlugs, ...input } = req.body as z.infer<typeof profileSchema>;
+  // Tags choisis dans la liste ; sinon (ancien formulaire) compétences libres rapprochées du vocabulaire existant
+  const chosen = tagSlugs ? await tagsSvc.resolveUserTags(db, 'candidate', tagSlugs) : await tagsSvc.matchExisting(db, 'candidate', input.skills);
+  if (tagSlugs) input.skills = chosen.filter((t) => t.facet === 'skill').map((t) => t.labelFr);
+  const p = await svc.upsertProfile(db, req.auth!.userId, input);
+  await tagsSvc.setContentTags(db, 'candidate', p.userId, { manual: chosen, derivedKeys: specialtyKeys(input.specialties) });
+  res.json({ profile: p, cv: await svc.cvMeta(db, p.cvDocumentId), tags: await tagsSvc.tagsOfOne(db, 'candidate', p.userId) });
 });
 
 careerRouter.post('/profile/cv', requireAuth, cvUpload.single('cv'), async (req, res) => {
@@ -153,18 +176,24 @@ careerRouter.get('/my-jobs', requireAuth, async (req, res) => {
 
 careerRouter.post('/my-jobs', requireAuth, validate({ body: createJobSchema }), async (req, res) => {
   await svc.assertRecruiter(db, req.auth!.userId);
-  const l = await listingsSvc.createListing(db, 'career', req.auth!.userId, req.body);
+  const { tags: tagSlugs, ...data } = req.body as z.infer<typeof createJobSchema>;
+  const chosen = await tagsSvc.resolveUserTags(db, 'listing', tagSlugs ?? []);
+  const l = await listingsSvc.createListing(db, 'career', req.auth!.userId, data);
+  await tagsSvc.setContentTags(db, 'listing', l.id, { manual: chosen, derivedKeys: specialtyKeys(data.details.specialties) ?? [] });
   res.status(201).json({ id: l.id, slug: l.slug, status: l.status });
 });
 
 careerRouter.get('/my-jobs/:id', requireAuth, validate({ params: idParams }), async (req, res) => {
   const l = await loadEditableJob(String(req.params.id), req.auth!.userId);
-  res.json(await listingsSvc.getListingBySlug(db, 'career', l.slug, req.auth!.userId));
+  res.json({ ...(await listingsSvc.getListingBySlug(db, 'career', l.slug, req.auth!.userId)), tags: await tagsSvc.tagsOfOne(db, 'listing', l.id) });
 });
 
 careerRouter.patch('/my-jobs/:id', requireAuth, validate({ params: idParams, body: updateJobSchema }), async (req, res) => {
   const l = await loadEditableJob(String(req.params.id), req.auth!.userId);
-  const u = await listingsSvc.updateListing(db, l, req.body, req.auth!.userId);
+  const { tags: tagSlugs, ...patch } = req.body as z.infer<typeof updateJobSchema>;
+  const chosen = tagSlugs ? await tagsSvc.resolveUserTags(db, 'listing', tagSlugs) : undefined;
+  const u = await listingsSvc.updateListing(db, l, patch, req.auth!.userId);
+  await tagsSvc.setContentTags(db, 'listing', l.id, { manual: chosen, derivedKeys: specialtyKeys(patch.details?.specialties) });
   res.json({ id: u.id, status: u.status });
 });
 

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { termCode } from '../taxonomy/taxonomy.cache.js';
 import { email, moroccanPhone } from '../auth/auth.schema.js';
 import { geoSearchQuery, normalizeGeoAliases, refineGeo } from '../geo/geo.schema.js';
 
@@ -44,8 +45,8 @@ export const immoDetailsSchema = z.strictObject({
 });
 
 const listingCore = {
-  transaction: z.enum(Object.keys(IMMO_TRANSACTIONS) as [keyof typeof IMMO_TRANSACTIONS]),
-  category: z.enum(Object.keys(IMMO_CATEGORIES) as [keyof typeof IMMO_CATEGORIES]),
+  transaction: termCode('immo.transaction', IMMO_TRANSACTIONS),
+  category: termCode('immo.category', IMMO_CATEGORIES),
   title: z.string().trim().min(10, 'Titre trop court (10 caractères min.).').max(120),
   description: z.string().trim().min(50, 'Décrivez le bien en 50 caractères minimum.').max(6000),
   city: z.string().trim().min(2).max(80),
@@ -74,8 +75,8 @@ export type CreateImmoInput = z.infer<typeof createImmoSchema>;
 export const searchImmoFields = z.object({
   city: z.string().trim().max(80).optional(),
   district: z.string().trim().max(80).optional(),
-  transaction: z.enum(Object.keys(IMMO_TRANSACTIONS) as [keyof typeof IMMO_TRANSACTIONS]).optional(),
-  category: z.enum(Object.keys(IMMO_CATEGORIES) as [keyof typeof IMMO_CATEGORIES]).optional(),
+  transaction: termCode('immo.transaction', IMMO_TRANSACTIONS).optional(),
+  category: termCode('immo.category', IMMO_CATEGORIES).optional(),
   minPrice: z.coerce.number().int().min(0).optional(),
   maxPrice: z.coerce.number().int().min(0).optional(),
   minSurface: z.coerce.number().int().min(0).optional(),
