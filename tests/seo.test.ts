@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/db/client.js';
-import { cmsPages, listings, users } from '../src/db/schema.js';
+import { cmsPages, listings, supplyCategories, supplyProducts, users } from '../src/db/schema.js';
 import { citySlug } from '../src/modules/seo/seo.service.js';
 import { agent, registeredAgent, resetDb, staffAgent } from './helpers.js';
 import { eq } from 'drizzle-orm';
@@ -50,6 +50,31 @@ describe('SEO : plan du site par rubrique', () => {
     expect(names).not.toContain('transfer');
     // Sections d'autres branches : vides (table absente ou sans données) mais jamais en erreur
     for (const s of ['lab', 'design', 'build', 'supply', 'media', 'academy', 'campus']) expect((await a.get(`/api/seo/sitemap/${s}`)).status).toBe(200);
+  });
+
+  it('supply : pages catégories avec au moins un produit actif (sous-catégories comprises), puis fiches produits', async () => {
+    const [hygiene] = await db.insert(supplyCategories).values({ slug: 'hygiene', name: 'Hygiène', position: 1 }).returning();
+    const [gants] = await db.insert(supplyCategories).values({ slug: 'gants', name: 'Gants', parentId: hygiene!.id, position: 1 }).returning();
+    const [empreintes] = await db.insert(supplyCategories).values({ slug: 'empreintes', name: 'Empreintes', position: 2 }).returning();
+    await db.insert(supplyCategories).values({ slug: 'vide', name: 'Vide', position: 3 });
+    const old = new Date(Date.now() - 10 * day);
+    const recent = new Date(Date.now() - day);
+    await db.insert(supplyProducts).values([
+      { slug: 'gants-nitrile', name: 'Gants nitrile', categoryId: gants!.id, status: 'active', updatedAt: recent },
+      { slug: 'masques', name: 'Masques', categoryId: hygiene!.id, status: 'active', updatedAt: old },
+      { slug: 'alginate', name: 'Alginate', categoryId: empreintes!.id, status: 'draft' },
+    ]);
+    const { a } = await agent();
+    const res = await a.get('/api/seo/sitemap/supply').expect(200);
+    const items = res.body.items as { path: string; lastmod: string }[];
+    const paths = items.map((i) => i.path);
+    // catégories d'abord (pages de base du catalogue), puis les fiches produits actives
+    expect(paths.slice(0, 2).sort()).toEqual(['/supply?categorie=gants', '/supply?categorie=hygiene']);
+    expect(paths.slice(2).sort()).toEqual(['/supply/gants-nitrile', '/supply/masques']);
+    // la catégorie parente prend la date du produit le plus récent de ses sous-catégories
+    expect(items.find((i) => i.path === '/supply?categorie=hygiene')!.lastmod).toBe(recent.toISOString());
+    expect(paths).not.toContain('/supply?categorie=empreintes'); // seulement un brouillon
+    expect(paths).not.toContain('/supply?categorie=vide');
   });
 
   it('pages villes : indexables à partir de 3 annonces actives, adresse sans accents', async () => {
