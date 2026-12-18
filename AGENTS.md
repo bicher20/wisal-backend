@@ -33,7 +33,7 @@ Responsable projet : Marouane. Langue du projet, du code commenté et des conten
 - Redis + BullMQ pour toute tâche planifiée ou asynchrone (relances, alertes, routage des leads, emails) — **pas de node-cron dans le processus web**
 - Zod pour toute validation d'entrée
 - Resend pour les emails ; OTP **par email** (pas de SMS) ; WhatsApp plus tard
-- Déploiement : Docker Compose + Caddy (HTTPS automatique) sur un VPS
+- Déploiement : **Dokploy** sur un VPS netcup (Compose `deploy/dokploy/` + Traefik de Dokploy, guide `docs/09-deploiement.md`) ; Docker Compose + Caddy conservé en secours
 
 ## Structure
 ```
@@ -52,7 +52,7 @@ src/
   server.ts · worker.ts  processus web et processus de tâches (séparés)
 authz/                   model.fga · model.fga.yaml (tests) · model.json (généré)
 drizzle/                 migrations SQL versionnées
-deploy/                  docker-compose · Caddyfile · procédure
+deploy/                  dokploy/ (production : compose, Traefik, sauvegardes, tests) · bootstrap · maps · voie Caddy de secours
 tests/                   tests d'API sur base réelle + OpenFGA réel
 ```
 Chaîne obligatoire : **route → validation Zod → contrôleur → service → Drizzle**. Un contrôleur n'appelle jamais la base directement. Une rubrique = un module + sa configuration (voir le cahier technique) ; toute demande passe par le service de leads.

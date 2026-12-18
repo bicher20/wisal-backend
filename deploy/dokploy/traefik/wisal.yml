@@ -1,0 +1,227 @@
+# Routage public de Wisal.ma par le Traefik de Dokploy (fournisseur « file »), équivalent de l'ancien deploy/Caddyfile.
+#
+# INSTALLATION (une fois, puis à chaque modification de ce fichier dans le dépôt) :
+#   Dokploy → menu « Traefik File System » (/dashboard/traefik) → dossier « dynamic » → créer le fichier « wisal.yml »
+#   → coller ce contenu → Save. Traefik le relit tout seul (surveillance du dossier), sans redémarrage.
+#   (Ou, en SSH : sudo cp deploy/dokploy/traefik/wisal.yml /etc/dokploy/traefik/dynamic/wisal.yml)
+#   Nom de fichier propre à Wisal : Dokploy ne le régénère jamais (il gère <appName>.yml et middlewares.yml).
+#
+# PRÉREQUIS de nommage (sinon « Bad Gateway ») :
+#   - Application Dokploy du site : App Name = wisal-front (port 3000)
+#   - Application Dokploy de l'admin : App Name = wisal-admin (port 3200)
+#   - Compose « wisal » : alias wisal-api (port 4000) et wisal-statique (8080 media, 8081 tuiles) déjà fixés
+#   - Aucun domaine saisi dans les onglets « Domains » de ces services : tout est ici.
+#
+# Domaine : wisal.ma écrit en clair (Traefik ne lit pas les variables d'environnement dans ce fichier).
+# Pour un autre domaine (préproduction), remplacer « wisal.ma » partout.
+#
+# Certificats : résolveur « letsencrypt » de Dokploy (défi HTTP sur le port 80). Les enregistrements DNS doivent
+# pointer vers le serveur AVANT l'installation de ce fichier, en « DNS only » (nuage gris) chez Cloudflare.
+
+http:
+  routers:
+    # ---------------------------------------------------------------- HTTP → HTTPS (tous les noms)
+    wisal-http:
+      entryPoints: [web]
+      rule: "Host(`wisal.ma`) || Host(`www.wisal.ma`) || Host(`api.wisal.ma`) || Host(`admin.wisal.ma`) || Host(`media.wisal.ma`) || Host(`tiles.wisal.ma`)"
+      middlewares: [wisal-vers-https]
+      service: noop@internal
+      # Priorité basse : le défi Let's Encrypt (/.well-known/acme-challenge/) de Traefik passe toujours avant
+      priority: 1
+
+    # ---------------------------------------------------------------- Site public (adresse canonique)
+    wisal-site:
+      entryPoints: [websecure]
+      rule: "Host(`wisal.ma`)"
+      middlewares: [wisal-securite, wisal-debit-site, wisal-compression]
+      service: wisal-site
+      tls:
+        certResolver: letsencrypt
+    # Route interne de revalidation du cache : appelée uniquement par le worker sur le réseau interne
+    # (http://wisal-front:3000/api/revalidate) ; refusée depuis Internet (403)
+    wisal-site-revalidation:
+      entryPoints: [websecure]
+      rule: "Host(`wisal.ma`) && (Path(`/api/revalidate`) || PathPrefix(`/api/revalidate/`))"
+      priority: 1000
+      middlewares: [wisal-securite, wisal-interdit]
+      service: wisal-site
+      tls:
+        certResolver: letsencrypt
+    # www → domaine nu (301)
+    wisal-www:
+      entryPoints: [websecure]
+      rule: "Host(`www.wisal.ma`)"
+      middlewares: [wisal-securite, wisal-www-vers-nu]
+      service: noop@internal
+      tls:
+        certResolver: letsencrypt
+
+    # ---------------------------------------------------------------- API
+    wisal-api:
+      entryPoints: [websecure]
+      rule: "Host(`api.wisal.ma`)"
+      middlewares: [wisal-securite, wisal-compression]
+      service: wisal-api
+      tls:
+        certResolver: letsencrypt
+    # Envois (POST/PUT/PATCH) : corps limité à 110 Mo (10 photos de 10 Mo, documents de 25 Mo, fichiers Lab de 50 Mo).
+    # Limite posée sur les seules méthodes d'écriture : le « buffering » de Traefik met aussi la réponse en tampon,
+    # ce qui casserait les téléchargements en flux (GET).
+    wisal-api-envois:
+      entryPoints: [websecure]
+      rule: "Host(`api.wisal.ma`) && (Method(`POST`) || Method(`PUT`) || Method(`PATCH`))"
+      priority: 500
+      middlewares: [wisal-securite, wisal-corps-api, wisal-compression]
+      service: wisal-api
+      tls:
+        certResolver: letsencrypt
+    # Routes de l'équipe : même liste d'adresses autorisées que admin.wisal.ma
+    wisal-api-admin:
+      entryPoints: [websecure]
+      rule: "Host(`api.wisal.ma`) && (Path(`/api/admin`) || PathPrefix(`/api/admin/`))"
+      priority: 900
+      middlewares: [wisal-securite, wisal-admin-ip, wisal-corps-api, wisal-compression]
+      service: wisal-api
+      tls:
+        certResolver: letsencrypt
+
+    # ---------------------------------------------------------------- Back-office (jamais indexé)
+    wisal-admin:
+      entryPoints: [websecure]
+      rule: "Host(`admin.wisal.ma`)"
+      middlewares: [wisal-securite, wisal-admin-ip, wisal-noindex, wisal-compression]
+      service: wisal-admin
+      tls:
+        certResolver: letsencrypt
+
+    # ---------------------------------------------------------------- Fichiers statiques (pas de compression : Range)
+    wisal-media:
+      entryPoints: [websecure]
+      rule: "Host(`media.wisal.ma`)"
+      middlewares: [wisal-securite]
+      service: wisal-media
+      tls:
+        certResolver: letsencrypt
+    wisal-tuiles:
+      entryPoints: [websecure]
+      rule: "Host(`tiles.wisal.ma`)"
+      middlewares: [wisal-securite]
+      service: wisal-tuiles
+      tls:
+        certResolver: letsencrypt
+
+  middlewares:
+    # En-têtes de sécurité communs (les applications ajoutent leurs propres en-têtes : CSP, X-Frame-Options…)
+    wisal-securite:
+      headers:
+        stsSeconds: 31536000
+        stsIncludeSubdomains: true
+        contentTypeNosniff: true
+        referrerPolicy: strict-origin-when-cross-origin
+        customResponseHeaders:
+          # Valeur vide = en-tête supprimé
+          Server: ""
+          X-Powered-By: ""
+
+    wisal-noindex:
+      headers:
+        customResponseHeaders:
+          X-Robots-Tag: "noindex, nofollow"
+
+    wisal-compression:
+      compress: {}
+
+    wisal-vers-https:
+      redirectScheme:
+        scheme: https
+        permanent: true
+
+    wisal-www-vers-nu:
+      redirectRegex:
+        regex: "^https?://www\\.wisal\\.ma/(.*)"
+        replacement: "https://wisal.ma/${1}"
+        permanent: true
+
+    # Limite de débit par adresse IP devant le site (recommandation de l'audit de sécurité) : 50 requêtes/s en
+    # moyenne, pointes de 150 (une page complète charge ~30 à 60 fichiers). Au-delà : 429.
+    wisal-debit-site:
+      rateLimit:
+        average: 50
+        burst: 150
+        period: 1s
+
+    # Taille maximale d'un envoi vers l'API (110 Mio). Au-delà : 413.
+    wisal-corps-api:
+      buffering:
+        maxRequestBodyBytes: 115343360
+        memRequestBodyBytes: 2097152
+
+    # Liste d'adresses IP autorisées pour admin.wisal.ma et /api/admin/* (FACULTATIVE).
+    # Par défaut : tout le monde (connexion protégée par mot de passe + double authentification).
+    # Pour restreindre : remplacer les deux lignes par vos adresses, ex. - "196.200.1.2/32" et - "41.250.0.0/16".
+    # Les autres visiteurs reçoivent 403. Si Cloudflare (nuage orange) est un jour placé devant, voir docs/09.
+    wisal-admin-ip:
+      ipAllowList:
+        sourceRange:
+          - "0.0.0.0/0"
+          - "::/0"
+
+    # Refus systématique (seule l'adresse locale du conteneur Traefik est autorisée, jamais un visiteur)
+    wisal-interdit:
+      ipAllowList:
+        sourceRange:
+          - "127.0.0.1/32"
+
+    # Panneau Dokploy derrière Cloudflare Access (option B de docs/09, section « Sécuriser le panneau ») :
+    # n'accepte que les adresses de Cloudflare, pour qu'on ne puisse pas contourner Access en visant l'IP du serveur.
+    # Plages officielles relevées le 18/12/2026 sur https://www.cloudflare.com/ips/ (à revérifier une fois par an).
+    # Inutilisé tant qu'il n'est pas ajouté au routeur du panneau (fichier dokploy.yml), voir docs/09.
+    wisal-panneau-cloudflare:
+      ipAllowList:
+        sourceRange:
+          - "173.245.48.0/20"
+          - "103.21.244.0/22"
+          - "103.22.200.0/22"
+          - "103.31.4.0/22"
+          - "141.101.64.0/18"
+          - "108.162.192.0/18"
+          - "190.93.240.0/20"
+          - "188.114.96.0/20"
+          - "197.234.240.0/22"
+          - "198.41.128.0/17"
+          - "162.158.0.0/15"
+          - "104.16.0.0/13"
+          - "104.24.0.0/14"
+          - "172.64.0.0/13"
+          - "131.0.72.0/22"
+          - "2400:cb00::/32"
+          - "2606:4700::/32"
+          - "2803:f800::/32"
+          - "2405:b500::/32"
+          - "2405:8100::/32"
+          - "2a06:98c0::/29"
+          - "2c0f:f248::/32"
+
+  services:
+    # Applications Dokploy (services Swarm) joignables par leur nom sur le réseau dokploy-network
+    wisal-site:
+      loadBalancer:
+        servers:
+          - url: "http://wisal-front:3000"
+    wisal-admin:
+      loadBalancer:
+        servers:
+          - url: "http://wisal-admin:3200"
+    # Services du Compose (alias réseau fixés dans deploy/dokploy/docker-compose.yml)
+    wisal-api:
+      loadBalancer:
+        servers:
+          - url: "http://wisal-api:4000"
+    wisal-media:
+      loadBalancer:
+        servers:
+          - url: "http://wisal-statique:8080"
+    wisal-tuiles:
+      loadBalancer:
+        servers:
+          - url: "http://wisal-statique:8081"

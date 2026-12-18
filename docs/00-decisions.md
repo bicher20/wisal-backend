@@ -457,6 +457,18 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Ce qui reste fixe dans le code** (pas des catégories) : statuts, formats (présentiel / en ligne / e-learning), unités de prix, niveaux d'expérience, tranches de chiffre d'affaires, langues : ce sont des attributs à règles ou des échelles, pas un classement éditorial.
 - Droit OpenFGA `can_manage_taxonomy` (rédaction ou modération) ; lecture publique `GET /api/taxonomy/:scheme` (arbre actif, SEO) avec limite de débit.
 
+## 18/12/2026 — Déploiement par Dokploy (#49 ; décision de Marouane, option B)
+
+- **Production pilotée par Dokploy** sur le VPS netcup dédié (VPS 2000 G12.5, Nuremberg, Ubuntu 24.04) : publier = pousser sur GitHub puis « Deploy » ; clés saisies dans l'interface Dokploy. Guide : `docs/09-deploiement.md` ; configuration : `deploy/dokploy/`.
+- **Trois services Dokploy** : Compose `wisal` (dépôt wisal-backend : api, worker, PostGIS, Redis, OpenFGA, ClamAV, Photon en profil `secours`, serveur `statique` media + tuiles, `sauvegarde`) ; Applications `wisal-front` et `wisal-admin` (leurs dépôts, Dockerfile, mise à jour « start-first » avec retour automatique si la sonde échoue). Raison : Dokploy relie un service à un seul dépôt ; les bases ont besoin d'un réseau interne et du durcissement que seul un Compose exprime.
+- **Routage par un fichier Traefik versionné** (`deploy/dokploy/traefik/wisal.yml`, copié dans *Traefik File System*), et non par l'onglet Domains : seules ces règles portent la liste d'IP de l'admin, la limite de débit du site (50/s, pointes 150), le refus de `/api/revalidate`, la limite d'envoi de l'API (110 Mo, méthodes d'écriture seulement car le tampon Traefik s'applique aussi aux réponses) et les en-têtes. Liste d'IP désormais éditée dans ce fichier (403 au lieu de 404) ; `ADMIN_ALLOWED_IPS` ne sert plus qu'à la voie Caddy de secours.
+- **Modèle OpenFGA publié automatiquement** au démarrage de l'API et du worker (`scripts/authz-sync.ts`, idempotent : store « wisal » trouvé ou créé, nouvelle version seulement si `authz/model.json` a changé ; échec = démarrage refusé). Plus d'étape manuelle `authz:bootstrap` / `OPENFGA_MODEL_ID` en production (cause des « Accès refusé » après un changement de droits).
+- **Sauvegardes** : service `sauvegarde` (pg_dump + fichiers, vérification, chiffrement age, SHA256SUMS), copie vers un **S3 compatible** (recommandé, aussi utilisable par Dokploy pour sauvegarder son panneau) et/ou **netcup Storage Space** (NFS monté par `bootstrap-ubuntu.sh --nfs-sauvegardes`, fichier témoin) ; rotation 14 j / 60 j ; alerte e-mail ; « unhealthy » sans sauvegarde externe réussie depuis 26 h. Dokploy ne gère que des destinations S3, d'où ce service.
+- **Panneau** : sous-domaine dédié `deploy.wisal.ma` en HTTPS, port 3000 jamais ouvert au public (tunnel SSH pour la première connexion, puis « Disable Port 3000 »), 2FA obligatoire, option liste d'IP ou Cloudflare Access (middleware `wisal-panneau-cloudflare`).
+- **DNS Cloudflare en « DNS only »** au départ (certificats Let's Encrypt par Traefik, vraie IP des visiteurs).
+- Constat corrigé au passage : avec `cap_drop: ALL`, un serveur de fichiers lancé en root ne peut pas lire les fichiers stockés en `0640` par l'API ; le serveur statique tourne donc avec l'uid 1000 de l'API.
+- La voie Docker Compose + Caddy est conservée en **secours** (annexe A), non utilisée en production.
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.

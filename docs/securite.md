@@ -34,9 +34,10 @@ Le rapport détaillé (scénarios, preuves, commandes) est conservé par l'équi
 - Export des données personnelles et suppression du compte en libre-service (loi 09-08) : profil candidat, CV, alertes, newsletter et liaison Google effacés ; les pièces comptables et candidatures déjà envoyées restent rattachées à un compte anonymisé.
 
 ### Serveur (deploy/)
-- Seuls les ports 80/443 sont ouverts ; PostgreSQL, Redis et OpenFGA sur un réseau Docker interne sans accès Internet ; mots de passe obligatoires (Redis compris).
-- Conteneurs sans gain de privilèges (`no-new-privileges`), applications Node sans capacité Linux, API et worker en lecture seule.
-- Caddy : HTTPS automatique, taille des envois limitée, route interne de revalidation non exposée, **liste d'adresses IP autorisées pour l'admin** (facultative, `ADMIN_ALLOWED_IPS`).
+- Seuls les ports 22/80/443 sont ouverts (pare-feu netcup + ufw) ; PostgreSQL, Redis et OpenFGA sur un réseau Docker interne sans accès Internet ; mots de passe obligatoires (Redis compris).
+- Conteneurs sans gain de privilèges (`no-new-privileges`), API, worker, serveur statique et sauvegarde sans capacité Linux et en lecture seule.
+- Traefik (Dokploy, `deploy/dokploy/traefik/wisal.yml`) : HTTPS automatique, en-têtes de sécurité, taille des envois vers l'API limitée, **limite de débit par IP devant le site**, route interne de revalidation non exposée, **liste d'adresses IP autorisées pour l'admin** (facultative, admin.* et `/api/admin/*`). Panneau Dokploy sur sous-domaine dédié, 2FA, port 3000 fermé.
+- Modèle d'autorisation OpenFGA publié automatiquement à chaque démarrage (pas de version oubliée en production).
 - VPS : SSH par clé uniquement (utilisateur de déploiement seul, 3 essais), pare-feu ufw, fail2ban, mises à jour de sécurité automatiques.
 - Sauvegardes quotidiennes **chiffrées avec age** (clé privée hors du serveur) ; aucune copie distante en clair.
 
