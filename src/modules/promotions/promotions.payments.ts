@@ -1,0 +1,121 @@
+/**
+ * « À la une » acheté en ligne par l'annonceur (objet payable « promotion »), via le module de paiement commun (CMI).
+ * - Formules réglées par l'équipe (`promotions.offers` : durée, prix TTC en MAD, priorité) ; le prix n'est jamais lu du navigateur.
+ * - Le paiement validé crée une mise en avant « Sponsorisée » qui démarre tout de suite, ou à la fin de celle déjà achetée
+ *   (les achats successifs s'enchaînent sans se chevaucher).
+ * - L'annonce doit rester en ligne pendant toute la durée achetée (sinon : prolonger l'annonce d'abord).
+ */
+import { and, desc, eq, inArray, max } from 'drizzle-orm';
+import type { Db, DbOrTx } from '../../db/client.js';
+import { listingPromotions, listings, promotionOrders, users } from '../../db/schema.js';
+import { AppError } from '../../shared/utils/AppError.js';
+import { audit } from '../audit/audit.service.js';
+import { assertCanEdit, getListingOr404 } from '../listings/listings.service.js';
+import { notify } from '../notifications/notifications.service.js';
+import { createPayment, hasLivePayment, isCardPaymentAvailable, registerPayable } from '../payments/payments.service.js';
+import { getSetting } from '../settings/settings.service.js';
+
+const DAY = 86_400_000;
+
+/** Formules vendues en ligne (prix > 0) et disponibilité du paiement par carte. */
+export async function onlineOffers(db: DbOrTx) {
+  const offers = (await getSetting(db, 'promotions.offers')).filter((o) => o.priceMad > 0);
+  return { cardPayment: isCardPaymentAvailable() && offers.length > 0, offers: offers.map((o) => ({ key: o.key, label: o.label, days: o.days, priceMad: o.priceMad })) };
+}
+
+/** Début de la prochaine période achetée : maintenant, ou fin de la mise en avant sponsorisée en cours la plus tardive. */
+async function nextStart(tx: DbOrTx, listingId: string): Promise<Date> {
+  const [row] = await tx
+    .select({ end: max(listingPromotions.endsAt) })
+    .from(listingPromotions)
+    .where(and(eq(listingPromotions.listingId, listingId), eq(listingPromotions.kind, 'sponsored'), inArray(listingPromotions.status, ['active', 'paused'])));
+  const now = new Date();
+  return row?.end && row.end > now ? row.end : now;
+}
+
+export async function buyPromotion(db: Db, userId: string, listingId: string, offerKey: string) {
+  const listing = await getListingOr404(db, listingId);
+  await assertCanEdit(listing, userId);
+  const offer = (await getSetting(db, 'promotions.offers')).find((o) => o.key === offerKey);
+  if (!offer) throw AppError.badRequest('INVALID_OFFER', 'Formule inconnue.');
+  if (!offer.priceMad) throw AppError.badRequest('OFFER_NOT_FOR_SALE', 'Cette formule n’est pas vendue en ligne : contactez l’équipe Wisal.');
+  if (!isCardPaymentAvailable()) throw new AppError(503, 'CARD_PAYMENT_UNAVAILABLE', 'Le paiement par carte n’est pas disponible pour le moment.');
+  const [u] = await db.select().from(users).where(eq(users.id, userId));
+  if (!u) throw AppError.unauthorized();
+  return db.transaction(async (tx) => {
+    const [l] = await tx.select().from(listings).where(eq(listings.id, listingId)).for('update');
+    if (!l || l.status !== 'published' || !l.expiresAt || l.expiresAt <= new Date()) {
+      throw AppError.conflict('NOT_ELIGIBLE', 'Seule une annonce en ligne peut être mise à la une.');
+    }
+    const end = new Date((await nextStart(tx, listingId)).getTime() + offer.days * DAY);
+    if (end > l.expiresAt) {
+      throw AppError.conflict('LISTING_EXPIRES_SOON', `Votre annonce expire avant la fin de la mise en avant (${offer.days} jours) : prolongez-la d’abord.`);
+    }
+    const [o] = await tx
+      .insert(promotionOrders)
+      .values({ listingId, userId, offerKey: offer.key, label: offer.label, days: offer.days, priority: offer.priority, priceCents: offer.priceMad * 100 })
+      .returning();
+    const p = await createPayment(tx, { payableType: 'promotion', payableId: o!.id, userId, payerEmail: u.email, amountCents: o!.priceCents, name: `${u.firstName} ${u.lastName}`, phone: u.phone ?? undefined, city: l.city ?? undefined });
+    return { reference: p.payment.reference, form: p.form };
+  });
+}
+
+/** Mises en avant achetées par l'utilisateur (espace annonceur) : commande, statut du paiement, période. */
+export async function myPromotionOrders(db: Db, userId: string) {
+  const rows = await db
+    .select({ o: promotionOrders, title: listings.title, slug: listings.slug, rubric: listings.rubric, startsAt: listingPromotions.startsAt, endsAt: listingPromotions.endsAt, promoStatus: listingPromotions.status })
+    .from(promotionOrders)
+    .innerJoin(listings, eq(listings.id, promotionOrders.listingId))
+    .leftJoin(listingPromotions, eq(listingPromotions.id, promotionOrders.promotionId))
+    .where(eq(promotionOrders.userId, userId))
+    .orderBy(desc(promotionOrders.createdAt))
+    .limit(100);
+  const now = new Date();
+  return rows.map((r) => ({
+    id: r.o.id,
+    listingId: r.o.listingId,
+    listing: { title: r.title, slug: r.slug, rubric: r.rubric },
+    label: r.o.label,
+    days: r.o.days,
+    priceCents: r.o.priceCents,
+    status: r.o.status,
+    createdAt: r.o.createdAt,
+    startsAt: r.startsAt,
+    endsAt: r.endsAt,
+    live: r.promoStatus === 'active' && !!r.startsAt && r.startsAt <= now && !!r.endsAt && r.endsAt > now,
+  }));
+}
+
+registerPayable('promotion', {
+  async canCapture(tx, orderId) {
+    const [o] = await tx.select({ status: promotionOrders.status }).from(promotionOrders).where(eq(promotionOrders.id, orderId)).for('update');
+    return o?.status === 'pending';
+  },
+  async onPaid(tx, orderId, payment) {
+    const [o] = await tx.select().from(promotionOrders).where(eq(promotionOrders.id, orderId)).for('update');
+    if (!o || o.status !== 'pending') return;
+    const startsAt = await nextStart(tx, o.listingId);
+    const [promo] = await tx
+      .insert(listingPromotions)
+      .values({ listingId: o.listingId, kind: 'sponsored', priority: o.priority, startsAt, endsAt: new Date(startsAt.getTime() + o.days * DAY), note: `Achat en ligne : ${o.label} (paiement ${payment.reference})`, createdById: o.userId })
+      .returning();
+    await tx.update(promotionOrders).set({ status: 'paid', promotionId: promo!.id }).where(eq(promotionOrders.id, orderId));
+    await audit(tx, { actorId: o.userId, action: 'promotion.purchased', targetType: 'listing_promotion', targetId: promo!.id, meta: { listingId: o.listingId, offer: o.offerKey, days: o.days, amountCents: o.priceCents, payment: payment.reference } });
+    await notify(tx, { userId: o.userId, type: 'promotion.purchased', title: 'Votre annonce est à la une', body: `${o.label} — paiement accepté.`, link: '/espace/annonces' });
+  },
+  async onFailed(tx, orderId, payment) {
+    // Abandon ou refus : la commande est close s'il ne reste aucun autre paiement en cours
+    if (await hasLivePayment(tx, 'promotion', orderId, payment.id)) return;
+    await tx.update(promotionOrders).set({ status: 'cancelled' }).where(and(eq(promotionOrders.id, orderId), eq(promotionOrders.status, 'pending')));
+  },
+  async onRefunded(tx, orderId) {
+    const [o] = await tx.select().from(promotionOrders).where(eq(promotionOrders.id, orderId)).for('update');
+    if (!o) return;
+    await tx.update(promotionOrders).set({ status: 'cancelled' }).where(eq(promotionOrders.id, orderId));
+    if (o.promotionId) await tx.update(listingPromotions).set({ status: 'ended', endedReason: 'rembourse' }).where(eq(listingPromotions.id, o.promotionId));
+  },
+  async describe(db, orderId) {
+    const [o] = await db.select({ label: promotionOrders.label, days: promotionOrders.days, status: promotionOrders.status, title: listings.title }).from(promotionOrders).innerJoin(listings, eq(listings.id, promotionOrders.listingId)).where(eq(promotionOrders.id, orderId));
+    return o ? { promotion: { label: o.label, days: o.days, status: o.status, listingTitle: o.title } } : {};
+  },
+});
