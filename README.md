@@ -4,7 +4,7 @@ API de la plateforme Wisal : Express 5, TypeScript strict, PostgreSQL + Drizzle 
 La documentation de référence du projet est dans [docs/](docs/README.md). Pour toute IA ou tout développeur qui reprend le projet : commencer par [AGENTS.md](AGENTS.md).
 
 ## État (18/12/2026)
-API en place et testée (235 tests, 25 fichiers) : socle, moteur de leads/CRM, Immo, Transfer, Finance, Equip, puis les rubriques intégrées le 18/12/2026 — notifications de l'équipe et « À la une », Career + Campus, textes légaux FR/AR + CMS multilingue, Academy, Media, Lab, recherche géographique PostGIS, Design + Build, Supply + paiements CMI (une fiche par rubrique dans [docs/rubriques/](docs/rubriques/)). Socle :
+API en place et testée (289 tests, 29 fichiers) : socle, moteur de leads/CRM, Immo, Transfer, Finance, Equip, puis les rubriques intégrées le 18/12/2026 — notifications de l'équipe et « À la une », Career + Campus, textes légaux FR/AR + CMS multilingue, Academy, Media, Lab, recherche géographique PostGIS, Design + Build, Supply + paiements CMI, cartes Google avec bascule vers la carte Wisal, SEO/GEO (une fiche par rubrique dans [docs/rubriques/](docs/rubriques/)). Socle :
 - comptes : inscription par type de compte, confirmation de l'email par code OTP, connexion, mot de passe oublié ;
 - sessions : jeton d'accès 15 min + jeton de renouvellement 30 jours en rotation, détection de réutilisation, révocation immédiate ;
 - sécurité : CSRF (double soumission), CORS restreint, helmet, limites de tentatives (Redis), Argon2id, codes OTP hachés à usage unique, journal d'audit ;
@@ -74,6 +74,8 @@ Toutes les requêtes qui modifient des données envoient l'en-tête `X-CSRF-Toke
 | GET | `/api/immo/listings?nearLat=&nearLng=&radiusM=` · `neighborhood=` · `bbox=` · `polygon=` · `sort=distance` · `/api/geo/…` · `/api/admin/geo/…` | Recherche géographique PostGIS et quartiers (voir `docs/rubriques/postgis.md`) |
 | GET/POST/PUT | `/api/pros/…` · `/api/projects/…` · `/api/inspirations` · `/api/admin/designbuild/…` | Design + Build : annuaire de pros, briefs et devis, galerie (voir `docs/rubriques/design-build.md`) |
 | GET/POST/PATCH | `/api/supply/…` · `/api/admin/supply/…` · `/api/payments/…` · `/api/admin/payments/…` · `/api/payments/cmi/…` | Boutique Supply, commandes, devis et reçus PDF ; paiements CMI communs (voir `docs/rubriques/supply.md`) |
+| GET/POST/PUT | `/api/geo/provider` · `/usage` · `/autocomplete` · `/place/:placeId` · `/reverse` · `/search` · `/api/admin/geo/usage` · `/metrics` · `/settings` | Cartes et adresses : Google d'abord, bascule automatique vers la carte Wisal (voir `docs/10-cartes.md`) |
+| GET/PUT | `/api/seo/sitemap` · `/sitemap/:section` · `/cities` · `/rubrics` · `/api/admin/seo/missing` · `/rubrics` | Plan du site par rubrique, pages villes, réglages SEO, contenus sans description |
 | GET | `/health` · `/health/live` | Santé |
 
 Erreurs : toujours `{ code, message, details? }`, message en français.

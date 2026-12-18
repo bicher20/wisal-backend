@@ -306,7 +306,7 @@ Toute la chaîne (écriture double, copie, vérification, bascule, retour arriè
 - **Publicité** gérée uniquement par l'équipe Wisal : 6 emplacements (accueil, résultats de recherche, fiche annonce, guides, Equip, newsletter), campagnes datées avec priorité et rotation, ciblage par rubrique, mention « Publicité », affichages et clics comptés, lien de destination https:// enregistré par l'équipe (jamais fourni par la requête).
 
 ## Rubriques intégrées dans main (18/12/2026)
-Règle de Marouane : une branche n'arrive sur `main` qu'avec la suite de tests complète, les tests OpenFGA, le build et la CI au vert. Les branches ont été fusionnées une à une dans `integration` (suite complète sur base neuve après chacune), puis `integration` dans `main`. Les migrations de chaque branche (toutes numérotées 0014) ont été renumérotées 0014 → 0026 dans l'ordre d'intégration ; détail de chaque rubrique dans `docs/rubriques/`.
+Règle de Marouane : une branche n'arrive sur `main` qu'avec la suite de tests complète, les tests OpenFGA, le build et la CI au vert. Les branches ont été fusionnées une à une dans `integration` (suite complète sur base neuve après chacune), puis `integration` dans `main`. Les migrations de chaque branche (toutes numérotées 0014) ont été renumérotées 0014 → 0028 dans l'ordre d'intégration ; détail de chaque rubrique dans `docs/rubriques/`.
 
 ### Notifications de l'équipe et « À la une » (migrations 0014–0015)
 Notifications réglables par catégorie depuis l'admin (aucune adresse en dur), droit `notifications_manager`. Encart « À la une » séparé des résultats organiques, rotation par graine, mesure des expositions. → `notifications-admin.md`
@@ -334,6 +334,12 @@ Annuaire de pros modéré, briefs et demandes de devis avec ou sans compte, tran
 
 ### Supply et paiements CMI (0026)
 Boutique à un seul vendeur (réglage `supply.seller`), paiement à la livraison ou carte via le CMI, module de paiement commun (packs de crédits inclus), montants en centimes entiers, droits `can_manage_orders` et `can_manage_payments`. → `supply.md`
+
+### Cartes : Google d'abord, carte Wisal en secours (0027–0028)
+Google Maps JS + Places tant que l'usage du mois reste sous 80 % du quota gratuit (compteur par SKU), puis bascule automatique vers la carte hébergée (PMTiles) et Photon ; forçage possible depuis l'admin. Aucune coordonnée Google conservée : seulement le `place_id` et l'épingle confirmée par l'annonceur (`location_source`). Le géocodage (`/api/geo/autocomplete`, `/place/:id`, `/reverse`, `/provider`, `/usage`) partage le préfixe `/api/geo` avec les quartiers PostGIS. L'alerte de seuil passe par le centre de notifications de l'équipe (catégorie « Quota des cartes Google », migration 0028 ; tant qu'elle n'est pas réglée, mêmes destinataires que le résumé quotidien). → `docs/10-cartes.md`, `geocoding.md`
+
+### SEO/GEO
+Plan du site par rubrique (`/api/seo/sitemap`), pages villes indexées à partir de 3 annonces, réglages SEO par rubrique (`seo.rubrics`), rapport « Contenus sans description ». Pas de migration.
 
 ## Questions ouvertes
 
