@@ -130,3 +130,35 @@ export const promotionExposures = pgTable(
   (t) => [primaryKey({ columns: [t.promotionId, t.day] })],
 );
 
+
+/**
+ * Achat en ligne d'une mise en avant « À la une » par l'annonceur (objet payable « promotion »).
+ * Le paiement validé crée une promotion « Sponsorisée » ; la formule (durée, prix, priorité) est figée à la commande.
+ */
+export const promotionOrders = pgTable(
+  'promotion_orders',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    listingId: uuid('listing_id')
+      .notNull()
+      .references(() => listings.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    offerKey: text('offer_key').notNull(),
+    label: text('label').notNull(),
+    days: integer('days').notNull(),
+    priority: integer('priority').notNull(),
+    priceCents: integer('price_cents').notNull(),
+    status: text('status').notNull().default('pending'), // pending | paid | cancelled
+    promotionId: uuid('promotion_id').references(() => listingPromotions.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index('promotion_orders_user_idx').on(t.userId, t.createdAt),
+    index('promotion_orders_listing_idx').on(t.listingId),
+    check('promotion_orders_price_pos', sql`${t.priceCents} > 0`),
+    check('promotion_orders_days_pos', sql`${t.days} between 1 and 365`),
+  ],
+);
