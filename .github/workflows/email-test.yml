@@ -1,0 +1,77 @@
+# Test d'envoi d'e-mail réel via Resend (lancé à la main depuis l'onglet Actions).
+# La clé vient du secret RESEND_API_KEY : elle n'est jamais affichée (GitHub la masque).
+name: Test envoi e-mail (Resend)
+
+on:
+  workflow_dispatch:
+    inputs:
+      destinataire:
+        description: "Adresse qui doit recevoir l'e-mail de test"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: email-test
+  cancel-in-progress: false
+
+jobs:
+  envoi:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+      DESTINATAIRE: ${{ inputs.destinataire }}
+    steps:
+      - name: Vérifier la présence du secret
+        run: |
+          if [ -z "$RESEND_API_KEY" ]; then
+            echo "::error::Le secret RESEND_API_KEY est absent du dépôt."
+            exit 1
+          fi
+          echo "Secret présent (valeur masquée)."
+
+      - name: Vérifier l'adresse du destinataire
+        run: |
+          if ! printf '%s' "$DESTINATAIRE" | grep -Eq '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'; then
+            echo "::error::Adresse de destinataire invalide."
+            exit 1
+          fi
+
+      - name: Envoyer l'e-mail de test
+        run: |
+          set -euo pipefail
+          CODE=$(shuf -i 100000-999999 -n 1)
+          DATE=$(date -u +"%d/%m/%Y %H:%M UTC")
+          BODY=$(jq -n \
+            --arg to "$DESTINATAIRE" \
+            --arg code "$CODE" \
+            --arg date "$DATE" \
+            '{
+              from: "Wisal <noreply@mail.wisal.ma>",
+              to: [$to],
+              subject: ("Wisal.ma : votre code de connexion " + $code + " (test)"),
+              text: ("Bonjour,\n\nVoici votre code de connexion Wisal.ma : " + $code + "\nIl est valable 10 minutes.\n\nCeci est un e-mail de test envoyé le " + $date + " pour vérifier la configuration d'"'"'envoi.\n\nL'"'"'équipe Wisal.ma"),
+              html: ("<div style=\"font-family:Arial,sans-serif;max-width:480px;margin:auto;color:#0e2238\"><p style=\"font-size:20px;font-weight:700;color:#02315f\">Wisal.ma</p><p>Bonjour,</p><p>Voici votre code de connexion :</p><p style=\"font-size:32px;letter-spacing:6px;font-weight:700;color:#054a87\">" + $code + "</p><p>Il est valable 10 minutes.</p><p style=\"color:#5b6b7c;font-size:13px\">Ceci est un e-mail de test envoyé le " + $date + " pour vérifier la configuration d’envoi.</p><p>L’équipe Wisal.ma</p></div>"),
+              tags: [{ name: "type", value: "test_envoi" }]
+            }')
+          HTTP=$(curl -sS -o reponse.json -w '%{http_code}' \
+            -X POST https://api.resend.com/emails \
+            -H "Authorization: Bearer $RESEND_API_KEY" \
+            -H 'Content-Type: application/json' \
+            -d "$BODY")
+          echo "Statut HTTP Resend : $HTTP"
+          echo "Réponse :"; jq . reponse.json || cat reponse.json
+          if [ "$HTTP" != "200" ]; then
+            echo "::error::Resend a refusé l'envoi (HTTP $HTTP)."
+            exit 1
+          fi
+          ID=$(jq -r '.id' reponse.json)
+          {
+            echo "### E-mail de test accepté par Resend"
+            echo "- Identifiant : \`$ID\`"
+            echo "- Expéditeur : noreply@mail.wisal.ma"
+            echo "- Vérifier la réception (boîte principale ou spam) et le détail dans Resend → Logs."
+          } >> "$GITHUB_STEP_SUMMARY"
