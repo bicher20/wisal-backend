@@ -146,7 +146,7 @@ export async function createLead(db: Db, who: string | GuestContact, input: Omit
 
 async function afterLeadCreated(db: Db, lead: Lead, requester: { email: string; firstName: string } | null, contact: { name: string; email: string; phone: string | null }) {
   if (requester) {
-    const custom = await renderEmailTemplate(db, 'lead_ack', { firstName: requester.firstName, reference: lead.reference, rubric: RUBRIC_LABELS[lead.rubric], link: `${env.WEB_URL}/mon-espace/demandes` });
+    const custom = await renderEmailTemplate(db, 'lead_ack', { firstName: requester.firstName, reference: lead.reference, rubric: RUBRIC_LABELS[lead.rubric], link: `${env.WEB_URL}/espace/demandes` });
     await sendMail({ to: requester.email, ...(custom ?? leadAckEmail({ firstName: requester.firstName, reference: lead.reference, rubric: lead.rubric })), tag: 'lead_ack' });
   } else {
     // Visiteur sans compte : accusé de réception + invitation à créer un compte pour suivre la demande

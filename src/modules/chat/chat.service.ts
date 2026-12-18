@@ -76,7 +76,7 @@ export async function postMessage(db: Db, c: Conversation, authorId: string, fro
     const [u] = await db.select({ email: users.email, firstName: users.firstName }).from(users).where(eq(users.id, c.userId));
     if (u) {
       const subject = `Réponse de l’équipe Wisal — ${c.subject}`;
-      const link = `${env.WEB_URL}/mon-espace/messages/${c.id}`;
+      const link = `${env.WEB_URL}/espace/messages/${c.id}`;
       await sendMail({ to: u.email, subject, html: layout(subject, `<p>Bonjour ${escape(u.firstName)},</p><p>L’équipe Wisal a répondu à votre message.</p><p><a href="${link}" style="color:#1a1a1a">Lire la réponse</a></p>`), text: `Bonjour ${u.firstName},\nL’équipe Wisal a répondu : ${link}`, tag: 'chat_reply' });
     }
   } else {
