@@ -7,7 +7,8 @@ import { storage } from '../../shared/storage/storage.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
 import { processImage } from '../uploads/images.js';
-import { cleanHtml } from './cms.schema.js';
+import { articlePath, listCategories as mediaCategories } from '../media/media.service.js';
+import { cleanHtml, type Locale } from './cms.schema.js';
 
 const MAX_VERSIONS = 30;
 type Page = typeof cmsPages.$inferSelect;
@@ -23,8 +24,8 @@ async function saveVersion(tx: DbOrTx, p: Page, actorId: string) {
 }
 
 export async function createPage(db: Db, data: Omit<typeof cmsPages.$inferInsert, 'id'>, actorId: string) {
-  const [exists] = await db.select({ id: cmsPages.id }).from(cmsPages).where(and(eq(cmsPages.type, data.type), eq(cmsPages.slug, data.slug)));
-  if (exists) throw AppError.conflict('SLUG_TAKEN', 'Cette adresse est déjà utilisée.');
+  const [exists] = await db.select({ id: cmsPages.id }).from(cmsPages).where(and(eq(cmsPages.type, data.type), eq(cmsPages.slug, data.slug), eq(cmsPages.locale, data.locale ?? 'fr')));
+  if (exists) throw AppError.conflict('SLUG_TAKEN', 'Cette adresse est déjà utilisée dans cette langue.');
   return db.transaction(async (tx) => {
     const [p] = await tx.insert(cmsPages).values({ ...data, authorId: actorId, updatedById: actorId }).returning();
     await saveVersion(tx, p!, actorId);
@@ -38,8 +39,8 @@ export async function updatePage(db: Db, id: string, data: Partial<typeof cmsPag
     const [current] = await tx.select().from(cmsPages).where(eq(cmsPages.id, id)).for('update');
     if (!current) throw AppError.notFound('Page introuvable.');
     if (data.slug && data.slug !== current.slug) {
-      const [exists] = await tx.select({ id: cmsPages.id }).from(cmsPages).where(and(eq(cmsPages.type, current.type), eq(cmsPages.slug, data.slug)));
-      if (exists) throw AppError.conflict('SLUG_TAKEN', 'Cette adresse est déjà utilisée.');
+      const [exists] = await tx.select({ id: cmsPages.id }).from(cmsPages).where(and(eq(cmsPages.type, current.type), eq(cmsPages.slug, data.slug), eq(cmsPages.locale, current.locale)));
+      if (exists) throw AppError.conflict('SLUG_TAKEN', 'Cette adresse est déjà utilisée dans cette langue.');
     }
     const [p] = await tx.update(cmsPages).set({ ...data, version: current.version + 1, updatedById: actorId }).where(eq(cmsPages.id, id)).returning();
     await saveVersion(tx, p!, actorId);
@@ -97,6 +98,7 @@ function publicPage(p: Page) {
   return {
     type: p.type,
     slug: p.slug,
+    locale: p.locale,
     title: p.title,
     excerpt: p.excerpt,
     cover: mediaUrl(p.coverKey),
@@ -106,25 +108,43 @@ function publicPage(p: Page) {
     seo: p.seo,
     publishedAt: p.publishedAt,
     updatedAt: p.updatedAt,
+    version: p.version,
   };
 }
 
-export async function getPublishedPage(db: Db, type: Page['type'], slug: string, preview = false) {
-  const [p] = await db.select().from(cmsPages).where(and(eq(cmsPages.type, type), eq(cmsPages.slug, slug)));
-  if (!p || (!preview && p.status !== 'published')) throw AppError.notFound('Page introuvable.');
-  return { ...publicPage(p), ...(preview ? { status: p.status } : {}) };
+/**
+ * Page publique dans une langue.
+ * Règle de repli : si la langue demandée n'existe pas (ou n'est pas publiée) et que `fallback` est vrai, on renvoie la version
+ * française avec `requestedLocale` ; sinon 404. Les pages légales n'utilisent pas le repli (texte juridique propre à chaque langue).
+ * `availableLocales` liste les langues consultables pour le sélecteur de langue.
+ */
+export async function getPublishedPage(db: Db, type: Page['type'], slug: string, preview = false, locale: Locale = 'fr', fallback = false) {
+  const rows = await db.select().from(cmsPages).where(and(eq(cmsPages.type, type), eq(cmsPages.slug, slug)));
+  const visible = rows.filter((r) => preview || r.status === 'published');
+  const order: Locale[] = fallback && locale !== 'fr' ? [locale, 'fr'] : [locale];
+  const p = order.map((l) => visible.find((r) => r.locale === l)).find(Boolean);
+  if (!p) throw AppError.notFound('Page introuvable.');
+  return {
+    ...publicPage(p),
+    availableLocales: visible.map((r) => r.locale).sort(),
+    ...(p.locale !== locale ? { requestedLocale: locale } : {}),
+    ...(preview ? { status: p.status } : {}),
+  };
 }
 
-export async function listPublished(db: Db, f: { type: Page['type']; rubric?: string | undefined; city?: string | undefined; page: number; perPage: number }) {
-  const where: SQL[] = [eq(cmsPages.type, f.type), eq(cmsPages.status, 'published')];
+export async function listPublished(db: Db, f: { type: Page['type']; locale?: Locale | undefined; rubric?: string | undefined; city?: string | undefined; page: number; perPage: number }) {
+  const where: SQL[] = [eq(cmsPages.type, f.type), eq(cmsPages.status, 'published'), eq(cmsPages.locale, f.locale ?? 'fr')];
   if (f.rubric) where.push(eq(cmsPages.rubric, f.rubric as NonNullable<Page['rubric']>));
   if (f.city) where.push(sql`lower(${cmsPages.city}) = ${f.city.toLowerCase()}`);
   const rows = await db.select().from(cmsPages).where(and(...where)).orderBy(desc(cmsPages.publishedAt)).limit(f.perPage).offset((f.page - 1) * f.perPage);
-  return rows.map((p) => ({ slug: p.slug, title: p.title, excerpt: p.excerpt, cover: mediaUrl(p.coverKey), rubric: p.rubric, city: p.city, publishedAt: p.publishedAt }));
+  return rows.map((p) => ({ slug: p.slug, locale: p.locale, title: p.title, excerpt: p.excerpt, cover: mediaUrl(p.coverKey), rubric: p.rubric, city: p.city, publishedAt: p.publishedAt }));
 }
 
-export async function adminListPages(db: Db, type?: Page['type']) {
-  return db.select({ id: cmsPages.id, type: cmsPages.type, slug: cmsPages.slug, title: cmsPages.title, status: cmsPages.status, publishAt: cmsPages.publishAt, version: cmsPages.version, updatedAt: cmsPages.updatedAt }).from(cmsPages).where(type ? eq(cmsPages.type, type) : undefined).orderBy(desc(cmsPages.updatedAt));
+export async function adminListPages(db: Db, type?: Page['type'], locale?: Locale) {
+  const where: SQL[] = [];
+  if (type) where.push(eq(cmsPages.type, type));
+  if (locale) where.push(eq(cmsPages.locale, locale));
+  return db.select({ id: cmsPages.id, type: cmsPages.type, slug: cmsPages.slug, locale: cmsPages.locale, title: cmsPages.title, status: cmsPages.status, publishAt: cmsPages.publishAt, version: cmsPages.version, updatedAt: cmsPages.updatedAt }).from(cmsPages).where(where.length ? and(...where) : undefined).orderBy(desc(cmsPages.updatedAt));
 }
 
 export async function getPageForAdmin(db: Db, id: string) {
@@ -191,14 +211,19 @@ export async function cityPages(db: Db) {
 
 /** Données du plan du site (le front génère sitemap.xml) : URL relatives et date de dernière modification. */
 export async function sitemapEntries(db: Db) {
-  const pages = await db.select({ type: cmsPages.type, slug: cmsPages.slug, updatedAt: cmsPages.updatedAt, seo: cmsPages.seo }).from(cmsPages).where(eq(cmsPages.status, 'published'));
-  const prefix: Record<string, string> = { page: '', article: '/blog/', guide: '/guides/', faq: '/faq/', city: '/villes/', legal: '/legal/' };
+  const pages = await db.select({ type: cmsPages.type, slug: cmsPages.slug, locale: cmsPages.locale, updatedAt: cmsPages.updatedAt, seo: cmsPages.seo }).from(cmsPages).where(eq(cmsPages.status, 'published'));
+  // Pages légales à la racine (/mentions-legales, /confidentialite…) ; autres langues que le français préfixées (/ar/…)
+  // Articles et guides : adresses de Wisal Media (/media/…, /media/guides/…)
+  const prefix: Record<string, string> = { page: '', faq: '/faq/', city: '/villes/', legal: '/' };
+  const lang = (l: string) => (l === 'fr' ? '' : `/${l}`);
+  const pagePath = (type: string, slug: string) => (type === 'article' || type === 'guide' ? articlePath(type, slug) : `${prefix[type]}${slug}`);
   const live = await db.select({ rubric: listings.rubric, slug: listings.slug, updatedAt: listings.updatedAt }).from(listings).where(and(eq(listings.status, 'published'), sql`${listings.expiresAt} > now()`));
   const prods = await db.select({ slug: products.slug, updatedAt: products.updatedAt }).from(products).where(eq(products.status, 'published'));
   const cities = (await cityPages(db)).filter((c) => c.indexable);
   const citySlug = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-');
   return [
-    ...pages.filter((p) => !(p.seo as { noindex?: boolean }).noindex).map((p) => ({ path: p.type === 'page' && p.slug === 'accueil' ? '/' : `${prefix[p.type]}${p.slug}`, lastmod: p.updatedAt })),
+    ...pages.filter((p) => !(p.seo as { noindex?: boolean }).noindex).map((p) => ({ path: p.type === 'page' && p.slug === 'accueil' ? lang(p.locale) || '/' : `${lang(p.locale)}${pagePath(p.type, p.slug)}`, lastmod: p.updatedAt, locale: p.locale })),
+    ...(await mediaCategories(db)).filter((c) => c.count > 0).map((c) => ({ path: `/media/categorie/${c.slug}`, lastmod: null })),
     ...live.map((l) => ({ path: `/${l.rubric}/annonce/${l.slug}`, lastmod: l.updatedAt })),
     ...prods.map((p) => ({ path: `/equip/produit/${p.slug}`, lastmod: p.updatedAt })),
     ...cities.map((c) => ({ path: `/${c.rubric}/${citySlug(c.city)}`, lastmod: null })),

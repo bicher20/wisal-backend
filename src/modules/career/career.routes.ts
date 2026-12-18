@@ -1,0 +1,317 @@
+import { Router } from 'express';
+import multer from 'multer';
+import { and, asc, desc, eq, gte, or, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { db } from '../../db/client.js';
+import { campusEvents, listings } from '../../db/schema.js';
+import { optionalAuth, requireAuth } from '../../shared/middlewares/auth.js';
+import { authLimiter } from '../../shared/middlewares/rateLimit.js';
+import { validate } from '../../shared/middlewares/validate.js';
+import { AppError } from '../../shared/utils/AppError.js';
+import { uniqueSlug } from '../../shared/utils/slug.js';
+import { audit } from '../audit/audit.service.js';
+import { PLATFORM, requireRelation } from '../authz/authz.service.js';
+import { MAX_DOCUMENT_BYTES, signedLink } from '../documents/documents.service.js';
+import { createLead } from '../leads/leads.service.js';
+import * as listingsSvc from '../listings/listings.service.js';
+import { getSetting } from '../settings/settings.service.js';
+import {
+  APPLICATION_STATUSES,
+  applicationStatusSchema,
+  applySchema,
+  assistSchema,
+  BENEFITS,
+  CAMPUS_EVENT_KINDS,
+  campusEventBase,
+  campusEventSchema,
+  CONTRACT_TYPES,
+  createJobSchema,
+  EXPERIENCE_LEVELS,
+  LANGUAGES,
+  profileSchema,
+  PROFESSIONS,
+  recruiterGrantSchema,
+  SALARY_PERIODS,
+  SCHEDULES,
+  searchCandidatesQuery,
+  searchJobsQuery,
+  SPECIALTIES,
+  updateJobSchema,
+} from './career.schema.js';
+import * as svc from './career.service.js';
+
+export const careerRouter = Router();
+const idParams = z.object({ id: z.uuid() });
+const cvUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_DOCUMENT_BYTES, files: 1, fields: 5 } });
+
+/** Multipart facultatif : JSON ou formulaire avec un fichier `cv`. */
+const optionalCv: ReturnType<typeof cvUpload.single> = (req, res, next) => (req.is('multipart/form-data') ? cvUpload.single('cv')(req, res, next) : next());
+
+async function loadEditableJob(id: string, userId: string) {
+  const l = await listingsSvc.getListingOr404(db, id);
+  if (l.rubric !== 'career') throw AppError.notFound('Offre introuvable.');
+  await listingsSvc.assertCanEdit(l, userId);
+  return l;
+}
+
+// ------------------------------------------------------------ Public
+careerRouter.get('/meta', async (_req, res) => {
+  res.json({
+    contractTypes: CONTRACT_TYPES,
+    professions: PROFESSIONS,
+    experienceLevels: EXPERIENCE_LEVELS,
+    schedules: SCHEDULES,
+    salaryPeriods: SALARY_PERIODS,
+    specialties: SPECIALTIES,
+    languages: LANGUAGES,
+    benefits: BENEFITS,
+    applicationStatuses: APPLICATION_STATUSES,
+    campusEventKinds: CAMPUS_EVENT_KINDS,
+    cvUnlockCost: (await getSetting(db, 'credits.costs')).cvUnlock,
+  });
+});
+
+careerRouter.get('/jobs', validate({ query: searchJobsQuery }), async (req, res) => {
+  const q = req.validatedQuery as z.infer<typeof searchJobsQuery>;
+  res.set('Cache-Control', 'public, max-age=60');
+  res.json(
+    await listingsSvc.searchListings(db, 'career', {
+      city: q.city,
+      transaction: q.transaction,
+      category: q.category,
+      q: q.q,
+      detailsEquals: { experienceLevel: q.experienceLevel, schedule: q.schedule },
+      sort: q.sort === 'salary_desc' ? 'price_desc' : 'recent',
+      page: q.page,
+      perPage: q.perPage,
+    }),
+  );
+});
+
+careerRouter.get('/jobs/:slug', optionalAuth, validate({ params: z.object({ slug: z.string().regex(/^[a-z0-9-]{3,120}$/) }) }), async (req, res) => {
+  const job = await listingsSvc.getListingBySlug(db, 'career', String(req.params.slug), req.auth?.userId);
+  // Date de fin de l'offre : JobPosting.validThrough (Google retire l'offre des résultats à cette date)
+  const [row] = await db.select({ expiresAt: listings.expiresAt }).from(listings).where(eq(listings.id, job.id));
+  res.json({ ...job, expiresAt: row?.expiresAt ?? null });
+});
+
+// ------------------------------------------------------------ Candidat
+careerRouter.get('/profile', requireAuth, async (req, res) => {
+  const p = await svc.getProfile(db, req.auth!.userId);
+  res.json({ profile: p, cv: p ? await svc.cvMeta(db, p.cvDocumentId) : null });
+});
+
+careerRouter.put('/profile', requireAuth, validate({ body: profileSchema }), async (req, res) => {
+  const p = await svc.upsertProfile(db, req.auth!.userId, req.body);
+  res.json({ profile: p, cv: await svc.cvMeta(db, p.cvDocumentId) });
+});
+
+careerRouter.post('/profile/cv', requireAuth, cvUpload.single('cv'), async (req, res) => {
+  if (!req.file) throw AppError.badRequest('NO_FILE', 'Aucun fichier reçu.');
+  res.status(201).json(await svc.setProfileCv(db, req.auth!.userId, req.file));
+});
+
+careerRouter.delete('/profile/cv', requireAuth, async (req, res) => {
+  await svc.removeProfileCv(db, req.auth!.userId);
+  res.status(204).end();
+});
+
+careerRouter.get('/profile/cv/link', requireAuth, async (req, res) => {
+  const p = await svc.getProfile(db, req.auth!.userId);
+  if (!p?.cvDocumentId) throw AppError.notFound('Aucun CV sur votre profil.');
+  res.json(signedLink(p.cvDocumentId, req.auth!.userId));
+});
+
+careerRouter.get('/profile/unlocks', requireAuth, async (req, res) => {
+  res.json({ items: await svc.myUnlocks(db, req.auth!.userId) });
+});
+
+careerRouter.post('/jobs/:id/apply', requireAuth, authLimiter, validate({ params: idParams }), optionalCv, async (req, res) => {
+  const body = applySchema.parse({ coverLetter: typeof req.body?.coverLetter === 'string' && req.body.coverLetter.trim() ? req.body.coverLetter : undefined });
+  res.status(201).json(await svc.apply(db, req.auth!.userId, String(req.params.id), { coverLetter: body.coverLetter, file: req.file }));
+});
+
+careerRouter.get('/jobs/:id/my-application', requireAuth, validate({ params: idParams }), async (req, res) => {
+  res.json({ application: await svc.myApplicationFor(db, req.auth!.userId, String(req.params.id)) });
+});
+
+careerRouter.get('/applications', requireAuth, async (req, res) => {
+  res.json({ items: await svc.myApplications(db, req.auth!.userId) });
+});
+
+careerRouter.post('/applications/:id/withdraw', requireAuth, validate({ params: idParams }), async (req, res) => {
+  await svc.withdraw(db, req.auth!.userId, String(req.params.id));
+  res.status(204).end();
+});
+
+// ------------------------------------------------------------ Recruteur : offres
+careerRouter.get('/my-jobs', requireAuth, async (req, res) => {
+  res.json({ items: await svc.manageableJobs(db, req.auth!.userId) });
+});
+
+careerRouter.post('/my-jobs', requireAuth, validate({ body: createJobSchema }), async (req, res) => {
+  await svc.assertRecruiter(db, req.auth!.userId);
+  const l = await listingsSvc.createListing(db, 'career', req.auth!.userId, req.body);
+  res.status(201).json({ id: l.id, slug: l.slug, status: l.status });
+});
+
+careerRouter.get('/my-jobs/:id', requireAuth, validate({ params: idParams }), async (req, res) => {
+  const l = await loadEditableJob(String(req.params.id), req.auth!.userId);
+  res.json(await listingsSvc.getListingBySlug(db, 'career', l.slug, req.auth!.userId));
+});
+
+careerRouter.patch('/my-jobs/:id', requireAuth, validate({ params: idParams, body: updateJobSchema }), async (req, res) => {
+  const l = await loadEditableJob(String(req.params.id), req.auth!.userId);
+  const u = await listingsSvc.updateListing(db, l, req.body, req.auth!.userId);
+  res.json({ id: u.id, status: u.status });
+});
+
+careerRouter.post('/my-jobs/:id/submit', requireAuth, validate({ params: idParams }), async (req, res) => {
+  const l = await loadEditableJob(String(req.params.id), req.auth!.userId);
+  const u = await listingsSvc.submitListing(db, l, req.auth!.userId, { requirePhoto: false });
+  res.json({ id: u.id, status: u.status });
+});
+
+careerRouter.post('/my-jobs/:id/renew', requireAuth, validate({ params: idParams }), async (req, res) => {
+  const l = await loadEditableJob(String(req.params.id), req.auth!.userId);
+  res.json(await listingsSvc.renewListing(db, l, req.auth!.userId));
+});
+
+careerRouter.post('/my-jobs/:id/archive', requireAuth, validate({ params: idParams }), async (req, res) => {
+  const l = await loadEditableJob(String(req.params.id), req.auth!.userId);
+  const u = await listingsSvc.archiveListing(db, l, req.auth!.userId);
+  res.json({ id: u.id, status: u.status });
+});
+
+// ------------------------------------------------------------ Recruteur : candidatures
+careerRouter.get(
+  '/my-jobs/:id/applications',
+  requireAuth,
+  validate({ params: idParams, query: z.object({ status: z.enum(Object.keys(APPLICATION_STATUSES) as [keyof typeof APPLICATION_STATUSES]).optional() }) }),
+  async (req, res) => {
+    const l = await listingsSvc.getListingOr404(db, String(req.params.id));
+    const q = req.validatedQuery as { status?: keyof typeof APPLICATION_STATUSES };
+    res.json(await svc.jobApplicationsFor(db, l, req.auth!.userId, q.status));
+  },
+);
+
+careerRouter.get('/received/:id', requireAuth, validate({ params: idParams }), async (req, res) => {
+  res.json(await svc.applicationForRecruiter(db, String(req.params.id), req.auth!.userId));
+});
+
+careerRouter.post('/received/:id/status', requireAuth, validate({ params: idParams, body: applicationStatusSchema }), async (req, res) => {
+  res.json(await svc.setApplicationStatus(db, String(req.params.id), req.auth!.userId, req.body.status, req.body.note));
+});
+
+careerRouter.get('/received/:id/cv-link', requireAuth, validate({ params: idParams }), async (req, res) => {
+  res.json(await svc.applicationCvLink(db, String(req.params.id), req.auth!.userId));
+});
+
+// ------------------------------------------------------------ Recruteur : CVthèque
+careerRouter.get('/candidates', requireAuth, validate({ query: searchCandidatesQuery }), async (req, res) => {
+  res.json(await svc.searchCandidates(db, req.auth!.userId, req.validatedQuery as z.infer<typeof searchCandidatesQuery>));
+});
+
+careerRouter.get('/candidates/:id', requireAuth, validate({ params: idParams }), async (req, res) => {
+  res.json(await svc.candidateForRecruiter(db, req.auth!.userId, String(req.params.id)));
+});
+
+careerRouter.post('/candidates/:id/unlock', requireAuth, authLimiter, validate({ params: idParams }), async (req, res) => {
+  res.json(await svc.unlockCandidate(db, req.auth!.userId, String(req.params.id), req.ip));
+});
+
+careerRouter.get('/candidates/:id/cv-link', requireAuth, validate({ params: idParams }), async (req, res) => {
+  res.json(await svc.candidateCvLinkForRecruiter(db, req.auth!.userId, String(req.params.id)));
+});
+
+// ------------------------------------------------------------ Recruteur : équipe et accompagnement
+careerRouter.get('/organizations/:id/recruiters', requireAuth, validate({ params: idParams }), async (req, res) => {
+  res.json({ items: await svc.listRecruiters(db, req.auth!.userId, String(req.params.id)) });
+});
+
+careerRouter.post('/organizations/:id/recruiters', requireAuth, validate({ params: idParams, body: recruiterGrantSchema }), async (req, res) => {
+  await svc.grantRecruiter(db, req.auth!.userId, String(req.params.id), req.body.userId);
+  res.status(201).json({ ok: true });
+});
+
+careerRouter.delete('/organizations/:id/recruiters/:userId', requireAuth, validate({ params: z.object({ id: z.uuid(), userId: z.uuid() }) }), async (req, res) => {
+  await svc.revokeRecruiter(db, req.auth!.userId, String(req.params.id), String(req.params.userId));
+  res.status(204).end();
+});
+
+/** Recrutement accompagné : la structure confie sa recherche à l'équipe Wisal (lead CRM). */
+careerRouter.post('/assist', requireAuth, authLimiter, validate({ body: assistSchema }), async (req, res) => {
+  await svc.assertRecruiter(db, req.auth!.userId);
+  let data: Record<string, unknown> = {};
+  let city: string | undefined;
+  if (req.body.jobId) {
+    const l = await loadEditableJob(req.body.jobId, req.auth!.userId);
+    data = { jobId: l.id, jobTitle: l.title, jobSlug: l.slug };
+    city = l.city;
+  }
+  const lead = await createLead(db, req.auth!.userId, { rubric: 'career', type: 'recrutement_accompagne', message: req.body.message, city, data, source: {}, partnerConsent: false });
+  res.status(201).json({ reference: lead.reference });
+});
+
+// ------------------------------------------------------------ Campus (public)
+export const campusRouter = Router();
+
+campusRouter.get('/events', validate({ query: z.object({ city: z.string().trim().max(80).optional(), past: z.enum(['true', 'false']).default('false') }) }), async (req, res) => {
+  const q = req.validatedQuery as { city?: string; past: 'true' | 'false' };
+  const now = new Date();
+  const upcoming = or(gte(campusEvents.startsAt, now), and(sql`${campusEvents.endsAt} is not null`, gte(campusEvents.endsAt, now)));
+  const rows = await db
+    .select()
+    .from(campusEvents)
+    .where(
+      and(
+        eq(campusEvents.status, 'published'),
+        q.past === 'true' ? sql`not (${upcoming})` : upcoming,
+        q.city ? sql`lower(${campusEvents.city}) = ${q.city.toLowerCase()}` : undefined,
+      ),
+    )
+    .orderBy(q.past === 'true' ? desc(campusEvents.startsAt) : asc(campusEvents.startsAt))
+    .limit(100);
+  res.set('Cache-Control', 'public, max-age=300');
+  res.json({ items: rows.map(({ createdById: _c, ...e }) => e) });
+});
+
+campusRouter.get('/events/:slug', validate({ params: z.object({ slug: z.string().regex(/^[a-z0-9-]{3,140}$/) }) }), async (req, res) => {
+  const [e] = await db.select().from(campusEvents).where(and(eq(campusEvents.slug, String(req.params.slug)), eq(campusEvents.status, 'published')));
+  if (!e) throw AppError.notFound('Événement introuvable.');
+  const { createdById: _c, ...pub } = e;
+  res.json(pub);
+});
+
+// ------------------------------------------------------------ Campus (équipe Wisal)
+export const adminCampusRouter = Router();
+adminCampusRouter.use(requireAuth, requireRelation('can_edit_content', () => PLATFORM));
+
+adminCampusRouter.get('/events', async (_req, res) => {
+  res.json({ items: await db.select().from(campusEvents).orderBy(desc(campusEvents.startsAt)).limit(500) });
+});
+
+adminCampusRouter.post('/events', validate({ body: campusEventSchema }), async (req, res) => {
+  const [e] = await db
+    .insert(campusEvents)
+    .values({ ...req.body, slug: uniqueSlug(`${req.body.title} ${req.body.city}`), venue: req.body.venue ?? null, endsAt: req.body.endsAt ?? null, organizer: req.body.organizer ?? null, externalUrl: req.body.externalUrl ?? null, createdById: req.auth!.userId })
+    .returning();
+  await audit(db, { actorId: req.auth!.userId, action: 'campus.event_created', targetType: 'campus_event', targetId: e!.id });
+  res.status(201).json(e);
+});
+
+adminCampusRouter.patch('/events/:id', validate({ params: idParams, body: campusEventBase.partial() }), async (req, res) => {
+  const [e] = await db.update(campusEvents).set(req.body).where(eq(campusEvents.id, String(req.params.id))).returning();
+  if (!e) throw AppError.notFound('Événement introuvable.');
+  if (e.endsAt && e.endsAt < e.startsAt) throw AppError.badRequest('INVALID_DATES', 'La fin doit suivre le début.');
+  await audit(db, { actorId: req.auth!.userId, action: 'campus.event_updated', targetType: 'campus_event', targetId: e.id });
+  res.json(e);
+});
+
+adminCampusRouter.delete('/events/:id', validate({ params: idParams }), async (req, res) => {
+  const [e] = await db.delete(campusEvents).where(eq(campusEvents.id, String(req.params.id))).returning({ id: campusEvents.id });
+  if (!e) throw AppError.notFound('Événement introuvable.');
+  await audit(db, { actorId: req.auth!.userId, action: 'campus.event_deleted', targetType: 'campus_event', targetId: e.id });
+  res.status(204).end();
+});
+

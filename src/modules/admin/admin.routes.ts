@@ -11,7 +11,7 @@ export const adminRouter = Router();
 adminRouter.use(requireAuth);
 const idParams = z.object({ id: z.uuid() });
 const superAdmin = requireRelation('can_manage_users', () => PLATFORM);
-const relations = z.array(z.enum(svc.PLATFORM_RELATIONS)).max(5);
+const relations = z.array(z.enum(svc.PLATFORM_RELATIONS)).max(svc.PLATFORM_RELATIONS.length);
 
 adminRouter.get('/overview', requireRelation('can_access_admin', () => PLATFORM), async (_req, res) => {
   res.json(await svc.overview(db));

@@ -5,6 +5,7 @@ tuples:
   - { user: user:karim, relation: assignee, object: role:commercial-casa }
   - { user: role:commercial-casa#assignee, relation: sales, object: platform:wisal }
   - { user: user:nadia, relation: moderator, object: platform:wisal }
+  - { user: user:leila, relation: notifications_manager, object: platform:wisal }
   - { user: platform:wisal, relation: platform, object: organization:agence-atlas }
   - { user: user:youssef, relation: owner, object: organization:agence-atlas }
   - { user: user:imane, relation: member, object: organization:agence-atlas }
@@ -16,21 +17,46 @@ tuples:
   - { user: data_room:room-1, relation: room, object: document:bilan-2025 }
   - { user: platform:wisal, relation: platform, object: lead:lead-1 }
   - { user: user:dr-amal, relation: requester, object: lead:lead-1 }
+  - { user: platform:wisal, relation: platform, object: organization:cabinet-sourire }
+  - { user: user:dr-hind, relation: owner, object: organization:cabinet-sourire }
+  - { user: user:rh-salma, relation: recruiter, object: organization:cabinet-sourire }
+  - { user: user:assistante-laila, relation: member, object: organization:cabinet-sourire }
+  - { user: platform:wisal, relation: platform, object: listing:job-1 }
+  - { user: organization:cabinet-sourire, relation: organization, object: listing:job-1 }
+  - { user: user:dr-hind, relation: owner, object: listing:job-1 }
+  - { user: platform:wisal, relation: platform, object: organization:labo-atlas }
+  - { user: user:hamid, relation: owner, object: organization:labo-atlas }
+  - { user: user:salma-tech, relation: member, object: organization:labo-atlas }
+  - { user: platform:wisal, relation: platform, object: lab_order:bon-1 }
+  - { user: organization:labo-atlas, relation: lab, object: lab_order:bon-1 }
+  - { user: user:dr-amal, relation: dentist, object: lab_order:bon-1 }
 tests:
   - name: équipe Wisal
     check:
       - user: user:sara
         object: platform:wisal
-        assertions: { can_access_admin: true, can_manage_users: true, can_moderate: true, can_manage_leads: true }
+        assertions: { can_access_admin: true, can_manage_users: true, can_moderate: true, can_manage_leads: true, can_manage_orders: true, can_manage_payments: true }
       - user: user:karim
         object: platform:wisal
-        assertions: { can_access_admin: true, can_manage_leads: true, can_moderate: false, can_manage_users: false, can_manage_catalog: true }
+        assertions: { can_access_admin: true, can_manage_leads: true, can_moderate: false, can_manage_users: false, can_manage_catalog: true, can_manage_orders: true, can_manage_payments: false }
       - user: user:nadia
         object: platform:wisal
-        assertions: { can_access_admin: true, can_moderate: true, can_manage_leads: false, can_manage_catalog: false }
+        assertions: { can_access_admin: true, can_moderate: true, can_manage_leads: false, can_manage_catalog: false, can_manage_orders: false }
       - user: user:youssef
         object: platform:wisal
-        assertions: { can_access_admin: false }
+        assertions: { can_access_admin: false, can_manage_notifications: false, can_manage_promotions: false }
+      - user: user:leila
+        object: platform:wisal
+        assertions: { can_access_admin: true, can_manage_notifications: true, can_manage_settings: false, can_manage_promotions: false }
+      - user: user:sara
+        object: platform:wisal
+        assertions: { can_manage_notifications: true, can_manage_promotions: true }
+      - user: user:karim
+        object: platform:wisal
+        assertions: { can_manage_notifications: false, can_manage_promotions: true }
+      - user: user:nadia
+        object: platform:wisal
+        assertions: { can_manage_promotions: true }
   - name: organisation
     check:
       - user: user:youssef
@@ -76,3 +102,37 @@ tests:
       - user: user:youssef
         object: lead:lead-1
         assertions: { can_view: false }
+  - name: career (recrutement)
+    check:
+      - user: user:rh-salma
+        object: listing:job-1
+        assertions: { can_manage_applications: true, can_edit: false }
+      - user: user:dr-hind
+        object: listing:job-1
+        assertions: { can_manage_applications: true, can_edit: true }
+      - user: user:assistante-laila
+        object: listing:job-1
+        assertions: { can_manage_applications: false }
+      - user: user:sara
+        object: listing:job-1
+        assertions: { can_manage_applications: true }
+      - user: user:youssef
+        object: listing:job-1
+        assertions: { can_manage_applications: false }
+  - name: bons de travail Wisal Lab
+    check:
+      - user: user:dr-amal
+        object: lab_order:bon-1
+        assertions: { can_view: true, can_participate: true, can_work: false }
+      - user: user:hamid
+        object: lab_order:bon-1
+        assertions: { can_view: true, can_participate: true, can_work: true }
+      - user: user:salma-tech
+        object: lab_order:bon-1
+        assertions: { can_work: true }
+      - user: user:nadia
+        object: lab_order:bon-1
+        assertions: { can_view: true, can_participate: false, can_work: false }
+      - user: user:youssef
+        object: lab_order:bon-1
+        assertions: { can_view: false, can_participate: false, can_work: false }

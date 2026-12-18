@@ -7,7 +7,18 @@ import { settings } from '../../db/schema.js';
  * Réglages modifiables par l'équipe Wisal. Chaque clé a un schéma et une valeur par défaut :
  * une valeur absente en base = valeur par défaut. Ajouter une clé ici suffit à la rendre réglable.
  */
+/** Une catégorie de notification de l'équipe : adresses validées, en minuscules, sans doublon (20 au plus). */
+const teamCategorySchema = z.object({
+  enabled: z.boolean(),
+  recipients: z
+    .array(z.string().trim().toLowerCase().pipe(z.email({ message: 'Adresse email invalide.' })))
+    .max(20, '20 adresses au plus par catégorie.')
+    .transform((list) => [...new Set(list)]),
+});
+
 export const SETTINGS = {
+  /** Career : relance du recruteur quand une candidature reste sans réponse (jours). */
+  'career.applicationReminderDays': { schema: z.number().int().min(1).max(30), default: 3 },
   'credits.welcome': { schema: z.number().int().min(0).max(1000), default: 5 },
   'credits.referral.sponsor': { schema: z.number().int().min(0).max(1000), default: 3 },
   'credits.referral.referee': { schema: z.number().int().min(0).max(1000), default: 2 },
@@ -24,6 +35,8 @@ export const SETTINGS = {
       { key: 'cabinet', label: 'Cabinet', credits: 150, priceMad: 0 },
     ] as { key: string; label: string; credits: number; priceMad: number }[],
   },
+  /** Wisal Design / Build : nombre maximum de professionnels à qui une demande peut être transmise. */
+  'designbuild.maxForwards': { schema: z.number().int().min(1).max(10), default: 3 },
   'organizations.autoPublishAfterApproval': { schema: z.boolean(), default: true },
   /** Mode de contact par défaut des nouvelles annonces : via l'équipe Wisal ou direct (téléphone visible). */
   'listings.defaultContactMode': { schema: z.enum(['wisal', 'direct']), default: 'wisal' as 'wisal' | 'direct' },
@@ -121,8 +134,78 @@ export const SETTINGS = {
       timeZone: 'Africa/Casablanca',
     } as { days: Partial<Record<'1' | '2' | '3' | '4' | '5' | '6' | '7', [number, number]>>; holidays: string[]; timeZone: string },
   },
-  /** Adresses de l'équipe qui reçoivent les alertes de nouveaux leads et le résumé quotidien. */
+  /**
+   * Ancien réglage unique des adresses de l'équipe (remplacé par « notifications.team »).
+   * Conservé en lecture : tant que « notifications.team » n'est pas enregistré, ses adresses servent aux 4 catégories.
+   */
   'leads.teamEmails': { schema: z.array(z.email()).max(50), default: [] as string[] },
+  /**
+   * Notifications email de l'équipe, par catégorie : activée ou non, et destinataires.
+   * Sans destinataire ou désactivée : aucun email, mais l'événement reste dans le centre de notifications de l'admin.
+   */
+  'notifications.team': {
+    schema: z.object({
+      new_lead: teamCategorySchema,
+      overdue_callback: teamCategorySchema,
+      chat_message: teamCategorySchema,
+      daily_summary: teamCategorySchema,
+      /** Cartes : seuil du quota gratuit Google atteint. Absent des réglages enregistrés avant son ajout : reprend « Résumé quotidien ». */
+      map_quota: teamCategorySchema.optional(),
+    }),
+    default: {
+      new_lead: { enabled: true, recipients: [] },
+      overdue_callback: { enabled: true, recipients: [] },
+      chat_message: { enabled: true, recipients: [] },
+      daily_summary: { enabled: true, recipients: [] },
+      map_quota: { enabled: true, recipients: [] },
+    } as Record<'new_lead' | 'overdue_callback' | 'chat_message' | 'daily_summary' | 'map_quota', { enabled: boolean; recipients: string[] }>,
+  },
+  /** Nombre d'annonces « À la une » affichées au-dessus des résultats (0 = encart masqué). */
+  /** Titre et description SEO par rubrique (pages d'accueil des rubriques), modifiables par la rédaction. */
+  'seo.rubrics': {
+    schema: z.partialRecord(z.enum(['immo', 'transfer', 'finance', 'equip', 'career', 'campus', 'academy', 'design', 'build', 'supply', 'lab', 'media']), z.object({ title: z.string().trim().max(70).optional(), description: z.string().trim().max(170).optional(), ogImage: z.string().max(300).optional(), noindex: z.boolean().optional() })),
+    default: {} as Partial<Record<string, { title?: string; description?: string; ogImage?: string; noindex?: boolean }>>,
+  },
+  'promotions.maxFeatured': { schema: z.number().int().min(0).max(3), default: 3 },
+  /** Supply : identité du vendeur affichée sur la boutique, les reçus et les devis. */
+  'supply.seller': {
+    schema: z.object({ name: z.string().min(2).max(120), legalMentions: z.string().max(500), contactEmail: z.string().max(200), contactPhone: z.string().max(40) }),
+    default: { name: 'Wisal.ma', legalMentions: '[À COMPLÉTER : raison sociale, ICE, RC, adresse du vendeur]', contactEmail: '', contactPhone: '' },
+  },
+  /** Supply : livraison gratuite au-delà d'un montant (centimes) ; frais par défaut pour une ville non listée (null = ville refusée). */
+  'supply.shipping': {
+    schema: z.object({ freeThresholdCents: z.number().int().min(0), defaultFeeCents: z.number().int().min(0).nullable() }),
+    default: { freeThresholdCents: 90_000, defaultFeeCents: 5_000 } as { freeThresholdCents: number; defaultFeeCents: number | null },
+  },
+  /** Supply : moyens de paiement proposés et durée de validité des devis. */
+  'supply.checkout': {
+    schema: z.object({ cod: z.boolean(), cmi: z.boolean(), quoteValidityDays: z.number().int().min(1).max(90) }),
+    default: { cod: true, cmi: true, quoteValidityDays: 15 },
+  },
+  /** Paiements en ligne : délai avant qu'un paiement non abouti soit considéré abandonné (stock rendu). */
+  'payments.expiryMinutes': { schema: z.number().int().min(10).max(24 * 60), default: 60 },
+  /**
+   * Cartes et adresses : mode (auto = Google tant que le seuil n'est pas atteint), seuil de bascule et
+   * plafonds gratuits mensuels par SKU Google (source : developers.google.com/maps/billing-and-pricing/pricing-categories,
+   * consultée le 17/12/2026 : 10 000 par SKU Essentials, 5 000 par SKU Pro, 1 000 par SKU Enterprise).
+   */
+  'geo.providers': {
+    schema: z.object({
+      mode: z.enum(['auto', 'google', 'selfhosted']),
+      thresholdPct: z.number().int().min(10).max(100),
+      caps: z.object({
+        dynamic_maps: z.number().int().min(0).max(10_000_000),
+        autocomplete_requests: z.number().int().min(0).max(10_000_000),
+        place_details_essentials: z.number().int().min(0).max(10_000_000),
+        geocoding: z.number().int().min(0).max(10_000_000),
+      }),
+    }),
+    default: {
+      mode: 'auto' as 'auto' | 'google' | 'selfhosted',
+      thresholdPct: 80,
+      caps: { dynamic_maps: 10_000, autocomplete_requests: 10_000, place_details_essentials: 10_000, geocoding: 10_000 },
+    },
+  },
 } as const;
 
 export type SettingKey = keyof typeof SETTINGS;
@@ -148,4 +231,10 @@ export async function setSetting<K extends SettingKey>(
     .values({ key, value: parsed, updatedById: actorId })
     .onConflictDoUpdate({ target: settings.key, set: { value: parsed, updatedById: actorId } });
   return parsed;
+}
+
+/** Vrai si la clé a été enregistrée en base (et pas seulement sa valeur par défaut). */
+export async function isSettingStored(db: DbOrTx, key: SettingKey): Promise<boolean> {
+  const [row] = await db.select({ key: settings.key }).from(settings).where(eq(settings.key, key));
+  return Boolean(row);
 }

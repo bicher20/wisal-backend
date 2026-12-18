@@ -7,6 +7,7 @@ import { optionalAuth, requireAuth } from '../../shared/middlewares/auth.js';
 import { guestContactEmailLimiter, guestContactIpLimiter } from '../../shared/middlewares/rateLimit.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
+import { toGeoFilters } from '../geo/geo.schema.js';
 import * as svc from '../listings/listings.service.js';
 import { MAX_IMAGE_BYTES } from '../uploads/images.js';
 import {
@@ -44,7 +45,9 @@ immoRouter.get('/listings', validate({ query: searchImmoQuery }), async (req, re
   const q = req.validatedQuery as z.infer<typeof searchImmoQuery>;
   const detailsFlags = [q.elevator ? 'elevator' : null, q.parking ? 'parking' : null].filter(Boolean) as string[];
   res.set('Cache-Control', 'public, max-age=60');
-  res.json(await svc.searchListings(db, 'immo', { ...q, detailsFlags }));
+  const { seed, nearLat, nearLng, radiusM, neighborhood, neighborhoodId, bbox, polygon, ...rest } = q;
+  const geo = toGeoFilters({ nearLat, nearLng, radiusM, neighborhood, neighborhoodId, bbox, polygon });
+  res.json(await svc.searchListings(db, 'immo', { ...rest, detailsFlags, geo }, { seed }));
 });
 
 immoRouter.get('/barometer', async (_req, res) => {

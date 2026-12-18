@@ -1,0 +1,227 @@
+import { z } from 'zod';
+import { email, moroccanPhone } from '../auth/auth.schema.js';
+
+/** Services de conception (Wisal Design). */
+export const DESIGN_SERVICES = {
+  space_planning: 'Plan d’aménagement et circulation',
+  interior_design: 'Architecture intérieure',
+  sterilization_room: 'Conception de la salle de stérilisation',
+  radiology_room: 'Conception de la salle de radiologie',
+  furniture: 'Mobilier sur mesure',
+  lighting: 'Éclairage',
+  signage: 'Signalétique et identité du cabinet',
+  permits: 'Dossiers administratifs et autorisations',
+  project_management: 'Suivi de chantier',
+  '3d_rendering': 'Rendus 3D',
+} as const;
+
+/** Corps de métier (Wisal Build). */
+export const BUILD_TRADES = {
+  dental_plumbing: 'Plomberie dentaire (arrivées, évacuations, aspiration)',
+  electricity: 'Électricité et courants faibles',
+  radiation_protection: 'Radioprotection (blindage des salles)',
+  hvac: 'Climatisation et ventilation',
+  joinery: 'Menuiserie et agencement',
+  flooring: 'Sols et revêtements',
+  painting: 'Peinture et finitions',
+  partitions: 'Cloisons et faux plafonds',
+  compressed_air: 'Air comprimé et compresseur',
+  turnkey: 'Travaux clé en main (tous corps d’état)',
+} as const;
+
+export const TIMELINES = {
+  asap: 'Dès que possible',
+  within_3_months: 'Dans les 3 mois',
+  within_6_months: 'Dans les 6 mois',
+  later: 'Plus tard / je me renseigne',
+} as const;
+
+export const PREMISES_STATUS = {
+  found_on_wisal: 'Local trouvé sur Wisal',
+  found_elsewhere: 'Local trouvé ailleurs',
+  searching: 'Je cherche encore un local',
+  existing_cabinet: 'Cabinet existant à réaménager',
+} as const;
+
+export const PRICE_UNITS = { per_m2: 'MAD / m²', per_project: 'MAD par projet', per_day: 'MAD par jour' } as const;
+
+const SERVICE_KEYS = [...Object.keys(DESIGN_SERVICES), ...Object.keys(BUILD_TRADES)] as [string, ...string[]];
+const rubric = z.enum(['design', 'build']);
+const city = z.string().trim().min(2).max(80);
+
+const source = z
+  .strictObject({
+    utmSource: z.string().max(100).optional(),
+    utmMedium: z.string().max(100).optional(),
+    utmCampaign: z.string().max(150).optional(),
+    landingPage: z.string().max(500).optional(),
+    referrer: z.string().max(500).optional(),
+  })
+  .default({});
+
+// ---------------------------------------------------------------- Demandes de projet
+
+/** Brief de conception (Design). */
+export const designDetailsSchema = z.strictObject({
+  surfaceM2: z.number().int().min(10).max(5000),
+  chairs: z.number().int().min(1).max(50),
+  budgetMad: z.number().int().min(0).max(100_000_000).optional(),
+  timeline: z.enum(Object.keys(TIMELINES) as [keyof typeof TIMELINES]),
+  premises: z.enum(Object.keys(PREMISES_STATUS) as [keyof typeof PREMISES_STATUS]),
+  services: z.array(z.enum(Object.keys(DESIGN_SERVICES) as [keyof typeof DESIGN_SERVICES])).max(10).default([]),
+  needsRadiology: z.boolean().default(false),
+});
+
+/** Demande de devis travaux (Build). */
+export const buildDetailsSchema = z.strictObject({
+  surfaceM2: z.number().int().min(10).max(5000),
+  chairs: z.number().int().min(1).max(50).optional(),
+  budgetMad: z.number().int().min(0).max(100_000_000).optional(),
+  timeline: z.enum(Object.keys(TIMELINES) as [keyof typeof TIMELINES]),
+  premises: z.enum(Object.keys(PREMISES_STATUS) as [keyof typeof PREMISES_STATUS]),
+  trades: z.array(z.enum(Object.keys(BUILD_TRADES) as [keyof typeof BUILD_TRADES])).min(1, 'Choisissez au moins un corps de métier.').max(10),
+  hasPlans: z.boolean().default(false),
+});
+
+const projectCore = {
+  message: z.string().trim().max(3000).optional(),
+  city,
+  listingId: z.uuid().optional(),
+  wishedProfileIds: z.array(z.uuid()).max(3).default([]),
+  partnerConsent: z.boolean().default(false),
+  source,
+};
+
+export const createProjectSchema = z.discriminatedUnion('rubric', [
+  z.strictObject({ rubric: z.literal('design'), details: designDetailsSchema, ...projectCore }),
+  z.strictObject({ rubric: z.literal('build'), details: buildDetailsSchema, ...projectCore }),
+]);
+
+const guestFields = {
+  name: z.string().trim().min(2, 'Indiquez votre nom.').max(120),
+  email,
+  phone: moroccanPhone,
+  /** Champ piège invisible (anti-robots). */
+  website: z.string().max(200).optional(),
+};
+
+/** Visiteur sans compte : coordonnées obligatoires, pas de pièces jointes (compte requis pour déposer des fichiers). */
+export const guestCreateProjectSchema = z.discriminatedUnion('rubric', [
+  z.strictObject({ rubric: z.literal('design'), details: designDetailsSchema, ...projectCore, ...guestFields }),
+  z.strictObject({ rubric: z.literal('build'), details: buildDetailsSchema, ...projectCore, ...guestFields }),
+]);
+export type CreateProjectInput = z.infer<typeof createProjectSchema>;
+
+// ---------------------------------------------------------------- Fiches professionnelles
+
+const profileFields = {
+  rubrics: z.array(rubric).min(1).max(2),
+  headline: z.string().trim().min(10).max(160),
+  description: z.string().trim().max(5000).default(''),
+  services: z.array(z.enum(SERVICE_KEYS)).max(20).default([]),
+  cities: z.array(city).min(1, 'Indiquez au moins une ville desservie.').max(30),
+  priceMinMad: z.number().int().min(0).max(100_000_000).optional(),
+  priceMaxMad: z.number().int().min(0).max(100_000_000).optional(),
+  priceUnit: z.enum(Object.keys(PRICE_UNITS) as [keyof typeof PRICE_UNITS]).optional(),
+  yearsExperience: z.number().int().min(0).max(80).optional(),
+  dentalProjectsCount: z.number().int().min(0).max(10_000).optional(),
+  website: z.url().max(300).optional(),
+};
+
+function priceRefine(v: { priceMinMad?: number | undefined; priceMaxMad?: number | undefined; priceUnit?: string | undefined }, ctx: z.RefinementCtx) {
+  if (v.priceMinMad !== undefined && v.priceMaxMad !== undefined && v.priceMinMad > v.priceMaxMad) {
+    ctx.addIssue({ code: 'custom', path: ['priceMaxMad'], message: 'Le prix maximum doit être supérieur au minimum.' });
+  }
+  if ((v.priceMinMad !== undefined || v.priceMaxMad !== undefined) && !v.priceUnit) {
+    ctx.addIssue({ code: 'custom', path: ['priceUnit'], message: 'Précisez l’unité du prix.' });
+  }
+}
+
+/** Création : nouvelle structure (nom) ou structure existante dont on est administrateur. */
+export const createProfileSchema = z
+  .strictObject({
+    organizationId: z.uuid().optional(),
+    organizationName: z.string().trim().min(2).max(160).optional(),
+    ...profileFields,
+  })
+  .superRefine((v, ctx) => {
+    if (!v.organizationId && !v.organizationName) ctx.addIssue({ code: 'custom', path: ['organizationName'], message: 'Nom de la structure obligatoire.' });
+    priceRefine(v, ctx);
+  });
+
+/** Mise à jour : champs indépendants, sans valeurs par défaut (une mise à jour partielle ne doit rien écraser). */
+export const updateProfileSchema = z
+  .strictObject({
+    rubrics: profileFields.rubrics,
+    headline: profileFields.headline,
+    description: z.string().trim().max(5000),
+    services: z.array(z.enum(SERVICE_KEYS)).max(20),
+    cities: profileFields.cities,
+    priceMinMad: z.number().int().min(0).max(100_000_000).nullable(),
+    priceMaxMad: z.number().int().min(0).max(100_000_000).nullable(),
+    priceUnit: z.enum(Object.keys(PRICE_UNITS) as [keyof typeof PRICE_UNITS]).nullable(),
+    yearsExperience: z.number().int().min(0).max(80).nullable(),
+    dentalProjectsCount: z.number().int().min(0).max(10_000).nullable(),
+    website: z.url().max(300).nullable(),
+  })
+  .partial();
+
+export const searchProsQuery = z.object({
+  rubric: rubric.optional(),
+  city: z.string().trim().max(80).optional(),
+  service: z.enum(SERVICE_KEYS).optional(),
+  verified: z.enum(['true']).optional(),
+  q: z.string().trim().max(100).optional(),
+  page: z.coerce.number().int().min(1).max(200).default(1),
+  perPage: z.coerce.number().int().min(1).max(48).default(24),
+});
+
+// ---------------------------------------------------------------- Professionnels : réponses
+
+export const quoteSchema = z.object({
+  amountMad: z.coerce.number().int().min(0).max(100_000_000).optional(),
+  delayWeeks: z.coerce.number().int().min(1).max(260).optional(),
+  message: z.string().trim().min(10).max(3000),
+  validUntil: z.coerce.date().optional(),
+});
+export const declineSchema = z.strictObject({ reason: z.string().trim().min(3).max(500) });
+
+// ---------------------------------------------------------------- Équipe Wisal
+
+export const forwardSchema = z.strictObject({
+  profileIds: z.array(z.uuid()).min(1).max(10),
+  noteToPro: z.string().trim().max(1000).optional(),
+});
+export const projectStatusSchema = z.strictObject({
+  status: z.enum(['in_progress', 'completed', 'cancelled']),
+  note: z.string().trim().max(1000).optional(),
+});
+export const moderateProfileSchema = z
+  .strictObject({ decision: z.enum(['approve', 'reject', 'suspend']), reason: z.string().trim().max(500).optional() })
+  .refine((v) => v.decision === 'approve' || !!v.reason, { path: ['reason'], message: 'Motif obligatoire.' });
+
+export const inspirationSchema = z.strictObject({
+  rubric,
+  title: z.string().trim().min(3).max(160),
+  description: z.string().trim().max(3000).default(''),
+  tags: z.array(z.string().trim().min(2).max(40)).max(10).default([]),
+  profileId: z.uuid().optional(),
+  position: z.number().int().min(0).max(10_000).default(0),
+});
+export const updateInspirationSchema = z
+  .strictObject({
+    rubric,
+    title: z.string().trim().min(3).max(160),
+    description: z.string().trim().max(3000),
+    tags: z.array(z.string().trim().min(2).max(40)).max(10),
+    profileId: z.uuid().nullable(),
+    position: z.number().int().min(0).max(10_000),
+    status: z.enum(['draft', 'published']),
+  })
+  .partial();
+export const listInspirationsQuery = z.object({
+  rubric: rubric.optional(),
+  tag: z.string().trim().max(40).optional(),
+  page: z.coerce.number().int().min(1).max(200).default(1),
+  perPage: z.coerce.number().int().min(1).max(48).default(24),
+});

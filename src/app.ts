@@ -21,16 +21,28 @@ import { financeRouter } from './modules/finance/finance.routes.js';
 import { adminEquipRouter, equipRouter } from './modules/equip/equip.routes.js';
 import { accountRouter, adminVerificationsRouter } from './modules/account/account.routes.js';
 import { adminCmsRouter, cmsRouter } from './modules/cms/cms.routes.js';
+import { adminMediaRouter, mediaRouter } from './modules/media/media.routes.js';
 import { adminRouter } from './modules/admin/admin.routes.js';
+import { adminDesignBuildRouter, inspirationsRouter, projectsRouter, prosRouter } from './modules/designbuild/designbuild.routes.js';
 import { adminCreditsRouter, creditsRouter } from './modules/credits/credits.routes.js';
 import { adminChatRouter, chatRouter } from './modules/chat/chat.routes.js';
 import { alertsRouter } from './modules/alerts/alerts.routes.js';
 import { newsletterRouter } from './modules/newsletter/newsletter.routes.js';
 import { adminAdsRouter, adsRouter } from './modules/ads/ads.routes.js';
+import { adminCampusRouter, campusRouter, careerRouter } from './modules/career/career.routes.js';
+import { academyRouter, adminAcademyRouter } from './modules/academy/academy.routes.js';
+import { adminGeoRouter, geoRouter } from './modules/geo/geo.routes.js';
+import { adminGeocodingRouter, geocodingRouter } from './modules/geo/geocoding.routes.js';
+import { adminSeoRouter, seoRouter } from './modules/seo/seo.routes.js';
 import { csrfProtection } from './shared/middlewares/csrf.js';
+import { adminTeamNotificationsRouter } from './modules/team-notifications/team-notifications.routes.js';
+import { adminPromotionsRouter, promotionEventsRouter } from './modules/promotions/promotions.routes.js';
+import { labRouter } from './modules/lab/lab.routes.js';
 import { errorHandler, notFound } from './shared/middlewares/errorHandler.js';
 import { globalLimiter } from './shared/middlewares/rateLimit.js';
 import { logger } from './shared/utils/logger.js';
+import { adminPaymentsRouter, cmiPublicRouter, paymentsRouter } from './modules/payments/payments.routes.js';
+import { adminSupplyRouter, supplyRouter } from './modules/supply/supply.routes.js';
 
 export function createApp() {
   const app = express();
@@ -53,7 +65,7 @@ export function createApp() {
       origin: [env.WEB_URL, env.ADMIN_URL],
       credentials: true,
       methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'],
-      allowedHeaders: ['Content-Type', 'X-CSRF-Token', 'X-Request-Id'], // X-Wisal-Internal n'est jamais envoyé par un navigateur
+      allowedHeaders: ['Content-Type', 'X-CSRF-Token', 'X-Request-Id', 'X-Cart-Token'], // X-Wisal-Internal n'est jamais envoyé par un navigateur
       maxAge: 600,
     }),
   );
@@ -70,6 +82,11 @@ export function createApp() {
       express.static(path.resolve(env.STORAGE_LOCAL_ROOT, 'public'), { index: false, dotfiles: 'deny', fallthrough: false }),
     );
   }
+
+  // Mesure de l'encart « À la une » (sendBeacon) : hors CSRF, voir promotions.routes.ts
+  app.use('/api/promotions/events', promotionEventsRouter);
+  // Banque (CMI) : rappels et retours signés, sans cookie ni jeton CSRF — montés avant la protection CSRF
+  app.use('/api/payments/cmi', cmiPublicRouter);
 
   const api = express.Router();
   api.use(globalLimiter);
@@ -93,6 +110,8 @@ export function createApp() {
   api.use('/admin/verifications', adminVerificationsRouter);
   api.use('/cms', cmsRouter);
   api.use('/admin/cms', adminCmsRouter);
+  api.use('/media', mediaRouter);
+  api.use('/admin/media', adminMediaRouter);
   api.use('/credits', creditsRouter);
   api.use('/admin/credits', adminCreditsRouter);
   api.use('/chat', chatRouter);
@@ -101,6 +120,30 @@ export function createApp() {
   api.use('/newsletter', newsletterRouter);
   api.use('/ads', adsRouter);
   api.use('/admin/ads', adminAdsRouter);
+  api.use('/admin/team-notifications', adminTeamNotificationsRouter);
+  api.use('/admin/promotions', adminPromotionsRouter);
+  api.use('/career', careerRouter);
+  api.use('/campus', campusRouter);
+  api.use('/admin/campus', adminCampusRouter);
+  api.use('/academy', academyRouter);
+  api.use('/admin/academy', adminAcademyRouter);
+  api.use('/lab', labRouter);
+  // Géo : quartiers (PostGIS) puis adresses et cartes (Google d'abord, bascule vers la carte Wisal) sur le même préfixe.
+  // Admin : les réglages cartes (droit can_access_admin) passent avant les contours de quartiers (droit can_edit_content).
+  api.use('/geo', geoRouter);
+  api.use('/geo', geocodingRouter);
+  api.use('/admin/geo', adminGeocodingRouter);
+  api.use('/admin/geo', adminGeoRouter);
+  api.use('/pros', prosRouter);
+  api.use('/projects', projectsRouter);
+  api.use('/inspirations', inspirationsRouter);
+  api.use('/admin/designbuild', adminDesignBuildRouter);
+  api.use('/supply', supplyRouter);
+  api.use('/admin/supply', adminSupplyRouter);
+  api.use('/payments', paymentsRouter);
+  api.use('/admin/payments', adminPaymentsRouter);
+  api.use('/seo', seoRouter);
+  api.use('/admin/seo', adminSeoRouter);
   api.use('/admin', adminRouter);
   app.use('/api', api);
 

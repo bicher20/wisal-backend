@@ -1,0 +1,234 @@
+import { and, desc, eq, inArray, ne, sql, type SQL } from 'drizzle-orm';
+import type { Db } from '../../db/client.js';
+import { cmsPages, mediaArticleMeta, mediaCategories, users } from '../../db/schema.js';
+import { storage } from '../../shared/storage/storage.js';
+import { AppError } from '../../shared/utils/AppError.js';
+import { audit } from '../audit/audit.service.js';
+import type { ArticleType } from './media.schema.js';
+
+type Page = typeof cmsPages.$inferSelect;
+type Block = { type: string; [k: string]: unknown };
+export type Source = { label: string; url: string };
+
+/** Adresse publique sur le site : /media/<slug> pour un article, /media/guides/<slug> pour un guide. */
+export const articlePath = (type: string, slug: string) => (type === 'guide' ? `/media/guides/${slug}` : `/media/${slug}`);
+
+const WORDS_PER_MINUTE = 220;
+const stripHtml = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&[a-z#0-9]+;/gi, ' ');
+
+/** Texte lisible d'une page (pour le temps de lecture) : titres, paragraphes, FAQ, cartes. */
+export function plainText(blocks: unknown): string {
+  if (!Array.isArray(blocks)) return '';
+  const parts: string[] = [];
+  for (const b of blocks as Block[]) {
+    if (b.type === 'rich_text' && typeof b.html === 'string') parts.push(stripHtml(b.html));
+    else if (b.type === 'faq' && Array.isArray(b.items)) for (const i of b.items as { question: string; answer: string }[]) parts.push(i.question, stripHtml(i.answer));
+    else if (b.type === 'cards' && Array.isArray(b.items)) for (const i of b.items as { title: string; text?: string }[]) parts.push(i.title, i.text ?? '');
+    else for (const k of ['title', 'subtitle', 'text', 'caption'] as const) if (typeof b[k] === 'string') parts.push(b[k] as string);
+  }
+  return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+export function readingMinutes(blocks: unknown): number {
+  const words = plainText(blocks).split(' ').filter(Boolean).length;
+  return Math.max(1, Math.round(words / WORDS_PER_MINUTE));
+}
+
+const cover = (key: string | null) => (key ? { large: storage.publicUrl(`${key}-lg.webp`), small: storage.publicUrl(`${key}-sm.webp`) } : null);
+// Wisal Media est publié en français (les autres langues du CMS servent aux pages légales pour l'instant)
+const isPublished = and(inArray(cmsPages.type, ['article', 'guide']), eq(cmsPages.status, 'published'), eq(cmsPages.locale, 'fr'));
+
+const cardColumns = {
+  id: cmsPages.id,
+  type: cmsPages.type,
+  slug: cmsPages.slug,
+  title: cmsPages.title,
+  excerpt: cmsPages.excerpt,
+  coverKey: cmsPages.coverKey,
+  rubric: cmsPages.rubric,
+  blocks: cmsPages.blocks,
+  publishedAt: cmsPages.publishedAt,
+  categorySlug: mediaCategories.slug,
+  categoryName: mediaCategories.name,
+  tags: mediaArticleMeta.tags,
+  featured: mediaArticleMeta.featured,
+};
+
+type CardRow = { id: string; type: Page['type']; slug: string; title: string; excerpt: string | null; coverKey: string | null; rubric: Page['rubric']; blocks: unknown; publishedAt: Date | null; categorySlug: string | null; categoryName: string | null; tags: string[] | null; featured: boolean | null };
+
+function toCard(r: CardRow) {
+  return {
+    type: r.type as ArticleType,
+    slug: r.slug,
+    path: articlePath(r.type, r.slug),
+    title: r.title,
+    excerpt: r.excerpt,
+    cover: cover(r.coverKey),
+    rubric: r.rubric,
+    category: r.categorySlug ? { slug: r.categorySlug, name: r.categoryName! } : null,
+    tags: r.tags ?? [],
+    featured: r.featured ?? false,
+    readingMinutes: readingMinutes(r.blocks),
+    publishedAt: r.publishedAt,
+  };
+}
+
+const baseQuery = (db: Db) =>
+  db.select(cardColumns).from(cmsPages).leftJoin(mediaArticleMeta, eq(mediaArticleMeta.pageId, cmsPages.id)).leftJoin(mediaCategories, eq(mediaCategories.id, mediaArticleMeta.categoryId));
+
+/** Liste publique : filtres rubrique éditoriale, mot-clé, recherche plein texte (français), mise en avant. */
+export async function listArticles(db: Db, f: { type: ArticleType | 'all'; category?: string | undefined; tag?: string | undefined; q?: string | undefined; featured?: 'true' | 'false' | undefined; page: number; perPage: number }) {
+  const where: SQL[] = [isPublished!];
+  if (f.type !== 'all') where.push(eq(cmsPages.type, f.type));
+  if (f.category) where.push(eq(mediaCategories.slug, f.category));
+  if (f.tag) where.push(sql`${f.tag} = any(${mediaArticleMeta.tags})`);
+  if (f.featured) where.push(f.featured === 'true' ? eq(mediaArticleMeta.featured, true) : sql`coalesce(${mediaArticleMeta.featured}, false) = false`);
+  if (f.q) {
+    const doc = sql`to_tsvector('french', coalesce(${cmsPages.title}, '') || ' ' || coalesce(${cmsPages.excerpt}, '') || ' ' || ${cmsPages.blocks}::text)`;
+    where.push(sql`(${doc} @@ websearch_to_tsquery('french', ${f.q}) or ${cmsPages.title} ilike ${`%${f.q.replace(/[%_\\]/g, '\\$&')}%`} or ${f.q.toLowerCase()} = any(coalesce(${mediaArticleMeta.tags}, '{}')))`);
+  }
+  const cond = and(...where);
+  const [rows, [count]] = await Promise.all([
+    baseQuery(db).where(cond).orderBy(desc(cmsPages.publishedAt), desc(cmsPages.id)).limit(f.perPage).offset((f.page - 1) * f.perPage),
+    db.select({ n: sql<number>`count(*)::int` }).from(cmsPages).leftJoin(mediaArticleMeta, eq(mediaArticleMeta.pageId, cmsPages.id)).leftJoin(mediaCategories, eq(mediaCategories.id, mediaArticleMeta.categoryId)).where(cond),
+  ]);
+  const total = count?.n ?? 0;
+  return { items: rows.map(toCard), total, page: f.page, perPage: f.perPage, pages: Math.max(1, Math.ceil(total / f.perPage)) };
+}
+
+/** Article publié complet : contenu, auteur, rubrique, sources, FAQ extraite (FAQPage) et articles liés. */
+export async function getArticle(db: Db, type: ArticleType, slug: string) {
+  const [p] = await db
+    .select({ page: cmsPages, meta: mediaArticleMeta, category: mediaCategories, authorFirst: users.firstName, authorLast: users.lastName })
+    .from(cmsPages)
+    .leftJoin(mediaArticleMeta, eq(mediaArticleMeta.pageId, cmsPages.id))
+    .leftJoin(mediaCategories, eq(mediaCategories.id, mediaArticleMeta.categoryId))
+    .leftJoin(users, eq(users.id, cmsPages.authorId))
+    .where(and(eq(cmsPages.type, type), eq(cmsPages.slug, slug), eq(cmsPages.status, 'published'), eq(cmsPages.locale, 'fr')));
+  if (!p) throw AppError.notFound('Article introuvable.');
+  // Les blocs image (et l'image d'un bandeau) portent une clé de stockage : on ajoute leurs adresses publiques
+  const blocks = ((Array.isArray(p.page.blocks) ? p.page.blocks : []) as Block[]).map((b) => (typeof b.image === 'string' ? { ...b, imageUrl: cover(b.image) } : b));
+  const faq = blocks.filter((b) => b.type === 'faq').flatMap((b) => (b.items as { question: string; answer: string }[]) ?? []);
+  return {
+    type,
+    slug: p.page.slug,
+    path: articlePath(type, p.page.slug),
+    title: p.page.title,
+    excerpt: p.page.excerpt,
+    cover: cover(p.page.coverKey),
+    rubric: p.page.rubric,
+    blocks,
+    seo: p.page.seo,
+    category: p.category ? { slug: p.category.slug, name: p.category.name } : null,
+    tags: p.meta?.tags ?? [],
+    sources: (p.meta?.sources as Source[] | undefined) ?? [],
+    featured: p.meta?.featured ?? false,
+    author: p.authorFirst ? { name: `${p.authorFirst} ${p.authorLast ?? ''}`.trim() } : { name: 'Rédaction Wisal' },
+    readingMinutes: readingMinutes(blocks),
+    faq,
+    publishedAt: p.page.publishedAt,
+    updatedAt: p.page.updatedAt,
+    related: await relatedArticles(db, p.page.id, p.meta?.categoryId ?? null, p.meta?.tags ?? []),
+  };
+}
+
+/** Jusqu'à 3 lectures liées : même rubrique éditoriale d'abord, puis mots-clés communs, puis les plus récentes. */
+export async function relatedArticles(db: Db, pageId: string, categoryId: string | null, tags: string[], limit = 3) {
+  const score = sql<number>`(case when ${categoryId}::uuid is not null and ${mediaArticleMeta.categoryId} = ${categoryId}::uuid then 2 else 0 end) + coalesce(cardinality(array(select unnest(${mediaArticleMeta.tags}) intersect select jsonb_array_elements_text(${JSON.stringify(tags)}::jsonb))), 0)`;
+  const rows = await baseQuery(db)
+    .where(and(isPublished!, ne(cmsPages.id, pageId)))
+    .orderBy(desc(score), desc(cmsPages.publishedAt))
+    .limit(limit);
+  return rows.map(toCard);
+}
+
+export async function listCategories(db: Db) {
+  return db
+    .select({
+      id: mediaCategories.id,
+      slug: mediaCategories.slug,
+      name: mediaCategories.name,
+      description: mediaCategories.description,
+      sortOrder: mediaCategories.sortOrder,
+      // Nombre d'articles et de guides publiés dans la rubrique
+      count: sql<number>`count(${cmsPages.id})::int`,
+    })
+    .from(mediaCategories)
+    .leftJoin(mediaArticleMeta, eq(mediaArticleMeta.categoryId, mediaCategories.id))
+    .leftJoin(cmsPages, and(eq(cmsPages.id, mediaArticleMeta.pageId), isPublished))
+    .groupBy(mediaCategories.id)
+    .orderBy(mediaCategories.sortOrder, mediaCategories.name);
+}
+
+export async function getCategory(db: Db, slug: string) {
+  const [c] = await db.select().from(mediaCategories).where(eq(mediaCategories.slug, slug));
+  if (!c) throw AppError.notFound('Rubrique introuvable.');
+  return { slug: c.slug, name: c.name, description: c.description };
+}
+
+/** Plan du site Media : articles, guides et rubriques non vides (consommé par le sitemap.xml du site). */
+export async function sitemap(db: Db) {
+  const pages = await db.select({ type: cmsPages.type, slug: cmsPages.slug, updatedAt: cmsPages.updatedAt, seo: cmsPages.seo }).from(cmsPages).where(isPublished);
+  const cats = (await listCategories(db)).filter((c) => c.count > 0);
+  return [
+    { path: '/media', lastmod: pages.reduce<Date | null>((m, p) => (!m || p.updatedAt > m ? p.updatedAt : m), null) },
+    ...pages.filter((p) => !(p.seo as { noindex?: boolean }).noindex).map((p) => ({ path: articlePath(p.type, p.slug), lastmod: p.updatedAt })),
+    ...cats.map((c) => ({ path: `/media/categorie/${c.slug}`, lastmod: null })),
+  ];
+}
+
+// ------------------------------------------------------------------ Rédaction
+
+export async function createCategory(db: Db, data: typeof mediaCategories.$inferInsert, actorId: string) {
+  const [exists] = await db.select({ id: mediaCategories.id }).from(mediaCategories).where(eq(mediaCategories.slug, data.slug));
+  if (exists) throw AppError.conflict('SLUG_TAKEN', 'Cette adresse de rubrique est déjà utilisée.');
+  const [c] = await db.insert(mediaCategories).values(data).returning();
+  await audit(db, { actorId, action: 'media.category_created', targetType: 'media_category', targetId: c!.id });
+  return c!;
+}
+
+export async function updateCategory(db: Db, id: string, data: Partial<typeof mediaCategories.$inferInsert>, actorId: string) {
+  if (data.slug) {
+    const [exists] = await db.select({ id: mediaCategories.id }).from(mediaCategories).where(and(eq(mediaCategories.slug, data.slug), ne(mediaCategories.id, id)));
+    if (exists) throw AppError.conflict('SLUG_TAKEN', 'Cette adresse de rubrique est déjà utilisée.');
+  }
+  const [c] = await db.update(mediaCategories).set(data).where(eq(mediaCategories.id, id)).returning();
+  if (!c) throw AppError.notFound('Rubrique introuvable.');
+  await audit(db, { actorId, action: 'media.category_updated', targetType: 'media_category', targetId: id });
+  return c;
+}
+
+/** Suppression : les articles de la rubrique restent publiés, sans rubrique. */
+export async function deleteCategory(db: Db, id: string, actorId: string) {
+  const [c] = await db.delete(mediaCategories).where(eq(mediaCategories.id, id)).returning({ id: mediaCategories.id });
+  if (!c) throw AppError.notFound('Rubrique introuvable.');
+  await audit(db, { actorId, action: 'media.category_deleted', targetType: 'media_category', targetId: id });
+}
+
+async function articlePage(db: Db, pageId: string) {
+  const [p] = await db.select({ id: cmsPages.id, type: cmsPages.type }).from(cmsPages).where(eq(cmsPages.id, pageId));
+  if (!p) throw AppError.notFound('Article introuvable.');
+  if (p.type !== 'article' && p.type !== 'guide') throw AppError.badRequest('NOT_AN_ARTICLE', 'Seuls les articles et les guides ont des métadonnées Media.');
+  return p;
+}
+
+export async function getMeta(db: Db, pageId: string) {
+  await articlePage(db, pageId);
+  const [m] = await db.select().from(mediaArticleMeta).where(eq(mediaArticleMeta.pageId, pageId));
+  return m ?? { pageId, categoryId: null, tags: [], sources: [], featured: false, updatedAt: null };
+}
+
+export async function setMeta(db: Db, pageId: string, data: { categoryId: string | null; tags: string[]; sources: Source[]; featured: boolean }, actorId: string) {
+  await articlePage(db, pageId);
+  if (data.categoryId) {
+    const [c] = await db.select({ id: mediaCategories.id }).from(mediaCategories).where(eq(mediaCategories.id, data.categoryId));
+    if (!c) throw AppError.badRequest('UNKNOWN_CATEGORY', 'Rubrique inconnue.');
+  }
+  const [m] = await db
+    .insert(mediaArticleMeta)
+    .values({ pageId, ...data })
+    .onConflictDoUpdate({ target: mediaArticleMeta.pageId, set: data })
+    .returning();
+  await audit(db, { actorId, action: 'media.meta_updated', targetType: 'cms_page', targetId: pageId });
+  return m!;
+}

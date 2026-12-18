@@ -17,6 +17,9 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 
+import { geographyPoint } from './geo-types.js';
+import { neighborhoods } from './schema/geo.js';
+
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 const updatedAt = () =>
   timestamp('updated_at', { withTimezone: true })
@@ -166,6 +169,8 @@ export const organizationType = pgEnum('organization_type', [
   'lab',
   'training_org',
   'advertiser',
+  'design_firm', // architecte / agence de conception (Wisal Design)
+  'contractor', // entreprise de travaux (Wisal Build)
 ]);
 export const memberRole = pgEnum('member_role', ['owner', 'admin', 'member']);
 
@@ -481,6 +486,26 @@ export const listings = pgTable(
     /** Position approximative (arrondie) : l'adresse exacte n'est jamais publiée. */
     lat: doublePrecision('lat'),
     lng: doublePrecision('lng'),
+    /**
+     * Colonnes générées par PostgreSQL depuis lat/lng (toujours synchronisées, jamais écrites par l'application) :
+     * position exacte (affectation au quartier) et position arrondie à ~500 m (seule utilisée par les recherches publiques).
+     */
+    location: geographyPoint('location').generatedAlwaysAs(
+      sql`CASE WHEN lat BETWEEN -90 AND 90 AND lng BETWEEN -180 AND 180 THEN (ST_SetSRID(ST_MakePoint(lng, lat), 4326))::geography END`,
+    ),
+    locationPublic: geographyPoint('location_public').generatedAlwaysAs(
+      sql`CASE WHEN lat BETWEEN -90 AND 90 AND lng BETWEEN -180 AND 180 THEN (ST_SetSRID(ST_MakePoint(round(lng * 200) / 200, round(lat * 200) / 200), 4326))::geography END`,
+    ),
+    /** Qualité de la position : missing, invalid (hors bornes), outside_morocco, ok. */
+    locationFlag: text('location_flag').generatedAlwaysAs(
+      sql`CASE WHEN lat IS NULL OR lng IS NULL THEN 'missing' WHEN lat NOT BETWEEN -90 AND 90 OR lng NOT BETWEEN -180 AND 180 THEN 'invalid' WHEN lat NOT BETWEEN 20 AND 36.5 OR lng NOT BETWEEN -17.5 AND -0.9 THEN 'outside_morocco' ELSE 'ok' END`,
+    ),
+    /** Quartier calculé par la base (déclencheur + recalcul par lot). */
+    neighborhoodId: uuid('neighborhood_id').references(() => neighborhoods.id, { onDelete: 'set null' }),
+    /** Identifiant de lieu Google (seule donnée Google conservable selon ses conditions). */
+    placeId: text('place_id'),
+    /** Origine de la position : « pin_confirmed » = épingle posée et confirmée par l'annonceur. */
+    locationSource: text('location_source'),
     addressPrivate: text('address_private'),
     price: bigint('price', { mode: 'number' }),
     priceUnit: text('price_unit'),
@@ -508,6 +533,9 @@ export const listings = pgTable(
     index('listings_owner_idx').on(t.ownerId),
     index('listings_published_idx').on(t.publishedAt),
     index('listings_price_idx').on(t.price),
+    index('listings_location_gist').using('gist', t.location),
+    index('listings_location_public_gist').using('gist', t.locationPublic),
+    index('listings_neighborhood_idx').on(t.neighborhoodId),
   ],
 );
 
@@ -720,6 +748,8 @@ export type Product = typeof products.$inferSelect;
 
 export const cmsPageType = pgEnum('cms_page_type', ['page', 'article', 'guide', 'faq', 'city', 'legal']);
 export const cmsStatus = pgEnum('cms_status', ['draft', 'scheduled', 'published', 'archived']);
+/** Langue d'une page : français par défaut, arabe (pages légales d'abord), anglais prévu. Une traduction = même type + même adresse, autre langue. */
+export const cmsLocale = pgEnum('cms_locale', ['fr', 'ar', 'en']);
 
 /** Contenu éditable par l'équipe Wisal : pages par blocs, articles, guides, FAQ, pages ville, textes légaux. */
 export const cmsPages = pgTable(
@@ -728,6 +758,7 @@ export const cmsPages = pgTable(
     id: uuid('id').primaryKey().defaultRandom(),
     type: cmsPageType('type').notNull(),
     slug: text('slug').notNull(),
+    locale: cmsLocale('locale').notNull().default('fr'),
     title: text('title').notNull(),
     excerpt: text('excerpt'),
     coverKey: text('cover_key'),
@@ -744,7 +775,7 @@ export const cmsPages = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [uniqueIndex('cms_pages_type_slug_uq').on(t.type, t.slug), index('cms_pages_status_idx').on(t.status, t.publishAt)],
+  (t) => [uniqueIndex('cms_pages_type_slug_locale_uq').on(t.type, t.slug, t.locale), index('cms_pages_status_idx').on(t.status, t.publishAt)],
 );
 
 /** Historique : les 30 dernières versions de chaque page, restaurables. */
@@ -928,3 +959,17 @@ export const adCampaigns = pgTable(
   },
   (t) => [index('ad_campaigns_serving_idx').on(t.placement, t.active, t.startsAt, t.endsAt)],
 );
+export * from './schema/notif.js';
+export * from './schema/career.js';
+
+export * from './schema/academy.js';
+export * from './schema/media.js';
+export * from './schema/lab.js';
+
+export * from './schema/geo.js';
+
+export * from './schema/designbuild.js';
+export * from './schema/payments.js';
+export * from './schema/supply.js';
+
+export * from './schema/maps.js';

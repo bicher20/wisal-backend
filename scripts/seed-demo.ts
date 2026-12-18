@@ -67,7 +67,7 @@ const existing = await db.select({ id: listings.id }).from(listings);
 if (existing.length === 0) {
   for (const [i, x] of demo.entries()) {
     const l = await createListing(db, 'immo', x.by.id, {
-      transaction: x.t, category: x.c, title: x.title, city: x.city, district: x.district, lat: x.lat, lng: x.lng, price: x.price, priceUnit: x.unit, surfaceM2: x.m2,
+      transaction: x.t, category: x.c, title: x.title, city: x.city, district: x.district, lat: x.lat, lng: x.lng, locationConfirmed: true, price: x.price, priceUnit: x.unit, surfaceM2: x.m2,
       description: `${x.title}. Bien présenté par ${x.by === agencyUser ? 'une agence vérifiée' : 'son propriétaire'}. Arrivées d’eau et évacuations à vérifier lors de la visite. Contact et visite organisés par l’équipe Wisal.`,
       details: { dentalSuitable: true, ...x.d },
     });

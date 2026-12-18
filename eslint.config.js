@@ -11,4 +11,10 @@ export default tseslint.config(
       'no-console': 'error',
     },
   },
+  {
+    // Outils d'exploitation de la carte (Node + navigateur via Playwright) : sorties console voulues
+    files: ['deploy/**/*.mjs'],
+    languageOptions: { globals: { process: 'readonly', console: 'readonly', window: 'readonly' } },
+    rules: { 'no-console': 'off' },
+  },
 );

@@ -19,6 +19,7 @@ import { escape, layout } from '../../shared/email/templates.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { generateReferralCode, generateToken } from '../../shared/utils/crypto.js';
 import { env } from '../../config/env.js';
+import { configWarnings, getTeamConfig } from '../team-notifications/team-notifications.service.js';
 import { audit } from '../audit/audit.service.js';
 import { enqueueTuples, PLATFORM, userRef } from '../authz/authz.service.js';
 import { hashPassword } from '../auth/password.js';
@@ -27,7 +28,7 @@ import { revokeAllSessions } from '../auth/session.service.js';
 import { resetTotp } from '../mfa/mfa.service.js';
 
 /** Relations de la plateforme attribuables (voir authz/model.fga). */
-export const PLATFORM_RELATIONS = ['super_admin', 'moderator', 'sales', 'editor', 'staff'] as const;
+export const PLATFORM_RELATIONS = ['super_admin', 'moderator', 'sales', 'editor', 'notifications_manager', 'staff'] as const;
 export type PlatformRelation = (typeof PLATFORM_RELATIONS)[number];
 const roleRef = (id: string) => `role:${id}`;
 
@@ -240,5 +241,7 @@ export async function overview(db: Db) {
       new7Days: await n(db.select({ n: c }).from(users).where(and(eq(users.kind, 'customer'), gte(users.createdAt, weekAgo)))),
     },
     listingsLive: await n(db.select({ n: c }).from(listings).where(and(eq(listings.status, 'published'), sql`${listings.expiresAt} > now()`))),
+    /** Catégories de notifications de l'équipe désactivées ou sans destinataire (avertissement du tableau de bord). */
+    notificationWarnings: configWarnings(await getTeamConfig(db)),
   };
 }

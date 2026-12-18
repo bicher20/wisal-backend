@@ -6,6 +6,7 @@ import { sendMail } from '../../shared/email/mailer.js';
 import { guestLeadAckEmail, leadAckEmail, leadAlertEmail, leadEscalationEmail } from './leads.emails.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { addBusinessMinutes } from '../../shared/utils/businessHours.js';
+import { notifyTeam } from '../team-notifications/team-notifications.service.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
 import { enqueueTuples, PLATFORM, userRef } from '../authz/authz.service.js';
@@ -153,14 +154,19 @@ async function afterLeadCreated(db: Db, lead: Lead, requester: { email: string; 
     const custom = await renderEmailTemplate(db, 'guest_lead_ack', { name: contact.name, reference: lead.reference, rubric: RUBRIC_LABELS[lead.rubric], link });
     await sendMail({ to: contact.email, ...(custom ?? guestLeadAckEmail({ name: contact.name, reference: lead.reference, rubric: lead.rubric, link })), tag: 'guest_lead_ack' });
   }
-  const recipients = new Set(await getSetting(db, 'leads.teamEmails'));
+  const extra: string[] = [];
   if (lead.assigneeId) {
     const [a] = await db.select({ email: users.email }).from(users).where(eq(users.id, lead.assigneeId));
-    if (a) recipients.add(a.email);
+    if (a) extra.push(a.email);
   }
-  for (const to of recipients) {
-    await sendMail({ to, ...leadAlertEmail({ reference: lead.reference, rubric: lead.rubric, leadId: lead.id, slaDueAt: lead.slaDueAt, contact, hasAccount: !!requester }), tag: 'lead_alert' });
-  }
+  await notifyTeam(db, 'new_lead', {
+    title: `Nouveau lead ${RUBRIC_LABELS[lead.rubric]} : ${lead.reference}`,
+    summary: `${contact.name}${requester ? '' : ' (sans compte)'}`,
+    link: `/crm/leads/${lead.id}`,
+    payload: { leadId: lead.id, reference: lead.reference, rubric: lead.rubric, hasAccount: !!requester },
+    email: { ...leadAlertEmail({ reference: lead.reference, rubric: lead.rubric, leadId: lead.id, slaDueAt: lead.slaDueAt, contact, hasAccount: !!requester }), tag: 'lead_alert' },
+    extraRecipients: extra,
+  });
   await scheduleSlaCheck(lead.id, lead.slaDueAt);
 }
 
@@ -462,9 +468,13 @@ export async function checkSla(db: Db, leadId: string): Promise<boolean> {
     return lead;
   });
   if (!escalated) return false;
-  for (const to of await getSetting(db, 'leads.teamEmails')) {
-    await sendMail({ to, ...leadEscalationEmail({ reference: escalated.reference, leadId: escalated.id, rubric: escalated.rubric }), tag: 'lead_sla' });
-  }
+  await notifyTeam(db, 'overdue_callback', {
+    title: `Délai dépassé : ${escalated.reference}`,
+    summary: `${RUBRIC_LABELS[escalated.rubric]} — aucun premier contact dans le délai`,
+    link: `/crm/leads/${escalated.id}`,
+    payload: { leadId: escalated.id, reference: escalated.reference, rubric: escalated.rubric },
+    email: { ...leadEscalationEmail({ reference: escalated.reference, leadId: escalated.id, rubric: escalated.rubric }), tag: 'lead_sla' },
+  });
   return true;
 }
 

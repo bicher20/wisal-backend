@@ -6,6 +6,14 @@ import { checkSla, overdueLeadIds } from './modules/leads/leads.service.js';
 import { runListingLifecycle } from './modules/listings/listings.service.js';
 import { publishScheduled } from './modules/cms/cms.service.js';
 import { runAlerts } from './modules/alerts/alerts.service.js';
+import { endStalePromotions } from './modules/promotions/promotions.service.js';
+import { runApplicationReminders } from './modules/career/career.service.js';
+import { ACADEMY_REMINDERS_JOB, registerAcademyJobs } from './modules/academy/academy.jobs.js';
+import { runReminders } from './modules/academy/academy.service.js';
+import { reassignNeighborhoods } from './modules/geo/geo.service.js';
+import { expireAbandonedPayments } from './modules/payments/payments.service.js';
+import './modules/payments/credit-packs.js';
+import './modules/supply/supply.service.js';
 import { deliverMail, type Mail } from './shared/email/mailer.js';
 import { QUEUES } from './shared/jobs/queues.js';
 import { bullConnection } from './shared/jobs/redis.js';
@@ -16,7 +24,7 @@ import { logger } from './shared/utils/logger.js';
  * Processus séparé du serveur web : emails, outbox (droits OpenFGA), et plus tard
  * relances, alertes, routage des leads, résumés quotidiens.
  */
-const emailWorker = new Worker<Mail>(QUEUES.emails, async (job) => deliverMail(job.data), {
+const emailWorker = new Worker<Mail>(QUEUES.emails, async (job) => deliverMail(job.data, { attempt: job.attemptsMade + 1, maxAttempts: job.opts.attempts ?? 1 }), {
   connection: bullConnection,
   concurrency: 5,
 });
@@ -34,6 +42,11 @@ const leadsWorker = new Worker<{ leadId?: string }>(
     if (job.name === 'listing-lifecycle') return runListingLifecycle(db);
     if (job.name === 'cms-publish') return publishScheduled(db);
     if (job.name === 'search-alerts') return runAlerts(db);
+    if (job.name === 'promotions-expire') return endStalePromotions(db);
+    if (job.name === 'career-reminders') return runApplicationReminders(db);
+    if (job.name === ACADEMY_REMINDERS_JOB) return runReminders(db);
+    if (job.name === 'geo-reassign') return reassignNeighborhoods(db);
+    if (job.name === 'payments-expire') return expireAbandonedPayments(db);
   },
   { connection: bullConnection, concurrency: 5 },
 );
@@ -42,6 +55,7 @@ const siteWorker = new Worker<{ tags: string[] }>(SITE_QUEUE, async (job) => cal
 siteWorker.on('failed', (job, err) => logger.warn({ err, jobId: job?.id }, 'Échec revalidation du site'));
 leadsWorker.on('failed', (job, err) => logger.error({ err, jobId: job?.id, name: job?.name }, 'Échec tâche leads'));
 void registerRecurringJobs().catch((err) => logger.error({ err }, 'Planification des tâches récurrentes'));
+void registerAcademyJobs().catch((err) => logger.error({ err }, 'Planification des rappels Academy'));
 
 let stopping = false;
 async function outboxLoop() {

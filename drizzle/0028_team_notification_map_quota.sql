@@ -1,0 +1,1 @@
+ALTER TYPE "public"."team_notification_category" ADD VALUE 'map_quota';

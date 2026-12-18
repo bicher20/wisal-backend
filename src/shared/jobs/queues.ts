@@ -9,7 +9,7 @@ export function getEmailQueue(): Queue {
   emailQueue ??= new Queue(QUEUES.emails, {
     connection: bullConnection,
     defaultJobOptions: {
-      attempts: 5,
+      attempts: 5, // = EMAIL_MAX_ATTEMPTS du mailer
       backoff: { type: 'exponential', delay: 10_000 },
       removeOnComplete: 1000,
       removeOnFail: 5000,

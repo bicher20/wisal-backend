@@ -8,7 +8,7 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { check, PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { RUBRICS } from '../leads/leads.schema.js';
 import { MAX_IMAGE_BYTES } from '../uploads/images.js';
-import { createPageSchema, EMAIL_TEMPLATE_KEYS, emailTemplateSchema, menuSchema, publishSchema, updatePageSchema } from './cms.schema.js';
+import { createPageSchema, EMAIL_TEMPLATE_KEYS, LOCALES, type Locale, emailTemplateSchema, menuSchema, publishSchema, updatePageSchema } from './cms.schema.js';
 import * as svc from './cms.service.js';
 
 const types = ['page', 'article', 'guide', 'faq', 'city', 'legal'] as const;
@@ -17,8 +17,8 @@ const slugParam = z.string().regex(/^[a-z0-9-]+(\/[a-z0-9-]+)?$/).max(120);
 // ------------------------------------------------------------ Public
 export const cmsRouter = Router();
 
-cmsRouter.get('/pages/:type', validate({ params: z.object({ type: z.enum(types) }), query: z.object({ rubric: z.enum(RUBRICS).optional(), city: z.string().max(80).optional(), page: z.coerce.number().int().min(1).max(500).default(1), perPage: z.coerce.number().int().min(1).max(50).default(12) }) }), async (req, res) => {
-  const q = req.validatedQuery as { rubric?: string; city?: string; page: number; perPage: number };
+cmsRouter.get('/pages/:type', validate({ params: z.object({ type: z.enum(types) }), query: z.object({ locale: z.enum(LOCALES).default('fr'), rubric: z.enum(RUBRICS).optional(), city: z.string().max(80).optional(), page: z.coerce.number().int().min(1).max(500).default(1), perPage: z.coerce.number().int().min(1).max(50).default(12) }) }), async (req, res) => {
+  const q = req.validatedQuery as { locale: Locale; rubric?: string; city?: string; page: number; perPage: number };
   res.set('Cache-Control', 'public, max-age=120');
   res.json({ items: await svc.listPublished(db, { type: req.params.type as (typeof types)[number], ...q }) });
 });
@@ -28,10 +28,11 @@ cmsRouter.get('/pages/:type/*slug', optionalAuth, async (req, res) => {
   const type = z.enum(types).parse(req.params.type);
   const raw = (req.params as unknown as { slug: string[] | string }).slug;
   const slug = slugParam.parse(Array.isArray(raw) ? raw.join('/') : raw);
+  const { locale, fallback } = z.object({ locale: z.enum(LOCALES).default('fr'), fallback: z.enum(['0', '1']).default('0') }).parse(req.query);
   const preview = req.query.preview === '1' && req.auth ? await check(req.auth.userId, 'can_edit_content', PLATFORM) : false;
   if (!preview) res.set('Cache-Control', 'public, max-age=120');
   else res.set('Cache-Control', 'private, no-store');
-  res.json(await svc.getPublishedPage(db, type, slug, preview));
+  res.json(await svc.getPublishedPage(db, type, slug, preview, locale, fallback === '1'));
 });
 
 cmsRouter.get('/menus/:key', validate({ params: z.object({ key: z.enum(['header', 'footer']) }) }), async (req, res) => {
@@ -54,8 +55,9 @@ adminCmsRouter.use(requireAuth, requireRelation('can_edit_content', () => PLATFO
 const idParams = z.object({ id: z.uuid() });
 const mediaUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_IMAGE_BYTES, files: 1, fields: 5 } });
 
-adminCmsRouter.get('/pages', validate({ query: z.object({ type: z.enum(types).optional() }) }), async (req, res) => {
-  res.json({ items: await svc.adminListPages(db, (req.validatedQuery as { type?: (typeof types)[number] }).type) });
+adminCmsRouter.get('/pages', validate({ query: z.object({ type: z.enum(types).optional(), locale: z.enum(LOCALES).optional() }) }), async (req, res) => {
+  const q = req.validatedQuery as { type?: (typeof types)[number]; locale?: Locale };
+  res.json({ items: await svc.adminListPages(db, q.type, q.locale) });
 });
 adminCmsRouter.get('/pages/:id', validate({ params: idParams }), async (req, res) => {
   res.json(await svc.getPageForAdmin(db, String(req.params.id)));

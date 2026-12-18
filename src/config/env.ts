@@ -43,12 +43,49 @@ const schema = z
     /** Antivirus ClamAV (démon clamd, port 3310). Obligatoire en production pour les documents privés. */
     CLAMAV_HOST: z.string().optional().transform((v) => (v ? v : undefined)),
     CLAMAV_PORT: z.coerce.number().int().default(3310),
+    // Adresse publique de l API (rappels et retours de la banque CMI) — obligatoire pour activer le paiement par carte
+    API_PUBLIC_URL: z.url().optional(),
+    // Paiement CMI : identifiants fournis par le CMI au client (contrat). Sans eux, le paiement par carte est désactivé.
+    CMI_CLIENT_ID: z.string().optional().transform((v) => (v ? v : undefined)),
+    CMI_STORE_KEY: z.string().optional().transform((v) => (v ? v : undefined)),
+    CMI_GATEWAY_URL: z.url().default('https://testpayment.cmi.co.ma/fim/est3Dgate'),
+    CMI_TEST_MODE: z.enum(['true', 'false']).default('true').transform((v) => v === 'true'),
+    /** « POSTAUTH » (capture immédiate d'une pré-autorisation) ou « APPROVED » selon le contrat CMI. */
+    CMI_CALLBACK_RESPONSE: z.enum(['POSTAUTH', 'APPROVED']).default('POSTAUTH'),
     /** Connexion Google : identifiant client OAuth (public). Sans lui, le bouton Google est désactivé. */
     GOOGLE_CLIENT_ID: z.string().optional().transform((v) => (v ? v : undefined)),
     GOOGLE_JWKS_URL: z.url().default('https://www.googleapis.com/oauth2/v3/certs'),
     STORAGE_DRIVER: z.enum(['local']).default('local'),
     STORAGE_LOCAL_ROOT: z.string().default('./storage'),
     MEDIA_PUBLIC_URL: z.url(),
+    /** Géocodage (recherche d'adresse) : Photon auto-hébergé ; « maptiler » reste désactivé sans accord ; « none » coupe le service. */
+    GEOCODER_PROVIDER: z.enum(['photon', 'maptiler', 'none']).default('photon'),
+    /** URL interne de Photon (réseau Docker, jamais public). Vide = recherche d'adresse indisponible, placement manuel sur la carte. */
+    PHOTON_URL: z.url().optional().or(z.literal('').transform(() => undefined)),
+    GEOCODER_TIMEOUT_MS: z.coerce.number().int().min(200).max(10_000).default(2500),
+    GEOCODER_CACHE_TTL_S: z.coerce.number().int().min(0).default(7 * 24 * 3600),
+    /** Langues importées dans la base Photon (les dumps officiels contiennent fr et en ; ar seulement si importé). */
+    GEOCODER_LANGUAGES: z
+      .string()
+      .default('fr,en')
+      .transform((v) => v.split(',').map((x) => x.trim()).filter((x): x is 'fr' | 'ar' | 'en' => x === 'fr' || x === 'ar' || x === 'en')),
+    /**
+     * Google Maps Platform (décision du 17/12/2026 : Google d'abord, bascule automatique sur notre système hébergé à 80 % du quota gratuit).
+     * Clé navigateur : publique par nature, OBLIGATOIREMENT restreinte par référent HTTP (wisal.ma, *.wisal.ma, localhost) et aux API Maps JavaScript.
+     * Clé serveur : jamais exposée, restreinte par adresse IP du serveur et aux API Places (New) (+ Geocoding si activé).
+     * Sans clé : le site utilise automatiquement la carte hébergée et Photon.
+     */
+    GOOGLE_MAPS_BROWSER_KEY: z.string().trim().max(200).optional().or(z.literal('').transform(() => undefined)),
+    GOOGLE_MAPS_MAP_ID: z.string().trim().max(100).optional().or(z.literal('').transform(() => undefined)),
+    GOOGLE_PLACES_API_KEY: z.string().trim().max(200).optional().or(z.literal('').transform(() => undefined)),
+    /** Recherche inverse via Google Geocoding (désactivée par défaut : Photon s'en charge, sans coût). */
+    GOOGLE_GEOCODING_ENABLED: z.stringbool().default(false),
+    /** Point d'entrée de l'API Places (New) — modifiable uniquement pour les tests. */
+    GOOGLE_PLACES_BASE_URL: z.url().default('https://places.googleapis.com'),
+    GOOGLE_GEOCODING_BASE_URL: z.url().default('https://maps.googleapis.com'),
+    GOOGLE_TIMEOUT_MS: z.coerce.number().int().min(200).max(10_000).default(3000),
+    /** Archive PMTiles de la carte hébergée (ex. https://tiles.wisal.ma/morocco/current.pmtiles) ; vide = pas de carte de secours. */
+    TILES_PUBLIC_URL: z.url().optional().or(z.literal('').transform(() => undefined)),
   })
   .superRefine((v, ctx) => {
     if (v.NODE_ENV === 'production' && !v.RESEND_API_KEY) {

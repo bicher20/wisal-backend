@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, asc, count, desc, eq, gt, gte, ilike, inArray, lt, lte, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, gte, ilike, inArray, lt, lte, isNull, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { favorites, listingPhotos, listings, memberships, organizations, reports, users, type Listing } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
@@ -10,11 +10,14 @@ import { uniqueSlug } from '../../shared/utils/slug.js';
 import { env } from '../../config/env.js';
 import { audit } from '../audit/audit.service.js';
 import { check, enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
+import { distanceOrder, geoConditions } from '../geo/geo.service.js';
+import type { GeoFilters } from '../geo/geo.schema.js';
 import { createLead, type GuestContact } from '../leads/leads.service.js';
 import type { Rubric } from '../leads/leads.schema.js';
 import { notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { processImage } from '../uploads/images.js';
+import { defaultSeed, pickFeatured, type PromotionKind } from '../promotions/promotions.service.js';
 import { renderEmailTemplate } from '../cms/cms.service.js';
 
 export const LISTING_TTL_DAYS = 60;
@@ -47,11 +50,30 @@ type ListingData = {
   addressPrivate?: string | undefined;
   lat?: number | undefined;
   lng?: number | undefined;
+  placeId?: string | undefined;
+  locationConfirmed?: boolean | undefined;
   price?: number | undefined;
   priceUnit?: string | undefined;
   surfaceM2?: number | undefined;
   details: Record<string, unknown>;
 };
+
+/**
+ * Position d'une annonce : uniquement l'épingle confirmée par l'annonceur (décision du 17/12/2026).
+ * Des coordonnées sans confirmation explicite sont refusées — c'est ce qui garantit qu'aucune
+ * coordonnée Google Places n'est enregistrée telle quelle. Seul le place_id Google est conservé.
+ */
+function locationValues<T extends Partial<ListingData>>(data: T) {
+  const { locationConfirmed, placeId, lat, lng, ...rest } = data;
+  const hasCoords = lat !== undefined || lng !== undefined;
+  if (!hasCoords) {
+    if (placeId !== undefined) throw AppError.badRequest('LOCATION_NOT_CONFIRMED', 'Confirmez la position sur la carte.');
+    return { rest, location: {} };
+  }
+  if (lat === undefined || lng === undefined) throw AppError.badRequest('INVALID_LOCATION', 'Latitude et longitude vont ensemble.');
+  if (locationConfirmed !== true) throw AppError.badRequest('LOCATION_NOT_CONFIRMED', 'Confirmez la position sur la carte.');
+  return { rest, location: { lat, lng, placeId: placeId ?? null, locationSource: 'pin_confirmed' as const } };
+}
 
 export async function createListing(
   db: Db,
@@ -60,6 +82,7 @@ export async function createListing(
   data: ListingData,
   extraTuples: (listingId: string) => { user: string; relation: string; object: string }[] = () => [],
 ): Promise<Listing> {
+  const { rest, location } = locationValues(data);
   return db.transaction(async (tx) => {
     const [membership] = await tx
       .select({ organizationId: memberships.organizationId })
@@ -71,11 +94,12 @@ export async function createListing(
       .insert(listings)
       .values({
         rubric,
-        ...data,
+        ...rest,
         district: data.district ?? null,
         addressPrivate: data.addressPrivate ?? null,
-        lat: data.lat ?? null,
-        lng: data.lng ?? null,
+        lat: null,
+        lng: null,
+        ...location,
         price: data.price ?? null,
         priceUnit: data.priceUnit ?? null,
         surfaceM2: data.surfaceM2 ?? null,
@@ -113,7 +137,8 @@ function publishValues() {
 
 export async function updateListing(db: Db, listing: Listing, patch: Partial<ListingData>, actorId: string): Promise<Listing> {
   if (listing.status === 'archived') throw AppError.conflict('ARCHIVED', 'Annonce archivée.');
-  const merged = { ...patch, ...(patch.details ? { details: { ...(listing.details as object), ...patch.details } } : {}) };
+  const { rest, location } = locationValues(patch);
+  const merged = { ...rest, ...location, ...(patch.details ? { details: { ...(listing.details as object), ...patch.details } } : {}) };
   // Une annonce publiée modifiée repasse en modération, sauf annonceur de confiance
   const backToReview = listing.status === 'published' && !(await isTrusted(db, listing));
   const [updated] = await db
@@ -125,10 +150,13 @@ export async function updateListing(db: Db, listing: Listing, patch: Partial<Lis
   return updated!;
 }
 
-export async function submitListing(db: Db, listing: Listing, actorId: string): Promise<Listing> {
+export async function submitListing(db: Db, listing: Listing, actorId: string, opts: { requirePhoto?: boolean } = {}): Promise<Listing> {
   if (!['draft', 'rejected'].includes(listing.status)) throw AppError.conflict('INVALID_STATUS', 'Cette annonce ne peut pas être soumise.');
-  const [{ n }] = (await db.select({ n: count() }).from(listingPhotos).where(eq(listingPhotos.listingId, listing.id))) as [{ n: number }];
-  if (n < 1) throw AppError.badRequest('PHOTO_REQUIRED', 'Ajoutez au moins une photo avant de publier.');
+  // Les offres d'emploi (Career) se publient sans photo
+  if (opts.requirePhoto !== false) {
+    const [{ n }] = (await db.select({ n: count() }).from(listingPhotos).where(eq(listingPhotos.listingId, listing.id))) as [{ n: number }];
+    if (n < 1) throw AppError.badRequest('PHOTO_REQUIRED', 'Ajoutez au moins une photo avant de publier.');
+  }
   const trusted = await isTrusted(db, listing);
   const [updated] = await db
     .update(listings)
@@ -173,15 +201,6 @@ export async function archiveListing(db: Db, listing: Listing, actorId: string) 
   const [u] = await db.update(listings).set({ status: 'archived' }).where(eq(listings.id, listing.id)).returning();
   await audit(db, { actorId, action: 'listing.archived', targetType: 'listing', targetId: listing.id });
   return u!;
-}
-
-/** Mise en avant « À la une » décidée par l'équipe Wisal (paiement en ligne branché plus tard). */
-export async function featureListing(db: Db, listingId: string, days: number | null, actorId: string) {
-  const until = days ? new Date(Date.now() + days * 24 * 3600_000) : null;
-  const [u] = await db.update(listings).set({ featuredUntil: until }).where(eq(listings.id, listingId)).returning();
-  if (!u) throw AppError.notFound('Annonce introuvable.');
-  await audit(db, { actorId, action: 'listing.featured', targetType: 'listing', targetId: listingId, meta: { days } });
-  return u;
 }
 
 // ------------------------------------------------------------------ Photos
@@ -234,7 +253,9 @@ const isLive = () => and(eq(listings.status, 'published'), sql`${listings.expire
 function publicCard(l: Listing & { orgName?: string | null; orgVerified?: string | null }, photos: { small: string }[] = []) {
   // Cession : annonce anonyme (jamais le nom de la structure), prix affiché seulement si le cédant l'a choisi
   const anonymous = l.rubric === 'transfer';
-  const priceVisible = !anonymous || (l.details as { priceVisible?: boolean }).priceVisible === true;
+  const d = l.details as { priceVisible?: boolean; salaryVisible?: boolean; salaryMax?: number; salaryPeriod?: string; experienceLevel?: string; schedule?: string; startDate?: string };
+  // Career : salaire affiché seulement si le recruteur l'a choisi
+  const priceVisible = l.rubric === 'career' ? d.salaryVisible !== false : !anonymous || d.priceVisible === true;
   return {
     id: l.id,
     slug: l.slug,
@@ -247,7 +268,8 @@ function publicCard(l: Listing & { orgName?: string | null; orgVerified?: string
     price: priceVisible ? l.price : null,
     priceUnit: priceVisible ? l.priceUnit : null,
     surfaceM2: l.surfaceM2,
-    featured: Boolean(l.featuredUntil && l.featuredUntil > new Date()),
+    /** Vrai seulement dans l'encart « À la une » de la recherche (voir searchListings). */
+    featured: false as boolean,
     verified: l.orgVerified === 'approved',
     publisher: anonymous ? null : (l.orgName ?? null),
     publishedAt: l.publishedAt,
@@ -256,6 +278,10 @@ function publicCard(l: Listing & { orgName?: string | null; orgVerified?: string
     // Position arrondie (~500 m) pour la carte ; jamais pour une cession
     lat: anonymous ? null : roundCoord(l.lat),
     lng: anonymous ? null : roundCoord(l.lng),
+    // Career : informations clés de l'offre pour les cartes de résultats
+    ...(l.rubric === 'career'
+      ? { job: { experienceLevel: d.experienceLevel ?? null, schedule: d.schedule ?? null, salaryMax: priceVisible ? (d.salaryMax ?? null) : null, salaryPeriod: priceVisible ? (d.salaryPeriod ?? null) : null, startDate: d.startDate ?? null } }
+      : {}),
     // Cession : chiffres clés non identifiants pour la carte
     ...(anonymous ? { keyFigures: transferKeyFigures(l.details) } : {}),
   };
@@ -280,18 +306,23 @@ export type SearchFilters = {
   minSurface?: number | undefined;
   maxSurface?: number | undefined;
   detailsFlags?: string[];
+  /** Égalité sur un champ texte de `details` (ex. niveau d'expérience d'une offre). Clés contrôlées par le schéma de la rubrique. */
+  detailsEquals?: Record<string, string | undefined>;
   /** Cession : tranche de CA et nombre minimal de fauteuils (dans details). */
   revenueRange?: string | undefined;
   minChairs?: number | undefined;
   q?: string | undefined;
   /** Alertes : seulement les annonces publiées après cette date. */
   publishedAfter?: Date | undefined;
-  sort: 'recent' | 'price_asc' | 'price_desc' | 'surface_desc';
+  sort: 'recent' | 'price_asc' | 'price_desc' | 'surface_desc' | 'distance';
+  /** Filtres géographiques (PostGIS) : rayon, quartier, zone de carte, polygone. */
+  geo?: GeoFilters | undefined;
   page: number;
   perPage: number;
 };
 
-export async function searchListings(db: Db, rubric: Rubric, f: SearchFilters) {
+/** Conditions SQL d'une recherche (partagées par les résultats organiques et l'encart « À la une »). */
+async function searchConditions(db: Db, rubric: Rubric, f: SearchFilters): Promise<SQL[]> {
   const where: SQL[] = [eq(listings.rubric, rubric), isLive()!];
   if (f.city) where.push(sql`lower(${listings.city}) = ${f.city.toLowerCase()}`);
   if (f.district) where.push(sql`lower(${listings.district}) = ${f.district.toLowerCase()}`);
@@ -303,6 +334,7 @@ export async function searchListings(db: Db, rubric: Rubric, f: SearchFilters) {
   if (f.maxSurface !== undefined) where.push(lte(listings.surfaceM2, f.maxSurface));
   if (f.publishedAfter) where.push(gt(listings.publishedAt, f.publishedAfter));
   for (const flag of f.detailsFlags ?? []) where.push(sql`(${listings.details}->>${flag})::boolean = true`);
+  for (const [key, value] of Object.entries(f.detailsEquals ?? {})) if (value !== undefined) where.push(sql`${listings.details}->>${key} = ${value}`);
   if (f.revenueRange) where.push(sql`${listings.details}->>'revenueRange' = ${f.revenueRange}`);
   if (f.minChairs !== undefined) where.push(sql`(case when jsonb_typeof(${listings.details}->'chairs') = 'number' then (${listings.details}->>'chairs')::int else null end) >= ${f.minChairs}`);
   // Cession : un prix masqué ne doit pas être révélé par le filtre « prix max »
@@ -311,27 +343,58 @@ export async function searchListings(db: Db, rubric: Rubric, f: SearchFilters) {
     const like = `%${f.q.replace(/[%_\\]/g, '')}%`;
     where.push(or(ilike(listings.title, like), ilike(listings.description, like), ilike(listings.district, like))!);
   }
-  const order = {
-    recent: [desc(listings.publishedAt)],
-    price_asc: [sql`${listings.price} asc nulls last`],
-    price_desc: [sql`${listings.price} desc nulls last`],
-    surface_desc: [sql`${listings.surfaceM2} desc nulls last`],
-  }[f.sort];
-  // Les annonces « À la une » d'abord, puis le tri choisi
-  const featuredFirst = sql`(${listings.featuredUntil} is not null and ${listings.featuredUntil} > now()) desc`;
+  if (f.geo) where.push(...(await geoConditions(db, f.geo, f.city)));
+  return where;
+}
 
-  const rows = await db
-    .select({ l: listings, orgName: organizations.name, orgVerified: organizations.verificationStatus })
-    .from(listings)
-    .leftJoin(organizations, eq(organizations.id, listings.organizationId))
-    .where(and(...where))
-    .orderBy(featuredFirst, ...order)
+export type FeaturedCard = ReturnType<typeof publicCard> & { featuredKind: PromotionKind; promotionId: string };
+
+/**
+ * Recherche publique.
+ * - `items` : résultats organiques, strictement triés selon `sort` (aucune annonce épinglée).
+ * - `featured` (page 1 seulement) : encart « À la une » séparé, jusqu'à `promotions.maxFeatured` annonces
+ *   qui respectent tous les filtres ; elles sont exclues des résultats organiques, du total et de la pagination.
+ * - `withFeatured: false` (alertes) : résultats organiques seuls.
+ */
+export async function searchListings(db: Db, rubric: Rubric, f: SearchFilters, opts: { withFeatured?: boolean; seed?: string | undefined } = {}) {
+  const where = await searchConditions(db, rubric, f);
+  const byDistance = f.geo ? distanceOrder(f.geo) : null;
+  const order = {
+    distance: byDistance ? [byDistance, desc(listings.publishedAt), desc(listings.id)] : [desc(listings.publishedAt), desc(listings.id)],
+    recent: [desc(listings.publishedAt), desc(listings.id)],
+    price_asc: [sql`${listings.price} asc nulls last`, desc(listings.id)],
+    price_desc: [sql`${listings.price} desc nulls last`, desc(listings.id)],
+    surface_desc: [sql`${listings.surfaceM2} desc nulls last`, desc(listings.id)],
+  }[f.sort];
+
+  const withFeatured = opts.withFeatured ?? true;
+  const picked = withFeatured ? await pickFeatured(db, where, await getSetting(db, 'promotions.maxFeatured'), opts.seed || defaultSeed()) : [];
+  const featuredIds = picked.map((p) => p.listingId);
+  const organicWhere = featuredIds.length ? [...where, notInArray(listings.id, featuredIds)] : where;
+
+  const select = () =>
+    db
+      .select({ l: listings, orgName: organizations.name, orgVerified: organizations.verificationStatus })
+      .from(listings)
+      .leftJoin(organizations, eq(organizations.id, listings.organizationId));
+  const rows = await select()
+    .where(and(...organicWhere))
+    .orderBy(...order)
     .limit(f.perPage)
     .offset((f.page - 1) * f.perPage);
-  const [{ total }] = (await db.select({ total: count() }).from(listings).where(and(...where))) as [{ total: number }];
-  const photos = await photosFor(db, rows.map((r) => r.l.id));
+  const [{ total }] = (await db.select({ total: count() }).from(listings).where(and(...organicWhere))) as [{ total: number }];
+
+  const showFeatured = withFeatured && f.page === 1 && picked.length > 0;
+  const featuredRows = showFeatured ? await select().where(inArray(listings.id, featuredIds)) : [];
+  const photos = await photosFor(db, [...rows.map((r) => r.l.id), ...featuredRows.map((r) => r.l.id)]);
+  const card = (r: (typeof rows)[number]) => publicCard({ ...r.l, orgName: r.orgName, orgVerified: r.orgVerified }, photos.get(r.l.id));
+  const featured: FeaturedCard[] = picked.flatMap((p) => {
+    const r = featuredRows.find((x) => x.l.id === p.listingId);
+    return r ? [{ ...card(r), featured: true, featuredKind: p.kind, promotionId: p.id }] : [];
+  });
   return {
-    items: rows.map((r) => publicCard({ ...r.l, orgName: r.orgName, orgVerified: r.orgVerified }, photos.get(r.l.id))),
+    ...(withFeatured ? { featured } : {}),
+    items: rows.map(card),
     total,
     page: f.page,
     perPage: f.perPage,

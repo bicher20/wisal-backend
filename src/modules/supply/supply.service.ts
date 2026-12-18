@@ -1,0 +1,828 @@
+/**
+ * Wisal Supply : catalogue, panier, commande (paiement à la livraison ou carte CMI), suivi, avis, liste d'envies, devis.
+ * Règles clés : prix recalculés côté serveur, stock réservé atomiquement à la commande (jamais négatif), accès d'un invité
+ * à sa commande par code + email uniquement.
+ */
+import { createHash, randomBytes, randomInt } from 'node:crypto';
+import { and, asc, avg, count, desc, eq, gte, ilike, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
+import type { Db, DbOrTx } from '../../db/client.js';
+import {
+  supplyCartItems,
+  supplyCarts,
+  supplyCategories,
+  supplyFlashSaleProducts,
+  supplyFlashSales,
+  supplyOrderEvents,
+  supplyOrderItems,
+  supplyOrders,
+  supplyPriceTiers,
+  supplyProductImages,
+  supplyProducts,
+  supplyPromoCodes,
+  supplyPromoUsages,
+  supplyQuotes,
+  supplyReviews,
+  supplyShippingCities,
+  supplyVariants,
+  supplyWishlist,
+  users,
+  type QuoteLine,
+} from '../../db/schema.js';
+import { storage } from '../../shared/storage/storage.js';
+import { AppError } from '../../shared/utils/AppError.js';
+import { logger } from '../../shared/utils/logger.js';
+import { createLead } from '../leads/leads.service.js';
+import { getSetting } from '../settings/settings.service.js';
+import { createPayment, isCardPaymentAvailable, registerPayable } from '../payments/payments.service.js';
+import { sendOrderEmail } from './supply.emails.js';
+import { cityKey, totals, unitPrice, type PromoRule, type Tier } from './supply.pricing.js';
+import type { z } from 'zod';
+import type { catalogQuery, checkoutSchema } from './supply.schema.js';
+
+export type Product = typeof supplyProducts.$inferSelect;
+export type Variant = typeof supplyVariants.$inferSelect;
+export type Order = typeof supplyOrders.$inferSelect;
+export type CartOwner = { userId: string } | { token: string };
+export type Viewer = { userId?: string; email?: string };
+
+const PAGE_SIZE = 24;
+const hashToken = (t: string) => createHash('sha256').update(t).digest('hex');
+
+// ------------------------------------------------------------ Catalogue
+
+async function imagesFor(db: DbOrTx, productIds: string[]) {
+  const map = new Map<string, { id: string; large: string; small: string; width: number; height: number }[]>();
+  if (!productIds.length) return map;
+  const rows = await db.select().from(supplyProductImages).where(inArray(supplyProductImages.productId, productIds)).orderBy(asc(supplyProductImages.position));
+  for (const r of rows) {
+    const list = map.get(r.productId) ?? [];
+    list.push({ id: r.id, large: storage.publicUrl(`${r.storageKey}-lg.webp`), small: storage.publicUrl(`${r.storageKey}-sm.webp`), width: r.width, height: r.height });
+    map.set(r.productId, list);
+  }
+  return map;
+}
+
+/** Remise de vente flash active par produit (la plus forte si plusieurs). */
+export async function activeFlash(db: DbOrTx, productIds: string[]): Promise<Map<string, { percent: number; endsAt: Date; name: string }>> {
+  const map = new Map<string, { percent: number; endsAt: Date; name: string }>();
+  if (!productIds.length) return map;
+  const now = new Date();
+  const rows = await db
+    .select({ productId: supplyFlashSaleProducts.productId, percent: supplyFlashSales.discountPercent, endsAt: supplyFlashSales.endsAt, name: supplyFlashSales.name })
+    .from(supplyFlashSaleProducts)
+    .innerJoin(supplyFlashSales, eq(supplyFlashSales.id, supplyFlashSaleProducts.flashSaleId))
+    .where(and(inArray(supplyFlashSaleProducts.productId, productIds), eq(supplyFlashSales.active, true), lte(supplyFlashSales.startsAt, now), gte(supplyFlashSales.endsAt, now)));
+  for (const r of rows) if ((map.get(r.productId)?.percent ?? 0) < r.percent) map.set(r.productId, { percent: r.percent, endsAt: r.endsAt, name: r.name });
+  return map;
+}
+
+async function tiersFor(db: DbOrTx, variantIds: string[]): Promise<Map<string, Tier[]>> {
+  const map = new Map<string, Tier[]>();
+  if (!variantIds.length) return map;
+  const rows = await db.select().from(supplyPriceTiers).where(inArray(supplyPriceTiers.variantId, variantIds)).orderBy(asc(supplyPriceTiers.minQty));
+  for (const r of rows) map.set(r.variantId, [...(map.get(r.variantId) ?? []), { minQty: r.minQty, unitPriceCents: r.unitPriceCents }]);
+  return map;
+}
+
+export async function categoryTree(db: DbOrTx) {
+  const rows = await db.select().from(supplyCategories).orderBy(asc(supplyCategories.position), asc(supplyCategories.name));
+  const roots = rows.filter((r) => !r.parentId);
+  return roots.map((r) => ({ id: r.id, slug: r.slug, name: r.name, children: rows.filter((c) => c.parentId === r.id).map((c) => ({ id: c.id, slug: c.slug, name: c.name })) }));
+}
+
+export async function shopMeta(db: Db) {
+  const [cats, seller, shipping, checkout, cities, brands] = await Promise.all([
+    categoryTree(db),
+    getSetting(db, 'supply.seller'),
+    getSetting(db, 'supply.shipping'),
+    getSetting(db, 'supply.checkout'),
+    db.select({ city: supplyShippingCities.city, feeCents: supplyShippingCities.feeCents }).from(supplyShippingCities).where(eq(supplyShippingCities.active, true)).orderBy(asc(supplyShippingCities.city)),
+    db.selectDistinct({ brand: supplyProducts.brand }).from(supplyProducts).where(and(eq(supplyProducts.status, 'active'), sql`${supplyProducts.brand} is not null`)),
+  ]);
+  return {
+    categories: cats,
+    brands: brands.map((b) => b.brand!).sort((a, b) => a.localeCompare(b, 'fr')),
+    seller: { name: seller.name, legalMentions: seller.legalMentions, contactEmail: seller.contactEmail, contactPhone: seller.contactPhone },
+    shipping: { freeThresholdCents: shipping.freeThresholdCents, defaultFeeCents: shipping.defaultFeeCents, cities },
+    paymentMethods: { cod: checkout.cod, cmi: checkout.cmi && isCardPaymentAvailable() },
+    quoteValidityDays: checkout.quoteValidityDays,
+  };
+}
+
+type CardCtx = { images: Awaited<ReturnType<typeof imagesFor>>; flash: Awaited<ReturnType<typeof activeFlash>>; variants: Map<string, Variant[]>; ratings: Map<string, { avg: number; count: number }> };
+
+async function cardCtx(db: DbOrTx, ids: string[]): Promise<CardCtx> {
+  const [images, flash, vars, rates] = await Promise.all([
+    imagesFor(db, ids),
+    activeFlash(db, ids),
+    ids.length ? db.select().from(supplyVariants).where(and(inArray(supplyVariants.productId, ids), eq(supplyVariants.active, true))).orderBy(asc(supplyVariants.position)) : [],
+    ids.length
+      ? db
+          .select({ productId: supplyReviews.productId, avg: avg(supplyReviews.rating), n: count() })
+          .from(supplyReviews)
+          .where(and(inArray(supplyReviews.productId, ids), eq(supplyReviews.hidden, false)))
+          .groupBy(supplyReviews.productId)
+      : [],
+  ]);
+  const variants = new Map<string, Variant[]>();
+  for (const v of vars) variants.set(v.productId, [...(variants.get(v.productId) ?? []), v]);
+  const ratings = new Map(rates.map((r) => [r.productId, { avg: Math.round(Number(r.avg) * 10) / 10, count: Number(r.n) }]));
+  return { images, flash, variants, ratings };
+}
+
+function card(p: Product, ctx: CardCtx) {
+  const vs = ctx.variants.get(p.id) ?? [];
+  const flash = ctx.flash.get(p.id);
+  const prices = vs.map((v) => unitPrice(v.priceCents, 1, [], flash?.percent ?? null));
+  const minBase = vs.length ? Math.min(...vs.map((v) => v.priceCents)) : null;
+  const img = ctx.images.get(p.id)?.[0];
+  return {
+    id: p.id,
+    slug: p.slug,
+    name: p.name,
+    brand: p.brand,
+    image: img ? { small: img.small, large: img.large } : null,
+    priceFromCents: prices.length ? Math.min(...prices) : null,
+    compareAtCents: flash && minBase ? minBase : (vs.find((v) => v.compareAtCents)?.compareAtCents ?? null),
+    multiplePrices: new Set(vs.map((v) => v.priceCents)).size > 1,
+    inStock: vs.some((v) => v.stock > 0),
+    flash: flash ? { percent: flash.percent, endsAt: flash.endsAt } : null,
+    rating: ctx.ratings.get(p.id) ?? null,
+  };
+}
+
+export async function searchCatalog(db: Db, q: z.infer<typeof catalogQuery>) {
+  const conds: (SQL | undefined)[] = [eq(supplyProducts.status, 'active')];
+  if (q.q) {
+    const like = `%${q.q.replace(/[%_\\]/g, (m) => `\\${m}`)}%`;
+    conds.push(or(ilike(supplyProducts.name, like), ilike(supplyProducts.brand, like), sql`exists (select 1 from ${supplyVariants} v where v.product_id = ${supplyProducts.id} and v.sku ilike ${like})`));
+  }
+  if (q.categorie) {
+    const [cat] = await db.select().from(supplyCategories).where(eq(supplyCategories.slug, q.categorie));
+    if (!cat) return { items: [], total: 0, page: q.page, pages: 0 };
+    const children = await db.select({ id: supplyCategories.id }).from(supplyCategories).where(eq(supplyCategories.parentId, cat.id));
+    conds.push(inArray(supplyProducts.categoryId, [cat.id, ...children.map((c) => c.id)]));
+  }
+  if (q.marque) conds.push(eq(supplyProducts.brand, q.marque));
+  const minPrice = sql`(select min(v.price_cents) from ${supplyVariants} v where v.product_id = ${supplyProducts.id} and v.active)`;
+  if (q.prixMin !== undefined) conds.push(sql`${minPrice} >= ${q.prixMin * 100}`);
+  if (q.prixMax !== undefined) conds.push(sql`${minPrice} <= ${q.prixMax * 100}`);
+  if (q.enStock) conds.push(sql`exists (select 1 from ${supplyVariants} v where v.product_id = ${supplyProducts.id} and v.active and v.stock > 0)`);
+  if (q.promo)
+    conds.push(
+      sql`exists (select 1 from ${supplyFlashSaleProducts} fp join ${supplyFlashSales} f on f.id = fp.flash_sale_id where fp.product_id = ${supplyProducts.id} and f.active and f.starts_at <= now() and f.ends_at >= now())`,
+    );
+  const where = and(...conds);
+  const order =
+    q.tri === 'prix_croissant'
+      ? [sql`${minPrice} asc nulls last`]
+      : q.tri === 'prix_decroissant'
+        ? [sql`${minPrice} desc nulls last`]
+        : q.tri === 'nouveautes'
+          ? [desc(supplyProducts.createdAt)]
+          : q.tri === 'mieux_notes'
+            ? [sql`(select avg(r.rating) from ${supplyReviews} r where r.product_id = ${supplyProducts.id} and not r.hidden) desc nulls last`]
+            : [desc(supplyProducts.featured), desc(supplyProducts.createdAt)];
+  const [rows, [{ n }]] = (await Promise.all([
+    db
+      .select()
+      .from(supplyProducts)
+      .where(where)
+      .orderBy(...order, asc(supplyProducts.id))
+      .limit(PAGE_SIZE)
+      .offset((q.page - 1) * PAGE_SIZE),
+    db.select({ n: count() }).from(supplyProducts).where(where),
+  ])) as [Product[], [{ n: number }]];
+  const ctx = await cardCtx(
+    db,
+    rows.map((r) => r.id),
+  );
+  return { items: rows.map((r) => card(r, ctx)), total: Number(n), page: q.page, pages: Math.ceil(Number(n) / PAGE_SIZE) };
+}
+
+export async function getProduct(db: Db, slug: string, viewer?: { userId?: string; canManage?: boolean }) {
+  const [p] = await db.select().from(supplyProducts).where(eq(supplyProducts.slug, slug));
+  if (!p || (p.status !== 'active' && !viewer?.canManage)) throw AppError.notFound('Produit introuvable.');
+  const ctx = await cardCtx(db, [p.id]);
+  const vs = await db.select().from(supplyVariants).where(and(eq(supplyVariants.productId, p.id), eq(supplyVariants.active, true))).orderBy(asc(supplyVariants.position));
+  const tiers = await tiersFor(
+    db,
+    vs.map((v) => v.id),
+  );
+  const flash = ctx.flash.get(p.id);
+  const [cat] = p.categoryId ? await db.select().from(supplyCategories).where(eq(supplyCategories.id, p.categoryId)) : [];
+  const reviews = await db
+    .select({ id: supplyReviews.id, rating: supplyReviews.rating, comment: supplyReviews.comment, createdAt: supplyReviews.createdAt, firstName: users.firstName })
+    .from(supplyReviews)
+    .innerJoin(users, eq(users.id, supplyReviews.userId))
+    .where(and(eq(supplyReviews.productId, p.id), eq(supplyReviews.hidden, false)))
+    .orderBy(desc(supplyReviews.createdAt))
+    .limit(50);
+  let wished = false;
+  let canReview = false;
+  if (viewer?.userId) {
+    wished = (await db.select().from(supplyWishlist).where(and(eq(supplyWishlist.userId, viewer.userId), eq(supplyWishlist.productId, p.id)))).length > 0;
+    canReview = (await hasDeliveredProduct(db, viewer.userId, p.id)) && !(await db.select().from(supplyReviews).where(and(eq(supplyReviews.userId, viewer.userId), eq(supplyReviews.productId, p.id)))).length;
+  }
+  return {
+    ...card(p, ctx),
+    description: p.description,
+    status: p.status,
+    category: cat ? { slug: cat.slug, name: cat.name } : null,
+    images: ctx.images.get(p.id) ?? [],
+    variants: vs.map((v) => ({
+      id: v.id,
+      sku: v.sku,
+      label: v.label,
+      priceCents: unitPrice(v.priceCents, 1, [], flash?.percent ?? null),
+      basePriceCents: v.priceCents,
+      compareAtCents: flash ? v.priceCents : v.compareAtCents,
+      tiers: (tiers.get(v.id) ?? []).map((t) => ({ minQty: t.minQty, unitPriceCents: Math.min(t.unitPriceCents, unitPrice(v.priceCents, 1, [], flash?.percent ?? null)) })),
+      inStock: v.stock > 0,
+      lowStock: v.stock > 0 && v.stock <= 5 ? v.stock : null,
+    })),
+    reviews: reviews.map((r) => ({ id: r.id, rating: r.rating, comment: r.comment, createdAt: r.createdAt, author: r.firstName })),
+    wished,
+    canReview,
+  };
+}
+
+// ------------------------------------------------------------ Panier
+
+async function findCart(db: DbOrTx, owner: CartOwner) {
+  const [c] = 'userId' in owner ? await db.select().from(supplyCarts).where(eq(supplyCarts.userId, owner.userId)) : await db.select().from(supplyCarts).where(eq(supplyCarts.tokenHash, hashToken(owner.token)));
+  return c ?? null;
+}
+
+/** Panier existant ou créé ; pour un visiteur sans jeton, crée un jeton (renvoyé une seule fois, seule l'empreinte est stockée). */
+export async function ensureCart(db: DbOrTx, owner: CartOwner | null): Promise<{ cartId: string; newToken?: string }> {
+  if (owner) {
+    const c = await findCart(db, owner);
+    if (c) return { cartId: c.id };
+    if ('userId' in owner) {
+      const [n] = await db.insert(supplyCarts).values({ userId: owner.userId }).onConflictDoNothing().returning();
+      return { cartId: n?.id ?? (await findCart(db, owner))!.id };
+    }
+  }
+  const token = randomBytes(32).toString('base64url');
+  const [n] = await db.insert(supplyCarts).values({ tokenHash: hashToken(token) }).returning();
+  return { cartId: n!.id, newToken: token };
+}
+
+type Line = { variantId: string; productId: string; slug: string; productName: string; variantLabel: string; sku: string; qty: number; stock: number; unitPriceCents: number; image: string | null; available: boolean };
+
+async function linesFor(db: DbOrTx, items: { variantId: string; qty: number }[]): Promise<Line[]> {
+  if (!items.length) return [];
+  const rows = await db
+    .select({ v: supplyVariants, p: supplyProducts })
+    .from(supplyVariants)
+    .innerJoin(supplyProducts, eq(supplyProducts.id, supplyVariants.productId))
+    .where(
+      inArray(
+        supplyVariants.id,
+        items.map((i) => i.variantId),
+      ),
+    );
+  const byId = new Map(rows.map((r) => [r.v.id, r]));
+  const productIds = [...new Set(rows.map((r) => r.p.id))];
+  const [flash, tiers, images] = await Promise.all([
+    activeFlash(db, productIds),
+    tiersFor(
+      db,
+      rows.map((r) => r.v.id),
+    ),
+    imagesFor(db, productIds),
+  ]);
+  return items
+    .filter((i) => byId.has(i.variantId))
+    .map((i) => {
+      const { v, p } = byId.get(i.variantId)!;
+      const available = v.active && p.status === 'active';
+      return {
+        variantId: v.id,
+        productId: p.id,
+        slug: p.slug,
+        productName: p.name,
+        variantLabel: v.label,
+        sku: v.sku,
+        qty: i.qty,
+        stock: v.stock,
+        unitPriceCents: unitPrice(v.priceCents, i.qty, tiers.get(v.id) ?? [], flash.get(p.id)?.percent ?? null),
+        image: images.get(p.id)?.[0]?.small ?? null,
+        available,
+      };
+    });
+}
+
+export async function cartView(db: DbOrTx, cartId: string | null) {
+  const items = cartId ? await db.select({ variantId: supplyCartItems.variantId, qty: supplyCartItems.qty }).from(supplyCartItems).where(eq(supplyCartItems.cartId, cartId)).orderBy(asc(supplyCartItems.addedAt)) : [];
+  const lines = await linesFor(db, items);
+  const shipping = await getSetting(db, 'supply.shipping');
+  const ok = lines.filter((l) => l.available && l.stock >= l.qty);
+  const subtotalCents = ok.reduce((s, l) => s + l.unitPriceCents * l.qty, 0);
+  return {
+    items: lines.map((l) => ({
+      variantId: l.variantId,
+      slug: l.slug,
+      productName: l.productName,
+      variantLabel: l.variantLabel,
+      sku: l.sku,
+      qty: l.qty,
+      unitPriceCents: l.unitPriceCents,
+      lineTotalCents: l.unitPriceCents * l.qty,
+      image: l.image,
+      problem: !l.available ? 'unavailable' : l.stock < l.qty ? (l.stock === 0 ? 'out_of_stock' : 'insufficient_stock') : null,
+      maxQty: Math.min(999, l.stock),
+    })),
+    count: lines.reduce((s, l) => s + l.qty, 0),
+    subtotalCents,
+    freeShippingThresholdCents: shipping.freeThresholdCents,
+    remainingForFreeShippingCents: Math.max(0, shipping.freeThresholdCents - subtotalCents),
+  };
+}
+
+export async function getCart(db: Db, owner: CartOwner | null) {
+  const c = owner ? await findCart(db, owner) : null;
+  return cartView(db, c?.id ?? null);
+}
+
+/** Fixe la quantité d'un article (0 = retirer). Quantité plafonnée au stock disponible. */
+export async function setCartItem(db: Db, owner: CartOwner | null, variantId: string, qty: number) {
+  const [v] = await db
+    .select({ v: supplyVariants, status: supplyProducts.status })
+    .from(supplyVariants)
+    .innerJoin(supplyProducts, eq(supplyProducts.id, supplyVariants.productId))
+    .where(eq(supplyVariants.id, variantId));
+  if (qty > 0 && (!v || !v.v.active || v.status !== 'active')) throw AppError.notFound('Produit indisponible.');
+  if (qty > 0 && v!.v.stock < 1) throw AppError.conflict('OUT_OF_STOCK', 'Ce produit est en rupture de stock.');
+  const { cartId, newToken } = await ensureCart(db, owner);
+  if (qty === 0) await db.delete(supplyCartItems).where(and(eq(supplyCartItems.cartId, cartId), eq(supplyCartItems.variantId, variantId)));
+  else {
+    const q = Math.min(qty, v!.v.stock);
+    await db.insert(supplyCartItems).values({ cartId, variantId, qty: q }).onConflictDoUpdate({ target: [supplyCartItems.cartId, supplyCartItems.variantId], set: { qty: q } });
+  }
+  await db.update(supplyCarts).set({ updatedAt: new Date() }).where(eq(supplyCarts.id, cartId));
+  return { ...(await cartView(db, cartId)), ...(newToken ? { cartToken: newToken } : {}) };
+}
+
+/** À la connexion : le panier visiteur rejoint le panier du compte (quantités additionnées, plafonnées au stock). */
+export async function mergeCart(db: Db, userId: string, token: string) {
+  return db.transaction(async (tx) => {
+    const guest = await findCart(tx, { token });
+    const { cartId } = await ensureCart(tx, { userId });
+    if (guest && guest.id !== cartId) {
+      const items = await tx.select().from(supplyCartItems).where(eq(supplyCartItems.cartId, guest.id));
+      for (const it of items) {
+        const [v] = await tx.select({ stock: supplyVariants.stock }).from(supplyVariants).where(eq(supplyVariants.id, it.variantId));
+        const [cur] = await tx.select().from(supplyCartItems).where(and(eq(supplyCartItems.cartId, cartId), eq(supplyCartItems.variantId, it.variantId)));
+        const q = Math.min(999, (cur?.qty ?? 0) + it.qty, Math.max(1, v?.stock ?? 1));
+        await tx.insert(supplyCartItems).values({ cartId, variantId: it.variantId, qty: q }).onConflictDoUpdate({ target: [supplyCartItems.cartId, supplyCartItems.variantId], set: { qty: q } });
+      }
+      await tx.delete(supplyCarts).where(eq(supplyCarts.id, guest.id));
+    }
+    return cartView(tx, cartId);
+  });
+}
+
+// ------------------------------------------------------------ Livraison et codes promo
+
+async function cityFee(db: DbOrTx, city: string): Promise<number> {
+  const rows = await db.select().from(supplyShippingCities).where(eq(supplyShippingCities.active, true));
+  const found = rows.find((r) => cityKey(r.city) === cityKey(city));
+  if (found) return found.feeCents;
+  const { defaultFeeCents } = await getSetting(db, 'supply.shipping');
+  if (defaultFeeCents === null) throw AppError.badRequest('CITY_NOT_SERVED', 'Nous ne livrons pas encore cette ville.');
+  return defaultFeeCents;
+}
+
+type PromoRow = typeof supplyPromoCodes.$inferSelect;
+
+/** Vérifie un code promo (sans le consommer). */
+async function checkPromo(db: DbOrTx, code: string | undefined, subtotalCents: number, customerKeys: string[]): Promise<PromoRow | null> {
+  if (!code) return null;
+  const [promo] = await db.select().from(supplyPromoCodes).where(eq(supplyPromoCodes.code, code.trim().toUpperCase()));
+  const now = new Date();
+  if (!promo || !promo.active || (promo.startsAt && promo.startsAt > now)) throw AppError.badRequest('PROMO_INVALID', 'Code promo invalide.');
+  if (promo.expiresAt && promo.expiresAt < now) throw AppError.badRequest('PROMO_EXPIRED', 'Ce code promo a expiré.');
+  if (promo.maxUses !== null && promo.usedCount >= promo.maxUses) throw AppError.badRequest('PROMO_EXHAUSTED', 'Ce code promo n’est plus disponible.');
+  if (subtotalCents < promo.minSubtotalCents) throw AppError.badRequest('PROMO_MIN_SUBTOTAL', `Ce code est valable à partir de ${formatMad(promo.minSubtotalCents)} d’achat.`);
+  if (promo.oncePerCustomer && customerKeys.length) {
+    const used = await db.select().from(supplyPromoUsages).where(and(eq(supplyPromoUsages.promoCodeId, promo.id), inArray(supplyPromoUsages.customerKey, customerKeys)));
+    if (used.length) throw AppError.badRequest('PROMO_ALREADY_USED', 'Vous avez déjà utilisé ce code promo.');
+  }
+  return promo;
+}
+
+const rule = (p: PromoRow | null): PromoRule | null => (p ? { kind: p.kind, value: p.value, minSubtotalCents: p.minSubtotalCents } : null);
+export const formatMad = (cents: number) => `${new Intl.NumberFormat('fr-MA', { minimumFractionDigits: cents % 100 ? 2 : 0, maximumFractionDigits: 2 }).format(cents / 100).replace(/\u202f|\u00a0/g, ' ')} MAD`;
+
+const customerKeysFor = (userId: string | null | undefined, email: string | null | undefined) => [userId ? `user:${userId}` : null, email ? `email:${email.trim().toLowerCase()}` : null].filter((k): k is string => !!k);
+
+/** Récapitulatif avant commande : sous-total, remise, livraison, total (rien n'est réservé). */
+export async function checkoutTotals(db: Db, owner: CartOwner | null, input: { city: string; promoCode?: string }, viewer: { userId?: string; email?: string }) {
+  const c = owner ? await findCart(db, owner) : null;
+  const view = await cartView(db, c?.id ?? null);
+  const blocking = view.items.filter((i) => i.problem);
+  const promo = await checkPromo(db, input.promoCode, view.subtotalCents, customerKeysFor(viewer.userId, viewer.email));
+  const fee = await cityFee(db, input.city);
+  const { freeThresholdCents } = await getSetting(db, 'supply.shipping');
+  return { ...totals(view.items.filter((i) => !i.problem), rule(promo), fee, freeThresholdCents), promoCode: promo?.code ?? null, blockingItems: blocking.map((b) => b.variantId) };
+}
+
+// ------------------------------------------------------------ Commande
+
+function newOrderCode(): string {
+  const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  let s = '';
+  for (let i = 0; i < 10; i++) s += alphabet[randomInt(0, alphabet.length)];
+  return `S-${s}`;
+}
+
+/**
+ * Passe la commande à partir du panier. Dans une seule transaction : réservation du stock (« stock >= qty »),
+ * prix recalculés, code promo consommé (plafond et « une fois par client » garantis par la base), commande, paiement CMI éventuel.
+ */
+export async function placeOrder(db: Db, owner: CartOwner | null, input: z.infer<typeof checkoutSchema>, userId: string | null) {
+  const checkout = await getSetting(db, 'supply.checkout');
+  if (input.paymentMethod === 'cod' && !checkout.cod) throw AppError.badRequest('PAYMENT_METHOD_DISABLED', 'Le paiement à la livraison n’est pas proposé.');
+  if (input.paymentMethod === 'cmi' && (!checkout.cmi || !isCardPaymentAvailable())) throw new AppError(503, 'CARD_PAYMENT_UNAVAILABLE', 'Le paiement par carte n’est pas disponible pour le moment.');
+  const email = input.email.trim().toLowerCase();
+  const seller = await getSetting(db, 'supply.seller');
+
+  const result = await db.transaction(async (tx) => {
+    const cart = owner ? await findCart(tx, owner) : null;
+    const items = cart ? await tx.select({ variantId: supplyCartItems.variantId, qty: supplyCartItems.qty }).from(supplyCartItems).where(eq(supplyCartItems.cartId, cart.id)) : [];
+    if (!items.length) throw AppError.badRequest('CART_EMPTY', 'Votre panier est vide.');
+    const lines = await linesFor(tx, items);
+    const unavailable = lines.filter((l) => !l.available);
+    if (unavailable.length || lines.length !== items.length) throw AppError.conflict('ITEM_UNAVAILABLE', `Un article n’est plus disponible : ${unavailable[0]?.productName ?? 'retirez-le du panier'}.`);
+
+    // Réservation atomique du stock : échoue si un autre client a pris les dernières unités entre-temps
+    for (const l of lines) {
+      const updated = await tx
+        .update(supplyVariants)
+        .set({ stock: sql`${supplyVariants.stock} - ${l.qty}` })
+        .where(and(eq(supplyVariants.id, l.variantId), eq(supplyVariants.active, true), gte(supplyVariants.stock, l.qty)))
+        .returning({ id: supplyVariants.id });
+      if (!updated.length) throw AppError.conflict('OUT_OF_STOCK', `Stock insuffisant pour « ${l.productName} — ${l.variantLabel} ». Ajustez la quantité.`);
+    }
+
+    const subtotal = lines.reduce((s, l) => s + l.unitPriceCents * l.qty, 0);
+    const keys = customerKeysFor(userId, email);
+    const promo = await checkPromo(tx, input.promoCode, subtotal, keys);
+    const fee = await cityFee(tx, input.city);
+    const { freeThresholdCents } = await getSetting(tx, 'supply.shipping');
+    const t = totals(lines, rule(promo), fee, freeThresholdCents);
+
+    if (promo) {
+      const consumed = await tx
+        .update(supplyPromoCodes)
+        .set({ usedCount: sql`${supplyPromoCodes.usedCount} + 1` })
+        .where(and(eq(supplyPromoCodes.id, promo.id), or(isNull(supplyPromoCodes.maxUses), sql`${supplyPromoCodes.usedCount} < ${supplyPromoCodes.maxUses}`)))
+        .returning({ id: supplyPromoCodes.id });
+      if (!consumed.length) throw AppError.badRequest('PROMO_EXHAUSTED', 'Ce code promo n’est plus disponible.');
+    }
+
+    const [order] = await tx
+      .insert(supplyOrders)
+      .values({
+        code: newOrderCode(),
+        userId,
+        firstName: input.firstName,
+        lastName: input.lastName,
+        email,
+        phone: input.phone,
+        address: input.address,
+        city: input.city,
+        postalCode: input.postalCode ?? null,
+        note: input.note ?? null,
+        ...t,
+        promoCodeId: promo?.id ?? null,
+        promoCode: promo?.code ?? null,
+        paymentMethod: input.paymentMethod,
+        paymentState: input.paymentMethod === 'cmi' ? 'pending' : 'unpaid',
+        sellerName: seller.name,
+      })
+      .returning();
+    await tx.insert(supplyOrderItems).values(
+      lines.map((l) => ({ orderId: order!.id, productId: l.productId, variantId: l.variantId, productName: l.productName, variantLabel: l.variantLabel, sku: l.sku, unitPriceCents: l.unitPriceCents, qty: l.qty, lineTotalCents: l.unitPriceCents * l.qty })),
+    );
+    await tx.insert(supplyOrderEvents).values({ orderId: order!.id, status: 'pending', note: input.paymentMethod === 'cmi' ? 'Commande créée, en attente du paiement par carte' : 'Commande créée, paiement à la livraison', actorId: userId });
+    if (promo && promo.oncePerCustomer) {
+      // Clé primaire (code, client) : deux commandes simultanées avec le même code échouent proprement
+      for (const key of keys) await tx.insert(supplyPromoUsages).values({ promoCodeId: promo.id, customerKey: key, orderId: order!.id });
+    }
+    await tx.delete(supplyCartItems).where(eq(supplyCartItems.cartId, cart!.id));
+
+    const payment =
+      input.paymentMethod === 'cmi'
+        ? await createPayment(tx, {
+            payableType: 'supply_order',
+            payableId: order!.id,
+            userId,
+            payerEmail: email,
+            amountCents: order!.totalCents,
+            name: `${input.firstName} ${input.lastName}`,
+            phone: input.phone,
+            city: input.city,
+            address: input.address,
+          })
+        : null;
+    return { order: order!, payment };
+  });
+
+  const { order, payment } = result;
+  if (order.paymentMethod === 'cod') await afterOrderConfirmedForTeam(db, order);
+  return { order: await orderView(db, order), payment: payment ? { reference: payment.payment.reference, form: payment.form } : null };
+}
+
+/** Prévenir l'équipe (lead CRM : appel de confirmation pour un paiement à la livraison) et le client. */
+async function afterOrderConfirmedForTeam(db: Db, order: Order) {
+  await sendOrderEmail(db, order, 'received').catch((err) => logger.error({ err, code: order.code }, 'Email de commande'));
+  try {
+    await createLead(db, order.userId ?? { name: `${order.firstName} ${order.lastName}`, email: order.email, phone: order.phone }, {
+      rubric: 'supply',
+      type: 'commande_supply',
+      city: order.city,
+      message: `Commande ${order.code} — ${formatMad(order.totalCents)} — ${order.paymentMethod === 'cod' ? 'paiement à la livraison (appel de confirmation)' : 'payée par carte'}`,
+      data: { orderCode: order.code, totalCents: order.totalCents, paymentMethod: order.paymentMethod },
+      source: {},
+      partnerConsent: false,
+      subjectType: 'supply_order',
+      subjectId: order.id,
+    });
+  } catch (err) {
+    logger.error({ err, code: order.code }, 'Lead de commande Supply');
+  }
+}
+
+async function orderItems(db: DbOrTx, orderId: string) {
+  return db.select().from(supplyOrderItems).where(eq(supplyOrderItems.orderId, orderId));
+}
+
+export async function orderView(db: DbOrTx, order: Order) {
+  const [items, events] = await Promise.all([orderItems(db, order.id), db.select().from(supplyOrderEvents).where(eq(supplyOrderEvents.orderId, order.id)).orderBy(asc(supplyOrderEvents.createdAt))]);
+  return {
+    code: order.code,
+    status: order.status,
+    paymentMethod: order.paymentMethod,
+    paymentState: order.paymentState,
+    createdAt: order.createdAt,
+    contact: { firstName: order.firstName, lastName: order.lastName, email: order.email, phone: order.phone },
+    shipping: { address: order.address, city: order.city, postalCode: order.postalCode, trackingNumber: order.trackingNumber },
+    items: items.map((i) => ({ productName: i.productName, variantLabel: i.variantLabel, sku: i.sku, unitPriceCents: i.unitPriceCents, qty: i.qty, lineTotalCents: i.lineTotalCents, productId: i.productId })),
+    subtotalCents: order.subtotalCents,
+    discountCents: order.discountCents,
+    shippingCents: order.shippingCents,
+    totalCents: order.totalCents,
+    promoCode: order.promoCode,
+    seller: order.sellerName,
+    cancelReason: order.cancelReason,
+    history: events.map((e) => ({ status: e.status, note: e.note, at: e.createdAt })),
+    canCancel: order.status === 'pending' && order.paymentState !== 'paid',
+    canPay: order.paymentMethod === 'cmi' && order.status === 'pending' && ['pending', 'failed'].includes(order.paymentState) && !order.stockReleased,
+  };
+}
+
+/** Accès à une commande : son titulaire connecté, ou le code + l'email de la commande (invité). Réponse identique sinon (pas d'énumération). */
+export async function findOrderForViewer(db: DbOrTx, code: string, viewer: Viewer): Promise<Order> {
+  const [o] = await db.select().from(supplyOrders).where(eq(supplyOrders.code, code.trim().toUpperCase()));
+  const ok = o && ((viewer.userId && o.userId === viewer.userId) || (viewer.email && o.email === viewer.email.trim().toLowerCase()));
+  if (!ok) throw AppError.notFound('Commande introuvable. Vérifiez le numéro et l’adresse email.');
+  return o;
+}
+
+export async function myOrders(db: Db, userId: string) {
+  const rows = await db.select().from(supplyOrders).where(eq(supplyOrders.userId, userId)).orderBy(desc(supplyOrders.createdAt)).limit(100);
+  const counts = rows.length
+    ? await db
+        .select({ orderId: supplyOrderItems.orderId, n: sql<number>`sum(${supplyOrderItems.qty})` })
+        .from(supplyOrderItems)
+        .where(
+          inArray(
+            supplyOrderItems.orderId,
+            rows.map((r) => r.id),
+          ),
+        )
+        .groupBy(supplyOrderItems.orderId)
+    : [];
+  const byId = new Map(counts.map((c) => [c.orderId, Number(c.n)]));
+  return rows.map((o) => ({ code: o.code, status: o.status, paymentMethod: o.paymentMethod, paymentState: o.paymentState, totalCents: o.totalCents, createdAt: o.createdAt, itemsCount: byId.get(o.id) ?? 0 }));
+}
+
+/** Rend le stock réservé (annulation, paiement refusé ou abandonné). Idempotent grâce au drapeau stock_released. */
+async function releaseStock(tx: DbOrTx, order: Order) {
+  const [flag] = await tx.update(supplyOrders).set({ stockReleased: true }).where(and(eq(supplyOrders.id, order.id), eq(supplyOrders.stockReleased, false))).returning({ id: supplyOrders.id });
+  if (!flag) return;
+  for (const i of await orderItems(tx, order.id)) {
+    if (i.variantId) await tx.update(supplyVariants).set({ stock: sql`${supplyVariants.stock} + ${i.qty}` }).where(eq(supplyVariants.id, i.variantId));
+  }
+  if (order.promoCodeId) {
+    await tx.update(supplyPromoCodes).set({ usedCount: sql`greatest(${supplyPromoCodes.usedCount} - 1, 0)` }).where(eq(supplyPromoCodes.id, order.promoCodeId));
+    await tx.delete(supplyPromoUsages).where(eq(supplyPromoUsages.orderId, order.id));
+  }
+}
+
+export async function cancelByCustomer(db: Db, code: string, viewer: Viewer, reason?: string) {
+  const order = await db.transaction(async (tx) => {
+    const o = await findOrderForViewer(tx, code, viewer);
+    const [locked] = await tx.select().from(supplyOrders).where(eq(supplyOrders.id, o.id)).for('update');
+    if (locked!.status !== 'pending' || locked!.paymentState === 'paid') throw AppError.conflict('CANNOT_CANCEL', 'Cette commande ne peut plus être annulée en ligne : contactez-nous.');
+    await releaseStock(tx, locked!);
+    const [u] = await tx.update(supplyOrders).set({ status: 'cancelled', cancelReason: reason ?? 'Annulée par le client', paymentState: locked!.paymentState === 'pending' ? 'failed' : locked!.paymentState }).where(eq(supplyOrders.id, o.id)).returning();
+    await tx.insert(supplyOrderEvents).values({ orderId: o.id, status: 'cancelled', note: reason ?? 'Annulée par le client', actorId: viewer.userId ?? null });
+    return u!;
+  });
+  await sendOrderEmail(db, order, 'cancelled').catch(() => undefined);
+  return orderView(db, order);
+}
+
+/** Nouveau paiement par carte pour une commande en attente (refus ou onglet fermé), tant que le stock est réservé. */
+export async function payAgain(db: Db, code: string, viewer: Viewer) {
+  return db.transaction(async (tx) => {
+    const o = await findOrderForViewer(tx, code, viewer);
+    const [locked] = await tx.select().from(supplyOrders).where(eq(supplyOrders.id, o.id)).for('update');
+    const view = await orderView(tx, locked!);
+    if (!view.canPay) throw AppError.conflict('CANNOT_PAY', 'Cette commande ne peut plus être payée en ligne.');
+    await tx.update(supplyOrders).set({ paymentState: 'pending' }).where(eq(supplyOrders.id, o.id));
+    const p = await createPayment(tx, {
+      payableType: 'supply_order',
+      payableId: o.id,
+      userId: o.userId,
+      payerEmail: o.email,
+      amountCents: o.totalCents,
+      name: `${o.firstName} ${o.lastName}`,
+      phone: o.phone,
+      city: o.city,
+      address: o.address,
+    });
+    return { reference: p.payment.reference, form: p.form };
+  });
+}
+
+// ------------------------------------------------------------ Branchement sur le module de paiement
+
+registerPayable('supply_order', {
+  async onPaid(tx, orderId) {
+    const [o] = await tx.select().from(supplyOrders).where(eq(supplyOrders.id, orderId)).for('update');
+    if (!o || o.paymentState === 'paid') return;
+    const [u] = await tx
+      .update(supplyOrders)
+      .set({ paymentState: 'paid', status: o.status === 'pending' ? 'confirmed' : o.status })
+      .where(eq(supplyOrders.id, orderId))
+      .returning();
+    await tx.insert(supplyOrderEvents).values({ orderId, status: u!.status, note: 'Paiement par carte accepté' });
+  },
+  async afterPaid(db, orderId) {
+    const [o] = await db.select().from(supplyOrders).where(eq(supplyOrders.id, orderId));
+    if (o?.paymentState === 'paid') await afterOrderConfirmedForTeam(db, o);
+  },
+  async onFailed(tx, orderId, _payment, reason) {
+    const [o] = await tx.select().from(supplyOrders).where(eq(supplyOrders.id, orderId)).for('update');
+    if (!o || o.paymentState === 'paid' || o.status !== 'pending') return;
+    if (reason === 'expired' || reason === 'amount_mismatch') {
+      // Abandon : la commande est annulée et le stock rendu
+      await releaseStock(tx, o);
+      await tx.update(supplyOrders).set({ status: 'cancelled', paymentState: 'failed', cancelReason: reason === 'expired' ? 'Paiement non finalisé' : 'Paiement invalide' }).where(eq(supplyOrders.id, orderId));
+      await tx.insert(supplyOrderEvents).values({ orderId, status: 'cancelled', note: reason === 'expired' ? 'Paiement non finalisé dans le délai' : 'Paiement invalide' });
+    } else {
+      // Refus de la carte : la commande reste en attente, le client peut réessayer tant que le paiement n'a pas expiré
+      await tx.update(supplyOrders).set({ paymentState: 'failed' }).where(eq(supplyOrders.id, orderId));
+      await tx.insert(supplyOrderEvents).values({ orderId, status: 'pending', note: 'Paiement refusé par la banque' });
+    }
+  },
+  async onRefunded(tx, orderId) {
+    await tx.update(supplyOrders).set({ paymentState: 'refunded' }).where(eq(supplyOrders.id, orderId));
+    await tx.insert(supplyOrderEvents).values({ orderId, status: 'refunded', note: 'Remboursement effectué' });
+  },
+  async describe(db, orderId) {
+    const [o] = await db.select().from(supplyOrders).where(eq(supplyOrders.id, orderId));
+    return o ? { order: { code: o.code, status: o.status, paymentState: o.paymentState, totalCents: o.totalCents } } : {};
+  },
+});
+
+// ------------------------------------------------------------ Administration des commandes
+
+export async function adminListOrders(db: Db, q: { status?: Order['status']; paiement?: 'cod' | 'cmi'; q?: string; page: number }) {
+  const like = q.q ? `%${q.q.replace(/[%_\\]/g, (m) => `\\${m}`)}%` : null;
+  const where = and(
+    q.status ? eq(supplyOrders.status, q.status) : undefined,
+    q.paiement ? eq(supplyOrders.paymentMethod, q.paiement) : undefined,
+    like ? or(ilike(supplyOrders.code, like), ilike(supplyOrders.email, like), ilike(supplyOrders.lastName, like), ilike(supplyOrders.phone, like)) : undefined,
+  );
+  const [rows, [{ n }]] = (await Promise.all([
+    db
+      .select()
+      .from(supplyOrders)
+      .where(where)
+      .orderBy(desc(supplyOrders.createdAt))
+      .limit(50)
+      .offset((q.page - 1) * 50),
+    db.select({ n: count() }).from(supplyOrders).where(where),
+  ])) as [Order[], [{ n: number }]];
+  return { items: rows, total: Number(n) };
+}
+
+export async function adminGetOrder(db: Db, code: string) {
+  const [o] = await db.select().from(supplyOrders).where(eq(supplyOrders.code, code));
+  if (!o) throw AppError.notFound('Commande introuvable.');
+  return { ...(await orderView(db, o)), id: o.id, userId: o.userId, note: o.note };
+}
+
+const NEXT: Record<Order['status'], Order['status'][]> = { pending: ['confirmed', 'cancelled'], confirmed: ['shipped', 'cancelled'], shipped: ['delivered'], delivered: [], cancelled: [] };
+
+export async function adminSetStatus(db: Db, code: string, input: { status: Order['status']; note?: string; trackingNumber?: string }, actorId: string) {
+  const order = await db.transaction(async (tx) => {
+    const [o] = await tx.select().from(supplyOrders).where(eq(supplyOrders.code, code)).for('update');
+    if (!o) throw AppError.notFound('Commande introuvable.');
+    if (!NEXT[o.status].includes(input.status)) throw AppError.conflict('INVALID_TRANSITION', `Passage de « ${o.status} » à « ${input.status} » impossible.`);
+    if (input.status === 'confirmed' && o.paymentMethod === 'cmi' && o.paymentState !== 'paid') throw AppError.conflict('NOT_PAID', 'Cette commande par carte n’est pas encore payée.');
+    if (input.status === 'cancelled') await releaseStock(tx, o);
+    const patch: Partial<Order> = { status: input.status };
+    if (input.trackingNumber) patch.trackingNumber = input.trackingNumber;
+    if (input.status === 'cancelled') patch.cancelReason = input.note ?? 'Annulée par Wisal';
+    // Paiement à la livraison : encaissé à la remise du colis
+    if (input.status === 'delivered' && o.paymentMethod === 'cod') patch.paymentState = 'paid';
+    const [u] = await tx.update(supplyOrders).set(patch).where(eq(supplyOrders.id, o.id)).returning();
+    await tx.insert(supplyOrderEvents).values({ orderId: o.id, status: input.status, note: input.note ?? null, actorId });
+    return u!;
+  });
+  const kind = order.status === 'confirmed' ? 'confirmed' : order.status === 'shipped' ? 'shipped' : order.status === 'delivered' ? 'delivered' : 'cancelled';
+  await sendOrderEmail(db, order, kind).catch((err) => logger.error({ err }, 'Email de suivi de commande'));
+  return adminGetOrder(db, code);
+}
+
+// ------------------------------------------------------------ Avis, liste d'envies, devis
+
+async function hasDeliveredProduct(db: DbOrTx, userId: string, productId: string) {
+  const rows = await db
+    .select({ id: supplyOrders.id })
+    .from(supplyOrders)
+    .innerJoin(supplyOrderItems, eq(supplyOrderItems.orderId, supplyOrders.id))
+    .where(and(eq(supplyOrders.userId, userId), eq(supplyOrders.status, 'delivered'), eq(supplyOrderItems.productId, productId)))
+    .limit(1);
+  return rows.length > 0;
+}
+
+export async function addReview(db: Db, userId: string, slug: string, input: { rating: number; comment?: string }) {
+  const [p] = await db.select().from(supplyProducts).where(eq(supplyProducts.slug, slug));
+  if (!p) throw AppError.notFound('Produit introuvable.');
+  if (!(await hasDeliveredProduct(db, userId, p.id))) throw AppError.forbidden('Seuls les clients ayant reçu ce produit peuvent laisser un avis.');
+  const [r] = await db.insert(supplyReviews).values({ productId: p.id, userId, rating: input.rating, comment: input.comment ?? null }).onConflictDoNothing().returning();
+  if (!r) throw AppError.conflict('ALREADY_REVIEWED', 'Vous avez déjà donné votre avis sur ce produit.');
+  return r;
+}
+
+export async function wishlist(db: Db, userId: string) {
+  const rows = await db
+    .select({ p: supplyProducts })
+    .from(supplyWishlist)
+    .innerJoin(supplyProducts, eq(supplyProducts.id, supplyWishlist.productId))
+    .where(and(eq(supplyWishlist.userId, userId), eq(supplyProducts.status, 'active')))
+    .orderBy(desc(supplyWishlist.createdAt));
+  const ctx = await cardCtx(
+    db,
+    rows.map((r) => r.p.id),
+  );
+  return rows.map((r) => card(r.p, ctx));
+}
+
+export async function toggleWish(db: Db, userId: string, productId: string, on: boolean) {
+  if (on) {
+    const [p] = await db.select({ id: supplyProducts.id }).from(supplyProducts).where(and(eq(supplyProducts.id, productId), eq(supplyProducts.status, 'active')));
+    if (!p) throw AppError.notFound('Produit introuvable.');
+    await db.insert(supplyWishlist).values({ userId, productId }).onConflictDoNothing();
+  } else await db.delete(supplyWishlist).where(and(eq(supplyWishlist.userId, userId), eq(supplyWishlist.productId, productId)));
+  return { wished: on };
+}
+
+/** Devis : prix du panier figés, valables N jours (paramètre). */
+export async function createQuote(db: Db, userId: string) {
+  const { cartId } = await ensureCart(db, { userId });
+  const view = await cartView(db, cartId);
+  const ok = view.items.filter((i) => !i.problem);
+  if (!ok.length) throw AppError.badRequest('CART_EMPTY', 'Ajoutez des produits disponibles au panier pour obtenir un devis.');
+  const { quoteValidityDays } = await getSetting(db, 'supply.checkout');
+  const lines: QuoteLine[] = ok.map((i) => ({ productName: i.productName, variantLabel: i.variantLabel, sku: i.sku, unitPriceCents: i.unitPriceCents, qty: i.qty, lineTotalCents: i.lineTotalCents }));
+  const year = new Date().getFullYear();
+  const [q] = await db
+    .insert(supplyQuotes)
+    .values({ number: `DV-${year}-${randomBytes(3).toString('hex').toUpperCase()}`, userId, lines, subtotalCents: lines.reduce((s, l) => s + l.lineTotalCents, 0), validUntil: new Date(Date.now() + quoteValidityDays * 86_400_000) })
+    .returning();
+  return q!;
+}
+
+export async function getQuote(db: Db, id: string, userId: string) {
+  const [q] = await db.select().from(supplyQuotes).where(and(eq(supplyQuotes.id, id), eq(supplyQuotes.userId, userId)));
+  if (!q) throw AppError.notFound('Devis introuvable.');
+  return q;
+}
+
+export async function myQuotes(db: Db, userId: string) {
+  return db
+    .select({ id: supplyQuotes.id, number: supplyQuotes.number, subtotalCents: supplyQuotes.subtotalCents, validUntil: supplyQuotes.validUntil, createdAt: supplyQuotes.createdAt })
+    .from(supplyQuotes)
+    .where(eq(supplyQuotes.userId, userId))
+    .orderBy(desc(supplyQuotes.createdAt))
+    .limit(50);
+}

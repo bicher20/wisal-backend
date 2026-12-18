@@ -12,6 +12,9 @@ export function cleanHtml(html: string): string {
   });
 }
 
+/** Adresses déjà prises par des pages du site sous /media. */
+export const RESERVED_SLUGS = new Set(['guides', 'categorie', 'recherche', 'rss']);
+
 const href = z.string().trim().max(500).refine((v) => v.startsWith('/') || /^https:\/\//.test(v) || /^mailto:|^tel:/.test(v), 'Lien interne (/…) ou https:// attendu.');
 const text = (max: number) => z.string().trim().max(max);
 const mediaKey = z.string().regex(/^cms\/[a-z0-9-]+$/);
@@ -41,9 +44,19 @@ export const seoSchema = z
   })
   .default({ noindex: false });
 
+export const LOCALES = ['fr', 'ar', 'en'] as const;
+export type Locale = (typeof LOCALES)[number];
+
 const pageFields = {
   type: z.enum(['page', 'article', 'guide', 'faq', 'city', 'legal']),
-  slug: z.string().trim().regex(/^[a-z0-9]+(-[a-z0-9]+)*(\/[a-z0-9]+(-[a-z0-9]+)*)?$/, 'Adresse en minuscules sans accents, mots séparés par des tirets.').max(120),
+  slug: z
+    .string()
+    .trim()
+    .regex(/^[a-z0-9]+(-[a-z0-9]+)*(\/[a-z0-9]+(-[a-z0-9]+)*)?$/, 'Adresse en minuscules sans accents, mots séparés par des tirets.')
+    .max(120)
+    // Adresses réservées par les pages de Wisal Media (/media/guides, /media/categorie, /media/recherche)
+    .refine((v) => !RESERVED_SLUGS.has(v), 'Cette adresse est réservée par le site.'),
+  locale: z.enum(LOCALES),
   title: text(160).min(3),
   excerpt: text(300).nullable(),
   coverKey: mediaKey.nullable(),
@@ -55,13 +68,15 @@ const pageFields = {
 
 export const createPageSchema = z.strictObject({
   ...pageFields,
+  locale: pageFields.locale.default('fr'),
   excerpt: pageFields.excerpt.default(null),
   coverKey: pageFields.coverKey.default(null),
   rubric: pageFields.rubric.default(null),
   city: pageFields.city.default(null),
   blocks: pageFields.blocks.default([]),
 });
-export const updatePageSchema = z.strictObject({ ...pageFields, seo: seoSchema }).omit({ type: true }).partial();
+/** La langue et le type ne changent pas après création (créer une traduction = nouvelle page, même adresse). */
+export const updatePageSchema = z.strictObject({ ...pageFields, seo: seoSchema }).omit({ type: true, locale: true }).partial();
 
 export const publishSchema = z.strictObject({ action: z.enum(['publish', 'schedule', 'unpublish', 'archive']), publishAt: z.coerce.date().optional() }).refine((v) => v.action !== 'schedule' || (v.publishAt && v.publishAt > new Date()), { path: ['publishAt'], message: 'Date de publication future obligatoire.' });
 
@@ -76,5 +91,7 @@ export const EMAIL_TEMPLATE_KEYS = {
   listing_expiry: ['firstName', 'title', 'link'],
   verify_email: ['firstName', 'code'],
   login_otp: ['firstName', 'code'],
+  career_application_new: ['firstName', 'jobTitle', 'candidateName', 'link'],
+  career_application_status: ['firstName', 'jobTitle', 'status', 'link'],
 } as const;
 export const emailTemplateSchema = z.strictObject({ subject: text(150).min(3), body: z.string().max(10_000).transform(cleanHtml) });

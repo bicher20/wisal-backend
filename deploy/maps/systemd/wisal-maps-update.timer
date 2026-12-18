@@ -1,0 +1,10 @@
+[Unit]
+Description=Mise à jour mensuelle de la carte Wisal
+
+[Timer]
+OnCalendar=*-*-03 04:15:00 UTC
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

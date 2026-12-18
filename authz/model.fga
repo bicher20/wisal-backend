@@ -16,7 +16,8 @@ type platform
     define moderator: [user, role#assignee] or super_admin
     define sales: [user, role#assignee] or super_admin
     define editor: [user, role#assignee] or super_admin
-    define staff: [user, role#assignee] or super_admin or moderator or sales or editor
+    define notifications_manager: [user, role#assignee] or super_admin
+    define staff: [user, role#assignee] or super_admin or moderator or sales or editor or notifications_manager
     define can_access_admin: staff
     define can_manage_users: super_admin
     define can_manage_settings: super_admin
@@ -24,6 +25,10 @@ type platform
     define can_manage_leads: sales
     define can_edit_content: editor
     define can_manage_catalog: editor or sales
+    define can_manage_notifications: notifications_manager
+    define can_manage_promotions: sales or moderator
+    define can_manage_orders: sales
+    define can_manage_payments: super_admin
 
 # Cabinet, agence, fournisseur, laboratoire, organisme de formation, annonceur…
 type organization
@@ -32,6 +37,8 @@ type organization
     define owner: [user]
     define admin: [user] or owner
     define member: [user] or admin
+    # Career : membre chargé du recrutement (traite les candidatures sans pouvoir modifier les offres)
+    define recruiter: [user] or admin
     define can_view: member or staff from platform
     define can_manage: admin or staff from platform
     define can_manage_members: owner or super_admin from platform
@@ -46,6 +53,8 @@ type listing
     define can_edit: owner or admin from organization or staff from platform
     define can_moderate: moderator from platform
     define can_view_private: can_edit
+    # Career : traiter les candidatures reçues sur une offre d'emploi
+    define can_manage_applications: can_edit or recruiter from organization
 
 # Data room d'un dossier de cession
 type data_room
@@ -72,3 +81,13 @@ type lead
     define assignee: [user]
     define can_view: requester or assignee or sales from platform
     define can_manage: assignee or sales from platform
+
+# Bon de travail Wisal Lab : le praticien qui l'envoie, le laboratoire destinataire, l'équipe Wisal (lecture)
+type lab_order
+  relations
+    define platform: [platform]
+    define lab: [organization]
+    define dentist: [user]
+    define can_work: member from lab
+    define can_participate: dentist or member from lab
+    define can_view: can_participate or staff from platform
