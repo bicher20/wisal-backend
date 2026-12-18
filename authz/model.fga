@@ -29,6 +29,10 @@ type platform
     define can_manage_promotions: sales or moderator
     define can_manage_orders: sales
     define can_manage_payments: super_admin
+    # Supervision des bons de travail Lab (liste sans donnée patient) : modération
+    define can_supervise_lab: moderator
+    # Career : déverrouillages de CV (crédits) et recruteurs des structures
+    define can_supervise_career: sales or moderator
 
 # Cabinet, agence, fournisseur, laboratoire, organisme de formation, annonceur…
 type organization

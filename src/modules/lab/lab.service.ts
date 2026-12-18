@@ -456,3 +456,66 @@ export async function postMessage(db: Db, userId: string, orderId: string, body:
     return { id: msg!.id, body: msg!.body, fromLab: msg!.fromLab, createdAt: msg!.createdAt, mine: true };
   });
 }
+
+// ------------------------------------------------------------------ Supervision par l'équipe Wisal
+
+export type StaffOrdersQuery = { status?: string | undefined; labOrganizationId?: string | undefined; q?: string | undefined; page: number; pageSize: number };
+
+/**
+ * Liste des bons de travail pour l'équipe Wisal (droit OpenFGA `can_supervise_lab`). Minimisation (loi 09-08) :
+ * ni référence patient, ni notes cliniques, ni messages ; le détail d'un bon reste soumis au contrôle `can_view`.
+ */
+export async function staffListOrders(db: Db, q: StaffOrdersQuery) {
+  const where: (SQL | undefined)[] = [];
+  if (q.status === 'open') where.push(sql`${labOrders.status} not in ('delivered', 'cancelled')`);
+  else if (q.status) where.push(eq(labOrders.status, q.status as OrderStatus));
+  if (q.labOrganizationId) where.push(eq(labOrders.labOrganizationId, q.labOrganizationId));
+  if (q.q) {
+    const like = `%${q.q.replace(/[%_\\]/g, '')}%`;
+    where.push(or(ilike(labOrders.reference, like), ilike(organizations.name, like)));
+  }
+  const cond = and(...where);
+  const [total] = await db.select({ n: count() }).from(labOrders).innerJoin(organizations, eq(organizations.id, labOrders.labOrganizationId)).where(cond);
+  const rows = await db
+    .select({
+      id: labOrders.id,
+      reference: labOrders.reference,
+      workType: labOrders.workType,
+      status: labOrders.status,
+      dueDate: labOrders.dueDate,
+      createdAt: labOrders.createdAt,
+      updatedAt: labOrders.updatedAt,
+      labId: organizations.id,
+      labName: organizations.name,
+      labCity: organizations.city,
+      labVerified: organizations.verificationStatus,
+      dentistFirst: users.firstName,
+      dentistLast: users.lastName,
+    })
+    .from(labOrders)
+    .innerJoin(organizations, eq(organizations.id, labOrders.labOrganizationId))
+    .innerJoin(users, eq(users.id, labOrders.dentistId))
+    .where(cond)
+    .orderBy(desc(labOrders.updatedAt), desc(labOrders.id))
+    .limit(q.pageSize)
+    .offset((q.page - 1) * q.pageSize);
+  const n = total?.n ?? 0;
+  return {
+    items: rows.map((r) => ({
+      id: r.id,
+      reference: r.reference,
+      workType: r.workType,
+      workTypeLabel: WORK_TYPES[r.workType]?.label ?? r.workType,
+      status: r.status,
+      statusLabel: ORDER_STATUSES[r.status],
+      dueDate: r.dueDate,
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+      lab: { id: r.labId, name: r.labName, city: r.labCity, verified: r.labVerified === 'approved' },
+      dentistName: `Dr ${r.dentistFirst} ${r.dentistLast}`,
+    })),
+    total: n,
+    page: q.page,
+    pageSize: q.pageSize,
+  };
+}

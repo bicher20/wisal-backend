@@ -39,6 +39,7 @@ import {
   updateJobSchema,
 } from './career.schema.js';
 import * as svc from './career.service.js';
+import * as careerAdmin from './career.admin.js';
 
 export const careerRouter = Router();
 const idParams = z.object({ id: z.uuid() });
@@ -315,3 +316,19 @@ adminCampusRouter.delete('/events/:id', validate({ params: idParams }), async (r
   res.status(204).end();
 });
 
+
+/** Équipe Wisal : déverrouillages de CV et recruteurs des structures (lecture, pagination complète). */
+export const adminCareerRouter = Router();
+adminCareerRouter.use(requireAuth, requireRelation('can_supervise_career', () => PLATFORM));
+const careerAdminQuery = z.object({
+  q: z.string().trim().min(2).max(100).optional(),
+  organizationId: z.uuid().optional(),
+  page: z.coerce.number().int().min(1).max(1000).default(1),
+  pageSize: z.coerce.number().int().min(10).max(100).default(20),
+});
+adminCareerRouter.get('/cv-unlocks', validate({ query: careerAdminQuery }), async (req, res) => {
+  res.json(await careerAdmin.listCvUnlocks(db, req.validatedQuery as careerAdmin.CareerAdminQuery));
+});
+adminCareerRouter.get('/recruiters', validate({ query: careerAdminQuery }), async (req, res) => {
+  res.json(await careerAdmin.listRecruiters(db, req.validatedQuery as careerAdmin.CareerAdminQuery));
+});
