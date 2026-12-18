@@ -27,6 +27,8 @@ type platform
     define can_manage_catalog: editor or sales
     define can_manage_notifications: notifications_manager
     define can_manage_promotions: sales or moderator
+    define can_manage_orders: sales
+    define can_manage_payments: super_admin
 
 # Cabinet, agence, fournisseur, laboratoire, organisme de formation, annonceur…
 type organization

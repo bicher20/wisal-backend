@@ -965,3 +965,5 @@ export * from './schema/lab.js';
 export * from './schema/geo.js';
 
 export * from './schema/designbuild.js';
+export * from './schema/payments.js';
+export * from './schema/supply.js';

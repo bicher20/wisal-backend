@@ -39,6 +39,8 @@ import { labRouter } from './modules/lab/lab.routes.js';
 import { errorHandler, notFound } from './shared/middlewares/errorHandler.js';
 import { globalLimiter } from './shared/middlewares/rateLimit.js';
 import { logger } from './shared/utils/logger.js';
+import { adminPaymentsRouter, cmiPublicRouter, paymentsRouter } from './modules/payments/payments.routes.js';
+import { adminSupplyRouter, supplyRouter } from './modules/supply/supply.routes.js';
 
 export function createApp() {
   const app = express();
@@ -60,7 +62,7 @@ export function createApp() {
       origin: [env.WEB_URL, env.ADMIN_URL],
       credentials: true,
       methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'],
-      allowedHeaders: ['Content-Type', 'X-CSRF-Token', 'X-Request-Id'],
+      allowedHeaders: ['Content-Type', 'X-CSRF-Token', 'X-Request-Id', 'X-Cart-Token'],
       maxAge: 600,
     }),
   );
@@ -80,6 +82,8 @@ export function createApp() {
 
   // Mesure de l'encart « À la une » (sendBeacon) : hors CSRF, voir promotions.routes.ts
   app.use('/api/promotions/events', promotionEventsRouter);
+  // Banque (CMI) : rappels et retours signés, sans cookie ni jeton CSRF — montés avant la protection CSRF
+  app.use('/api/payments/cmi', cmiPublicRouter);
 
   const api = express.Router();
   api.use(globalLimiter);
@@ -127,6 +131,10 @@ export function createApp() {
   api.use('/projects', projectsRouter);
   api.use('/inspirations', inspirationsRouter);
   api.use('/admin/designbuild', adminDesignBuildRouter);
+  api.use('/supply', supplyRouter);
+  api.use('/admin/supply', adminSupplyRouter);
+  api.use('/payments', paymentsRouter);
+  api.use('/admin/payments', adminPaymentsRouter);
   api.use('/admin', adminRouter);
   app.use('/api', api);
 

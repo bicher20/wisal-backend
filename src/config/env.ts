@@ -30,6 +30,15 @@ const schema = z
     /** Antivirus ClamAV (démon clamd, port 3310). Obligatoire en production pour les documents privés. */
     CLAMAV_HOST: z.string().optional().transform((v) => (v ? v : undefined)),
     CLAMAV_PORT: z.coerce.number().int().default(3310),
+    // Adresse publique de l API (rappels et retours de la banque CMI) — obligatoire pour activer le paiement par carte
+    API_PUBLIC_URL: z.url().optional(),
+    // Paiement CMI : identifiants fournis par le CMI au client (contrat). Sans eux, le paiement par carte est désactivé.
+    CMI_CLIENT_ID: z.string().optional().transform((v) => (v ? v : undefined)),
+    CMI_STORE_KEY: z.string().optional().transform((v) => (v ? v : undefined)),
+    CMI_GATEWAY_URL: z.url().default('https://testpayment.cmi.co.ma/fim/est3Dgate'),
+    CMI_TEST_MODE: z.enum(['true', 'false']).default('true').transform((v) => v === 'true'),
+    /** « POSTAUTH » (capture immédiate d'une pré-autorisation) ou « APPROVED » selon le contrat CMI. */
+    CMI_CALLBACK_RESPONSE: z.enum(['POSTAUTH', 'APPROVED']).default('POSTAUTH'),
     /** Connexion Google : identifiant client OAuth (public). Sans lui, le bouton Google est désactivé. */
     GOOGLE_CLIENT_ID: z.string().optional().transform((v) => (v ? v : undefined)),
     GOOGLE_JWKS_URL: z.url().default('https://www.googleapis.com/oauth2/v3/certs'),

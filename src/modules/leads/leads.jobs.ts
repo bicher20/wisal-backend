@@ -35,6 +35,8 @@ export async function registerRecurringJobs(): Promise<void> {
   // Publication des pages programmées du CMS
   await q.upsertJobScheduler('cms-publish', { every: 5 * 60 * 1000 }, { name: 'cms-publish' });
   // Cycle de vie des annonces (rappels d'expiration, expiration) : chaque nuit à 3 h
+  // Paiements en ligne abandonnés : expiration et stock rendu, toutes les 10 minutes
+  await q.upsertJobScheduler('payments-expire', { every: 10 * 60 * 1000 }, { name: 'payments-expire' });
   await q.upsertJobScheduler('listing-lifecycle', { pattern: '0 3 * * *', tz: 'Africa/Casablanca' }, { name: 'listing-lifecycle' });
   // Fin des mises en avant « À la une » échues ou dont l'annonce n'est plus en ligne : toutes les heures
   await q.upsertJobScheduler('promotions-expire', { every: 60 * 60 * 1000 }, { name: 'promotions-expire' });

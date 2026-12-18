@@ -183,6 +183,13 @@
       "when": 1797552491888,
       "tag": "0025_design_build",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797552893223,
+      "tag": "0026_supply_payments",
+      "breakpoints": true
     }
   ]
 }
