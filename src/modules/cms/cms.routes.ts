@@ -1,3 +1,4 @@
+import { inflateRawSync } from 'node:zlib';
 import { Router } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
@@ -8,7 +9,7 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { check, PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { RUBRICS } from '../leads/leads.schema.js';
 import { MAX_IMAGE_BYTES } from '../uploads/images.js';
-import { createPageSchema, EMAIL_TEMPLATE_KEYS, LOCALES, MENU_KEYS, type Locale, emailTemplateSchema, menuSchema, publishSchema, updatePageSchema } from './cms.schema.js';
+import { blockSchema, createPageSchema, EMAIL_TEMPLATE_KEYS, LOCALES, MENU_KEYS, type Locale, emailTemplateSchema, menuSchema, publishSchema, updatePageSchema } from './cms.schema.js';
 import * as svc from './cms.service.js';
 
 const types = ['page', 'article', 'guide', 'faq', 'city', 'legal'] as const;
@@ -76,6 +77,24 @@ adminCmsRouter.get('/pages/:id/versions', validate({ params: idParams }), async 
 });
 adminCmsRouter.post('/pages/:id/versions/:version/restore', validate({ params: z.object({ id: z.uuid(), version: z.coerce.number().int().min(1) }) }), async (req, res) => {
   res.json(await svc.restoreVersion(db, String(req.params.id), Number(req.params.version), req.auth!.userId));
+});
+
+/**
+ * Aperçu de blocs non enregistrés (page « /apercu » du site, appelée avec le cookie de session du rédacteur) :
+ * blocs compressés (deflate-raw, base64url) dans l'adresse, validés et nettoyés comme à l'enregistrement. Lecture seule.
+ */
+adminCmsRouter.get('/preview', validate({ query: z.object({ d: z.string().regex(/^[A-Za-z0-9_-]+$/).max(16_000) }) }), (req, res) => {
+  const { d } = req.validatedQuery as { d: string };
+  let raw: unknown;
+  try {
+    raw = JSON.parse(inflateRawSync(Buffer.from(d, 'base64url'), { maxOutputLength: 400_000 }).toString('utf8'));
+  } catch {
+    throw AppError.badRequest('VALIDATION_ERROR', 'Aperçu illisible : relancez-le depuis l’éditeur.');
+  }
+  const r = z.array(blockSchema).max(40).safeParse(raw);
+  if (!r.success) throw AppError.badRequest('VALIDATION_ERROR', 'Un bloc est incomplet : corrigez-le avant l’aperçu.');
+  res.set('Cache-Control', 'private, no-store');
+  res.json({ blocks: r.data });
 });
 
 adminCmsRouter.put('/menus/:key', validate({ params: z.object({ key: z.enum(MENU_KEYS) }), body: menuSchema }), async (req, res) => {

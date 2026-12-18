@@ -181,3 +181,21 @@ describe('menus, pages par blocs et contenu repris', () => {
     expect((await ed.post('/api/admin/cms/pages', { type: 'page', slug: 'accueil-3', title: 'Accueil', blocks: [{ type: 'hero', title: 'Titre', bullets: ['a', 'b', 'c', 'd', 'e', 'f'] }], seo: { noindex: false } })).status).toBe(400);
   });
 });
+
+describe('aperçu des blocs non enregistrés', () => {
+  it('réservé aux rédacteurs, blocs validés et HTML nettoyé', async () => {
+    const { deflateRawSync } = await import('node:zlib');
+    const enc = (v: unknown) => deflateRawSync(Buffer.from(JSON.stringify(v))).toString('base64url');
+    const d = enc([{ type: 'intro', title: 'Titre de test' }, { type: 'rich_text', html: '<p>ok<script>alert(1)</script></p>' }, { type: 'main' }]);
+    const { a } = await agent();
+    expect((await a.get(`/api/admin/cms/preview?d=${d}`)).status).toBe(401);
+    const mod = await staffAgent('moderation@wisal.ma', 'moderator');
+    expect((await mod.get(`/api/admin/cms/preview?d=${d}`)).status).toBe(403);
+    const ed = await staffAgent('redaction@wisal.ma', 'editor');
+    const r = await ed.get(`/api/admin/cms/preview?d=${d}`).expect(200);
+    expect(r.body.blocks[0]).toEqual({ type: 'intro', title: 'Titre de test' });
+    expect(r.body.blocks[1].html).toBe('<p>ok</p>');
+    expect((await ed.get(`/api/admin/cms/preview?d=${enc([{ type: 'iframe' }])}`)).status).toBe(400);
+    expect((await ed.get('/api/admin/cms/preview?d=nimportequoi')).status).toBe(400);
+  });
+});
