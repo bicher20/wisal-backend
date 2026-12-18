@@ -80,8 +80,9 @@ async function usageCounts(db: DbOrTx, keys: string[]): Promise<Map<string, numb
 
 // ------------------------------------------------------------------ Médiathèque (admin)
 
-export async function listAssets(db: Db, f: { q?: string | undefined; kind?: 'image' | 'video' | undefined; unused?: boolean | undefined; page: number; perPage: number }) {
+export async function listAssets(db: Db, f: { key?: string | undefined; q?: string | undefined; kind?: 'image' | 'video' | undefined; unused?: boolean | undefined; page: number; perPage: number }) {
   const where: SQL[] = [];
+  if (f.key) where.push(eq(mediaAssets.key, f.key));
   if (f.kind) where.push(eq(mediaAssets.kind, f.kind));
   if (f.q) where.push(or(ilike(mediaAssets.title, `%${f.q}%`), ilike(mediaAssets.alt, `%${f.q}%`))!);
   const rows = await db.select().from(mediaAssets).where(where.length ? and(...where) : undefined).orderBy(desc(mediaAssets.createdAt)).limit(1000);

@@ -28,9 +28,9 @@ async function kindOf(buffer: Buffer): Promise<'image' | 'video'> {
 
 adminMediathequeRouter.get(
   '/',
-  validate({ query: z.object({ q: z.string().max(100).optional(), kind: z.enum(['image', 'video']).optional(), unused: z.enum(['0', '1']).optional(), page: z.coerce.number().int().min(1).max(500).default(1), perPage: z.coerce.number().int().min(1).max(100).default(40) }) }),
+  validate({ query: z.object({ key: z.string().regex(/^cms\/[a-z0-9-]+$/).optional(), q: z.string().max(100).optional(), kind: z.enum(['image', 'video']).optional(), unused: z.enum(['0', '1']).optional(), page: z.coerce.number().int().min(1).max(500).default(1), perPage: z.coerce.number().int().min(1).max(100).default(40) }) }),
   async (req, res) => {
-    const q = req.validatedQuery as { q?: string; kind?: 'image' | 'video'; unused?: '0' | '1'; page: number; perPage: number };
+    const q = req.validatedQuery as { key?: string; q?: string; kind?: 'image' | 'video'; unused?: '0' | '1'; page: number; perPage: number };
     res.json(await svc.listAssets(db, { ...q, unused: q.unused === undefined ? undefined : q.unused === '1' }));
   },
 );
