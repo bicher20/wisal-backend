@@ -11,6 +11,7 @@ import { RUBRICS } from '../leads/leads.schema.js';
 import { MAX_IMAGE_BYTES } from '../uploads/images.js';
 import { blockSchema, createPageSchema, EMAIL_TEMPLATE_KEYS, LOCALES, MENU_KEYS, type Locale, emailTemplateSchema, menuSchema, publishSchema, updatePageSchema } from './cms.schema.js';
 import * as svc from './cms.service.js';
+import { mediaFor } from '../mediatheque/mediatheque.service.js';
 
 const types = ['page', 'article', 'guide', 'faq', 'city', 'legal'] as const;
 const slugParam = z.string().regex(/^[a-z0-9-]+(\/[a-z0-9-]+)?$/).max(120);
@@ -83,7 +84,7 @@ adminCmsRouter.post('/pages/:id/versions/:version/restore', validate({ params: z
  * Aperçu de blocs non enregistrés (page « /apercu » du site, appelée avec le cookie de session du rédacteur) :
  * blocs compressés (deflate-raw, base64url) dans l'adresse, validés et nettoyés comme à l'enregistrement. Lecture seule.
  */
-adminCmsRouter.get('/preview', validate({ query: z.object({ d: z.string().regex(/^[A-Za-z0-9_-]+$/).max(16_000) }) }), (req, res) => {
+adminCmsRouter.get('/preview', validate({ query: z.object({ d: z.string().regex(/^[A-Za-z0-9_-]+$/).max(16_000) }) }), async (req, res) => {
   const { d } = req.validatedQuery as { d: string };
   let raw: unknown;
   try {
@@ -94,7 +95,7 @@ adminCmsRouter.get('/preview', validate({ query: z.object({ d: z.string().regex(
   const r = z.array(blockSchema).max(40).safeParse(raw);
   if (!r.success) throw AppError.badRequest('VALIDATION_ERROR', 'Un bloc est incomplet : corrigez-le avant l’aperçu.');
   res.set('Cache-Control', 'private, no-store');
-  res.json({ blocks: r.data });
+  res.json({ blocks: r.data, media: await mediaFor(db, r.data) });
 });
 
 adminCmsRouter.put('/menus/:key', validate({ params: z.object({ key: z.enum(MENU_KEYS) }), body: menuSchema }), async (req, res) => {
