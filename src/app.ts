@@ -53,6 +53,7 @@ import { adminAutomationsRouter, listingRenewRouter, notificationPreferencesRout
 import { adminEmailsRouter, emailAssetsRouter, resendWebhookRouter, unsubscribeRouter } from './modules/emails/emails.routes.js';
 import { adminDemoRouter } from './modules/demo/demo.routes.js';
 import { revalidateOnWrite, RUBRIC_WRITE_TAGS } from './shared/revalidate.js';
+import { adminAccountsRouter, adminJournalRouter, adminOpsRouter } from './modules/admin-content/admin-ops.routes.js';
 
 export function createApp() {
   const app = express();
@@ -188,6 +189,9 @@ export function createApp() {
   api.use('/admin/dictionary', adminDictionaryRouter);
   api.use('/admin/mediatheque', adminMediathequeRouter);
   api.use('/admin/automations', adminAutomationsRouter);
+  api.use('/admin/accounts', adminAccountsRouter);
+  api.use('/admin/ops', adminOpsRouter);
+  api.use('/admin/journal', adminJournalRouter);
   api.use('/admin', adminRouter);
   app.use('/api', api);
 

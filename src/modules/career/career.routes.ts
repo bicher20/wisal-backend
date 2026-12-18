@@ -338,7 +338,7 @@ export const adminCampusRouter = Router();
 adminCampusRouter.use(requireAuth, requireRelation('can_edit_content', () => PLATFORM));
 
 adminCampusRouter.get('/events', async (_req, res) => {
-  const trashId = sql<string | null>`(select t.id from content_trash t where t.target_type = 'campus_event' and t.target_id = ${campusEvents.id})`;
+  const trashId = sql<string | null>`(select t.id from content_trash t where t.target_type = 'campus_event' and t.target_id = "campus_events"."id")`;
   res.json({ items: await db.select({ e: campusEvents, trashId }).from(campusEvents).orderBy(desc(campusEvents.startsAt)).limit(500).then((rows) => rows.map((r) => ({ ...r.e, trashId: r.trashId }))) });
 });
 

@@ -132,7 +132,7 @@ export async function updateVariant(db: Db, variantId: string, v: Partial<z.infe
 
 export async function adminListProducts(db: Db, page: number, trash: 'exclude' | 'only' = 'exclude') {
   // Corbeille commune (ADMIN-CRUD-2) : les produits supprimés n'apparaissent que dans la vue « Corbeille »
-  const inTrash = sql`exists (select 1 from content_trash t where t.target_type = 'supply_product' and t.target_id = ${supplyProducts.id})`;
+  const inTrash = sql`exists (select 1 from content_trash t where t.target_type = 'supply_product' and t.target_id = "supply_products"."id")`;
   const rows = await db.select().from(supplyProducts).where(trash === 'only' ? inTrash : sql`not ${inTrash}`).orderBy(desc(supplyProducts.updatedAt)).limit(50).offset((page - 1) * 50);
   const vars = rows.length
     ? await db

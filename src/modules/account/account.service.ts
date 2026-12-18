@@ -209,10 +209,11 @@ export async function deleteAccount(db: Db, userId: string, password: string) {
 }
 
 /**
- * Anonymisation d'un compte (suppression en libre-service, ou automatisation « Comptes inactifs », loi 09-08).
- * Refusée (TRANSFER_OWNERSHIP) si le compte possède une structure qui a d'autres membres.
+ * Anonymisation d'un compte (loi 09-08) : suppression en libre-service (`actorId` = le compte), automatisation
+ * « Comptes inactifs » (`actorId` null) ou droit à l'effacement exercé par un super admin de l'équipe (ADMIN-CRUD-2,
+ * `meta.byStaff`). Refusée (TRANSFER_OWNERSHIP) si le compte possède une structure qui a d'autres membres.
  */
-export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, actorId: string | null) {
+export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, actorId: string | null, meta?: Record<string, unknown>) {
   const userId = u.id;
   const owned = await db.select({ orgId: memberships.organizationId }).from(memberships).where(and(eq(memberships.userId, userId), eq(memberships.role, 'owner')));
   if (owned.length) {
@@ -248,7 +249,7 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
     await tx.delete(candidateProfiles).where(eq(candidateProfiles.userId, userId));
     await tx.delete(savedSearches).where(eq(savedSearches.userId, userId));
     await tx.delete(newsletterSubscribers).where(sql`lower(${newsletterSubscribers.email}) = ${u.email.toLowerCase()}`);
-    await audit(tx, { actorId, action: actorId === userId ? 'account.deleted' : 'account.anonymized_inactive', targetType: 'user', targetId: userId });
+    await audit(tx, { actorId, action: actorId === null ? 'account.anonymized_inactive' : 'account.deleted', targetType: 'user', targetId: userId, ...(actorId !== null && actorId !== userId ? { meta: { byStaff: true, ...(meta ?? {}) } } : {}) });
     return live;
   });
   // Annonces retirées avec le compte : le site les retire tout de suite

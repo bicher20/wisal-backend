@@ -181,5 +181,6 @@ export const EMAIL_TEMPLATE_KEYS = {
   career_application_status: ['firstName', 'jobTitle', 'status', 'link'],
   // Automatisations (#55) : relances, rappels, rapports (auto_<règle>)
   ...AUTOMATION_TEMPLATE_KEYS,
+  account_invite: ['firstName', 'code', 'link'],
 } as const;
 export const emailTemplateSchema = z.strictObject({ subject: text(150).min(3), body: z.string().max(10_000).transform(cleanHtml) });
