@@ -2,6 +2,7 @@ import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
+import { pino } from 'pino';
 import { pinoHttp } from 'pino-http';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
@@ -40,7 +41,7 @@ import { adminPromotionsRouter, promotionEventsRouter, promotionsRouter } from '
 import { adminLabRouter, labRouter } from './modules/lab/lab.routes.js';
 import { errorHandler, notFound } from './shared/middlewares/errorHandler.js';
 import { globalLimiter } from './shared/middlewares/rateLimit.js';
-import { logger } from './shared/utils/logger.js';
+import { logger, safeLogUrl, safeRequestId } from './shared/utils/logger.js';
 import { adminPaymentsRouter, cmiPublicRouter, paymentsRouter } from './modules/payments/payments.routes.js';
 import { adminSupplyRouter, supplyRouter } from './modules/supply/supply.routes.js';
 
@@ -55,7 +56,14 @@ export function createApp() {
   app.use(
     pinoHttp({
       logger,
-      genReqId: (req) => (req.headers['x-request-id'] as string) || randomUUID(),
+      // Identifiant fourni par le client accepté seulement s'il est court et sans caractère spécial (pas d'injection dans les journaux)
+      genReqId: (req) => safeRequestId(req.headers['x-request-id']) ?? randomUUID(),
+      serializers: {
+        req: pino.stdSerializers.wrapRequestSerializer((r) => {
+          r.url = safeLogUrl(r.url) ?? r.url;
+          return r;
+        }),
+      },
       autoLogging: { ignore: (req) => req.url?.startsWith('/health') ?? false },
     }),
   );

@@ -6,6 +6,10 @@ export const REDACT_PATHS = [
   'req.headers.authorization',
   'req.headers.cookie',
   'req.headers["x-csrf-token"]',
+  // Jeton partagé site ↔ API (rendus serveur) : présent sur chaque requête du site, jamais dans les journaux
+  'req.headers["x-wisal-internal"]',
+  'req.headers["x-cart-token"]',
+  'req.query.email',
   'res.headers["set-cookie"]',
   '*.password',
   '*.passwordHash',
@@ -23,3 +27,19 @@ export const logger = pino({
   redact: { paths: REDACT_PATHS, censor: '[masqué]' },
   ...(isProd || isTest ? {} : { transport: { target: 'pino-pretty', options: { colorize: true } } }),
 });
+
+/**
+ * Adresse de la requête pour les journaux, sans données personnelles ni jetons :
+ * adresse email en paramètre (suivi de commande ou de paiement sans compte) et lien signé de téléchargement (/api/files/<jeton>).
+ */
+export function safeLogUrl(url: string | undefined): string | undefined {
+  if (!url) return url;
+  return url
+    .replace(/^(\/api\/files\/)[^/?#]+/, '$1[masqué]')
+    .replace(/([?&](?:email|token)=)[^&#]*/gi, '$1[masqué]');
+}
+
+/** Identifiant de requête fourni par le client (X-Request-Id) : accepté seulement s'il est court et sans caractère spécial. */
+export function safeRequestId(given: unknown): string | undefined {
+  return typeof given === 'string' && /^[A-Za-z0-9._-]{8,64}$/.test(given) ? given : undefined;
+}
