@@ -4,6 +4,7 @@
  * Les rubriques livrées sur d'autres branches (Media, Lab, Design/Build, Supply…) sont lues en SQL brut
  * après vérification de l'existence de la table (`to_regclass`) : ce module fonctionne avant et après leur fusion.
  */
+import { sitemap as tagSitemap } from '../tags/tags.service.js';
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { cmsPages, listings, products } from '../../db/schema.js';
@@ -11,7 +12,7 @@ import { getSetting } from '../settings/settings.service.js';
 
 export type SitemapEntry = { path: string; lastmod: string | null };
 
-export const SITEMAP_SECTIONS = ['pages', 'immo', 'transfer', 'career', 'equip', 'academy', 'campus', 'media', 'lab', 'design', 'build', 'supply', 'villes'] as const;
+export const SITEMAP_SECTIONS = ['pages', 'immo', 'transfer', 'career', 'equip', 'academy', 'campus', 'media', 'lab', 'design', 'build', 'supply', 'villes', 'tags'] as const;
 export type SitemapSection = (typeof SITEMAP_SECTIONS)[number];
 
 /** Rubriques qui ont des pages villes côté site (annonces géolocalisées par ville). */
@@ -139,6 +140,9 @@ export async function sitemapSection(db: Db, section: SitemapSection): Promise<S
     }
     case 'villes':
       return (await cities(db)).filter((c) => c.indexable).map((c) => ({ path: `/${c.rubric}/ville/${c.slug}`, lastmod: c.lastmod }));
+    case 'tags':
+      // Pages tag indexables seulement (au moins 3 contenus publiés)
+      return (await tagSitemap(db)).map((t) => ({ path: `/tags/${t.slug}`, lastmod: t.updatedAt ? new Date(t.updatedAt).toISOString() : null }));
   }
 }
 
