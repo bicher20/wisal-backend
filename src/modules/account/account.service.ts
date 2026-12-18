@@ -3,7 +3,11 @@ import { revalidateListings } from '../listings/listings.revalidate.js';
 import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import {
+  candidateProfiles,
   creditTransactions,
+  jobApplications,
+  newsletterSubscribers,
+  savedSearches,
   favorites,
   leads,
   listings,
@@ -22,6 +26,7 @@ import { revokeAllSessions } from '../auth/session.service.js';
 import { forgetDevices } from '../auth/devices.service.js';
 import { getBalance } from '../credits/credits.service.js';
 import { notify } from '../notifications/notifications.service.js';
+import { removeProfileCv } from '../career/career.service.js';
 
 export async function updateProfile(db: Db, userId: string, data: { firstName?: string; lastName?: string; phone?: string }) {
   const [u] = await db.update(users).set(data).where(eq(users.id, userId)).returning();
@@ -173,7 +178,7 @@ export async function decideVerification(db: Db, userId: string, decision: 'appr
 export async function exportData(db: Db, userId: string) {
   const [u] = await db.select().from(users).where(eq(users.id, userId));
   if (!u) throw AppError.unauthorized();
-  const { passwordHash: _p, totpSecretEnc: _t, totpLastCounter: _c, ...profile } = u;
+  const { passwordHash: _p, totpSecretEnc: _t, totpLastCounter: _c, googleSub: _g, ...profile } = u;
   const orgs = await db.select({ org: organizations, role: memberships.role }).from(memberships).innerJoin(organizations, eq(organizations.id, memberships.organizationId)).where(eq(memberships.userId, userId));
   return {
     exportedAt: new Date().toISOString(),
@@ -185,6 +190,9 @@ export async function exportData(db: Db, userId: string) {
     favorites: await db.select().from(favorites).where(eq(favorites.userId, userId)),
     notifications: await db.select().from(notifications).where(eq(notifications.userId, userId)),
     sessions: await db.select({ createdAt: sessions.createdAt, ip: sessions.ip, userAgent: sessions.userAgent }).from(sessions).where(eq(sessions.userId, userId)),
+    candidateProfile: (await db.select().from(candidateProfiles).where(eq(candidateProfiles.userId, userId)))[0] ?? null,
+    jobApplications: await db.select().from(jobApplications).where(eq(jobApplications.candidateId, userId)),
+    alerts: await db.select().from(savedSearches).where(eq(savedSearches.userId, userId)),
   };
 }
 
@@ -202,11 +210,14 @@ export async function deleteAccount(db: Db, userId: string, password: string) {
     const others = await db.select({ n: sql<number>`count(*)::int` }).from(memberships).where(and(inArray(memberships.organizationId, owned.map((o) => o.orgId)), ne(memberships.userId, userId)));
     if ((others[0]?.n ?? 0) > 0) throw AppError.conflict('TRANSFER_OWNERSHIP', 'Transférez d’abord la propriété de vos structures aux autres membres.');
   }
+  // CV du profil candidat (fichier privé) : supprimé, sauf s'il est joint à une candidature déjà envoyée (gardée par le recruteur)
+  await removeProfileCv(db, userId);
   const removed = await db.transaction(async (tx) => {
     await tx
       .update(users)
       .set({
         email: `supprime-${u.id}@wisal.invalid`,
+        googleSub: null,
         firstName: 'Compte',
         lastName: 'supprimé',
         phone: '',
@@ -224,6 +235,10 @@ export async function deleteAccount(db: Db, userId: string, password: string) {
     await tx.delete(notifications).where(eq(notifications.userId, userId));
     const live = await tx.select({ rubric: listings.rubric, slug: listings.slug }).from(listings).where(and(eq(listings.ownerId, userId), eq(listings.status, 'published')));
     await tx.update(listings).set({ status: 'archived', addressPrivate: null }).where(eq(listings.ownerId, userId));
+    // Profil candidat (CVthèque), alertes et inscription à la newsletter : effacés (loi 09-08, minimisation)
+    await tx.delete(candidateProfiles).where(eq(candidateProfiles.userId, userId));
+    await tx.delete(savedSearches).where(eq(savedSearches.userId, userId));
+    await tx.delete(newsletterSubscribers).where(sql`lower(${newsletterSubscribers.email}) = ${u.email.toLowerCase()}`);
     await audit(tx, { actorId: userId, action: 'account.deleted', targetType: 'user', targetId: userId });
     return live;
   });

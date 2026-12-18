@@ -10,6 +10,18 @@ x-logging: &logging
     max-size: "10m"
     max-file: "5"
 
+# Durcissement commun (audit sécurité 18/12) : aucun processus ne peut gagner de privilèges (setuid, capacités de fichier)
+x-hardening: &hardening
+  security_opt:
+    - no-new-privileges:true
+
+# Applications Node (utilisateur non root) : aucune capacité Linux nécessaire
+x-node-hardening: &node-hardening
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
 # Variables communes à l'API et au worker (les secrets restent dans .env)
 x-backend-env: &backend-env
   DATABASE_URL: postgres://wisal:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD manquant}@postgres:5432/wisal
@@ -29,6 +41,9 @@ x-backend-env: &backend-env
 
 services:
   postgres:
+    <<: *hardening
+    # Réseau interne uniquement : jamais joignable depuis Caddy ni depuis Internet
+    networks: [backend]
     # PostGIS : même PostgreSQL 16 et même base Alpine (musl) que postgres:16-alpine → même volume, mêmes collations.
     # Changement d'image sur une base existante : suivre docs/09-deploiement.md, section « Activer PostGIS ».
     image: postgis/postgis:16-3.5-alpine
@@ -51,6 +66,8 @@ services:
     logging: *logging
 
   redis:
+    <<: *hardening
+    networks: [backend]
     image: redis:7.4-alpine
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD manquant}", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
@@ -72,6 +89,9 @@ services:
   # Antivirus des documents privés (data rooms, pièces Finance, CV). Charge ~1,2 Go de signatures,
   # jusqu'à ~2,5 Go pendant le rechargement quotidien : prévoir un VPS de 8 Go.
   clamav:
+    <<: *hardening
+    # Accès Internet nécessaire (mise à jour des signatures) ; joint par l'API sur le réseau par défaut
+    networks: [default]
     image: clamav/clamav:1.4
     restart: unless-stopped
     # Flux acceptés jusqu'à 60 Mo (fichiers Lab de 50 Mo ; 25 Mo par défaut dans clamd), puis démarrage normal de l'image
@@ -97,6 +117,8 @@ services:
 
   # Création/mise à jour du schéma OpenFGA (s'exécute puis s'arrête)
   openfga-migrate:
+    <<: *hardening
+    networks: [backend]
     image: openfga/openfga:v1.18.1
     command: migrate
     environment:
@@ -108,6 +130,8 @@ services:
 
   # Autorisations (non exposé, clé partagée avec l'API et le worker)
   openfga:
+    <<: *hardening
+    networks: [backend]
     image: openfga/openfga:v1.18.1
     restart: unless-stopped
     command: run
@@ -133,6 +157,12 @@ services:
 
   # API : applique les migrations de la base à chaque démarrage (idempotent), puis démarre
   api:
+    <<: *node-hardening
+    # Système de fichiers en lecture seule : seul le volume de stockage et /tmp (mémoire) sont inscriptibles
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    networks: [default, backend]
     image: ghcr.io/bicher20/wisal-backend:${WISAL_VERSION:-latest}
     restart: unless-stopped
     env_file: ../.env
@@ -159,6 +189,8 @@ services:
   # Profil optionnel « fallback » (secours quand le quota Google est atteint) : `docker compose --profile fallback up -d photon` une fois l'index importé
   # (procédure : deploy/photon/README.md). Aucun port publié : seule l'API l'interroge sur le réseau interne.
   photon:
+    <<: *hardening
+    networks: [default]
     profiles: ["fallback", "geocoding"]
     build:
       context: ./photon
@@ -185,6 +217,11 @@ services:
 
   # Tâches de fond : emails, SLA des leads, résumés, alertes, publication programmée
   worker:
+    <<: *node-hardening
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    networks: [default, backend]
     image: ghcr.io/bicher20/wisal-backend:${WISAL_VERSION:-latest}
     restart: unless-stopped
     command: ["node", "dist/src/worker.js"]
@@ -208,6 +245,8 @@ services:
   # Site public (Next.js). Les NEXT_PUBLIC_* sont figées au moment de la construction de l'image :
   # l'image est construite sur le VPS depuis le dépôt wisal-front cloné à côté de wisal-backend.
   front:
+    <<: *node-hardening
+    networks: [default]
     image: wisal-front:${WISAL_FRONT_VERSION:-local}
     build:
       context: ${WISAL_FRONT_DIR:-../../wisal-front}
@@ -240,6 +279,8 @@ services:
   # l'image est construite sur le VPS depuis le dépôt wisal-admin cloné à côté de wisal-backend
   # (l'image générique de la CI, ghcr.io/bicher20/wisal-admin, sert aux tests et ne connaît pas le domaine).
   admin:
+    <<: *node-hardening
+    networks: [default]
     image: ghcr.io/bicher20/wisal-admin:${WISAL_ADMIN_VERSION:-local}
     build:
       context: ${WISAL_ADMIN_DIR:-../../wisal-admin}
@@ -266,6 +307,12 @@ services:
     logging: *logging
 
   caddy:
+    <<: *hardening
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    networks: [default]
     image: caddy:2.10-alpine
     restart: unless-stopped
     ports:
@@ -275,6 +322,8 @@ services:
     environment:
       WISAL_DOMAIN: ${WISAL_DOMAIN:?WISAL_DOMAIN manquant}
       ACME_EMAIL: ${ACME_EMAIL:?ACME_EMAIL manquant}
+      # Facultatif : adresses IP autorisées pour admin.* et /api/admin/* (voir Caddyfile)
+      ADMIN_ALLOWED_IPS: ${ADMIN_ALLOWED_IPS:-0.0.0.0/0 ::/0}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       # Lecture seule ; Caddy ne sert que /srv/storage/public (racine du file_server) : la zone privée n'est jamais exposée
@@ -294,6 +343,13 @@ services:
       resources:
         limits: { memory: 256M }
     logging: *logging
+
+# Réseaux : « backend » est interne (pas d'accès Internet, pas de Caddy) pour PostgreSQL, Redis et OpenFGA ;
+# seuls l'API et le worker y sont branchés. Les autres services restent sur le réseau par défaut.
+networks:
+  default:
+  backend:
+    internal: true
 
 volumes:
   pgdata:

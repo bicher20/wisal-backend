@@ -43,8 +43,10 @@ type organization
     define member: [user] or admin
     # Career : membre chargé du recrutement (traite les candidatures sans pouvoir modifier les offres)
     define recruiter: [user] or admin
+    # Moindre privilège (audit sécurité 18/12) : seuls les modérateurs (et super admins) agissent sur une structure tierce,
+    # pas toute l'équipe (rédacteurs, gestionnaires de notifications…)
     define can_view: member or staff from platform
-    define can_manage: admin or staff from platform
+    define can_manage: admin or moderator from platform
     define can_manage_members: owner or super_admin from platform
     define can_verify: moderator from platform
 
@@ -54,11 +56,12 @@ type listing
     define platform: [platform]
     define organization: [organization]
     define owner: [user]
-    define can_edit: owner or admin from organization or staff from platform
+    # Moindre privilège : modérateurs seulement côté équipe (un rédacteur n'ouvre ni les data rooms ni les annonces des membres)
+    define can_edit: owner or admin from organization or moderator from platform
     define can_moderate: moderator from platform
     define can_view_private: can_edit
-    # Career : traiter les candidatures reçues sur une offre d'emploi
-    define can_manage_applications: can_edit or recruiter from organization
+    # Career : traiter les candidatures reçues (CV des candidats) : la structure, et côté Wisal les super admins seulement
+    define can_manage_applications: owner or admin from organization or recruiter from organization or super_admin from platform
 
 # Data room d'un dossier de cession
 type data_room
@@ -94,4 +97,5 @@ type lab_order
     define dentist: [user]
     define can_work: member from lab
     define can_participate: dentist or member from lab
-    define can_view: can_participate or staff from platform
+    # Lecture équipe : support (commercial) et modération, pas les rédacteurs
+    define can_view: can_participate or moderator from platform or sales from platform

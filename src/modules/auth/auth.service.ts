@@ -112,8 +112,13 @@ export async function register(db: Db, input: RegisterInput, ctx: Ctx) {
   if (existing) {
     // Compte en attente : on renvoie un code. Compte actif : rien de visible côté client.
     if (existing.status === 'pending_email') {
+      // Compte jamais confirmé : c'est la dernière personne qui s'inscrit (et qui recevra le code) qui fixe le mot de passe.
+      // Sinon un tiers pourrait créer le compte avec l'adresse d'autrui et garder SON mot de passe après la confirmation.
+      await db.update(users).set({ passwordHash: await hashPassword(input.password) }).where(eq(users.id, existing.id));
       await resendVerification(db, input.email).catch(() => undefined);
     } else {
+      // Même coût de calcul qu'une vraie inscription : le temps de réponse ne révèle pas que l'adresse a un compte
+      await hashPassword(input.password);
       logger.info({ userId: existing.id }, 'Inscription sur un email déjà utilisé');
     }
     return GENERIC_SENT;
@@ -219,8 +224,7 @@ export async function completeLogin(db: Db, challenge: { userId: string; step: L
     const deviceToken = await trustDevice(db, user.id, ctx.userAgent);
     return { ...(await openSession(db, user, ctx, null)), deviceToken };
   }
-  if (!(await verifySecondFactor(db, user.id, code))) {
-    await audit(db, { actorId: user.id, action: 'auth.mfa_failed', ip: ctx.ip });
+  if (!(await verifySecondFactor(db, user.id, code, ctx.ip))) {
     throw AppError.badRequest('MFA_INVALID', 'Code invalide.');
   }
   return { ...(await openSession(db, user, ctx, new Date())), deviceToken: undefined };
@@ -387,9 +391,16 @@ export async function loginWithGoogle(db: Db, profile: GoogleProfile, ctx: Ctx):
   if (user.status === 'disabled') throw new AppError(403, 'ACCOUNT_DISABLED', 'Ce compte est désactivé. Contactez l’équipe Wisal.');
   return db.transaction(async (tx) => {
     const wasPending = user.status === 'pending_email';
+    // Compte jamais confirmé : son mot de passe a pu être choisi par n'importe qui (inscription avec l'adresse d'autrui,
+    // « pré-détournement de compte »). Google prouve que l'adresse appartient à la personne qui se connecte maintenant :
+    // le mot de passe inconnu est remplacé par une valeur aléatoire (le titulaire en choisit un via « mot de passe oublié »).
     const [u] = await tx
       .update(users)
-      .set({ googleSub: profile.sub, lastLoginAt: new Date(), ...(wasPending ? { status: 'active' as const, emailVerifiedAt: new Date() } : {}) })
+      .set({
+        googleSub: profile.sub,
+        lastLoginAt: new Date(),
+        ...(wasPending ? { status: 'active' as const, emailVerifiedAt: new Date(), passwordHash: await hashPassword(generateToken(32)) } : {}),
+      })
       .where(eq(users.id, user.id))
       .returning();
     if (wasPending) {

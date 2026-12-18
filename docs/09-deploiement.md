@@ -193,15 +193,25 @@ Une sauvegarde qui reste sur le VPS ne protège pas d'une panne du VPS, et les *
 - **Un autre fournisseur** via `RCLONE_REMOTE` (Backblaze B2, Scaleway, OVH Object Storage…) : indépendant de netcup ; vérifier le pays de stockage pour la CNDP.
 Recommandation : Storage Space 250 Go pour démarrer (les sauvegardes compressées de 14 jours tiennent largement), et une seconde copie chez un autre fournisseur quand l'activité le justifie. Dans tous les cas : **faire un instantané netcup avant chaque mise à jour** (section 9) et tester une restauration avant la mise en ligne.
 
-Restauration (à tester une fois par mois sur un serveur de test) :
+**Chiffrement (audit sécurité du 18/12/2026)** : les archives sont chiffrées avec [age](https://age-encryption.org) dès que `BACKUP_AGE_RECIPIENTS` est renseigné, et **aucune copie distante n'est faite en clair** (`RCLONE_REMOTE` sans clé = erreur). Générer la paire de clés sur un poste personnel, jamais sur le VPS :
 
 ```bash
+age-keygen -o wisal-sauvegardes.key     # garder ce fichier hors ligne (2 copies : Marouane et le client)
+# copier la ligne « public key: age1… » dans BACKUP_AGE_RECIPIENTS du .env du serveur
+```
+
+Restauration (à tester une fois par mois sur un serveur de test) — déchiffrer d'abord les trois archives avec la clé privée :
+
+```bash
+for f in /var/backups/wisal/*-AAAAMMJJ-HHMMSS.*.age; do age -d -i wisal-sauvegardes.key -o "${f%.age}" "$f"; done
 $DC stop api worker front
 $DC exec -T postgres pg_restore -U wisal -d wisal --clean --if-exists < /var/backups/wisal/wisal-AAAAMMJJ-HHMMSS.dump
 $DC exec -T postgres pg_restore -U wisal -d openfga --clean --if-exists < /var/backups/wisal/openfga-AAAAMMJJ-HHMMSS.dump
 $DC run --rm --no-deps -T api sh -c 'rm -rf /app/storage/* && tar -C /app -xzf -' < /var/backups/wisal/storage-AAAAMMJJ-HHMMSS.tar.gz
 $DC up -d
 ```
+
+Back-office limité à certaines adresses IP (facultatif) : `ADMIN_ALLOWED_IPS="IP1/32 IP2/32"` dans `.env` puis `$DC up -d caddy` ; s'applique à `admin.<domaine>` et à `/api/admin/*` (les autres visiteurs reçoivent une page 404). Voir aussi `docs/securite.md`.
 
 ## 8. Journaux et supervision
 
@@ -218,6 +228,9 @@ cd /opt/wisal/wisal-backend && git pull
 ./deploy/backup.sh                                  # toujours avant une mise à jour
 # mettre WISAL_VERSION=<nouveau sha> dans .env
 $DC pull api worker && $DC up -d api worker         # coupure de quelques secondes ; migrations appliquées au démarrage
+# Si authz/model.fga a changé (cas de la mise à jour « sécurité » du 18/12/2026) : nouvelle version du modèle dans le même store,
+# puis reporter le nouvel OPENFGA_MODEL_ID dans .env et redémarrer api et worker (même commande qu'à la section 6, avec --store)
+#   … authz:bootstrap -- --store <OPENFGA_STORE_ID>
 
 # Site public
 git -C ../wisal-front pull && $DC build front && $DC up -d front

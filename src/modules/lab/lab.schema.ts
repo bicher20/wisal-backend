@@ -18,7 +18,7 @@ export const labProfileSchema = z.strictObject({
   turnaroundDays: z.number().int().min(1).max(60).nullable().default(null),
   acceptsDigital: z.boolean().default(true),
   phone: z.string().trim().max(30).nullable().default(null),
-  website: z.url().max(200).nullable().default(null),
+  website: z.url({ protocol: /^https?$/ }).max(200).nullable().default(null),
   published: z.boolean().default(false),
 });
 
