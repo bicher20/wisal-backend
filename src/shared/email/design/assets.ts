@@ -58,5 +58,12 @@ export async function resolveLogo(html: string): Promise<{ html: string; attachm
   return { html, attachments: [{ filename: 'wisal-logo.png', content: LOGO_PNG_BASE64, contentType: 'image/png', contentId: LOGO_CID }] };
 }
 
-/** Aperçu dans l'admin ou capture : logo en data URI (aucune requête réseau). */
-export const inlineLogoForPreview = (html: string) => html.split(LOGO_SRC_TOKEN).join(`data:image/png;base64,${LOGO_PNG_BASE64}`);
+/**
+ * Aperçu dans l'admin ou capture : logo en data URI et sans la feuille Google Fonts (aucune requête réseau ;
+ * la CSP stricte de l'admin s'applique aux iframes srcdoc). Le texte s'affiche alors avec la police de repli.
+ */
+export const inlineLogoForPreview = (html: string) =>
+  html
+    .split(LOGO_SRC_TOKEN)
+    .join(`data:image/png;base64,${LOGO_PNG_BASE64}`)
+    .replace(/<!--\[if !mso\]><!--><link href="https:\/\/fonts\.googleapis\.com[^>]*><!--<!\[endif\]-->/, '');

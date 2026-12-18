@@ -143,6 +143,8 @@ describe('finalisation et pied de page', () => {
     expect(url.html).toMatch(/src="http[^"]+\/email-assets\/wisal-logo-email-v1\.png"/);
     setAssetsProbe(null);
     expect(inlineLogoForPreview(html)).toContain('src="data:image/png;base64,');
+    expect(html).toContain('fonts.googleapis.com');
+    expect(inlineLogoForPreview(html)).not.toContain('fonts.googleapis.com');
     expect(logoBuffer().subarray(1, 4).toString()).toBe('PNG');
   });
 });
