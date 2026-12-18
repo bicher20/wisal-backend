@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, isNull } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull, sql } from 'drizzle-orm';
 import type { DbOrTx } from '../../db/client.js';
 import { otpCodes } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
@@ -9,6 +9,13 @@ type Purpose = 'verify_email' | 'reset_password' | 'login' | 'login_code';
 export const OTP_TTL_MIN = 10;
 export const OTP_MAX_ATTEMPTS = 5;
 export const OTP_RESEND_COOLDOWN_SEC = 60;
+/**
+ * Plafond d'essais ratés par compte et par usage sur 24 h glissantes, tous codes confondus.
+ * Sans lui, un attaquant qui change d'adresse IP à chaque requête redemande un code toutes les minutes
+ * (5 essais chacun) : ~7 000 essais par jour sur un code à 6 chiffres, soit ~0,7 % de chances par jour
+ * de prendre le compte via « mot de passe oublié ». Avec 20 essais par jour : 0,002 %.
+ */
+export const OTP_MAX_FAILED_PER_DAY = 20;
 
 /** Crée un code (les précédents du même usage sont invalidés). Retourne le code en clair, à envoyer par email uniquement. */
 export async function issueOtp(db: DbOrTx, userId: string, purpose: Purpose): Promise<string> {
@@ -47,13 +54,30 @@ export async function consumeOtp(db: DbOrTx, userId: string, purpose: Purpose, c
     .orderBy(desc(otpCodes.createdAt))
     .limit(1);
   if (!otp) throw invalid;
-  if (otp.attempts >= OTP_MAX_ATTEMPTS) {
+  const [failed] = await db
+    .select({ n: sql<number>`coalesce(sum(${otpCodes.attempts}), 0)::int` })
+    .from(otpCodes)
+    .where(and(eq(otpCodes.userId, userId), eq(otpCodes.purpose, purpose), gt(otpCodes.createdAt, new Date(Date.now() - 24 * 3600 * 1000))));
+  if ((failed?.n ?? 0) >= OTP_MAX_FAILED_PER_DAY) {
+    throw new AppError(429, 'OTP_LOCKED', 'Trop d’essais aujourd’hui pour ce code. Réessayez demain ou contactez l’équipe Wisal.');
+  }
+  // Essai réservé AVANT la comparaison, de façon atomique : des requêtes simultanées ne peuvent pas dépasser 5 essais par code
+  const [reserved] = await db
+    .update(otpCodes)
+    .set({ attempts: sql`${otpCodes.attempts} + 1` })
+    .where(and(eq(otpCodes.id, otp.id), isNull(otpCodes.consumedAt), sql`${otpCodes.attempts} < ${OTP_MAX_ATTEMPTS}`))
+    .returning({ id: otpCodes.id });
+  if (!reserved) {
     throw AppError.badRequest('OTP_LOCKED', 'Trop d’essais. Demandez un nouveau code.');
   }
   const ok = safeEqual(otp.codeHash, hashToken(`${purpose}:${userId}:${code}`));
-  if (!ok) {
-    await db.update(otpCodes).set({ attempts: otp.attempts + 1 }).where(eq(otpCodes.id, otp.id));
-    throw invalid;
-  }
-  await db.update(otpCodes).set({ consumedAt: new Date() }).where(eq(otpCodes.id, otp.id));
+  if (!ok) throw invalid;
+  // Usage unique, atomique : deux requêtes simultanées avec le bon code n'ouvrent pas deux sessions.
+  // L'essai réussi n'est pas compté dans le plafond quotidien.
+  const [consumed] = await db
+    .update(otpCodes)
+    .set({ consumedAt: new Date(), attempts: sql`${otpCodes.attempts} - 1` })
+    .where(and(eq(otpCodes.id, otp.id), isNull(otpCodes.consumedAt)))
+    .returning({ id: otpCodes.id });
+  if (!consumed) throw invalid;
 }
