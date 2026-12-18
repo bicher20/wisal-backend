@@ -1,4 +1,5 @@
 import { Queue } from 'bullmq';
+import type { RequestHandler } from 'express';
 import { env, isTest } from '../config/env.js';
 import { bullConnection } from './jobs/redis.js';
 import { logger } from './utils/logger.js';
@@ -44,6 +45,31 @@ export function listingTags(items: { rubric: string; slug: string }[]): string[]
   const tags = items.flatMap((l) => LISTING_TAGS[l.rubric]?.(l.slug) ?? []);
   if (tags.length) tags.push('sitemap');
   return [...new Set(tags)].filter((t) => /^[a-z0-9][a-z0-9-]{0,119}$/.test(t));
+}
+
+/**
+ * Rubriques sans revalidation fine (Formation, Campus, Laboratoires, Aménagement, Équipement, Fournitures) :
+ * toute écriture réussie sur leurs routes revalide la liste de la rubrique (les fiches portent aussi cette étiquette
+ * côté site) et le plan du site. Sans cela, un contenu dépublié restait visible jusqu'à l'expiration du cache.
+ */
+export const RUBRIC_WRITE_TAGS = {
+  academy: ['academy-courses', 'sitemap'],
+  campus: ['campus-events', 'sitemap'],
+  lab: ['lab-directory', 'sitemap'],
+  designbuild: ['designbuild-pros', 'designbuild-inspirations', 'sitemap'],
+  equip: ['equip-products', 'sitemap'],
+  supply: ['supply-products', 'supply-meta', 'sitemap'],
+} as const;
+
+/** Middleware : après une requête d'écriture réussie (POST, PUT, PATCH, DELETE < 400), revalide les étiquettes. */
+export function revalidateOnWrite(tags: readonly string[]): RequestHandler {
+  return (req, res, next) => {
+    if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
+    res.on('finish', () => {
+      if (res.statusCode < 400) void requestSiteRevalidation([...tags]);
+    });
+    next();
+  };
 }
 
 /** Demande la revalidation (file avec reprises) ; ne fait jamais échouer l'action de l'utilisateur. */

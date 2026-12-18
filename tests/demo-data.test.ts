@@ -96,4 +96,33 @@ describe('données d’exemple (démo client)', () => {
     expect(demoDataRefusal({ NODE_ENV: 'production', DATABASE_URL: local, WEB_URL: 'https://demo.wisal.ma', API_PUBLIC_URL: 'https://api.wisal.ma', DEMO_DATA_ALLOWED: 'true' })).toMatch(/site public/);
     expect(demoDataRefusal({ NODE_ENV: 'production', DATABASE_URL: local, WEB_URL: 'https://demo.wisal.ma', API_PUBLIC_URL: 'https://api-demo.wisal.ma', DEMO_DATA_ALLOWED: 'true' })).toBeNull();
   });
+
+  it('écriture dans une rubrique sans revalidation fine : le site est revalidé (liste, fiches, plan du site)', async () => {
+    const { env } = await import('../src/config/env.js');
+    const { revalidationRequests } = await import('../src/shared/revalidate.js');
+    const saved = { u: env.SITE_REVALIDATE_URL, t: env.REVALIDATE_TOKEN };
+    (env as { SITE_REVALIDATE_URL?: string }).SITE_REVALIDATE_URL = 'http://site.test/api/revalidate';
+    (env as { REVALIDATE_TOKEN?: string }).REVALIDATE_TOKEN = 'r'.repeat(40);
+    try {
+      const editor = await staffAgent('redac@wisal.ma', 'editor');
+      revalidationRequests.length = 0;
+      const created = await editor.post('/api/admin/campus/events', { title: 'Forum de test', kind: 'fair', description: 'Événement de test pour la revalidation du site.', city: 'Rabat', startsAt: new Date(Date.now() + 86_400_000).toISOString(), status: 'published' });
+      expect(created.status).toBe(201);
+      await new Promise((r) => setTimeout(r, 50)); // revalidation déclenchée à la fin de la réponse
+      expect(revalidationRequests.flat()).toEqual(expect.arrayContaining(['campus-events', 'sitemap']));
+      revalidationRequests.length = 0;
+      await editor.a.delete(`/api/admin/campus/events/${created.body.id}`).set('X-CSRF-Token', editor.csrf).expect(204);
+      await new Promise((r) => setTimeout(r, 50));
+      expect(revalidationRequests.flat()).toEqual(expect.arrayContaining(['campus-events', 'sitemap']));
+      // Lecture ou écriture refusée : aucune revalidation
+      revalidationRequests.length = 0;
+      await editor.get('/api/admin/campus/events');
+      expect((await editor.post('/api/admin/campus/events', { title: 'x' })).status).toBe(400);
+      await new Promise((r) => setTimeout(r, 50));
+      expect(revalidationRequests).toHaveLength(0);
+    } finally {
+      (env as { SITE_REVALIDATE_URL?: string }).SITE_REVALIDATE_URL = saved.u;
+      (env as { REVALIDATE_TOKEN?: string }).REVALIDATE_TOKEN = saved.t;
+    }
+  });
 });
