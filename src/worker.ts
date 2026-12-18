@@ -10,6 +10,7 @@ import { endStalePromotions } from './modules/promotions/promotions.service.js';
 import { runApplicationReminders } from './modules/career/career.service.js';
 import { ACADEMY_REMINDERS_JOB, registerAcademyJobs } from './modules/academy/academy.jobs.js';
 import { runReminders } from './modules/academy/academy.service.js';
+import { reassignNeighborhoods } from './modules/geo/geo.service.js';
 import { deliverMail, type Mail } from './shared/email/mailer.js';
 import { QUEUES } from './shared/jobs/queues.js';
 import { bullConnection } from './shared/jobs/redis.js';
@@ -40,6 +41,7 @@ const leadsWorker = new Worker<{ leadId?: string }>(
     if (job.name === 'promotions-expire') return endStalePromotions(db);
     if (job.name === 'career-reminders') return runApplicationReminders(db);
     if (job.name === ACADEMY_REMINDERS_JOB) return runReminders(db);
+    if (job.name === 'geo-reassign') return reassignNeighborhoods(db);
   },
   { connection: bullConnection, concurrency: 5 },
 );

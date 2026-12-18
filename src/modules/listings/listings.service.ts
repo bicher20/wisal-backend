@@ -10,6 +10,8 @@ import { uniqueSlug } from '../../shared/utils/slug.js';
 import { env } from '../../config/env.js';
 import { audit } from '../audit/audit.service.js';
 import { check, enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
+import { distanceOrder, geoConditions } from '../geo/geo.service.js';
+import type { GeoFilters } from '../geo/geo.schema.js';
 import { createLead, type GuestContact } from '../leads/leads.service.js';
 import type { Rubric } from '../leads/leads.schema.js';
 import { notify } from '../notifications/notifications.service.js';
@@ -276,13 +278,15 @@ export type SearchFilters = {
   q?: string | undefined;
   /** Alertes : seulement les annonces publiées après cette date. */
   publishedAfter?: Date | undefined;
-  sort: 'recent' | 'price_asc' | 'price_desc' | 'surface_desc';
+  sort: 'recent' | 'price_asc' | 'price_desc' | 'surface_desc' | 'distance';
+  /** Filtres géographiques (PostGIS) : rayon, quartier, zone de carte, polygone. */
+  geo?: GeoFilters | undefined;
   page: number;
   perPage: number;
 };
 
 /** Conditions SQL d'une recherche (partagées par les résultats organiques et l'encart « À la une »). */
-function searchConditions(rubric: Rubric, f: SearchFilters): SQL[] {
+async function searchConditions(db: Db, rubric: Rubric, f: SearchFilters): Promise<SQL[]> {
   const where: SQL[] = [eq(listings.rubric, rubric), isLive()!];
   if (f.city) where.push(sql`lower(${listings.city}) = ${f.city.toLowerCase()}`);
   if (f.district) where.push(sql`lower(${listings.district}) = ${f.district.toLowerCase()}`);
@@ -299,6 +303,7 @@ function searchConditions(rubric: Rubric, f: SearchFilters): SQL[] {
     const like = `%${f.q.replace(/[%_\\]/g, '')}%`;
     where.push(or(ilike(listings.title, like), ilike(listings.description, like), ilike(listings.district, like))!);
   }
+  if (f.geo) where.push(...(await geoConditions(db, f.geo, f.city)));
   return where;
 }
 
@@ -312,8 +317,10 @@ export type FeaturedCard = ReturnType<typeof publicCard> & { featuredKind: Promo
  * - `withFeatured: false` (alertes) : résultats organiques seuls.
  */
 export async function searchListings(db: Db, rubric: Rubric, f: SearchFilters, opts: { withFeatured?: boolean; seed?: string | undefined } = {}) {
-  const where = searchConditions(rubric, f);
+  const where = await searchConditions(db, rubric, f);
+  const byDistance = f.geo ? distanceOrder(f.geo) : null;
   const order = {
+    distance: byDistance ? [byDistance, desc(listings.publishedAt), desc(listings.id)] : [desc(listings.publishedAt), desc(listings.id)],
     recent: [desc(listings.publishedAt), desc(listings.id)],
     price_asc: [sql`${listings.price} asc nulls last`, desc(listings.id)],
     price_desc: [sql`${listings.price} desc nulls last`, desc(listings.id)],

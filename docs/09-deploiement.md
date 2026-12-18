@@ -240,3 +240,39 @@ git -C ../wisal-front pull && $DC build front && $DC up -d front
 - [ ] Fournisseur de tuiles de carte de production choisi (OpenStreetMap interdit l'usage intensif)
 - [ ] Pages légales (mentions, confidentialité, conditions) publiées depuis le CMS ; déclaration CNDP faite
 - [ ] Tests de fumée (section 6) passés
+
+## 12. PostGIS (recherche géographique)
+
+**Première installation** : rien à faire. Le compose utilise directement `postgis/postgis:16-3.5-alpine` (PostgreSQL 16 + PostGIS 3.5, base Alpine) et la migration `0022_postgis` active l'extension (`CREATE EXTENSION IF NOT EXISTS postgis`) : l'utilisateur `wisal` est propriétaire du serveur PostgreSQL dans notre déploiement Docker, il a donc le droit de le faire.
+
+**Base déjà en production avec l'ancienne image `postgres:16-alpine`** (cas d'une mise en ligne faite avant l'intégration de PostGIS) — dans cet ordre, sans sauter d'étape :
+
+1. **Instantané netcup** du serveur (panneau SCP), puis sauvegarde : `./deploy/backup.sh`.
+2. **Vérifier la sauvegarde avant tout** : restaurer l'archive dans une base temporaire et comparer les comptes de lignes :
+   ```bash
+   $DC exec -T postgres createdb -U wisal verif_restore
+   $DC exec -T postgres pg_restore -U wisal -d verif_restore < /var/backups/wisal/wisal-AAAAMMJJ-HHMMSS.dump
+   for t in users listings leads documents; do
+     $DC exec -T postgres psql -U wisal -Atc "select '$t', (select count(*) from $t) " wisal
+     $DC exec -T postgres psql -U wisal -Atc "select '$t', (select count(*) from $t) " verif_restore
+   done
+   $DC exec -T postgres dropdb -U wisal verif_restore
+   ```
+   Les chiffres doivent être identiques ; sinon, on s'arrête.
+3. **Changer d'image sur le même volume** : arrêter `api`, `worker` et `front`, mettre à jour le dépôt (le compose porte déjà la nouvelle image), puis `$DC up -d postgres`. Contrôler `select version();` et les comptes de lignes. Même version majeure (16) et même famille Alpine : les données et les règles de tri sont compatibles. **Ne jamais passer d'une image Alpine à une image Debian sur un volume existant.**
+4. **Migrer** : `$DC run --rm migrate` (crée l'extension, les colonnes `location`, `location_public`, `location_flag`, `neighborhood_id`, la table `neighborhoods`, les index GiST et les déclencheurs). L'ajout des colonnes réécrit la table `listings` : quelques secondes pour quelques milliers d'annonces, à faire hors heures de pointe.
+5. **Contrôles** :
+   ```sql
+   select location_flag, count(*) from listings group by 1;            -- répartition ok / missing / invalid / outside_morocco
+   select count(*) from listings where location is not null
+     and (abs(ST_X(location::geometry) - lng) > 1e-9 or abs(ST_Y(location::geometry) - lat) > 1e-9);  -- doit valoir 0
+   explain analyze select id from listings
+     where ST_DWithin(location_public, ST_SetSRID(ST_MakePoint(-7.5898, 33.5731), 4326)::geography, 1000);  -- « listings_location_public_gist »
+   ```
+6. Redémarrer `api`, `worker`, `front`, puis les tests de fumée (section 6).
+
+**Retour arrière** (lat/lng ne sont jamais modifiés : aucune coordonnée perdue) :
+1. Arrêter `api` et `worker`.
+2. Lancer `drizzle/rollback/0022-0024_postgis.down.sql` (mode d'emploi en tête du fichier) : supprime déclencheurs, fonctions, colonnes, table `neighborhoods`, et efface ces migrations du journal Drizzle.
+3. Seulement si l'on veut revenir à l'image `postgres:16-alpine` : `DROP EXTENSION postgis;` **d'abord** (sinon PostgreSQL ne démarre plus faute de bibliothèque PostGIS), puis changer l'image dans le compose et `$DC up -d postgres`.
+4. En dernier recours : restaurer l'instantané netcup pris à l'étape 1.

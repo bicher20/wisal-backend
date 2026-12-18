@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { email, moroccanPhone } from '../auth/auth.schema.js';
+import { geoSearchQuery, normalizeGeoAliases, refineGeo } from '../geo/geo.schema.js';
 
 /**
  * Rubrique Immo — champs inspirés des leaders (Mubawab, Avito Immobilier, LoopNet) et adaptés
@@ -65,7 +66,8 @@ export const createImmoSchema = z.strictObject({ ...listingCore, details: immoDe
 export const updateImmoSchema = z.strictObject({ ...listingCore, details: immoDetailsSchema.extend({ dentalSuitable: z.boolean().optional() }) }).partial();
 export type CreateImmoInput = z.infer<typeof createImmoSchema>;
 
-export const searchImmoQuery = z.object({
+/** Champs de recherche Immo (forme longue) sans contrôle croisé : base réutilisée par les alertes (Zod 4 interdit .omit après un raffinement). */
+export const searchImmoFields = z.object({
   city: z.string().trim().max(80).optional(),
   district: z.string().trim().max(80).optional(),
   transaction: z.enum(Object.keys(IMMO_TRANSACTIONS) as [keyof typeof IMMO_TRANSACTIONS]).optional(),
@@ -77,12 +79,20 @@ export const searchImmoQuery = z.object({
   elevator: z.enum(['true']).optional(),
   parking: z.enum(['true']).optional(),
   q: z.string().trim().max(100).optional(),
-  sort: z.enum(['recent', 'price_asc', 'price_desc', 'surface_desc']).default('recent'),
+  sort: z.enum(['recent', 'price_asc', 'price_desc', 'surface_desc', 'distance']).default('recent'),
   page: z.coerce.number().int().min(1).max(500).default(1),
   perPage: z.coerce.number().int().min(1).max(48).default(24),
   /** Graine de rotation de l'encart « À la une » (par défaut : change chaque minute). */
   seed: z.string().trim().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
+  // Recherche géographique (PostGIS) : rayon, quartier, zone de la carte, polygone dessiné
+  ...geoSearchQuery,
 });
+
+/** Filtres de recherche Immo avec contrôles de cohérence géographique. */
+export const searchImmoFilters = searchImmoFields.superRefine(refineGeo);
+
+/** Requête de recherche : accepte aussi les alias courts `near=lat,lng` et `radius=`. */
+export const searchImmoQuery = z.preprocess(normalizeGeoAliases, searchImmoFilters);
 
 export const contactListingSchema = z.strictObject({
   message: z.string().trim().min(10).max(3000),

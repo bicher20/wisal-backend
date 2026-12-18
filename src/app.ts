@@ -30,6 +30,7 @@ import { newsletterRouter } from './modules/newsletter/newsletter.routes.js';
 import { adminAdsRouter, adsRouter } from './modules/ads/ads.routes.js';
 import { adminCampusRouter, campusRouter, careerRouter } from './modules/career/career.routes.js';
 import { academyRouter, adminAcademyRouter } from './modules/academy/academy.routes.js';
+import { adminGeoRouter, geoRouter } from './modules/geo/geo.routes.js';
 import { csrfProtection } from './shared/middlewares/csrf.js';
 import { adminTeamNotificationsRouter } from './modules/team-notifications/team-notifications.routes.js';
 import { adminPromotionsRouter, promotionEventsRouter } from './modules/promotions/promotions.routes.js';
@@ -119,6 +120,8 @@ export function createApp() {
   api.use('/academy', academyRouter);
   api.use('/admin/academy', adminAcademyRouter);
   api.use('/lab', labRouter);
+  api.use('/geo', geoRouter);
+  api.use('/admin/geo', adminGeoRouter);
   api.use('/admin', adminRouter);
   app.use('/api', api);
 

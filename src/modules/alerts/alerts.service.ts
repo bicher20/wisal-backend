@@ -7,7 +7,8 @@ import { sendMail } from '../../shared/email/mailer.js';
 import { escape, layout } from '../../shared/email/templates.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { searchListings } from '../listings/listings.service.js';
-import { searchImmoQuery } from '../immo/immo.schema.js';
+import { refineGeo, toGeoFilters } from '../geo/geo.schema.js';
+import { searchImmoFields } from '../immo/immo.schema.js';
 import { searchTransferQuery } from '../transfer/transfer.schema.js';
 import { searchJobsQuery } from '../career/career.schema.js';
 
@@ -21,7 +22,7 @@ export const MAX_ALERTS = 20;
 export function parseFilters(rubric: AlertRubric, filters: unknown) {
   const omit = { page: true, perPage: true, sort: true } as const;
   if (rubric === 'career') return searchJobsQuery.omit(omit).parse(filters ?? {});
-  return rubric === 'immo' ? searchImmoQuery.omit(omit).parse(filters ?? {}) : searchTransferQuery.omit(omit).parse(filters ?? {});
+  return rubric === 'immo' ? searchImmoFields.omit({ ...omit, seed: true }).superRefine(refineGeo).parse(filters ?? {}) : searchTransferQuery.omit(omit).parse(filters ?? {});
 }
 
 export async function createAlert(db: Db, userId: string, input: { rubric: AlertRubric; name: string; filters: unknown; frequency: 'daily' | 'weekly' }) {
@@ -47,9 +48,10 @@ export async function runAlerts(db: Db, now = new Date()): Promise<number> {
     const rubric = row.a.rubric as AlertRubric;
     const filters = parseFilters(rubric, row.a.filters) as Record<string, unknown>;
     const detailsFlags = rubric === 'immo' ? (['elevator', 'parking'] as const).filter((k) => filters[k]) : [];
-    const { experienceLevel, schedule, ...rest } = filters as { experienceLevel?: string; schedule?: string };
+    const { experienceLevel, schedule, nearLat, nearLng, radiusM, neighborhood, neighborhoodId, bbox, polygon, ...rest } = filters as Parameters<typeof toGeoFilters>[0] & { experienceLevel?: string; schedule?: string };
     const detailsEquals = rubric === 'career' ? { experienceLevel, schedule } : undefined;
-    const result = await searchListings(db, rubric, { ...rest, detailsFlags: [...detailsFlags], detailsEquals, publishedAfter: row.a.lastNotifiedAt, sort: 'recent', page: 1, perPage: 10 }, { withFeatured: false });
+    const geo = rubric === 'immo' ? toGeoFilters({ nearLat, nearLng, radiusM, neighborhood, neighborhoodId, bbox, polygon }) : undefined;
+    const result = await searchListings(db, rubric, { ...rest, geo, detailsFlags: [...detailsFlags], detailsEquals, publishedAfter: row.a.lastNotifiedAt, sort: 'recent', page: 1, perPage: 10 }, { withFeatured: false });
     if (result.total > 0) {
       const subject = `${result.total} nouvelle${result.total > 1 ? 's' : ''} annonce${result.total > 1 ? 's' : ''} pour « ${row.a.name} »`;
       const items = result.items.map((i) => `<li><a href="${env.WEB_URL}${publicPath(rubric, i.slug)}" style="color:#1a1a1a">${escape(i.title)}</a> — ${escape(i.city)}${i.price ? ` — ${i.price.toLocaleString('fr-FR')} MAD` : ''}</li>`).join('');
