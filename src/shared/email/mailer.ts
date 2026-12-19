@@ -82,7 +82,7 @@ export function setMailTransport(t?: MailTransport): void {
 
 const homeUrl = () => env.WEB_URL;
 /** Préférences de notification : espace personnel (utilisateurs) ou réglages de l'équipe (admin). */
-export const preferencesUrl = (audience: EmailAudience) => (audience === 'team' ? `${env.ADMIN_URL}/parametres/notifications` : `${env.WEB_URL}/espace/profil#notifications`);
+export const preferencesUrl = (audience: EmailAudience) => (audience === 'team' ? `${env.ADMIN_URL}/parametres/notifications` : `${env.WEB_URL}/espace/notifications`);
 
 /**
  * Finalise un e-mail : priorité et public, pied de page (préférences, désinscription en un clic pour les
