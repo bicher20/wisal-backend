@@ -181,3 +181,34 @@ describe('notifications (dictionnaire « Notifications »)', () => {
     expect(dict.body.texts['notif.demande_recue.titre']).toBeUndefined();
   });
 });
+
+describe('formulaires, filtres et pages ville (dictionnaire)', () => {
+  it('textes des formulaires et des filtres servis au site, modifiables, retour au défaut', async () => {
+    const forms = [...CONTENT_INDEX.values()].filter((d) => d.group === 'forms');
+    expect(forms.length).toBeGreaterThan(400);
+    expect(CONTENT_INDEX.get('filtre.immo.budget_max')).toMatchObject({ kind: 'text', default: 'Budget max' });
+    expect(CONTENT_INDEX.get('form.compte.creer_mon_compte')).toMatchObject({ default: 'Créer mon compte', path: '/inscription' });
+    expect(CONTENT_INDEX.get('option.transaction_courte')).toMatchObject({ kind: 'list', mode: 'labels' });
+    const { a } = await agent();
+    expect((await a.get('/api/content/dictionary')).body.texts['filtre.immo.budget_max']).toBe('Budget max');
+    const ed = await staffAgent('redaction@wisal.ma', 'editor');
+    await put(ed, '/api/admin/dictionary/entries/filtre.immo.budget_max', { value: { fr: 'Budget maximum', ar: 'الميزانية القصوى' } }).expect(200);
+    await refreshContentCache(db, true);
+    expect((await a.get('/api/content/dictionary')).body.texts['filtre.immo.budget_max']).toBe('Budget maximum');
+    expect((await a.get('/api/content/dictionary?locale=ar')).body.texts['filtre.immo.budget_max']).toBe('الميزانية القصوى');
+    await del(ed, '/api/admin/dictionary/entries/filtre.immo.budget_max').expect(200);
+    await refreshContentCache(db, true);
+    expect((await a.get('/api/content/dictionary')).body.texts['filtre.immo.budget_max']).toBe('Budget max');
+  });
+
+  it('phrases générées des pages ville : modèles à variables, variable obligatoire', async () => {
+    const intro = CONTENT_INDEX.get('ville.immo.phrase_plusieurs');
+    expect(intro).toMatchObject({ group: 'cities', vars: ['nombre', 'ville'] });
+    for (const r of ['immo', 'transfer', 'career']) for (const k of ['titre', 'phrase_aucune', 'phrase_une', 'phrase_plusieurs', 'seo_titre', 'seo_description_aucune', 'seo_description_une', 'seo_description_plusieurs']) expect(CONTENT_INDEX.has(`ville.${r}.${k}`), `${r}.${k}`).toBe(true);
+    const ed = await staffAgent('redaction@wisal.ma', 'editor');
+    expect((await put(ed, '/api/admin/dictionary/entries/ville.immo.titre', { value: { fr: 'Locaux dentaires' } })).status).toBe(400);
+    await put(ed, '/api/admin/dictionary/entries/ville.immo.titre', { value: { fr: 'Locaux dentaires à {ville}' } }).expect(200);
+    const sales = await staffAgent('vente@wisal.ma', 'sales');
+    expect((await put(sales, '/api/admin/dictionary/entries/ville.immo.titre', { value: { fr: 'X {ville}' } })).status).toBe(403);
+  });
+});
