@@ -272,6 +272,9 @@ export const supplyOrderEvents = pgTable(
     status: text('status').notNull(),
     note: text('note'),
     actorId: uuid('actor_id').references(() => users.id, { onDelete: 'set null' }),
+    /** Texte du dictionnaire (historique.*) affiché quand `note` est vide : modifiable dans l'admin, variables dans message_vars. */
+    messageKey: text('message_key'),
+    messageVars: jsonb('message_vars').$type<Record<string, string | number>>(),
     createdAt: createdAt(),
   },
   (t) => [index('supply_order_events_order_idx').on(t.orderId, t.createdAt)],

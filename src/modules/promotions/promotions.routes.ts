@@ -1,4 +1,5 @@
 import express, { Router } from 'express';
+import { textOf } from '../content/content.service.js';
 import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { db } from '../../db/client.js';
@@ -89,7 +90,7 @@ const eventsLimiter = rateLimit({
   limit: isTest ? 1000 : 120,
   standardHeaders: 'draft-8',
   legacyHeaders: false,
-  message: { code: 'TOO_MANY_REQUESTS', message: 'Trop de requêtes.' },
+  message: () => ({ code: 'TOO_MANY_REQUESTS', message: textOf('api.limite.requetes') }),
   keyGenerator: (req) => `promo-events:${ipKeyGenerator(req.ip ?? '')}`,
 });
 

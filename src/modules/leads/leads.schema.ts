@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { listLabels } from '../content/content.service.js';
+import { listLabels, textOf } from '../content/content.service.js';
 import { email, moroccanPhone } from '../auth/auth.schema.js';
 
 export const RUBRICS = [
@@ -13,6 +13,7 @@ export const LEAD_RUBRICS = [...RUBRICS, 'account'] as const;
 export type LeadRubric = (typeof LEAD_RUBRICS)[number];
 
 /** Libellés par défaut (identiques au menu du site) ; « Compte » n'est pas une rubrique du site. */
+// @dictionnaire rubriques (« Compte » : espace.demandes.rubrique_compte)
 const RUBRIC_LABELS_DEFAULT: Record<LeadRubric, string> = {
   account: 'Compte',
   immo: 'Immobilier', transfer: 'Cession de cabinets', finance: 'Financement', equip: 'Équipement', career: 'Emploi', academy: 'Formation',
@@ -24,9 +25,9 @@ const RUBRIC_LABELS_DEFAULT: Record<LeadRubric, string> = {
  * (Libellés et listes > Rubriques), lu à chaque accès ; valeur par défaut ci-dessus si la liste n'est pas modifiée.
  */
 export const RUBRIC_LABELS: Readonly<Record<LeadRubric, string>> = new Proxy(RUBRIC_LABELS_DEFAULT, {
-  get: (base, k) => (typeof k === 'string' && k in base ? listLabels('rubriques', base)[k as LeadRubric] : Reflect.get(base, k)),
+  get: (base, k) => (k === 'account' ? textOf('espace.demandes.rubrique_compte') : typeof k === 'string' && k in base ? listLabels('rubriques', base)[k as LeadRubric] : Reflect.get(base, k)),
   ownKeys: (base) => Reflect.ownKeys(base),
-  getOwnPropertyDescriptor: (base, k) => (typeof k === 'string' && k in base ? { value: listLabels('rubriques', base)[k as LeadRubric], enumerable: true, configurable: true, writable: false } : undefined),
+  getOwnPropertyDescriptor: (base, k) => (typeof k === 'string' && k in base ? { value: k === 'account' ? textOf('espace.demandes.rubrique_compte') : listLabels('rubriques', base)[k as LeadRubric], enumerable: true, configurable: true, writable: false } : undefined),
 });
 
 /** Provenance du lead (UTM, page d'arrivée, référent) : enregistrée sur chaque demande. */
@@ -70,6 +71,7 @@ export const guestLeadSchema = createLeadSchema
   .refine((v) => (GUEST_LEAD_TYPES as Record<string, string>)[v.type] === v.rubric, { path: ['type'], message: 'Ce type de demande nécessite un compte.' });
 
 /** Intitulés lisibles des demandes (espace personnel). */
+// @dictionnaire option.type_demande
 export const LEAD_TYPE_LABELS: Record<string, string> = {
   contact_annonce: 'Contact d’une annonce',
   demande_dossier: 'Accès au dossier de cession',

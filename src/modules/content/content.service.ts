@@ -136,8 +136,10 @@ export function listLabels<T extends Record<string, string>>(key: string, base: 
   const def = CONTENT_INDEX.get(key);
   if (!def || def.kind !== 'list') return base;
   const items = (current(def) as ListValue).items;
-  const out: Record<string, string> = { ...base };
-  for (const i of items) if (i.value in out) out[i.value] = pick(i.label, locale) ?? out[i.value]!;
+  // Ordre de l'admin (l'ordre des clés d'un objet JSON est conservé), puis les valeurs du code absentes du dictionnaire
+  const out: Record<string, string> = {};
+  for (const i of items) if (i.value in base) out[i.value] = pick(i.label, locale) ?? base[i.value]!;
+  for (const [k, v] of Object.entries(base)) if (!(k in out)) out[k] = v;
   return out as T;
 }
 
@@ -281,4 +283,14 @@ export async function restoreEntryVersion(db: Db, key: string, version: number, 
   const value = v.value === null ? null : parseValue(def, v.value);
   await write(db, key, value, actorId, 'content.restored', { from: version });
   return adminGet(db, key);
+}
+
+/**
+ * Texte d'un évènement d'historique (projets, commandes) : note saisie par l'équipe si elle existe, sinon texte courant
+ * du dictionnaire (clé `historique.*` + variables enregistrées avec l'évènement), sinon rien.
+ */
+export function historyText(e: { note: string | null; messageKey?: string | null; messageVars?: Record<string, string | number> | null }): string | null {
+  if (e.note) return e.note;
+  if (!e.messageKey || !CONTENT_INDEX.has(e.messageKey)) return null;
+  return textOf(e.messageKey, e.messageVars ?? undefined);
 }

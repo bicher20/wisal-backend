@@ -4,6 +4,7 @@ import { staffTagsInput, tagQueryParam } from '../tags/tags.schema.js';
 import { email, moroccanPhone } from '../auth/auth.schema.js';
 
 /** Services de conception (Wisal Design). */
+// @taxonomie design.service
 export const DESIGN_SERVICES = {
   space_planning: 'Plan d’aménagement et circulation',
   interior_design: 'Architecture intérieure',
@@ -18,6 +19,7 @@ export const DESIGN_SERVICES = {
 } as const;
 
 /** Corps de métier (Wisal Build). */
+// @taxonomie build.trade
 export const BUILD_TRADES = {
   dental_plumbing: 'Plomberie dentaire (arrivées, évacuations, aspiration)',
   electricity: 'Électricité et courants faibles',
@@ -31,6 +33,7 @@ export const BUILD_TRADES = {
   turnkey: 'Travaux clé en main (tous corps d’état)',
 } as const;
 
+// @dictionnaire option.delai_projet
 export const TIMELINES = {
   asap: 'Dès que possible',
   within_3_months: 'Dans les 3 mois',
@@ -38,6 +41,7 @@ export const TIMELINES = {
   later: 'Plus tard / je me renseigne',
 } as const;
 
+// @dictionnaire option.local_projet
 export const PREMISES_STATUS = {
   found_on_wisal: 'Local trouvé sur Wisal',
   found_elsewhere: 'Local trouvé ailleurs',
@@ -45,6 +49,7 @@ export const PREMISES_STATUS = {
   existing_cabinet: 'Cabinet existant à réaménager',
 } as const;
 
+// @dictionnaire option.unite_prix_pro
 export const PRICE_UNITS = { per_m2: 'MAD / m²', per_project: 'MAD par projet', per_day: 'MAD par jour' } as const;
 
 /** Prestation d'aménagement ou corps de métier actif (taxonomie gérée dans l'admin). */

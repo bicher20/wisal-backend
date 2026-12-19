@@ -33,6 +33,8 @@ import { getSetting } from '../settings/settings.service.js';
 import { processImage } from '../uploads/images.js';
 import { BUILD_TRADES, DESIGN_SERVICES, type CreateProjectInput } from './designbuild.schema.js';
 import { fmt } from '../../shared/utils/message.js';
+import { historyText, listLabels } from '../content/content.service.js';
+import type { HistoryMessage } from '../content/content.registry.historiques.js';
 
 type Profile = typeof proProfiles.$inferSelect;
 export type Rubric = 'design' | 'build';
@@ -40,6 +42,7 @@ export type Rubric = 'design' | 'build';
 export const MAX_PORTFOLIO_PHOTOS = 20;
 export const PRO_ORG_TYPES = ['design_firm', 'contractor'] as const;
 const LEAD_TYPES: Record<Rubric, string> = { design: 'brief_conception', build: 'devis_travaux' };
+// @dictionnaire rubriques
 export const RUBRIC_NAMES: Record<Rubric, string> = { design: 'Aménagement', build: 'Travaux' };
 
 const photoUrls = (key: string) => ({ large: storage.publicUrl(`${key}-lg.webp`), small: storage.publicUrl(`${key}-sm.webp`) });
@@ -280,8 +283,9 @@ export async function deleteProPhoto(db: Db, userId: string, profileId: string, 
 
 // ================================================================ Demandes de projet (praticien)
 
-async function addEvent(db: DbOrTx, requestId: string, type: string, actorId: string | null, note?: string | null) {
-  await db.insert(projectEvents).values({ requestId, type, actorId, note: note ?? null });
+/** Évènement du suivi : texte du dictionnaire (`historique.projet.*`, composé à la lecture) ou note saisie par l'équipe. */
+async function addEvent(db: DbOrTx, requestId: string, type: string, actorId: string | null, message: HistoryMessage | { note: string }) {
+  await db.insert(projectEvents).values({ requestId, type, actorId, ...('note' in message ? { note: message.note } : { messageKey: message.key, messageVars: message.vars ?? null }) });
 }
 
 export async function createProject(db: Db, who: string | GuestContact, input: CreateProjectInput) {
@@ -312,7 +316,7 @@ export async function createProject(db: Db, who: string | GuestContact, input: C
     .values({ leadId: lead.id, rubric: input.rubric, details: input.details, city: input.city, listingId: input.listingId ?? null, wishedProfileIds: wished })
     .returning();
   await db.update(leads).set({ subjectId: req!.id }).where(eq(leads.id, lead.id));
-  await addEvent(db, req!.id, 'received', typeof who === 'string' ? who : null, 'Demande reçue par l’équipe Wisal.');
+  await addEvent(db, req!.id, 'received', typeof who === 'string' ? who : null, { key: 'historique.projet.recue' });
   return { id: req!.id, reference: lead.reference, leadId: lead.id };
 }
 
@@ -378,7 +382,7 @@ export async function getMyProject(db: Db, userId: string, requestId: string) {
   const row = await requestWithLead(db, requestId);
   if (row.requesterId !== userId) throw AppError.notFound('Demande introuvable.');
   const [events, quotes, docs] = await Promise.all([
-    db.select({ type: projectEvents.type, note: projectEvents.note, createdAt: projectEvents.createdAt }).from(projectEvents).where(eq(projectEvents.requestId, requestId)).orderBy(asc(projectEvents.createdAt)),
+    db.select({ type: projectEvents.type, note: projectEvents.note, messageKey: projectEvents.messageKey, messageVars: projectEvents.messageVars, createdAt: projectEvents.createdAt }).from(projectEvents).where(eq(projectEvents.requestId, requestId)).orderBy(asc(projectEvents.createdAt)),
     quotesFor(db, [requestId]),
     db.select({ id: documents.id, filename: documents.filename, mime: documents.mime, sizeBytes: documents.sizeBytes, createdAt: documents.createdAt }).from(documents).where(and(eq(documents.contextType, 'project_request'), eq(documents.contextId, requestId))).orderBy(desc(documents.createdAt)),
   ]);
@@ -393,7 +397,7 @@ export async function getMyProject(db: Db, userId: string, requestId: string) {
     listingId: row.r.listingId,
     partnerConsent: !!row.partnerConsentAt,
     createdAt: row.r.createdAt,
-    timeline: events,
+    timeline: events.map((e) => ({ type: e.type, note: historyText(e), createdAt: e.createdAt })),
     // Le praticien voit les professionnels sollicités seulement une fois qu'ils ont répondu (devis), pas les refus
     quotes: quotes.filter((q) => q.quoteId).map(({ requestId: _r, forwardStatus: _s, ...q }) => q),
     documents: docs,
@@ -405,7 +409,7 @@ export async function cancelMyProject(db: Db, userId: string, requestId: string)
   if (row.requesterId !== userId) throw AppError.notFound('Demande introuvable.');
   if (row.r.status === 'completed' || row.r.status === 'cancelled') throw AppError.badRequest('CLOSED', 'Cette demande est déjà clôturée.');
   await db.update(projectRequests).set({ status: 'cancelled' }).where(eq(projectRequests.id, requestId));
-  await addEvent(db, requestId, 'cancelled', userId, 'Demande annulée par vos soins.');
+  await addEvent(db, requestId, 'cancelled', userId, { key: 'historique.projet.annulee' });
 }
 
 /** Dépôt de pièces (plans, photos du local) : réservé au demandeur connecté. */
@@ -516,10 +520,10 @@ export async function submitQuote(
       .returning();
     await tx.update(projectForwards).set({ status: 'quoted', respondedAt: new Date() }).where(eq(projectForwards.id, f.id));
     if (row.r.status === 'received' || row.r.status === 'forwarded') await tx.update(projectRequests).set({ status: 'quoted' }).where(eq(projectRequests.id, f.requestId));
-    await addEvent(tx, f.requestId, 'quote_received', userId, 'Un professionnel vous a envoyé un devis.');
+    await addEvent(tx, f.requestId, 'quote_received', userId, { key: 'historique.projet.devis_recu' });
     await tx.insert(leadEvents).values({ leadId: row.r.leadId, type: 'note', actorId: userId, meta: { kind: 'pro_quote', forwardId: f.id, amountMad: input.amountMad ?? null } });
     if (row.requesterId) {
-      await notify(tx, { userId: row.requesterId, type: 'project.quote', title: (await notifText(tx, 'projet_devis')).title, body: `${RUBRIC_NAMES[row.r.rubric as Rubric]} · ${row.reference}`, link: `/espace/projets/${f.requestId}` });
+      await notify(tx, { userId: row.requesterId, type: 'project.quote', title: (await notifText(tx, 'projet_devis')).title, body: `${listLabels('rubriques', RUBRIC_NAMES)[row.r.rubric as Rubric]} · ${row.reference}`, link: `/espace/projets/${f.requestId}` });
     }
     return q!;
   });
@@ -603,7 +607,7 @@ export async function adminGetProject(db: Db, requestId: string) {
     quotesFor(db, [requestId]),
     db.select({ id: documents.id, filename: documents.filename, mime: documents.mime, sizeBytes: documents.sizeBytes }).from(documents).where(and(eq(documents.contextType, 'project_request'), eq(documents.contextId, requestId))),
   ]);
-  return { ...row.r, reference: row.reference, partnerConsent: !!row.partnerConsentAt, events, forwards: quotes, documents: docs };
+  return { ...row.r, reference: row.reference, partnerConsent: !!row.partnerConsentAt, events: events.map(({ messageKey: _k, messageVars: _v, ...e }) => ({ ...e, note: historyText({ note: e.note, messageKey: _k, messageVars: _v }) })), forwards: quotes, documents: docs };
 }
 
 /** Transmission par l'équipe : fiches publiées de la bonne rubrique, plafond réglable, coordonnées partagées seulement avec consentement. */
@@ -629,7 +633,7 @@ export async function forwardProject(db: Db, staffId: string, requestId: string,
       .values(fresh.map((p) => ({ requestId, profileId: p.id, forwardedById: staffId, contactShared, noteToPro: input.noteToPro ?? null })))
       .returning();
     if (row.r.status === 'received') await tx.update(projectRequests).set({ status: 'forwarded' }).where(eq(projectRequests.id, requestId));
-    await addEvent(tx, requestId, 'forwarded', staffId, fresh.length > 1 ? `Votre demande a été transmise à ${fresh.length} professionnels sélectionnés.` : 'Votre demande a été transmise à un professionnel sélectionné.');
+    await addEvent(tx, requestId, 'forwarded', staffId, fresh.length > 1 ? { key: 'historique.projet.transmise_plusieurs', vars: { nombre: fresh.length } } : { key: 'historique.projet.transmise_un' });
     await tx.insert(leadEvents).values({ leadId: row.r.leadId, type: 'transferred_to_partner', actorId: staffId, meta: { profiles: fresh.map((p) => ({ id: p.id, name: p.name })), contactShared } });
     // Notification aux membres des structures destinataires
     const members = await tx.select({ userId: memberships.userId, organizationId: memberships.organizationId }).from(memberships).where(inArray(memberships.organizationId, fresh.map((p) => p.organizationId)));
@@ -638,7 +642,7 @@ export async function forwardProject(db: Db, staffId: string, requestId: string,
       tx,
       members.map((m) => {
         const fw = inserted.find((x) => fresh.find((p) => p.id === x.profileId)?.organizationId === m.organizationId)!;
-        return { userId: m.userId, type: 'project.forwarded', title: nt.title, body: `${RUBRIC_NAMES[row.r.rubric as Rubric]} · ${row.r.city}`, link: `/espace/pro/demandes/${fw.id}` };
+        return { userId: m.userId, type: 'project.forwarded', title: nt.title, body: `${listLabels('rubriques', RUBRIC_NAMES)[row.r.rubric as Rubric]} · ${row.r.city}`, link: `/espace/pro/demandes/${fw.id}` };
       }),
     );
     await audit(tx, { actorId: staffId, action: 'project.forwarded', targetType: 'project_request', targetId: requestId, meta: { profileIds: fresh.map((p) => p.id), contactShared } });
@@ -654,7 +658,7 @@ export async function forwardProject(db: Db, staffId: string, requestId: string,
     const link = `${env.WEB_URL}/espace/pro/demandes`;
     await sendMail({
       to: a.email,
-      ...(await renderMail(db, 'project_forwarded', { firstName: a.firstName, rubric: RUBRIC_NAMES[row.r.rubric as Rubric], city: row.r.city, link })),
+      ...(await renderMail(db, 'project_forwarded', { firstName: a.firstName, rubric: listLabels('rubriques', RUBRIC_NAMES)[row.r.rubric as Rubric], city: row.r.city, link })),
       tag: 'project_forwarded',
     });
   }
@@ -665,8 +669,8 @@ export async function setProjectStatus(db: Db, staffId: string, requestId: strin
   const row = await requestWithLead(db, requestId);
   if (row.r.status === 'completed' || row.r.status === 'cancelled') throw AppError.badRequest('CLOSED', 'Cette demande est déjà clôturée.');
   await db.update(projectRequests).set({ status, completedAt: status === 'completed' ? new Date() : null }).where(eq(projectRequests.id, requestId));
-  const defaults = { in_progress: 'Votre projet est en cours de réalisation.', completed: 'Projet terminé.', cancelled: 'Demande clôturée par l’équipe Wisal.' };
-  await addEvent(db, requestId, status, staffId, note ?? defaults[status]);
+  const defaults = { in_progress: 'historique.projet.en_cours', completed: 'historique.projet.termine', cancelled: 'historique.projet.cloturee' } as const;
+  await addEvent(db, requestId, status, staffId, note ? { note } : { key: defaults[status] });
   await audit(db, { actorId: staffId, action: 'project.status', targetType: 'project_request', targetId: requestId, meta: { status } });
   if (row.requesterId) await notify(db, { userId: row.requesterId, type: 'project.status', ...(await notifText(db, `projet_${status}`)), link: `/espace/projets/${requestId}` });
 }

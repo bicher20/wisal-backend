@@ -526,6 +526,14 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - Préférences de notification : page dédiée `/espace/notifications` (catégorie × canal) ; lien « Préférences » des e-mails mis à jour.
 - Pré-tri des annonces (doublons, coordonnées, mots interdits éditables) → file de modération triée par score ; rapport hebdomadaire ; contrôle quotidien du témoin de sauvegarde (worker, `BACKUP_STATUS_FILE`) ; fichiers orphelins en rapport seulement par défaut ; comptes inactifs (loi 09-08) désactivés par défaut.
 
+## 19/12/2026 — « Rien en dur », lot 4 et audit final (détail : docs/rubriques/contenu-editable.md § 16 à 19)
+- Écrans de l'espace personnel et autres textes du site au dictionnaire (groupes « Espace personnel » et « Fiches, panier et
+  parcours du site ») ; listes d'options servies par l'API éditables (libellés et ordre ; types de compte masquables) ;
+  historiques des projets et des commandes composés à la lecture (clés `historique.*`, migrations 0046-0047).
+- Audit automatique en CI (site et API) : un texte visible écrit en dur fait échouer les tests ; exceptions listées avec
+  leur raison (admin interne, données structurées, noms de marques, attributions de cartes, texte juridique versionné de
+  l'engagement de confidentialité).
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.

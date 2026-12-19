@@ -1,4 +1,5 @@
 import * as tagsSvc from '../tags/tags.service.js';
+import { textOf } from '../content/content.service.js';
 import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import { RedisStore, type RedisReply } from 'rate-limit-redis';
 import { Router, type Request, type Response } from 'express';
@@ -45,7 +46,7 @@ const limit = (prefix: string, windowMs: number, max: number, key?: (req: Reques
     limit: isTest ? max * 20 : max,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
-    message: { code: 'TOO_MANY_REQUESTS', message: 'Trop de tentatives. Réessayez plus tard.' },
+    message: () => ({ code: 'TOO_MANY_REQUESTS', message: textOf('api.limite.tentatives') }),
     store: isTest ? undefined : new RedisStore({ prefix: `rl:${prefix}:`, sendCommand: (c: string, ...a: string[]) => redis.call(c, ...a) as Promise<RedisReply> }),
     keyGenerator: key ?? ((req) => ipKeyGenerator(req.ip ?? '')),
   });
@@ -139,7 +140,7 @@ supplyRouter.get('/orders/:code/recu.pdf', optionalAuth, orderLookupLimiter, val
     discountCents: v.discountCents,
     shippingCents: v.shippingCents,
     totalCents: v.totalCents,
-    paymentLabel: o.paymentMethod === 'cod' ? (o.paymentState === 'paid' ? 'à la livraison — encaissé' : 'à la livraison') : o.paymentState === 'paid' ? 'carte bancaire (CMI) — payé' : 'carte bancaire (CMI) — en attente',
+    paymentLabel: textOf(o.paymentMethod === 'cod' ? (o.paymentState === 'paid' ? 'api.commande.paiement_recu' : 'api.commande.paiement_livraison') : o.paymentState === 'paid' ? 'api.commande.paiement_carte_paye' : 'api.commande.paiement_carte_attente'),
   });
   res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="recu-${v.code}.pdf"`, 'Cache-Control': 'private, no-store' }).send(pdf);
 });

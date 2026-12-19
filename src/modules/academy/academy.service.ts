@@ -1,4 +1,5 @@
 import { courseDeletability } from '../listings/listings.delete.js';
+import { listLabels, textOf } from '../content/content.service.js';
 import { tagFilterConditions } from '../tags/tags.service.js';
 import { and, asc, desc, eq, gt, inArray, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
@@ -226,6 +227,7 @@ export async function cancelSession(db: Db, userId: string, sessionId: string, r
   if (unpaid.length) {
     await db.transaction(async (tx) => {
       await tx.update(academyRegistrations).set({ status: 'cancelled', cancelledAt: new Date(), paymentDueAt: null }).where(inArray(academyRegistrations.id, unpaid.map((r) => r.id)));
+      // rien-en-dur: motif interne d'annulation d'un paiement (journal des paiements de l'équipe)
       for (const r of unpaid) await cancelPendingPayments(tx, 'academy_registration', r.id, 'Session annulée');
     });
   }
@@ -519,6 +521,7 @@ export async function payRegistration(db: Db, userId: string, registrationId: st
     const s = r.sessionId ? (await tx.select().from(academySessions).where(eq(academySessions.id, r.sessionId)))[0] : null;
     const price = s ? s.price : (c?.elearningPrice ?? 0);
     if (!c || price <= 0 || (s && (s.status !== 'scheduled' || s.startsAt <= new Date()))) throw AppError.conflict('CANNOT_PAY', 'Cette inscription ne peut plus être payée en ligne.');
+    // rien-en-dur: motif interne d'annulation d'un paiement (journal des paiements de l'équipe)
     await cancelPendingPayments(tx, 'academy_registration', r.id, 'Remplacé par un nouveau paiement');
     const p = await startRegistrationPayment(tx, r.id, userId, price);
     return { reference: p.reference, form: p.form };
@@ -643,6 +646,7 @@ export async function setRegistrationStatus(db: Db, actorId: string, registratio
       await tx.update(academySessions).set({ seatsTaken: sql`${academySessions.seatsTaken} + 1` }).where(eq(academySessions.id, s.id));
     }
     // En attente de paiement → confirmée par l'organisateur (règlement reçu hors ligne) ou annulée : la banque ne capturera plus
+    // rien-en-dur: motif interne d'annulation d'un paiement (journal des paiements de l'équipe)
     if (from === 'pending_payment') await cancelPendingPayments(tx, 'academy_registration', registrationId, status === 'confirmed' ? 'Confirmée par l’organisateur' : 'Inscription annulée');
     const [u] = await tx
       .update(academyRegistrations)
@@ -689,13 +693,15 @@ const cell = (v: unknown) => {
   return `"${s.replace(/"/g, '""')}"`;
 };
 
+// @dictionnaire statut.inscription_formation (libellés de la liste, au masculin dans l'export d'origine : repli)
 const STATUS_FR: Record<string, string> = { confirmed: 'Confirmé', waitlisted: 'Liste d’attente', cancelled: 'Annulé', attended: 'Présent', no_show: 'Absent', pending_payment: 'En attente de paiement' };
 
 export async function sessionRegistrationsCsv(db: Db, userId: string, sessionId: string): Promise<string> {
   const { items } = await sessionRegistrations(db, userId, sessionId);
-  const header = ['Prénom', 'Nom', 'Email', 'Téléphone', 'Statut', 'Payé sur Wisal', 'Inscrit le', 'Message'];
+  const header = ['prenom', 'nom', 'email', 'telephone', 'statut', 'paye', 'date', 'message'].map((k) => textOf(`api.export.inscrits.${k}`));
+  const statusLabel = listLabels('statut.inscription_formation', STATUS_FR);
   const fmt = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Africa/Casablanca' });
-  const lines = items.map((i) => [i.firstName, i.lastName, i.email, i.phone, STATUS_FR[i.status] ?? i.status, i.paidOnline ? 'Oui' : 'Non', fmt.format(i.createdAt), i.message].map(cell).join(';'));
+  const lines = items.map((i) => [i.firstName, i.lastName, i.email, i.phone, statusLabel[i.status] ?? i.status, i.paidOnline ? textOf('api.export.oui') : textOf('api.export.non'), fmt.format(i.createdAt), i.message].map(cell).join(';'));
   // BOM UTF-8 + point-virgule : ouverture directe dans Excel en français
   return `\uFEFF${header.map(cell).join(';')}\r\n${lines.join('\r\n')}\r\n`;
 }

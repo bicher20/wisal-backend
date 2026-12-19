@@ -1,4 +1,5 @@
 import { eq, sql } from 'drizzle-orm';
+import { textOf } from '../content/content.service.js';
 import { attachGuestLeads } from '../leads/leads.service.js';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { memberships, organizations, users, type User } from '../../db/schema.js';
@@ -24,7 +25,12 @@ import { currentTermsVersion, termsRequired } from './terms.js';
 type Ctx = { ip?: string | undefined; userAgent?: string | undefined };
 
 /** Réponse identique que le compte existe ou non (pas d'énumération des emails). */
-export const GENERIC_SENT = { message: 'Si l’adresse est valide, un code vient d’être envoyé par email.' };
+/** Même réponse pour toute adresse (pas d'énumération) ; texte du dictionnaire. */
+export const GENERIC_SENT = {
+  get message() {
+    return textOf('api.compte.code_envoye');
+  },
+};
 
 async function findByEmail(db: Db, email: string): Promise<User | undefined> {
   const [u] = await db.select().from(users).where(sql`lower(${users.email}) = ${email.toLowerCase()}`);
@@ -329,7 +335,7 @@ export async function resetPassword(db: Db, email: string, code: string, newPass
     await forgetDevices(tx, user.id);
     await audit(tx, { actorId: user.id, action: 'auth.password_reset', targetType: 'user', targetId: user.id, ip: ctx.ip });
   });
-  return { message: 'Mot de passe modifié. Vous pouvez vous connecter.' };
+  return { message: textOf('api.compte.mot_de_passe_modifie') };
 }
 
 export async function getProfile(db: Db, userId: string) {
@@ -436,7 +442,8 @@ export async function completeGoogleSignup(
   return db.transaction(async (tx) => {
     const u = await insertUserWithOrg(
       tx,
-      { ...input, email: profile.email, firstName: input.firstName ?? profile.givenName ?? 'Praticien', lastName: input.lastName ?? profile.familyName ?? '', passwordHash, status: 'active', googleSub: profile.sub },
+      { ...input, email: profile.email, // rien-en-dur: prénom enregistré par défaut (donnée du compte, modifiable par l'utilisateur)
+      firstName: input.firstName ?? profile.givenName ?? 'Praticien', lastName: input.lastName ?? profile.familyName ?? '', passwordHash, status: 'active', googleSub: profile.sub },
       ctx,
     );
     await rewardNewAccount(tx, u);

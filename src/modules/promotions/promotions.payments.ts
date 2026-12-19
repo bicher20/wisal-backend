@@ -6,6 +6,7 @@
  * - L'annonce doit rester en ligne pendant toute la durée achetée (sinon : prolonger l'annonce d'abord).
  */
 import { revalidateListingIds } from '../listings/listings.revalidate.js';
+import { textOf } from '../content/content.service.js';
 import { and, desc, eq, inArray, max } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { listingPromotions, listings, promotionOrders, users } from '../../db/schema.js';
@@ -99,7 +100,7 @@ registerPayable('promotion', {
     const startsAt = await nextStart(tx, o.listingId);
     const [promo] = await tx
       .insert(listingPromotions)
-      .values({ listingId: o.listingId, kind: 'sponsored', priority: o.priority, startsAt, endsAt: new Date(startsAt.getTime() + o.days * DAY), note: `Achat en ligne : ${o.label} (paiement ${payment.reference})`, createdById: o.userId })
+      .values({ listingId: o.listingId, kind: 'sponsored', priority: o.priority, startsAt, endsAt: new Date(startsAt.getTime() + o.days * DAY), note: textOf('api.une.note_achat', { formule: o.label, reference: payment.reference }), createdById: o.userId })
       .returning();
     await tx.update(promotionOrders).set({ status: 'paid', promotionId: promo!.id }).where(eq(promotionOrders.id, orderId));
     await audit(tx, { actorId: o.userId, action: 'promotion.purchased', targetType: 'listing_promotion', targetId: promo!.id, meta: { listingId: o.listingId, offer: o.offerKey, days: o.days, amountCents: o.priceCents, payment: payment.reference } });

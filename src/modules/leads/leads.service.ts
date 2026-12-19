@@ -1,4 +1,5 @@
 import { randomInt } from 'node:crypto';
+import { listLabels, textOf } from '../content/content.service.js';
 import { and, asc, desc, eq, gte, ilike, inArray, isNull, lt, lte, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { leadEvents, leadLostReasons, leadRoutingRules, leads, leadStages, users, type Lead } from '../../db/schema.js';
@@ -351,7 +352,7 @@ export async function getLead(db: Db, leadId: string) {
 /** Vue praticien : ses demandes avec un statut simple. */
 function leadTitle(r: { rubric: Rubric; type: string; data: unknown }) {
   const d = (r.data ?? {}) as { listingTitle?: unknown; products?: { name?: unknown }[]; title?: unknown };
-  const label = LEAD_TYPE_LABELS[r.type] ?? `Demande ${RUBRIC_LABELS[r.rubric]}`;
+  const label = listLabels('option.type_demande', LEAD_TYPE_LABELS)[r.type] ?? textOf('api.demande.titre_rubrique', { rubrique: RUBRIC_LABELS[r.rubric] });
   const subject =
     typeof d.listingTitle === 'string' ? d.listingTitle
     : Array.isArray(d.products) && typeof d.products[0]?.name === 'string' ? d.products[0].name + (d.products.length > 1 ? ` (+${d.products.length - 1})` : '')

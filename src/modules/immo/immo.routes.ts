@@ -1,4 +1,6 @@
 import { termLabels } from '../taxonomy/taxonomy.cache.js';
+import { textOf } from '../content/content.service.js';
+import { listLabels, refreshContentCache } from '../content/content.service.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Router, type RequestHandler } from 'express';
 import { isExistenceProbe } from '../../shared/middlewares/probe.js';
@@ -40,8 +42,9 @@ async function loadEditable(id: string, userId: string) {
 }
 
 // ------------------------------------------------------------ Public
-immoRouter.get('/meta', (_req, res) => {
-  res.json({ transactions: termLabels('immo.transaction', IMMO_TRANSACTIONS), categories: termLabels('immo.category', IMMO_CATEGORIES), priceUnits: PRICE_UNITS });
+immoRouter.get('/meta', async (_req, res) => {
+  await refreshContentCache(db);
+  res.json({ transactions: termLabels('immo.transaction', IMMO_TRANSACTIONS), categories: termLabels('immo.category', IMMO_CATEGORIES), priceUnits: listLabels('option.unite_prix_immo', PRICE_UNITS) });
 });
 
 immoRouter.get('/listings', validate({ query: searchImmoQuery }), async (req, res) => {
@@ -57,6 +60,7 @@ immoRouter.get('/barometer', async (_req, res) => {
   res.json({
     ...(await svc.priceBarometer(db, 'immo')),
     // Tant que Wisal n'a pas assez d'annonces, le front affiche les références publiques (en les citant)
+    // rien-en-dur: noms des sources publiques citées (noms propres)
     externalReferences: [
       { name: 'Mubawab — guide des prix', url: 'https://www.mubawab.ma/fr/study-guide' },
       { name: 'Agenz — baromètre trimestriel', url: 'https://agenz.ma' },
@@ -71,7 +75,7 @@ immoRouter.get('/listings/:slug', optionalAuth, validate({ params: z.object({ sl
 
 immoRouter.post('/listings/:id/report', optionalAuth, validate({ params: idParams, body: reportSchema }), async (req, res) => {
   await svc.reportListing(db, String(req.params.id), req.auth?.userId ?? null, req.body.reason, req.body.details);
-  res.status(202).json({ message: 'Merci, l’équipe Wisal va vérifier cette annonce.' });
+  res.status(202).json({ message: textOf('api.immo.signalement_recu') });
 });
 
 /**

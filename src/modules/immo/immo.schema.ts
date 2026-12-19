@@ -7,6 +7,7 @@ import { geoSearchQuery, normalizeGeoAliases, refineGeo } from '../geo/geo.schem
  * Rubrique Immo — champs inspirés des leaders (Mubawab, Avito Immobilier, LoopNet) et adaptés
  * aux besoins d'un cabinet dentaire (arrivées d'eau, puissance électrique, nombre de salles…).
  */
+// @taxonomie immo.transaction
 export const IMMO_TRANSACTIONS = {
   rent: 'Location',
   sale: 'Vente',
@@ -14,6 +15,7 @@ export const IMMO_TRANSACTIONS = {
   part_time: 'Location à temps partiel / partage de cabinet',
 } as const;
 
+// @taxonomie immo.category
 export const IMMO_CATEGORIES = {
   bare_premises: 'Local nu',
   medical_floor: 'Plateau médical',
@@ -23,6 +25,7 @@ export const IMMO_CATEGORIES = {
   villa: 'Villa à usage professionnel',
 } as const;
 
+// @dictionnaire option.unite_prix_immo
 export const PRICE_UNITS = { month: 'par mois', total: 'prix total', half_day: 'par demi-journée' } as const;
 
 export const immoDetailsSchema = z.strictObject({

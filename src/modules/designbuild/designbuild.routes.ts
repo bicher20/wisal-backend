@@ -6,6 +6,7 @@
  * - /api/admin/designbuild : équipe Wisal (transmission, statut, modération des fiches, galerie).
  */
 import { termLabels } from '../taxonomy/taxonomy.cache.js';
+import { listLabels, refreshContentCache } from '../content/content.service.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Router, type RequestHandler } from 'express';
 import multer from 'multer';
@@ -34,8 +35,9 @@ const guestOnly =
 
 export const prosRouter = Router();
 
-prosRouter.get('/meta', (_req, res) => {
-  res.json({ designServices: termLabels('design.service', s.DESIGN_SERVICES), buildTrades: termLabels('build.trade', s.BUILD_TRADES), timelines: s.TIMELINES, premises: s.PREMISES_STATUS, priceUnits: s.PRICE_UNITS });
+prosRouter.get('/meta', async (_req, res) => {
+  await refreshContentCache(db);
+  res.json({ designServices: termLabels('design.service', s.DESIGN_SERVICES), buildTrades: termLabels('build.trade', s.BUILD_TRADES), timelines: listLabels('option.delai_projet', s.TIMELINES), premises: listLabels('option.local_projet', s.PREMISES_STATUS), priceUnits: listLabels('option.unite_prix_pro', s.PRICE_UNITS) });
 });
 
 prosRouter.get('/', validate({ query: s.searchProsQuery }), async (req, res) => {

@@ -1,8 +1,11 @@
 import { z } from 'zod';
 import { email, moroccanPhone } from '../auth/auth.schema.js';
 
+// @dictionnaire option.etat_equipement
 export const CONDITIONS = { new: 'Neuf', demo: 'Démonstration', refurbished: 'Reconditionné', used: 'Occasion' } as const;
+// @dictionnaire option.mode_prix_equipement
 export const PRICE_MODES = { shown: 'Prix affiché', from: 'À partir de', quote: 'Sur devis' } as const;
+// @dictionnaire option.services_equipement
 export const SERVICES = { installation: 'Installation', training: 'Formation', maintenance: 'Maintenance', extended_warranty: 'Extension de garantie', financing: 'Financement' } as const;
 
 const specs = z.record(z.string().trim().min(1).max(60), z.string().trim().min(1).max(200)).refine((v) => Object.keys(v).length <= 40, 'Maximum 40 caractéristiques.');

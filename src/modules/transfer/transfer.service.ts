@@ -1,4 +1,5 @@
 import { and, desc, eq } from 'drizzle-orm';
+import { textOf } from '../content/content.service.js';
 import type { Db } from '../../db/client.js';
 import { accessRequests, listings, users, type Listing } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
@@ -171,8 +172,8 @@ export async function estimateValue(
     goodwill: { low: goodwillLow, high: goodwillHigh },
     equipment,
     total: { low: goodwillLow + equipment, high: goodwillHigh + equipment },
-    premisesNote: input.premisesOwned ? 'Les murs sont estimés séparément (voir la rubrique Immo).' : null,
-    disclaimer: 'Fourchette indicative calculée à partir de ratios du marché. Elle ne remplace pas l’expertise d’un professionnel (expert-comptable, évaluateur).',
+    premisesNote: input.premisesOwned ? textOf('api.estimation.murs') : null,
+    disclaimer: textOf('api.estimation.avertissement'),
   };
 }
 
