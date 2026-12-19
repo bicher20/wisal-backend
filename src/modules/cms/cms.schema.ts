@@ -1,7 +1,7 @@
 import sanitizeHtml from 'sanitize-html';
 import { z } from 'zod';
 import { RUBRICS } from '../leads/leads.schema.js';
-import { AUTOMATION_TEMPLATE_KEYS, RULES } from '../automations/automations.catalog.js';
+import { AUTOMATION_TEMPLATE_KEYS, AUTOMATION_TEMPLATE_NAMES } from '../automations/automations.catalog.js';
 
 /** Texte riche saisi dans l'admin : nettoyé à l'enregistrement (liste blanche de balises, aucun script ni style). */
 export function cleanHtml(html: string): string {
@@ -168,7 +168,7 @@ export const menuSchema = z.strictObject({
 });
 
 /** Libellés des modèles des automatisations (écran Contenus → E-mails automatiques). */
-export const AUTOMATION_TEMPLATE_LABELS: Record<string, string> = Object.fromEntries(RULES.filter((r) => r.email && !r.templateKey).map((r) => [`auto_${r.key}`, `Automatisation : ${r.label}`]));
+export const AUTOMATION_TEMPLATE_LABELS: Record<string, string> = AUTOMATION_TEMPLATE_NAMES;
 
 /** Emails automatiques modifiables : clés connues et variables disponibles. */
 export const EMAIL_TEMPLATE_KEYS = {

@@ -32,7 +32,8 @@ export type ParamField =
   | { key: string; label: string; type: 'number'; min: number; max: number; unit?: string; help?: string; default: number }
   | { key: string; label: string; type: 'boolean'; help?: string; default: boolean }
   | { key: string; label: string; type: 'select'; options: { value: string; label: string }[]; help?: string; default: string }
-  | { key: string; label: string; type: 'list'; maxItems: number; help?: string; default: string[] };
+  | { key: string; label: string; type: 'list'; maxItems: number; help?: string; default: string[] }
+  | { key: string; label: string; type: 'text'; maxLength: number; help?: string; default: string };
 
 export type RuleDef = {
   key: string;
@@ -54,6 +55,8 @@ export type RuleDef = {
   capped: boolean;
   /** E-mail par défaut (HTML simple, variables {{nom}}) ; clé du modèle modifiable = auto_<key> (ou templateKey). */
   email?: { subject: string; body: string; vars: string[] };
+  /** E-mails supplémentaires de la règle (seconde tentative, dernier rappel) : modèles auto_<key>_<variante>. */
+  extraEmails?: { key: string; label: string; subject: string; body: string; vars: string[] }[];
   /** Clé de modèle existante (règle gérée par un autre module, ex. candidature reçue). */
   templateKey?: string;
   /** Tag des e-mails (journal, statistiques). Par défaut auto_<key> (team_auto_<key> pour l'équipe). */
@@ -451,6 +454,43 @@ export const RULES: RuleDef[] = [
     conversion: 'Avis publié après la demande',
   },
   {
+    key: 'reactivation',
+    group: 'engagement',
+    label: 'Réactivation des comptes inactifs',
+    description: 'Un compte qui ne revient plus est un lead perdu : rappel personnalisé (nouveautés dans sa rubrique et sa ville, offres ou candidats correspondant à ses tags) avec reconnexion par code en un clic, puis une seconde tentative. Précède le cycle d’anonymisation (loi 09-08).',
+    trigger: 'Aucune connexion depuis X mois ; seconde tentative après Y mois',
+    audience: 'user',
+    priority: 'engagement',
+    cadence: 'daily',
+    defaultEnabled: true,
+    defaultChannel: 'both',
+    channels: ['email', 'bell', 'both'],
+    params: [
+      n('firstMonths', 'Première tentative après', 6, 1, 60, 'mois sans connexion'),
+      n('secondMonths', 'Seconde tentative après', 12, 2, 60, 'mois sans connexion'),
+      n('maxPerRun', 'Comptes contactés par jour au plus', 200, 1, 5000, '', 'Étale les envois (quota Resend, cadence d’envoi).'),
+      { key: 'fallback', label: 'Texte si aucune nouveauté personnalisée', type: 'text', maxLength: 200, default: 'De nouvelles annonces, formations et offres d’emploi sont publiées chaque semaine.' },
+    ],
+    prefCategory: 'conseils',
+    capped: true,
+    email: {
+      subject: '{{firstName}}, du nouveau sur Wisal.ma depuis votre dernière visite',
+      body: '<p>Bonjour {{firstName}},</p><p>Depuis votre dernière visite, voici ce qui pourrait vous intéresser :</p>{{nouveautesHtml}}<p>Reconnectez-vous en un clic, sans mot de passe : un code arrive dans votre boîte mail.</p><p><a href="{{link}}">Me reconnecter</a></p>',
+      vars: ['firstName', 'nouveautesHtml', 'resume', 'link'],
+    },
+    extraEmails: [
+      {
+        key: 'relance',
+        label: 'Seconde tentative',
+        subject: '{{firstName}}, votre compte Wisal.ma vous attend',
+        body: '<p>Bonjour {{firstName}},</p><p>Cela fait un moment ! Voici ce qui vous attend sur Wisal.ma :</p>{{nouveautesHtml}}<p>Votre compte est toujours là : reconnectez-vous en un clic, sans mot de passe.</p><p><a href="{{link}}">Me reconnecter</a></p>',
+        vars: ['firstName', 'nouveautesHtml', 'resume', 'link'],
+      },
+    ],
+    bell: { title: 'Du nouveau depuis votre dernière visite', body: '{{resume}}' },
+    conversion: 'Réactivé : connexion après le message (fenêtre de mesure)',
+  },
+  {
     key: 'newsletter_monthly',
     group: 'engagement',
     label: 'Newsletter mensuelle',
@@ -525,23 +565,37 @@ export const RULES: RuleDef[] = [
     key: 'inactive_accounts',
     group: 'quality',
     label: 'Comptes inactifs (loi 09-08)',
-    description: 'Minimisation des données : avertissement puis anonymisation des comptes inactifs. Désactivé par défaut : à valider avec le conseil juridique avant activation.',
-    trigger: 'Aucune connexion depuis X mois : avertissement ; anonymisation Y jours après sans reconnexion',
+    description: 'Minimisation des données, après la campagne de réactivation : avertissement, dernier rappel à J-7, puis anonymisation. Une connexion fait sortir le compte du cycle. Désactivé par défaut : à valider avec le conseil juridique avant activation.',
+    trigger: 'Aucune connexion depuis X mois : avertissement ; dernier rappel J-7 ; anonymisation Y jours après le premier avertissement',
     audience: 'user',
     priority: 'business',
     cadence: 'daily',
     defaultEnabled: false,
     defaultChannel: 'email',
     channels: ['email', 'both'],
-    params: [n('inactiveMonths', 'Inactivité avant avertissement', 24, 6, 120, 'mois'), n('graceDays', 'Délai entre avertissement et anonymisation', 30, 7, 180, 'jours'), n('maxPerRun', 'Comptes traités par jour au plus', 50, 1, 1000)],
+    params: [
+      n('inactiveMonths', 'Inactivité avant le premier avertissement', 23, 6, 120, 'mois'),
+      n('graceDays', 'Délai entre le premier avertissement et l’anonymisation', 30, 7, 180, 'jours'),
+      n('finalNoticeDays', 'Dernier rappel avant l’anonymisation', 7, 1, 30, 'jours'),
+      n('maxPerRun', 'Comptes traités par jour au plus', 50, 1, 1000),
+    ],
     capped: false,
     email: {
       subject: 'Votre compte Wisal.ma sera anonymisé le {{date}}',
-      body: '<p>Bonjour {{firstName}},</p><p>Vous ne vous êtes pas connecté(e) à Wisal.ma depuis plus de {{months}} mois. Conformément à la loi 09-08, vos données personnelles seront anonymisées le {{date}}.</p><p>Pour garder votre compte, il suffit de vous connecter avant cette date.</p><p><a href="{{link}}">Me connecter</a></p>',
+      body: '<p>Bonjour {{firstName}},</p><p>Vous ne vous êtes pas connecté(e) à Wisal.ma depuis plus de {{months}} mois. Conformément à la loi 09-08, vos données personnelles seront anonymisées le {{date}}.</p><p>Pour garder votre compte, il suffit de vous connecter avant cette date : un code reçu par e-mail suffit, sans mot de passe.</p><p><a href="{{link}}">Garder mon compte</a></p>',
       vars: ['firstName', 'months', 'date', 'link'],
     },
+    extraEmails: [
+      {
+        key: 'rappel',
+        label: 'Dernier rappel (J-7)',
+        subject: 'Dernier rappel : votre compte Wisal.ma sera anonymisé le {{date}}',
+        body: '<p>Bonjour {{firstName}},</p><p>Sans connexion de votre part, vos données personnelles seront anonymisées le {{date}} (loi 09-08). Vos annonces et votre historique ne seront plus accessibles.</p><p><a href="{{link}}">Garder mon compte</a></p>',
+        vars: ['firstName', 'months', 'date', 'link'],
+      },
+    ],
     bell: { title: 'Votre compte sera anonymisé le {{date}}', body: 'Connectez-vous pour le garder.' },
-    conversion: 'Reconnexion avant l’anonymisation',
+    conversion: 'Reconnexion avant l’anonymisation (sortie du cycle)',
   },
   // ------------------------------------------------------------------ Exploitation
   {
@@ -623,7 +677,16 @@ export const templateKeyOf = (r: RuleDef) => r.templateKey ?? `auto_${r.key}`;
 export const tagOf = (r: RuleDef) => r.tag ?? (r.audience === 'team' ? `team_auto_${r.key}` : `auto_${r.key}`);
 
 /** Modèles ajoutés à la liste des e-mails modifiables (variables disponibles). */
-export const AUTOMATION_TEMPLATE_KEYS: Record<string, readonly string[]> = Object.fromEntries(RULES.filter((r) => r.email && !r.templateKey).map((r) => [templateKeyOf(r), r.email!.vars]));
+export const extraTemplateKey = (r: RuleDef, variant: string) => `auto_${r.key}_${variant}`;
+export const AUTOMATION_TEMPLATE_KEYS: Record<string, readonly string[]> = Object.fromEntries([
+  ...RULES.filter((r) => r.email && !r.templateKey).map((r) => [templateKeyOf(r), r.email!.vars] as const),
+  ...RULES.flatMap((r) => (r.extraEmails ?? []).map((e) => [extraTemplateKey(r, e.key), e.vars] as const)),
+]);
+/** Libellés des modèles des automatisations (écran Contenus → E-mails automatiques). */
+export const AUTOMATION_TEMPLATE_NAMES: Record<string, string> = Object.fromEntries([
+  ...RULES.filter((r) => r.email && !r.templateKey).map((r) => [templateKeyOf(r), `Automatisation : ${r.label}`] as const),
+  ...RULES.flatMap((r) => (r.extraEmails ?? []).map((e) => [extraTemplateKey(r, e.key), `Automatisation : ${r.label} — ${e.label}`] as const)),
+]);
 
 /** Schéma Zod des réglages d'une règle, construit depuis ses champs. */
 export function paramsSchema(r: RuleDef) {
@@ -632,6 +695,7 @@ export function paramsSchema(r: RuleDef) {
     if (f.type === 'number') shape[f.key] = z.number().int().min(f.min).max(f.max);
     else if (f.type === 'boolean') shape[f.key] = z.boolean();
     else if (f.type === 'select') shape[f.key] = z.enum(f.options.map((o) => o.value) as [string, ...string[]]);
+    else if (f.type === 'text') shape[f.key] = z.string().trim().min(1).max(f.maxLength);
     else shape[f.key] = z.array(z.string().trim().min(1).max(120)).max(f.maxItems);
   }
   return z.strictObject(shape);

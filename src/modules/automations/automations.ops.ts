@@ -145,16 +145,25 @@ const inactiveAccounts: RuleRunner = {
   async run(db, ctx) {
     const months = num(ctx.cfg.params.inactiveMonths);
     const graceDays = num(ctx.cfg.params.graceDays);
+    const finalDays = num(ctx.cfg.params.finalNoticeDays);
     const max = num(ctx.cfg.params.maxPerRun);
     const limitDate = new Date(ctx.now);
     limitDate.setUTCMonth(limitDate.getUTCMonth() - months);
     const lastSeen = sql<Date>`coalesce(${users.lastLoginAt}, ${users.createdAt})`;
-    const warnDate = new Date(ctx.now.getTime() + graceDays * D);
-    // 1. Avertissement
+    const anonymizeAt = new Date(ctx.now.getTime() + graceDays * D);
+    // 1. Premier avertissement (une fois par période d'inactivité : la clé porte la date de dernière visite)
     const rows = await db
       .select({ id: users.id, email: users.email, firstName: users.firstName, lastSeen })
       .from(users)
-      .where(and(eq(users.kind, 'customer'), eq(users.status, 'active'), eq(users.isExample, false), sql`${lastSeen} < ${limitDate}`))
+      .where(
+        and(
+          eq(users.kind, 'customer'),
+          eq(users.status, 'active'),
+          eq(users.isExample, false),
+          sql`${lastSeen} < ${limitDate}`,
+          sql`not exists (select 1 from automation_sends s where s.rule_key = 'inactive_accounts' and s.subject_key = 'inactif:' || ${users.id} || ':' || to_char(${lastSeen} at time zone 'UTC', 'YYYY-MM-DD'))`,
+        ),
+      )
       .limit(max);
     let sent = 0;
     for (const u of rows) {
@@ -162,34 +171,51 @@ const inactiveAccounts: RuleRunner = {
         subjectKey: `inactif:${u.id}:${new Date(u.lastSeen).toISOString().slice(0, 10)}`,
         userId: u.id,
         email: u.email,
-        vars: { firstName: u.firstName, months: String(months), date: frDate(warnDate) },
-        path: '/connexion',
-        meta: { lastSeen: new Date(u.lastSeen).toISOString() },
+        vars: { firstName: u.firstName, months: String(months), date: frDate(anonymizeAt) },
+        path: `/connexion?methode=code&email=${encodeURIComponent(u.email)}`,
+        bellPath: '/espace',
+        meta: { stage: 1, lastSeen: new Date(u.lastSeen).toISOString(), anonymizeAt: anonymizeAt.toISOString() },
       };
       if ((await dispatch(db, 'inactive_accounts', t, ctx)) === 'sent') sent++;
     }
-    // 2. Anonymisation après le délai, sans reconnexion depuis l'avertissement
-    const due = await db
-      .select({ id: automationSends.id, userId: automationSends.userId, meta: automationSends.meta, createdAt: automationSends.createdAt })
+    // Avertissements en cours (hors dernier rappel), sans reconnexion depuis : dernier rappel puis anonymisation
+    const pending = await db
+      .select({ id: automationSends.id, subjectKey: automationSends.subjectKey, userId: automationSends.userId, meta: automationSends.meta, createdAt: automationSends.createdAt })
       .from(automationSends)
-      .where(and(eq(automationSends.ruleKey, 'inactive_accounts'), eq(automationSends.status, 'sent'), isNull(automationSends.convertedAt), lt(automationSends.createdAt, new Date(ctx.now.getTime() - graceDays * D)), sql`not (${automationSends.meta} ? 'anonymizedAt')`))
-      .limit(max);
+      .where(and(eq(automationSends.ruleKey, 'inactive_accounts'), eq(automationSends.status, 'sent'), isNull(automationSends.convertedAt), sql`${automationSends.subjectKey} not like '%:rappel'`, sql`not (${automationSends.meta} ? 'anonymizedAt')`))
+      .limit(max * 4);
     let anonymized = 0;
-    for (const s of due) {
+    for (const s of pending) {
       if (!s.userId) continue;
       const [u] = await db.select().from(users).where(eq(users.id, s.userId));
+      // Reconnexion : le compte sort du cycle (plus de rappel, pas d'anonymisation)
       if (!u || u.status !== 'active' || (u.lastLoginAt && u.lastLoginAt > s.createdAt)) continue;
-      try {
-        await anonymizeAccount(db, u, null);
-        await db.update(automationSends).set({ meta: { ...s.meta, anonymizedAt: ctx.now.toISOString() } }).where(eq(automationSends.id, s.id));
-        anonymized++;
-      } catch (err) {
-        // Structure avec d'autres membres : laissée à l'équipe (inscrit dans le journal de la règle)
-        await db.update(automationSends).set({ meta: { ...s.meta, anonymizedAt: null, blocked: err instanceof Error ? err.message : 'refus' } }).where(eq(automationSends.id, s.id));
-        logger.warn({ err, userId: s.userId }, 'Compte inactif non anonymisé');
+      const due = new Date(s.createdAt.getTime() + graceDays * D);
+      if (due <= ctx.now) {
+        try {
+          await anonymizeAccount(db, u, null);
+          await db.update(automationSends).set({ meta: { ...s.meta, anonymizedAt: ctx.now.toISOString() } }).where(eq(automationSends.id, s.id));
+          anonymized++;
+        } catch (err) {
+          // Structure avec d'autres membres : laissée à l'équipe (inscrit dans le journal de la règle)
+          await db.update(automationSends).set({ meta: { ...s.meta, anonymizedAt: null, blocked: err instanceof Error ? err.message : 'refus' } }).where(eq(automationSends.id, s.id));
+          logger.warn({ err, userId: s.userId }, 'Compte inactif non anonymisé');
+        }
+      } else if (due.getTime() - ctx.now.getTime() <= finalDays * D) {
+        const t: Target = {
+          subjectKey: `${s.subjectKey}:rappel`,
+          userId: u.id,
+          email: u.email,
+          vars: { firstName: u.firstName, months: String(months), date: frDate(due) },
+          path: `/connexion?methode=code&email=${encodeURIComponent(u.email)}`,
+          bellPath: '/espace',
+          emailVariant: 'rappel',
+          meta: { stage: 2, anonymizeAt: due.toISOString() },
+        };
+        if ((await dispatch(db, 'inactive_accounts', t, ctx)) === 'sent') sent++;
       }
     }
-    return { candidates: rows.length + due.length, sent: sent + anonymized, skipped: 0, converted: 0 };
+    return { candidates: rows.length + pending.length, sent: sent + anonymized, skipped: 0, converted: 0 };
   },
   converted: async (db, s) => {
     if (!s.userId) return false;
