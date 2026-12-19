@@ -41,6 +41,7 @@ import {
   products,
   proProfiles,
   supplyCategories,
+  taxonomyTerms,
   supplyFlashSales,
   supplyProducts,
   supplyPromoCodes,
@@ -463,7 +464,9 @@ for (const [ci, c] of D.SUPPLY.entries()) {
   let [cat] = await db.select().from(supplyCategories).where(eq(supplyCategories.slug, c.slug));
   if (!cat) {
     const created = await supplyAdmin.createCategory(db, categoryInput.parse({ name: c.cat, slug: c.slug, position: 100 + ci }), redaction.id);
-    [cat] = await db.update(supplyCategories).set({ isExample: true }).where(eq(supplyCategories.id, (created as { id: string }).id)).returning();
+    // Catégorie Fournitures : terme de la taxonomie depuis #50, marqué « exemple » ; relue dans la vue
+    await db.update(taxonomyTerms).set({ isExample: true }).where(eq(taxonomyTerms.id, (created as { id: string }).id));
+    [cat] = await db.select().from(supplyCategories).where(eq(supplyCategories.id, (created as { id: string }).id));
   }
   for (const [pi, it] of c.items.entries()) {
     const [found] = await db.select({ id: supplyProducts.id }).from(supplyProducts).where(and(eq(supplyProducts.name, it.name), eq(supplyProducts.isExample, true)));

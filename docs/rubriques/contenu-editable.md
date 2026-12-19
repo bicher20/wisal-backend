@@ -103,7 +103,7 @@ Déclarés dans `src/modules/content/content.registry.more.ts` (même mécanisme
   « Aperçu du brouillon », versions marquées Brouillon / Publiée, « Charger » une version dans le brouillon.
 
 ## 9. Pages par blocs : Espace candidats, Aménagement, Travaux
-- Pages `rubrique-candidats`, `rubrique-design`, `rubrique-build` (migration `0041_rien_en_dur_2_contenu`, textes repris y
+- Pages `rubrique-candidats`, `rubrique-design`, `rubrique-build` (migration `0042_rien_en_dur_2_contenu`, textes repris y
   compris ceux déjà modifiés dans « Libellés et listes ») ; blocs par défaut dans le site (`defaults.ts`).
 - `Blocks` accepte un rendu propre à la page (`render`) : la mise en page d'avant est conservée bloc par bloc (introduction,
   étapes avec icônes selon la position, mention, phrase recruteurs ; bandeau avec second bouton et garanties). Tout autre

@@ -239,9 +239,9 @@ describe('#50 : catégories Équipement, Fournitures, Actualités dans la taxono
   });
 });
 
-describe('reprise des pages par blocs (migration 0041)', () => {
+describe('reprise des pages par blocs (migration 0042)', () => {
   it('Espace candidats, Aménagement, Travaux : blocs valides (mêmes règles que l’admin), un seul « Contenu de la rubrique »', async () => {
-    const file = readFileSync(new URL('../drizzle/0041_rien_en_dur_2_contenu.sql', import.meta.url), 'utf8');
+    const file = readFileSync(new URL('../drizzle/0042_rien_en_dur_2_contenu.sql', import.meta.url), 'utf8');
     const inserts = file.split('--> statement-breakpoint').filter((s) => s.includes('INSERT INTO "cms_pages"'));
     expect(inserts).toHaveLength(3);
     for (const stmt of inserts) await db.execute(sql.raw(stmt));
