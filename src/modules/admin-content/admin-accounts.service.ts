@@ -187,6 +187,7 @@ export async function sendInvite(db: Db, userId: string, actorId: string, ip?: s
       ),
     text: custom?.text ?? `Bonjour ${u.firstName},\nL’équipe Wisal a créé votre compte. Code pour choisir votre mot de passe (10 minutes) : ${code}\n${link}`,
     tag: 'account_invite',
+    priority: 'critical',
   });
   await auditChange(db, { actorId, action: 'user.invited_by_staff', targetType: 'user', targetId: u.id, ip });
 }
