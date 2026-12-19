@@ -16,7 +16,11 @@ export function cleanHtml(html: string): string {
 /** Adresses déjà prises par des pages du site sous /media. */
 export const RESERVED_SLUGS = new Set(['guides', 'categorie', 'recherche', 'rss']);
 
-const href = z.string().trim().max(500).refine((v) => v.startsWith('/') || /^https:\/\//.test(v) || /^mailto:|^tel:/.test(v), 'Lien interne (/…) ou https:// attendu.');
+const href = z
+  .string()
+  .trim()
+  .max(500)
+  .refine((v) => v.startsWith('/') || /^https:\/\//.test(v) || /^mailto:|^tel:/.test(v) || /^#[a-z0-9-]{1,40}$/.test(v), 'Lien interne (/…), ancre (#…) ou https:// attendu.');
 const text = (max: number) => z.string().trim().max(max);
 const mediaKey = z.string().regex(/^cms\/[a-z0-9-]+$/);
 /** Liens vidéo acceptés (l'identifiant est extrait par le site) */
@@ -32,6 +36,9 @@ export const blockSchema = z.discriminatedUnion('type', [
     subtitle: text(300).optional(),
     ctaLabel: text(40).optional(),
     ctaHref: href.optional(),
+    /** Second bouton (contour), ex. « Voir les professionnels » vers l'annuaire de la page */
+    secondaryLabel: text(40).optional(),
+    secondaryHref: href.optional(),
     image: mediaKey.optional(),
     /** Vidéo courte hébergée en fond (muette, en boucle ; remplacée par son affiche si « réduire les animations ») */
     video: mediaKey.optional(),
@@ -49,7 +56,7 @@ export const blockSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('cards'), title: text(120).optional(), items: z.array(z.strictObject({ title: text(80).min(1), text: text(300).optional(), href: href.optional(), icon: text(40).optional() })).min(1).max(12) }),
   z.strictObject({ type: z.literal('faq'), title: text(120).optional(), items: z.array(z.strictObject({ question: text(200).min(3), answer: z.string().max(4000).transform(cleanHtml) })).min(1).max(40) }),
   z.strictObject({ type: z.literal('testimonials'), items: z.array(z.strictObject({ quote: text(600).min(10), author: text(80).min(2), role: text(80).optional() })).min(1).max(9) }),
-  z.strictObject({ type: z.literal('cta'), title: text(120).min(3), text: text(300).optional(), ctaLabel: text(40).min(2), ctaHref: href }),
+  z.strictObject({ type: z.literal('cta'), title: text(120).min(3), text: text(300).optional(), ctaLabel: text(60).min(2), ctaHref: href }),
   z.strictObject({
     type: z.literal('listings'),
     title: text(120).optional(),

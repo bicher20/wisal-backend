@@ -32,6 +32,7 @@ import { notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { processImage } from '../uploads/images.js';
 import { BUILD_TRADES, DESIGN_SERVICES, type CreateProjectInput } from './designbuild.schema.js';
+import { fmt } from '../../shared/utils/message.js';
 
 type Profile = typeof proProfiles.$inferSelect;
 export type Rubric = 'design' | 'build';
@@ -256,7 +257,7 @@ export async function submitProfile(db: Db, userId: string, profileId: string) {
 export async function addProPhotos(db: Db, userId: string, profileId: string, files: { buffer: Buffer; caption?: string | undefined }[]) {
   const p = await profileForMember(db, userId, profileId, true);
   const [{ n }] = (await db.select({ n: count() }).from(proPhotos).where(eq(proPhotos.profileId, p.id))) as [{ n: number }];
-  if (n + files.length > MAX_PORTFOLIO_PHOTOS) throw AppError.badRequest('TOO_MANY_PHOTOS', `${MAX_PORTFOLIO_PHOTOS} photos maximum.`);
+  if (n + files.length > MAX_PORTFOLIO_PHOTOS) throw AppError.badRequest('TOO_MANY_PHOTOS', fmt('{max} photos maximum.', { max: MAX_PORTFOLIO_PHOTOS }));
   const processed = await Promise.all(files.map((f) => processImage(f.buffer)));
   const rows = [];
   for (const [i, img] of processed.entries()) {
@@ -621,7 +622,7 @@ export async function forwardProject(db: Db, staffId: string, requestId: string,
   if (profiles.length !== ids.length) throw AppError.badRequest('INVALID_PROFILES', 'Professionnel introuvable, non publié ou hors rubrique.');
   const existing = await db.select({ profileId: projectForwards.profileId }).from(projectForwards).where(eq(projectForwards.requestId, requestId));
   const fresh = profiles.filter((p) => !existing.some((e) => e.profileId === p.id));
-  if (existing.length + fresh.length > max) throw AppError.badRequest('TOO_MANY_FORWARDS', `${max} professionnels maximum par demande.`);
+  if (existing.length + fresh.length > max) throw AppError.badRequest('TOO_MANY_FORWARDS', fmt('{max} professionnels maximum par demande.', { max }));
   if (fresh.length === 0) return [];
   const contactShared = !!row.partnerConsentAt;
   const created = await db.transaction(async (tx) => {

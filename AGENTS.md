@@ -65,7 +65,7 @@ Chaîne obligatoire : **route → validation Zod → contrôleur → service →
 - Upload : type détecté par le contenu (pas le MIME du navigateur), images réencodées, **SVG interdits**, nom en UUID, en-tête `nosniff`, servis hors du domaine des cookies.
 - Aucune donnée personnelle transmise à un partenaire sans consentement explicite et horodaté pour ce partenaire.
 - Contenu riche saisi dans l'admin : nettoyé (sanitize) avant stockage ou affichage.
-- Erreurs : `AppError` ; jamais de message technique renvoyé au client en production.
+- Erreurs : `AppError` ; jamais de message technique renvoyé au client en production. Message à variables : `fmt('… {x} …', { x })` (jamais `${…}`). Après tout ajout ou changement de message : `npx tsx scripts/errors-extract.ts --write` (le texte devient modifiable dans l'admin, test en CI).
 - Secrets : uniquement dans `.env` (jamais commité) ; `.env.example` commité et tenu à jour. Ne jamais demander ni écrire une clé dans le chat ou le code.
 - Mise à jour d'enregistrements : jamais de colonnes construites depuis les clés d'un objet reçu ; passer par le schéma Zod (objets stricts) puis Drizzle.
 

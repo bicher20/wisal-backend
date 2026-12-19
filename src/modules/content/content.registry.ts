@@ -1,6 +1,7 @@
 import { APPLICATION_STATUSES, BENEFITS, EXPERIENCE_LEVELS, SALARY_PERIODS, SCHEDULES } from '../career/career.schema.js';
 import { ORDER_STATUSES as LAB_ORDER_STATUSES } from '../lab/lab.constants.js';
 import { REVENUE_RANGES } from '../transfer/transfer.schema.js';
+import { ERROR_MESSAGES } from './errors.generated.js';
 
 /**
  * Dictionnaire du site : libellés et listes visibles par les utilisateurs, modifiables par l'équipe Wisal (« rien en dur »).
@@ -15,46 +16,9 @@ import { REVENUE_RANGES } from '../transfer/transfer.schema.js';
  * - La logique (machine à états, valeurs acceptées par l'API) reste dans le code ; seuls les textes affichés changent.
  */
 
-export type ListItemDefault = { value: string; label: string; description?: string };
-type Base = { key: string; group: GroupKey; label: string; help?: string; /** page où le texte est visible (lien « Voir sur le site ») */ path?: string };
-export type TextDef = Base & { kind: 'text'; default: string; max: number; multiline?: boolean; vars?: string[] };
-export type ListDef = Base & { kind: 'list'; mode: 'labels' | 'hideable' | 'free'; withDescription?: boolean; default: ListItemDefault[]; maxItems?: number };
-export type ContentDef = TextDef | ListDef;
-
-export const GROUPS = {
-  navigation: 'Menus et navigation',
-  footer: 'Pied de page',
-  rubrics: 'Rubriques',
-  statuses: 'Statuts',
-  options: 'Listes d’options',
-  account: 'Inscription et compte',
-  payment: 'Paiement',
-  pages: 'Textes des pages de rubrique',
-} as const;
-export type GroupKey = keyof typeof GROUPS;
-
-const fromRecord = (r: Record<string, string>): ListItemDefault[] => Object.entries(r).map(([value, label]) => ({ value, label }));
-const withHints = (r: Record<string, [string, string?]>): ListItemDefault[] =>
-  Object.entries(r).map(([value, [label, description]]) => (description ? { value, label, description } : { value, label }));
-
-const text = (key: string, group: GroupKey, label: string, def: string, opts: Partial<Pick<TextDef, 'max' | 'multiline' | 'vars' | 'help' | 'path'>> = {}): TextDef => ({
-  kind: 'text',
-  key,
-  group,
-  label,
-  default: def,
-  max: opts.max ?? 300,
-  ...opts,
-});
-const list = (key: string, group: GroupKey, label: string, mode: ListDef['mode'], def: ListItemDefault[], opts: Partial<Pick<ListDef, 'withDescription' | 'help' | 'path' | 'maxItems'>> = {}): ListDef => ({
-  kind: 'list',
-  key,
-  group,
-  label,
-  mode,
-  default: def,
-  ...opts,
-});
+export * from './content.defs.js';
+import { fromRecord, list, text, withHints, type ContentDef, type TextDef } from './content.defs.js';
+import { MORE_DEFS } from './content.registry.more.js';
 
 /** Les 12 rubriques : mêmes libellés que le site (src/lib/rubrics.ts), adresses et clés techniques inchangées. */
 const RUBRICS_DEFAULT = withHints({
@@ -169,9 +133,8 @@ export const CONTENT_DEFS: ContentDef[] = [
   text('paiement.rembourse', 'payment', 'Paiement remboursé : titre', 'Paiement remboursé', { max: 80 }),
   // ------------------------------------------------------------ Textes des pages (mise en page propre à la page)
   text('finance.objets_titre', 'pages', 'Financement : titre de la liste « Ce que nous finançons »', 'Ce que nous finançons', { max: 80, path: '/finance' }),
-  text('candidats.etiquette', 'pages', 'Espace candidats : étiquette au-dessus du titre', 'Espace candidats', { max: 60, path: '/candidats' }),
-  text('candidats.titre', 'pages', 'Espace candidats : titre principal', 'Votre prochain poste dans le dentaire commence ici.', { max: 120, path: '/candidats' }),
-  text('candidats.texte', 'pages', 'Espace candidats : texte d’introduction', 'Un espace dédié pour chercher un emploi ou un stage, envoyer votre CV et suivre vos candidatures, avec un profil visible seulement par les recruteurs que vous choisissez.', { max: 400, multiline: true, path: '/candidats' }),
+  // Espace candidats : la page est composée de blocs (Contenus > Pages et blocs > Espace candidats) ; restent ici
+  // les textes du bloc « Contenu de la rubrique » (les deux encadrés d'entrée).
   list(
     'candidats.profils',
     'pages',
@@ -184,73 +147,46 @@ export const CONTENT_DEFS: ContentDef[] = [
     { withDescription: true, path: '/candidats' },
   ),
   list('candidats.liens', 'pages', 'Espace candidats : lien sous chaque encadré', 'labels', fromRecord({ candidate: 'Voir les offres d’emploi', student: 'Découvrir le Campus' }), { path: '/candidats' }),
-  text('candidats.etapes_titre', 'pages', 'Espace candidats : titre des étapes', 'Comment ça marche', { max: 80, path: '/candidats' }),
-  text('candidats.etape', 'pages', 'Espace candidats : numéro d’étape', 'Étape {n}', { max: 30, vars: ['n'], path: '/candidats' }),
-  list(
-    'candidats.etapes',
-    'pages',
-    'Espace candidats : les 4 étapes (l’icône suit la position)',
-    'labels',
-    withHints({
-      profil: ['Créez votre profil', 'Métier, expérience, villes souhaitées et CV. Deux minutes suffisent.'],
-      offres: ['Trouvez les offres', 'CDI, CDD, remplacements, vacations, stages : filtrez par ville et par métier.'],
-      postuler: ['Postulez en un clic', 'Votre profil et votre CV partent directement au recruteur.'],
-      suivi: ['Suivez vos candidatures', 'Reçue, vue, entretien… vous voyez où en est chaque candidature.'],
-    }),
-    { withDescription: true, path: '/candidats' },
-  ),
-  text('candidats.confidentialite', 'pages', 'Espace candidats : phrase sur la confidentialité du profil', 'Par défaut, seuls les recruteurs auxquels vous postulez voient votre profil. Vous pouvez choisir d’apparaître de façon anonyme dans la CVthèque des cabinets.', { max: 400, multiline: true, path: '/candidats' }),
-  text('candidats.recruteur', 'pages', 'Espace candidats : question aux recruteurs', 'Vous recrutez ?', { max: 60, path: '/candidats' }),
-  text('candidats.recruteur_lien', 'pages', 'Espace candidats : lien pour les recruteurs', 'Publiez une offre et consultez la CVthèque', { max: 100, path: '/candidats' }),
+  // Aménagement et Travaux : pages composées de blocs (Pages et blocs) ; restent ici les textes de l'annuaire et de la demande
   ...(['design', 'build'] as const).flatMap((r) => {
     const name = r === 'design' ? 'Aménagement' : 'Travaux';
     const path = `/${r}`;
-    const d =
-      r === 'design'
-        ? {
-            title: 'Concevez votre cabinet dentaire avec des architectes qui connaissent le métier',
-            text: 'Décrivez votre projet en deux minutes. L’équipe Wisal le lit, choisit les architectes ou designers vérifiés les plus adaptés et vous transmet leurs propositions.',
-            request: 'Décrire mon projet',
-            pros: 'architectes et designers de cabinets',
-            steps: withHints({
-              demande: ['Décrivez votre projet', 'Surface, fauteuils, budget, ville et délai. Sans compte si vous le souhaitez.'],
-              selection: ['Wisal sélectionne', 'Un conseiller vérifie la demande et la transmet aux professionnels adaptés, avec votre accord pour vos coordonnées.'],
-              propositions: ['Comparez les propositions', 'Devis et délais arrivent dans votre espace, au même endroit.'],
-            }),
-          }
-        : {
-            title: 'Vos travaux de cabinet dentaire, par des entreprises habituées aux contraintes du dentaire',
-            text: 'Plomberie dentaire, électricité, radioprotection, climatisation, menuiserie : une seule demande, et l’équipe Wisal la transmet aux entreprises vérifiées de votre ville.',
-            request: 'Demander des devis',
-            pros: 'entreprises de travaux',
-            steps: withHints({
-              demande: ['Demandez vos devis', 'Corps de métier, surface, délai. Avec un compte, joignez plans et photos.'],
-              selection: ['Wisal transmet', 'Un conseiller choisit les entreprises adaptées. Vos coordonnées ne partent qu’avec votre accord.'],
-              propositions: ['Recevez des devis PDF', 'Chaque entreprise répond dans votre espace ; vous comparez et décidez.'],
-            }),
-          };
     return [
-      text(`${r}.titre`, 'pages', `${name} : titre principal`, d.title, { max: 160, path }),
-      text(`${r}.texte`, 'pages', `${name} : texte d’introduction`, d.text, { max: 400, multiline: true, path }),
-      text(`${r}.bouton`, 'pages', `${name} : bouton de demande`, d.request, { max: 40, path }),
-      text(`${r}.pros`, 'pages', `${name} : nom des professionnels (titre de l’annuaire « Les … »)`, d.pros, { max: 80, path }),
-      list(`${r}.etapes`, 'pages', `${name} : les 3 étapes`, 'labels', d.steps, { withDescription: true, path }),
-      text(`${r}.pro_titre`, 'pages', `${name} : question aux professionnels (bas de page)`, r === 'design' ? 'Vous êtes architecte ou designer ?' : 'Vous êtes une entreprise de travaux ?', { max: 80, path }),
+      text(`${r}.bouton`, 'pages', `${name} : nom de la demande (fil d’Ariane de la demande, annuaire vide)`, r === 'design' ? 'Décrire mon projet' : 'Demander des devis', { max: 40, path }),
+      text(`${r}.pros`, 'pages', `${name} : nom des professionnels (titre de l’annuaire « Les … »)`, r === 'design' ? 'architectes et designers de cabinets' : 'entreprises de travaux', { max: 80, path }),
     ];
   }),
-  text('designbuild.voir_pros', 'pages', 'Aménagement et Travaux : bouton vers l’annuaire', 'Voir les professionnels', { max: 40, path: '/design' }),
-  list(
-    'designbuild.garanties',
-    'pages',
-    'Aménagement et Travaux : les 3 garanties à droite du titre',
-    'labels',
-    fromRecord({ verifies: 'Professionnels vérifiés par l’équipe Wisal', conseiller: 'Un conseiller suit votre demande', gratuit: 'Gratuit et sans engagement pour les dentistes' }),
-    { path: '/design' },
-  ),
-  text('designbuild.etapes_titre', 'pages', 'Aménagement et Travaux : titre des étapes', 'Comment ça marche', { max: 80, path: '/design' }),
   text('designbuild.annuaire_titre', 'pages', 'Aménagement et Travaux : titre de l’annuaire', 'Les {pros}', { max: 80, vars: ['pros'], path: '/design' }),
-  text('designbuild.pro_texte', 'pages', 'Aménagement et Travaux : texte pour les professionnels', 'Créez votre profil gratuitement, montrez vos réalisations de cabinets dentaires et recevez des demandes qualifiées, transmises par l’équipe Wisal.', { max: 300, multiline: true, path: '/design' }),
-  text('designbuild.pro_bouton', 'pages', 'Aménagement et Travaux : bouton pour les professionnels', 'Créer mon profil professionnel', { max: 40, path: '/design' }),
+  text('commun.etape', 'pages', 'Blocs « Étapes » : numéro d’étape (numérotation « Étape n »)', 'Étape {n}', { max: 30, vars: ['n'] }),
+  text('blocs.faq_titre', 'pages', 'Blocs « Questions fréquentes » : titre si le bloc n’en a pas', 'Questions fréquentes', { max: 80 }),
+  text('blocs.source', 'pages', 'Blocs « Chiffres » : mention de la source', 'Source : {source}', { max: 60, vars: ['source'] }),
 ];
 
+/** Noms lisibles des modules de l'API (libellé des messages d'erreur dans l'admin). */
+const MODULE_LABELS: Record<string, string> = {
+  academy: 'Formation', account: 'Compte', admin: 'Admin', 'admin-content': 'Admin (contenus)', ads: 'Publicité', alerts: 'Alertes', auth: 'Connexion et inscription',
+  authz: 'Droits', career: 'Emploi', chat: 'Messagerie', cms: 'Pages', commun: 'Commun', content: 'Libellés', credits: 'Crédits', designbuild: 'Aménagement et travaux',
+  documents: 'Documents', emails: 'E-mails', equip: 'Équipement', finance: 'Financement', geo: 'Cartes et adresses', immo: 'Immobilier', lab: 'Laboratoires', leads: 'Demandes',
+  listings: 'Annonces', media: 'Actualités', mediatheque: 'Médiathèque', mfa: 'Double authentification', moderation: 'Modération', newsletter: 'Lettre d’information',
+  notifications: 'Notifications', organizations: 'Structures', payments: 'Paiements', promotions: 'Mises en avant', seo: 'Référencement', settings: 'Réglages', supply: 'Fournitures',
+  tags: 'Tags', taxonomy: 'Catégories', 'team-notifications': 'Notifications équipe', transfer: 'Cession', uploads: 'Fichiers',
+};
+
+/**
+ * Messages d'erreur métier (AppError) : une clé par texte, générée depuis le code (scripts/errors-extract.ts).
+ * L'API les traduit au moment de répondre ; le code d'erreur (`code`) reste stable pour le site et les intégrations.
+ */
+export const ERROR_DEFS: TextDef[] = ERROR_MESSAGES.map((e) =>
+  text(e.key, 'errors', `${e.modules.map((m) => MODULE_LABELS[m] ?? m).join(', ')} — ${e.codes.join(', ')}`, e.message, {
+    max: 400,
+    multiline: true,
+    vars: e.vars,
+    public: false,
+    help: `Message montré à l’utilisateur quand l’API refuse l’action (code technique ${e.codes.join(', ')}, inchangé).${e.vars.length ? ' Les variables {…} sont remplacées par les valeurs du moment.' : ''}`,
+  }),
+);
+CONTENT_DEFS.push(...MORE_DEFS, ...ERROR_DEFS);
+
 export const CONTENT_INDEX = new Map(CONTENT_DEFS.map((d) => [d.key, d]));
+/** Message par défaut (gabarit) → clé du dictionnaire. */
+export const ERROR_KEY_BY_MESSAGE = new Map(ERROR_MESSAGES.map((e) => [e.message, e.key]));

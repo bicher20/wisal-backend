@@ -273,6 +273,7 @@ export async function createListingForOwner(
   const owner = await ownerOr400(db, input.ownerId);
   const schemas = rubricSchemas[input.rubric];
   const { tags: tagSlugs, ...data } = schemas.create.parse(input.data) as Parameters<typeof createListing>[3] & { tags?: string[] };
+  // erreur-dynamique : message de l'écran équipe (création pour un client), propre à chaque rubrique
   if (!schemas.ownerTypes.has(owner.accountType)) throw AppError.badRequest('OWNER_TYPE', schemas.ownerTypesMessage);
   if (input.rubric === 'transfer' && ((data.transaction === 'wanted') !== (owner.accountType === 'buyer'))) {
     throw AppError.badRequest('INVALID_TRANSACTION', 'Un praticien publie une cession, un repreneur publie une recherche.');

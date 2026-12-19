@@ -8,6 +8,7 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
 import { processImage } from '../uploads/images.js';
 import { processVideo } from './video.js';
+import { fmt } from '../../shared/utils/message.js';
 
 type Asset = typeof mediaAssets.$inferSelect;
 export const MEDIA_KEY_RE = /cms\/[0-9a-f-]{36}/g;
@@ -136,7 +137,7 @@ async function removeFiles(a: Pick<Asset, 'key' | 'kind'>) {
 export async function deleteAsset(db: Db, id: string, actorId: string) {
   const a = await getAsset(db, id);
   const u = await usagesOf(db, a.key);
-  if (u.count) throw AppError.conflict('MEDIA_IN_USE', `Média utilisé (${u.count} page${u.count > 1 ? 's' : ''}) : retirez-le de ces pages ou remplacez-le.`);
+  if (u.count) throw AppError.conflict('MEDIA_IN_USE', u.count > 1 ? fmt('Média utilisé ({n} pages) : retirez-le de ces pages ou remplacez-le.', { n: u.count }) : fmt('Média utilisé ({n} page) : retirez-le de ces pages ou remplacez-le.', { n: u.count }));
   await db.delete(mediaAssets).where(eq(mediaAssets.id, id));
   await removeFiles(a);
   await audit(db, { actorId, action: 'media.deleted', targetType: 'media', targetId: id, meta: { key: a.key } });

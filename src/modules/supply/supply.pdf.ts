@@ -1,8 +1,10 @@
 /**
  * Reçu de commande et devis en PDF (pdfkit : JavaScript pur, sans navigateur, maintenu).
- * Police Helvetica intégrée : couvre les accents français ; les mentions légales du vendeur viennent des paramètres.
+ * Police Helvetica intégrée : couvre les accents français ; les mentions légales du vendeur viennent des paramètres,
+ * les textes du document du dictionnaire (Libellés et listes > Documents PDF).
  */
 import PDFDocument from 'pdfkit';
+import { textOf } from '../content/content.service.js';
 import { vatBreakdown, vatLabel } from './supply.pricing.js';
 
 const NAVY = '#02315F';
@@ -33,7 +35,7 @@ export type PdfDoc = {
 
 export function renderPdf(d: PdfDoc): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ size: 'A4', margin: 48, info: { Title: `${d.kind === 'quote' ? 'Devis' : 'Reçu'} ${d.number}`, Author: d.seller.name } });
+    const doc = new PDFDocument({ size: 'A4', margin: 48, info: { Title: textOf(d.kind === 'quote' ? 'pdf.devis.document' : 'pdf.recu.document', { numero: d.number }), Author: d.seller.name } });
     const chunks: Buffer[] = [];
     doc.on('data', (c: Buffer) => chunks.push(c));
     doc.on('end', () => resolve(Buffer.concat(chunks)));
@@ -43,12 +45,12 @@ export function renderPdf(d: PdfDoc): Promise<Buffer> {
     doc.fillColor(GREY).font('Helvetica').fontSize(9).text(d.seller.legalMentions, { width: 280 });
     if (d.seller.contactEmail || d.seller.contactPhone) doc.text([d.seller.contactEmail, d.seller.contactPhone].filter(Boolean).join(' · '));
 
-    doc.fillColor(BLUE).font('Helvetica-Bold').fontSize(16).text(d.kind === 'quote' ? 'DEVIS' : 'REÇU DE COMMANDE', 350, 48, { width: 197, align: 'right' });
-    doc.fillColor(NAVY).font('Helvetica').fontSize(10).text(`N° ${d.number}`, 350, 70, { width: 197, align: 'right' }).text(`Date : ${date(d.issuedAt)}`, { width: 197, align: 'right' });
-    if (d.validUntil) doc.text(`Valable jusqu’au ${date(d.validUntil)}`, { width: 197, align: 'right' });
+    doc.fillColor(BLUE).font('Helvetica-Bold').fontSize(16).text(textOf(d.kind === 'quote' ? 'pdf.devis.titre' : 'pdf.recu.titre'), 350, 48, { width: 197, align: 'right' });
+    doc.fillColor(NAVY).font('Helvetica').fontSize(10).text(textOf('pdf.numero', { numero: d.number }), 350, 70, { width: 197, align: 'right' }).text(textOf('pdf.date', { date: date(d.issuedAt) }), { width: 197, align: 'right' });
+    if (d.validUntil) doc.text(textOf('pdf.validite', { date: date(d.validUntil) }), { width: 197, align: 'right' });
 
     let y = 150;
-    doc.font('Helvetica-Bold').fontSize(10).fillColor(NAVY).text('Client', 48, y);
+    doc.font('Helvetica-Bold').fontSize(10).fillColor(NAVY).text(textOf('pdf.client'), 48, y);
     doc.font('Helvetica').fillColor('#0E2238').text([d.customer.name, d.customer.email, d.customer.phone, d.customer.address, d.customer.city].filter(Boolean).join('\n'), 48, y + 14, { width: 300 });
 
     y = 250;
@@ -56,11 +58,11 @@ export function renderPdf(d: PdfDoc): Promise<Buffer> {
     doc.rect(48, y, 499, 20).fill('#E6F0F8');
     doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(9);
     doc
-      .text('Désignation', cols.name + 6, y + 6)
-      .text('TVA', cols.vat, y + 6, { width: 44, align: 'right' })
-      .text('Qté', cols.qty, y + 6, { width: 40, align: 'right' })
-      .text('P.U. TTC', cols.unit, y + 6, { width: 80, align: 'right' })
-      .text('Total TTC', cols.total, y + 6, { width: 71, align: 'right' });
+      .text(textOf('pdf.col.designation'), cols.name + 6, y + 6)
+      .text(textOf('pdf.col.tva'), cols.vat, y + 6, { width: 44, align: 'right' })
+      .text(textOf('pdf.col.qte'), cols.qty, y + 6, { width: 40, align: 'right' })
+      .text(textOf('pdf.col.pu'), cols.unit, y + 6, { width: 80, align: 'right' })
+      .text(textOf('pdf.col.total'), cols.total, y + 6, { width: 71, align: 'right' });
     y += 26;
     doc.font('Helvetica').fillColor('#0E2238');
     for (const l of d.lines) {
@@ -68,7 +70,7 @@ export function renderPdf(d: PdfDoc): Promise<Buffer> {
         doc.addPage();
         y = 48;
       }
-      const label = `${l.productName} — ${l.variantLabel}\nRéf. ${l.sku}`;
+      const label = `${l.productName} — ${l.variantLabel}\n${textOf('pdf.ref', { sku: l.sku })}`;
       const h = Math.max(24, doc.heightOfString(label, { width: 225 }) + 6);
       doc.text(label, cols.name + 6, y, { width: 225 });
       doc.text(vatLabel(l.vatRateBp ?? 2000), cols.vat, y, { width: 44, align: 'right' });
@@ -86,23 +88,23 @@ export function renderPdf(d: PdfDoc): Promise<Buffer> {
       doc.addPage();
       y = 48;
     }
-    row('Sous-total TTC', mad(d.subtotalCents));
-    if (d.discountCents) row('Remise', `- ${mad(d.discountCents)}`);
-    if (d.shippingCents !== undefined) row('Livraison', d.shippingCents ? mad(d.shippingCents) : 'Offerte');
+    row(textOf('pdf.sous_total'), mad(d.subtotalCents));
+    if (d.discountCents) row(textOf('pdf.remise'), `- ${mad(d.discountCents)}`);
+    if (d.shippingCents !== undefined) row(textOf('pdf.livraison'), d.shippingCents ? mad(d.shippingCents) : textOf('pdf.livraison_offerte'));
     // Ventilation HT / TVA par taux (prix TTC) : obligatoire sur les factures et reçus au Maroc
     const vat = vatBreakdown(d.lines, d.discountCents ?? 0, d.shippingCents ?? 0, d.shippingVatRateBp);
-    row('Total HT', mad(vat.totalHtCents));
-    for (const r of vat.rates) row(`TVA ${vatLabel(r.rateBp)}${vat.rates.length > 1 ? ` (base ${mad(r.htCents)})` : ''}`, mad(r.vatCents));
-    row(d.kind === 'quote' ? 'Total TTC estimé (hors livraison)' : 'Total TTC', mad(d.totalCents), true);
+    row(textOf('pdf.total_ht'), mad(vat.totalHtCents));
+    for (const r of vat.rates) row(vat.rates.length > 1 ? textOf('pdf.tva_base', { taux: vatLabel(r.rateBp), base: mad(r.htCents) }) : textOf('pdf.tva', { taux: vatLabel(r.rateBp) }), mad(r.vatCents));
+    row(textOf(d.kind === 'quote' ? 'pdf.total_devis' : 'pdf.total_ttc'), mad(d.totalCents), true);
     if (d.paymentLabel) {
       y += 6;
-      doc.font('Helvetica').fontSize(9).fillColor(GREY).text(`Paiement : ${d.paymentLabel}`, 48, y);
+      doc.font('Helvetica').fontSize(9).fillColor(GREY).text(textOf('pdf.paiement', { mode: d.paymentLabel }), 48, y);
     }
     doc
       .font('Helvetica')
       .fontSize(8)
       .fillColor(GREY)
-      .text(d.kind === 'quote' ? 'Devis établi à partir des prix en vigueur ; les frais de livraison sont calculés à la commande selon la ville.' : 'Document généré par Wisal.ma. Conservez-le avec votre numéro de commande.', 48, 780, { width: 499, align: 'center' });
+      .text(textOf(d.kind === 'quote' ? 'pdf.devis.pied' : 'pdf.recu.pied'), 48, 780, { width: 499, align: 'center' });
     doc.end();
   });
 }

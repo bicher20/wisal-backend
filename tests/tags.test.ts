@@ -8,7 +8,11 @@ import { seedVocabulary } from './vocab.js';
 
 beforeEach(async () => {
   await resetDb();
-  await db.execute(sql`truncate tags, taxonomy_terms, crm_labels cascade`);
+  await db.execute(sql`truncate tags, crm_labels cascade`);
+  // Catégories des catalogues (Équipement, Fournitures, Actualités) gardées : produits et articles y sont rattachés (#50)
+  await db.execute(sql`update taxonomy_terms set merged_into_id = null where scheme not in ('equip.category', 'supply.category', 'media.category')`);
+  await db.execute(sql`delete from taxonomy_terms where parent_id is not null and scheme not in ('equip.category', 'supply.category', 'media.category')`);
+  await db.execute(sql`delete from taxonomy_terms where scheme not in ('equip.category', 'supply.category', 'media.category')`);
   await seedVocabulary();
 });
 

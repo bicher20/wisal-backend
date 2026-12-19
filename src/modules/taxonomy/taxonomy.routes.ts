@@ -23,6 +23,8 @@ const termInput = z.strictObject({
   slug: slug.optional(),
   code: z.string().regex(/^[a-z0-9_]{1,60}$/, 'Code : minuscules, chiffres et _.').optional(),
   parentId: z.uuid().nullable().optional(),
+  /** Champs propres à la liste (ex. coefficient de prix), contrôlés selon le registre */
+  extra: z.record(z.string().max(40), z.union([z.number(), z.null()])).optional(),
 });
 const termUpdate = termInput.omit({ code: true, parentId: true }).partial();
 

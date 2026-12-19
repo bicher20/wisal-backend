@@ -10,6 +10,7 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
 import { normalizeTag, tagSlug } from './tags.normalize.js';
 import { FACETS_BY_TARGET, MAX_TAGS, TAG_FACETS, TAG_PAGE_MIN_CONTENT, type PublicTarget, type TagFacet, type TagTarget } from './tags.schema.js';
+import { fmt } from '../../shared/utils/message.js';
 
 export type Tag = typeof tags.$inferSelect;
 export type TagChip = { slug: string; label: string; facet: TagFacet };
@@ -109,7 +110,7 @@ export async function tagFilterConditions(db: DbOrTx, target: TagTarget, slugs: 
  */
 export async function resolveUserTags(db: DbOrTx, target: TagTarget, slugs: string[]): Promise<Tag[]> {
   if (!slugs.length) return [];
-  if (slugs.length > MAX_TAGS) throw AppError.badRequest('TOO_MANY_TAGS', `${MAX_TAGS} tags au maximum.`);
+  if (slugs.length > MAX_TAGS) throw AppError.badRequest('TOO_MANY_TAGS', fmt('{max} tags au maximum.', { max: MAX_TAGS }));
   const found = await resolveSlugs(db, slugs);
   const allowed = FACETS_BY_TARGET[target];
   const bad = found.filter((t) => !allowed.includes(t.facet));
@@ -145,11 +146,11 @@ export async function resolveStaffTags(db: DbOrTx, target: TagTarget, inputs: st
       out.set(pick.id, pick);
       continue;
     }
-    if (candidates.length) throw AppError.badRequest('TAG_ARCHIVED', `Le tag « ${candidates[0]!.labelFr} » est archivé : restaurez-le dans Contenus > Tags.`);
+    if (candidates.length) throw AppError.badRequest('TAG_ARCHIVED', fmt('Le tag « {tag} » est archivé : restaurez-le dans Contenus > Tags.', { tag: candidates[0]!.labelFr }));
     const created = await insertTag(db, { labelFr: raw.trim(), facet: defaultFacet }, actorId);
     out.set(created.id, created);
   }
-  if (out.size > MAX_TAGS) throw AppError.badRequest('TOO_MANY_TAGS', `${MAX_TAGS} tags au maximum.`);
+  if (out.size > MAX_TAGS) throw AppError.badRequest('TOO_MANY_TAGS', fmt('{max} tags au maximum.', { max: MAX_TAGS }));
   return [...out.values()];
 }
 
@@ -356,7 +357,7 @@ async function assertNoDuplicate(db: DbOrTx, facet: TagFacet, norm: string, exce
     .select({ labelFr: tags.labelFr, status: tags.status })
     .from(tags)
     .where(and(eq(tags.facet, facet), or(eq(tags.norm, norm), sql`${norm} = any(${tags.synonyms})`), exceptId ? ne(tags.id, exceptId) : undefined));
-  if (dup) throw AppError.conflict('TAG_EXISTS', `Ce tag existe déjà dans cette facette : « ${dup.labelFr} »${dup.status === 'archived' ? ' (archivé)' : ''}.`);
+  if (dup) throw AppError.conflict('TAG_EXISTS', dup.status === 'archived' ? fmt('Ce tag existe déjà dans cette facette : « {tag} » (archivé).', { tag: dup.labelFr }) : fmt('Ce tag existe déjà dans cette facette : « {tag} ».', { tag: dup.labelFr }));
 }
 
 const normSynonyms = (list: string[] | undefined, own: string) => [...new Set((list ?? []).map(normalizeTag).filter((s) => s && s !== own))];
@@ -451,7 +452,7 @@ export async function setStatus(db: Db, id: string, status: 'active' | 'archived
 export async function deleteTag(db: Db, id: string, actorId: string) {
   await getTagOr404(db, id);
   const [{ n }] = (await db.select({ n: sql<number>`count(*)::int` }).from(tagLinks).where(eq(tagLinks.tagId, id))) as [{ n: number }];
-  if (n > 0) throw AppError.conflict('TAG_IN_USE', `Ce tag est utilisé ${n} fois : archivez-le ou fusionnez-le.`);
+  if (n > 0) throw AppError.conflict('TAG_IN_USE', fmt('Ce tag est utilisé {n} fois : archivez-le ou fusionnez-le.', { n }));
   await db.update(tags).set({ mergedIntoId: null }).where(eq(tags.mergedIntoId, id));
   await db.delete(tags).where(eq(tags.id, id));
   await audit(db, { actorId, action: 'tag.deleted', targetType: 'tag', targetId: id });

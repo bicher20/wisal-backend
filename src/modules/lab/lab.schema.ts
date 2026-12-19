@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ALL_TEETH, MATERIALS, MOROCCAN_CITIES, SHADE_SYSTEMS, WORK_TYPES } from './lab.constants.js';
+import { ALL_TEETH, MATERIALS, SHADE_SYSTEMS, WORK_TYPES } from './lab.constants.js';
 
 /** « Fatima Zahra » ou « Bennani Karim » : deux mots alphabétiques ou plus → probablement un nom complet. */
 export function looksLikeFullName(v: string): boolean {
@@ -89,4 +89,3 @@ export const ordersQuery = z.object({
   page: z.coerce.number().int().min(1).max(500).default(1),
 });
 
-export const CITY_SUGGESTIONS = MOROCCAN_CITIES;

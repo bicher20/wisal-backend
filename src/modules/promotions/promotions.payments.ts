@@ -15,6 +15,7 @@ import { assertCanEdit, getListingOr404 } from '../listings/listings.service.js'
 import { notify } from '../notifications/notifications.service.js';
 import { createPayment, hasLivePayment, isCardPaymentAvailable, registerPayable } from '../payments/payments.service.js';
 import { getSetting } from '../settings/settings.service.js';
+import { fmt } from '../../shared/utils/message.js';
 
 const DAY = 86_400_000;
 
@@ -50,7 +51,7 @@ export async function buyPromotion(db: Db, userId: string, listingId: string, of
     }
     const end = new Date((await nextStart(tx, listingId)).getTime() + offer.days * DAY);
     if (end > l.expiresAt) {
-      throw AppError.conflict('LISTING_EXPIRES_SOON', `Votre annonce expire avant la fin de la mise en avant (${offer.days} jours) : prolongez-la d’abord.`);
+      throw AppError.conflict('LISTING_EXPIRES_SOON', fmt('Votre annonce expire avant la fin de la mise en avant ({jours} jours) : prolongez-la d’abord.', { jours: offer.days }));
     }
     const [o] = await tx
       .insert(promotionOrders)

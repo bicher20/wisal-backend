@@ -2,6 +2,7 @@ import type { ErrorRequestHandler, RequestHandler } from 'express';
 import multer from 'multer';
 import { ZodError } from 'zod';
 import { isProd } from '../../config/env.js';
+import { errorMessage } from '../../modules/content/content.service.js';
 import { AppError } from '../utils/AppError.js';
 import { logger } from '../utils/logger.js';
 
@@ -9,9 +10,18 @@ export const notFound: RequestHandler = (_req, _res, next) => {
   next(AppError.notFound('Route introuvable.'));
 };
 
+/** Texte affiché : celui rédigé par l'équipe dans l'admin (Messages d'erreur), sinon le texte du code. */
+function shownMessage(err: AppError, acceptLanguage: string | undefined): string {
+  try {
+    return errorMessage(err.template, err.vars, acceptLanguage?.trim().toLowerCase().startsWith('ar') ? 'ar' : 'fr');
+  } catch {
+    return err.message;
+  }
+}
+
 export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
   if (err instanceof AppError) {
-    res.status(err.status).json({ code: err.code, message: err.message, details: err.details });
+    res.status(err.status).json({ code: err.code, message: shownMessage(err, req.headers['accept-language']), details: err.details });
     return;
   }
   if (err instanceof ZodError) {
@@ -20,8 +30,8 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
   }
   if (err instanceof multer.MulterError) {
     // Le même message sert aux photos et aux documents : il indique les deux plafonds
-    const message = err.code === 'LIMIT_FILE_SIZE' ? 'Fichier trop lourd (10 Mo maximum pour une photo, 25 Mo pour un document).' : err.code === 'LIMIT_FILE_COUNT' ? 'Trop de fichiers en une fois (10 maximum).' : 'Envoi de fichier invalide.';
-    res.status(400).json({ code: 'UPLOAD_ERROR', message });
+    const e = AppError.badRequest('UPLOAD_ERROR', err.code === 'LIMIT_FILE_SIZE' ? 'Fichier trop lourd (10 Mo maximum pour une photo, 25 Mo pour un document).' : err.code === 'LIMIT_FILE_COUNT' ? 'Trop de fichiers en une fois (10 maximum).' : 'Envoi de fichier invalide.');
+    res.status(400).json({ code: e.code, message: shownMessage(e, req.headers['accept-language']) });
     return;
   }
   // JSON mal formé envoyé par le client

@@ -17,6 +17,7 @@ import { getSetting } from '../settings/settings.service.js';
 import { processImage } from '../uploads/images.js';
 import { revalidateListings } from './listings.revalidate.js';
 import { defaultSeed, pickFeatured, type PromotionKind } from '../promotions/promotions.service.js';
+import { fmt } from '../../shared/utils/message.js';
 
 export const LISTING_TTL_DAYS = 60;
 export const MAX_PHOTOS = 20;
@@ -215,7 +216,7 @@ export async function archiveListing(db: Db, listing: Listing, actorId: string) 
 
 export async function addPhotos(db: Db, listing: Listing, files: Buffer[]) {
   const [{ n }] = (await db.select({ n: count() }).from(listingPhotos).where(eq(listingPhotos.listingId, listing.id))) as [{ n: number }];
-  if (n + files.length > MAX_PHOTOS) throw AppError.badRequest('TOO_MANY_PHOTOS', `${MAX_PHOTOS} photos maximum par annonce.`);
+  if (n + files.length > MAX_PHOTOS) throw AppError.badRequest('TOO_MANY_PHOTOS', fmt('{max} photos maximum par annonce.', { max: MAX_PHOTOS }));
   const processed = await Promise.all(files.map(processImage)); // tout ou rien : une image refusée annule l'envoi
   const rows = [];
   for (const [i, img] of processed.entries()) {

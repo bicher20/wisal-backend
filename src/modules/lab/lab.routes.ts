@@ -2,6 +2,7 @@ import { cachedTerms } from '../taxonomy/taxonomy.cache.js';
 import { Router } from 'express';
 import multer from 'multer';
 import PDFDocument from 'pdfkit';
+import { listItems, textOf } from '../content/content.service.js';
 import { and, count, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../../db/client.js';
@@ -12,7 +13,7 @@ import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { getDocument, listDocuments, signedLink, storeDocument } from '../documents/documents.service.js';
 import { MAX_IMAGE_BYTES } from '../uploads/images.js';
-import { LAB_MAX_FILE_BYTES, LAB_MAX_FILES_PER_ORDER, MATERIALS, MOROCCAN_CITIES, ORDER_STATUSES, SHADE_SYSTEMS, WORK_CATEGORIES, WORK_TYPES, DECIDUOUS_TEETH, PERMANENT_TEETH } from './lab.constants.js';
+import { LAB_MAX_FILE_BYTES, LAB_MAX_FILES_PER_ORDER, MATERIALS, ORDER_STATUSES, SHADE_SYSTEMS, WORK_CATEGORIES, WORK_TYPES, DECIDUOUS_TEETH, PERMANENT_TEETH } from './lab.constants.js';
 import { cancelSchema, createOrderSchema, directoryQuery, labProfileSchema, messageSchema, ordersQuery, statusSchema } from './lab.schema.js';
 import {
   addLabPhoto,
@@ -34,6 +35,7 @@ import {
   type StaffOrdersQuery,
 } from './lab.service.js';
 import { PLATFORM, requireRelation } from '../authz/authz.service.js';
+import { fmt } from '../../shared/utils/message.js';
 
 /** Wisal Lab : annuaire public, fiches des laboratoires, bons de travail et leur suivi. */
 export const labRouter = Router();
@@ -59,7 +61,8 @@ labRouter.get('/meta', (_req, res) => {
     shadeSystems: SHADE_SYSTEMS,
     statuses: ORDER_STATUSES,
     teeth: { permanent: PERMANENT_TEETH, deciduous: DECIDUOUS_TEETH },
-    cities: MOROCCAN_CITIES,
+    // Liste unique des villes (Libellés et listes > Villes proposées)
+    cities: listItems('villes').map((c) => c.label),
     files: { maxBytes: LAB_MAX_FILE_BYTES, maxPerOrder: LAB_MAX_FILES_PER_ORDER, accepted: ['stl', 'ply', 'pdf', 'jpg', 'png', 'webp'] },
   });
 });
@@ -137,7 +140,7 @@ labRouter.post('/orders/:id/files', requireAuth, validate({ params: id }), fileU
   if (order.status === 'cancelled' || order.status === 'delivered') throw AppError.conflict('ORDER_CLOSED', 'Ce bon de travail est clôturé.');
   if (!req.file) throw AppError.badRequest('NO_FILE', 'Aucun fichier reçu.');
   const [n] = await db.select({ n: count() }).from(documents).where(and(eq(documents.contextType, 'lab_order'), eq(documents.contextId, order.id)));
-  if ((n?.n ?? 0) >= LAB_MAX_FILES_PER_ORDER) throw AppError.badRequest('TOO_MANY_FILES', `${LAB_MAX_FILES_PER_ORDER} fichiers maximum par bon de travail.`);
+  if ((n?.n ?? 0) >= LAB_MAX_FILES_PER_ORDER) throw AppError.badRequest('TOO_MANY_FILES', fmt('{max} fichiers maximum par bon de travail.', { max: LAB_MAX_FILES_PER_ORDER }));
   const doc = await storeDocument(
     db,
     { contextType: 'lab_order', contextId: order.id, buffer: req.file.buffer, originalName: req.file.originalname, uploadedById: req.auth!.userId },
@@ -163,31 +166,31 @@ labRouter.get('/orders/:id/pdf', requireAuth, validate({ params: id }), async (r
     'Content-Disposition': `attachment; filename="bon-de-travail-${o.reference}.pdf"`,
     'Cache-Control': 'private, no-store',
   });
-  const pdf = new PDFDocument({ size: 'A4', margin: 50, info: { Title: `Bon de travail ${o.reference}`, Author: 'Wisal.ma' } });
+  const pdf = new PDFDocument({ size: 'A4', margin: 50, info: { Title: textOf('pdf.bon.document', { reference: o.reference }), Author: 'Wisal.ma' } });
   pdf.pipe(res);
   const navy = '#02315F';
-  pdf.fillColor(navy).font('Helvetica-Bold').fontSize(18).text('Bon de travail — Wisal');
-  pdf.moveDown(0.3).font('Helvetica').fontSize(11).fillColor('#334155').text(`Référence ${o.reference} · créé le ${new Date(o.createdAt).toLocaleDateString('fr-FR', { timeZone: 'Africa/Casablanca' })}`);
+  pdf.fillColor(navy).font('Helvetica-Bold').fontSize(18).text(textOf('pdf.bon.titre'));
+  pdf.moveDown(0.3).font('Helvetica').fontSize(11).fillColor('#334155').text(textOf('pdf.bon.sous_titre', { reference: o.reference, date: new Date(o.createdAt).toLocaleDateString('fr-FR', { timeZone: 'Africa/Casablanca' }) }));
   pdf.moveDown();
   const row = (label: string, value: string | null | undefined) => {
     if (!value) return;
     pdf.font('Helvetica-Bold').fillColor(navy).text(`${label} : `, { continued: true }).font('Helvetica').fillColor('#0e2238').text(value);
   };
-  row('Laboratoire', d.lab ? `${d.lab.name}${d.lab.city ? ` (${d.lab.city})` : ''}` : null);
-  row('Praticien', d.dentist ? `${d.dentist.name}${d.dentist.phone ? ` · ${d.dentist.phone}` : ''}` : null);
-  row('Référence patient', o.patientRef);
-  row('Travail', o.workTypeLabel);
-  row('Dents (FDI)', o.teeth.length ? o.teeth.join(', ') : null);
-  row('Matériau', o.materialLabel);
-  row('Teinte', o.shade ? `${o.shade} (${o.shadeSystem ? SHADE_SYSTEMS[o.shadeSystem as keyof typeof SHADE_SYSTEMS]?.label : ''})` : null);
-  row('Date souhaitée', o.dueDate ? new Date(`${o.dueDate}T12:00:00Z`).toLocaleDateString('fr-FR') : null);
-  row('Étape', o.statusLabel);
+  row(textOf('pdf.bon.laboratoire'), d.lab ? `${d.lab.name}${d.lab.city ? ` (${d.lab.city})` : ''}` : null);
+  row(textOf('pdf.bon.praticien'), d.dentist ? `${d.dentist.name}${d.dentist.phone ? ` · ${d.dentist.phone}` : ''}` : null);
+  row(textOf('pdf.bon.patient'), o.patientRef);
+  row(textOf('pdf.bon.travail'), o.workTypeLabel);
+  row(textOf('pdf.bon.dents'), o.teeth.length ? o.teeth.join(', ') : null);
+  row(textOf('pdf.bon.materiau'), o.materialLabel);
+  row(textOf('pdf.bon.teinte'), o.shade ? `${o.shade} (${o.shadeSystem ? SHADE_SYSTEMS[o.shadeSystem as keyof typeof SHADE_SYSTEMS]?.label : ''})` : null);
+  row(textOf('pdf.bon.date'), o.dueDate ? new Date(`${o.dueDate}T12:00:00Z`).toLocaleDateString('fr-FR') : null);
+  row(textOf('pdf.bon.etape'), o.statusLabel);
   for (const [k, v] of Object.entries(o.details)) row(k, String(v));
   if (o.notes) {
-    pdf.moveDown().font('Helvetica-Bold').fillColor(navy).text('Instructions');
+    pdf.moveDown().font('Helvetica-Bold').fillColor(navy).text(textOf('pdf.bon.instructions'));
     pdf.font('Helvetica').fillColor('#0e2238').text(o.notes);
   }
-  pdf.moveDown(2).fontSize(9).fillColor('#64748b').text('Le patient est désigné par une référence interne du cabinet (loi 09-08 : aucune donnée nominative). Le règlement des travaux se fait directement entre le cabinet et le laboratoire.');
+  pdf.moveDown(2).fontSize(9).fillColor('#64748b').text(textOf('pdf.bon.mention'));
   pdf.end();
 });
 

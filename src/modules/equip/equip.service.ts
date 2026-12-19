@@ -11,6 +11,8 @@ import { CONDITIONS } from './equip.schema.js';
 import { notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { processImage } from '../uploads/images.js';
+import { fmt } from '../../shared/utils/message.js';
+import { createCatalogCategory, resolveCatalogSlug, updateCatalogCategory } from '../taxonomy/catalog.js';
 
 export const MAX_PRODUCT_PHOTOS = 12;
 
@@ -48,6 +50,7 @@ export async function categoryTree(db: Db, includeInactive = false) {
   return roots.map((r) => ({ ...r, children: rows.filter((c) => c.parentId === r.id) }));
 }
 
+/** Catégories du catalogue : termes de la taxonomie (schéma `equip.category`, #50) ; même contrat qu'avant la fusion. */
 export async function upsertCategory(db: Db, input: { parentId: string | null; slug: string; name: string; description?: string | undefined; position: number; coefficient: number | null; active: boolean }, actorId: string, id?: string) {
   if (input.parentId) {
     const [parent] = await db.select().from(equipCategories).where(eq(equipCategories.id, input.parentId));
@@ -56,12 +59,10 @@ export async function upsertCategory(db: Db, input: { parentId: string | null; s
     if (id && input.parentId === id) throw AppError.badRequest('INVALID_PARENT', 'Une catégorie ne peut pas être sa propre parente.');
   }
   const values = { ...input, description: input.description ?? null };
-  const [row] = id
-    ? await db.update(equipCategories).set(values).where(eq(equipCategories.id, id)).returning()
-    : await db.insert(equipCategories).values(values).returning();
-  if (!row) throw AppError.notFound('Catégorie introuvable.');
-  await audit(db, { actorId, action: id ? 'equip.category_updated' : 'equip.category_created', targetType: 'equip_category', targetId: row.id, meta: input });
-  return row;
+  const t = id ? await updateCatalogCategory(db, 'equip.category', id, values, actorId) : await createCatalogCategory(db, 'equip.category', values, actorId);
+  await audit(db, { actorId, action: id ? 'equip.category_updated' : 'equip.category_created', targetType: 'equip_category', targetId: t.id, meta: input });
+  const [row] = await db.select().from(equipCategories).where(eq(equipCategories.id, t.id));
+  return row!;
 }
 
 // ------------------------------------------------------------------ Produits
@@ -119,7 +120,9 @@ export async function searchCatalog(
 ) {
   const where: (SQL | undefined)[] = [eq(products.status, 'published'), await sourceFilter(db)];
   if (f.category) {
-    const [cat] = await db.select().from(equipCategories).where(eq(equipCategories.slug, f.category));
+    // Une ancienne adresse de catégorie fusionnée mène à la catégorie de destination (#50)
+    const term = await resolveCatalogSlug(db, 'equip.category', f.category);
+    const [cat] = term ? await db.select().from(equipCategories).where(eq(equipCategories.id, term.id)) : [];
     if (!cat) return { items: [], total: 0, page: f.page, perPage: f.perPage, pages: 0, brands: [] };
     const children = await db.select({ id: equipCategories.id }).from(equipCategories).where(eq(equipCategories.parentId, cat.id));
     where.push(inArray(products.categoryId, [cat.id, ...children.map((c) => c.id)]));
@@ -257,7 +260,7 @@ export async function getProductOr404(db: DbOrTx, id: string): Promise<Product> 
 
 export async function addProductPhotos(db: Db, product: Product, files: Buffer[]) {
   const [{ n }] = (await db.select({ n: count() }).from(productPhotos).where(eq(productPhotos.productId, product.id))) as [{ n: number }];
-  if (n + files.length > MAX_PRODUCT_PHOTOS) throw AppError.badRequest('TOO_MANY_PHOTOS', `${MAX_PRODUCT_PHOTOS} photos maximum par produit.`);
+  if (n + files.length > MAX_PRODUCT_PHOTOS) throw AppError.badRequest('TOO_MANY_PHOTOS', fmt('{max} photos maximum par produit.', { max: MAX_PRODUCT_PHOTOS }));
   const processed = await Promise.all(files.map(processImage));
   const rows = [];
   for (const [i, img] of processed.entries()) {

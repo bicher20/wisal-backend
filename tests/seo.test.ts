@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/db/client.js';
-import { cmsPages, listings, supplyCategories, supplyProducts, users } from '../src/db/schema.js';
+import { cmsPages, listings, supplyProducts, taxonomyTerms, users } from '../src/db/schema.js';
 import { citySlug } from '../src/modules/seo/seo.service.js';
 import { agent, registeredAgent, resetDb, staffAgent } from './helpers.js';
 import { eq } from 'drizzle-orm';
@@ -53,10 +53,12 @@ describe('SEO : plan du site par rubrique', () => {
   });
 
   it('supply : pages catégories avec au moins un produit actif (sous-catégories comprises), puis fiches produits', async () => {
-    const [hygiene] = await db.insert(supplyCategories).values({ slug: 'hygiene', name: 'Hygiène', position: 1 }).returning();
-    const [gants] = await db.insert(supplyCategories).values({ slug: 'gants', name: 'Gants', parentId: hygiene!.id, position: 1 }).returning();
-    const [empreintes] = await db.insert(supplyCategories).values({ slug: 'empreintes', name: 'Empreintes', position: 2 }).returning();
-    await db.insert(supplyCategories).values({ slug: 'vide', name: 'Vide', position: 3 });
+    // Catégories Fournitures : termes de la taxonomie (schéma « supply.category », #50)
+    const cat = (slug: string, labelFr: string, sortOrder: number, parentId?: string) => db.insert(taxonomyTerms).values({ scheme: 'supply.category', code: slug, slug, labelFr, sortOrder, parentId: parentId ?? null }).returning();
+    const [hygiene] = await cat('hygiene', 'Hygiène', 1);
+    const [gants] = await cat('gants', 'Gants', 1, hygiene!.id);
+    const [empreintes] = await cat('empreintes', 'Empreintes', 2);
+    await cat('vide', 'Vide', 3);
     const old = new Date(Date.now() - 10 * day);
     const recent = new Date(Date.now() - day);
     await db.insert(supplyProducts).values([

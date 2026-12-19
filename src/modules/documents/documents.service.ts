@@ -9,6 +9,7 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { safeEqual } from '../../shared/utils/crypto.js';
 import { logger } from '../../shared/utils/logger.js';
 import { scanBuffer } from './antivirus.js';
+import { fmt } from '../../shared/utils/message.js';
 
 export const MAX_DOCUMENT_BYTES = 25 * 1024 * 1024;
 export const LINK_TTL_SEC = 5 * 60;
@@ -51,7 +52,7 @@ export async function storeDocument(
   opts: { maxBytes?: number; allow3d?: boolean; allowOffice?: boolean } = {},
 ) {
   const maxBytes = opts.maxBytes ?? MAX_DOCUMENT_BYTES;
-  if (input.buffer.length > maxBytes) throw AppError.badRequest('FILE_TOO_LARGE', `Fichier trop lourd (${Math.round(maxBytes / 1024 / 1024)} Mo maximum).`);
+  if (input.buffer.length > maxBytes) throw AppError.badRequest('FILE_TOO_LARGE', fmt('Fichier trop lourd ({max} Mo maximum).', { max: Math.round(maxBytes / 1024 / 1024) }));
   const detected = await fileTypeFromBuffer(input.buffer);
   let type: { mime: string } | undefined = detected;
   let ext = detected ? ALLOWED[detected.mime] : undefined;

@@ -6,7 +6,8 @@ import { requestSiteRevalidation } from '../../shared/revalidate.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
-import { CONTENT_DEFS, CONTENT_INDEX, GROUPS, type ContentDef, type ListDef, type TextDef } from './content.registry.js';
+import { fillMsg } from '../../shared/utils/message.js';
+import { CONTENT_DEFS, CONTENT_INDEX, ERROR_KEY_BY_MESSAGE, GROUPS, type ContentDef, type ListDef, type TextDef } from './content.registry.js';
 
 export const CONTENT_LOCALES = ['fr', 'ar'] as const;
 export type ContentLocale = (typeof CONTENT_LOCALES)[number];
@@ -43,7 +44,12 @@ function textSchema(def: TextDef) {
 
 function listSchema(def: ListDef) {
   const item = z.strictObject({
-    value: def.mode === 'free' ? z.string().trim().regex(/^[a-z0-9_-]{1,40}$/, 'Code en minuscules, chiffres, - ou _.') : z.string(),
+    value:
+      def.mode !== 'free'
+        ? z.string()
+        : def.valuePattern
+          ? z.string().trim().regex(new RegExp(def.valuePattern.regex), def.valuePattern.message)
+          : z.string().trim().regex(/^[a-z0-9_-]{1,40}$/, 'Code en minuscules, chiffres, - ou _.'),
     label: loc(120),
     description: loc(300).optional(),
     hidden: z.boolean().optional(),
@@ -71,6 +77,7 @@ function listSchema(def: ListDef) {
 
 export function parseValue(def: ContentDef, value: unknown): TextValue | ListValue {
   const r = (def.kind === 'text' ? textSchema(def) : listSchema(def)).safeParse(value);
+  // erreur-dynamique : message de validation technique (Zod) de l'écran Libellés et listes
   if (!r.success) throw AppError.badRequest('VALIDATION_ERROR', r.error.issues[0]?.message ?? 'Valeur invalide.', { issues: r.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })) });
   return r.data;
 }
@@ -134,12 +141,43 @@ export function listLabels<T extends Record<string, string>>(key: string, base: 
   return out as T;
 }
 
+/** Texte courant d'une clé « texte » (API : PDF, e-mails…), avec variables {x} remplacées ; défaut du code sinon. */
+export function textOf(key: string, vars?: Record<string, string | number>, locale: ContentLocale = 'fr'): string {
+  const def = CONTENT_INDEX.get(key);
+  if (!def || def.kind !== 'text') throw new Error(`Clé de texte inconnue : ${key}`);
+  const s = pick(current(def) as TextValue, locale)!;
+  return vars ? fillMsg(s, vars) : s;
+}
+
+/** Éléments visibles d'une liste (ordre de l'admin, options masquées retirées). */
+export function listItems(key: string, locale: ContentLocale = 'fr'): { value: string; label: string; description?: string }[] {
+  const def = CONTENT_INDEX.get(key);
+  if (!def || def.kind !== 'list') throw new Error(`Liste inconnue : ${key}`);
+  return (current(def) as ListValue).items
+    .filter((i) => !i.hidden)
+    .map((i) => {
+      const description = pick(i.description, locale);
+      return { value: i.value, label: pick(i.label, locale)!, ...(description ? { description } : {}) };
+    });
+}
+
+/**
+ * Message d'erreur métier tel que l'équipe l'a rédigé (dictionnaire « Messages d'erreur »), variables remplacées.
+ * Un message absent du dictionnaire (nouveau code pas encore extrait) est renvoyé tel quel.
+ */
+export function errorMessage(template: string, vars: Record<string, string | number> | undefined, locale: ContentLocale = 'fr'): string {
+  const key = ERROR_KEY_BY_MESSAGE.get(template);
+  const s = key ? textOf(key, undefined, locale) : template;
+  return vars ? fillMsg(s, vars) : s;
+}
+
 /** Dictionnaire public d'une langue : textes et listes (options masquées retirées). */
 export async function publicDictionary(db: DbOrTx, locale: ContentLocale) {
   await refreshContentCache(db);
   const texts: Record<string, string> = {};
   const lists: Record<string, { value: string; label: string; description?: string }[]> = {};
   for (const def of CONTENT_DEFS) {
+    if (def.public === false) continue;
     const v = current(def);
     if (def.kind === 'text') texts[def.key] = pick(v as TextValue, locale)!;
     else
@@ -168,7 +206,9 @@ function adminView(def: ContentDef, row?: { value: unknown; version: number; upd
     label: def.label,
     help: def.help ?? null,
     path: def.path ?? null,
-    ...(def.kind === 'text' ? { max: def.max, multiline: def.multiline ?? false, vars: def.vars ?? [] } : { mode: def.mode, withDescription: def.withDescription ?? false }),
+    ...(def.kind === 'text'
+      ? { max: def.max, multiline: def.multiline ?? false, vars: def.vars ?? [] }
+      : { mode: def.mode, withDescription: def.withDescription ?? false, maxItems: def.maxItems ?? 60, valuePattern: def.valuePattern ?? null }),
     default: defaultValue(def),
     value: row ? current(def) : defaultValue(def),
     modified: Boolean(row),

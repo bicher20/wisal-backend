@@ -5,6 +5,7 @@ import { cmsPages, mediaArticleMeta, mediaCategories, users } from '../../db/sch
 import { storage } from '../../shared/storage/storage.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
+import { createCatalogCategory, deleteCatalogCategory, resolveCatalogSlug, updateCatalogCategory } from '../taxonomy/catalog.js';
 import type { ArticleType } from './media.schema.js';
 
 type Page = typeof cmsPages.$inferSelect;
@@ -83,7 +84,7 @@ const baseQuery = (db: Db) =>
 export async function listArticles(db: Db, f: { type: ArticleType | 'all'; category?: string | undefined; tag?: string[] | undefined; q?: string | undefined; featured?: 'true' | 'false' | undefined; page: number; perPage: number }) {
   const where: SQL[] = [isPublished!];
   if (f.type !== 'all') where.push(eq(cmsPages.type, f.type));
-  if (f.category) where.push(eq(mediaCategories.slug, f.category));
+  if (f.category) where.push(eq(mediaCategories.slug, (await resolveCatalogSlug(db, 'media.category', f.category))?.slug ?? f.category));
   if (f.tag?.length) where.push(...(await tagFilterConditions(db, 'page', f.tag, sql`${cmsPages.id}`)));
   if (f.featured) where.push(f.featured === 'true' ? eq(mediaArticleMeta.featured, true) : sql`coalesce(${mediaArticleMeta.featured}, false) = false`);
   if (f.q) {
@@ -102,7 +103,7 @@ export async function listArticles(db: Db, f: { type: ArticleType | 'all'; categ
 /** Article publié complet : contenu, auteur, rubrique, sources, FAQ extraite (FAQPage) et articles liés. */
 export async function getArticle(db: Db, type: ArticleType, slug: string) {
   const [p] = await db
-    .select({ page: cmsPages, meta: mediaArticleMeta, category: mediaCategories, authorFirst: users.firstName, authorLast: users.lastName })
+    .select({ page: cmsPages, meta: mediaArticleMeta, category: { slug: mediaCategories.slug, name: mediaCategories.name }, authorFirst: users.firstName, authorLast: users.lastName })
     .from(cmsPages)
     .leftJoin(mediaArticleMeta, eq(mediaArticleMeta.pageId, cmsPages.id))
     .leftJoin(mediaCategories, eq(mediaCategories.id, mediaArticleMeta.categoryId))
@@ -163,14 +164,20 @@ export async function listCategories(db: Db) {
     .from(mediaCategories)
     .leftJoin(mediaArticleMeta, eq(mediaArticleMeta.categoryId, mediaCategories.id))
     .leftJoin(cmsPages, and(eq(cmsPages.id, mediaArticleMeta.pageId), isPublished))
-    .groupBy(mediaCategories.id)
+    // Vue (taxonomie, #50) : pas de clé primaire, toutes les colonnes lues sont regroupées
+    .groupBy(mediaCategories.id, mediaCategories.slug, mediaCategories.name, mediaCategories.description, mediaCategories.sortOrder)
     .orderBy(mediaCategories.sortOrder, mediaCategories.name);
 }
 
+/**
+ * Rubrique par adresse. Une rubrique fusionnée dans une autre (écran « Catégories ») renvoie `redirectTo` :
+ * le site redirige l'ancienne adresse en 301 vers la nouvelle (SEO conservé).
+ */
 export async function getCategory(db: Db, slug: string) {
-  const [c] = await db.select().from(mediaCategories).where(eq(mediaCategories.slug, slug));
-  if (!c) throw AppError.notFound('Rubrique introuvable.');
-  return { slug: c.slug, name: c.name, description: c.description };
+  const t = await resolveCatalogSlug(db, 'media.category', slug);
+  if (!t || t.status !== 'active') throw AppError.notFound('Rubrique introuvable.');
+  if (t.slug !== slug) return { redirectTo: t.slug };
+  return { slug: t.slug, name: t.labelFr, description: t.description, seoTitle: t.seoTitle, seoDescription: t.seoDescription };
 }
 
 /** Plan du site Media : articles, guides et rubriques non vides (consommé par le sitemap.xml du site). */
@@ -186,29 +193,36 @@ export async function sitemap(db: Db) {
 
 // ------------------------------------------------------------------ Rédaction
 
-export async function createCategory(db: Db, data: typeof mediaCategories.$inferInsert, actorId: string) {
-  const [exists] = await db.select({ id: mediaCategories.id }).from(mediaCategories).where(eq(mediaCategories.slug, data.slug));
-  if (exists) throw AppError.conflict('SLUG_TAKEN', 'Cette adresse de rubrique est déjà utilisée.');
-  const [c] = await db.insert(mediaCategories).values(data).returning();
-  await audit(db, { actorId, action: 'media.category_created', targetType: 'media_category', targetId: c!.id });
-  return c!;
+// Rubriques éditoriales : termes de la taxonomie (schéma `media.category`, #50), mêmes identifiants et adresses
+const categoryRow = async (db: Db, id: string) => (await db.select().from(mediaCategories).where(eq(mediaCategories.id, id)))[0]!;
+
+export async function createCategory(db: Db, data: { slug: string; name: string; description?: string | null | undefined; sortOrder?: number | undefined }, actorId: string) {
+  const t = await createCatalogCategory(db, 'media.category', { name: data.name, slug: data.slug, description: data.description ?? null, position: data.sortOrder ?? 0 }, actorId);
+  await audit(db, { actorId, action: 'media.category_created', targetType: 'media_category', targetId: t.id });
+  return categoryRow(db, t.id);
 }
 
-export async function updateCategory(db: Db, id: string, data: Partial<typeof mediaCategories.$inferInsert>, actorId: string) {
-  if (data.slug) {
-    const [exists] = await db.select({ id: mediaCategories.id }).from(mediaCategories).where(and(eq(mediaCategories.slug, data.slug), ne(mediaCategories.id, id)));
-    if (exists) throw AppError.conflict('SLUG_TAKEN', 'Cette adresse de rubrique est déjà utilisée.');
+export async function updateCategory(db: Db, id: string, data: { slug?: string | undefined; name?: string | undefined; description?: string | null | undefined; sortOrder?: number | undefined }, actorId: string) {
+  try {
+    await updateCatalogCategory(db, 'media.category', id, { name: data.name, slug: data.slug, description: data.description, position: data.sortOrder }, actorId);
+  } catch (e) {
+    if (e instanceof AppError && e.code === 'NOT_FOUND') throw AppError.notFound('Rubrique introuvable.');
+    if (e instanceof AppError && e.code === 'SLUG_TAKEN') throw AppError.conflict('SLUG_TAKEN', 'Cette adresse de rubrique est déjà utilisée.');
+    throw e;
   }
-  const [c] = await db.update(mediaCategories).set(data).where(eq(mediaCategories.id, id)).returning();
-  if (!c) throw AppError.notFound('Rubrique introuvable.');
   await audit(db, { actorId, action: 'media.category_updated', targetType: 'media_category', targetId: id });
-  return c;
+  return categoryRow(db, id);
 }
 
-/** Suppression : les articles de la rubrique restent publiés, sans rubrique. */
+/**
+ * Suppression : les articles de la rubrique restent publiés, sans rubrique.
+ * (La taxonomie refuse de supprimer une catégorie utilisée : on détache d'abord les articles, comme avant la fusion.)
+ */
 export async function deleteCategory(db: Db, id: string, actorId: string) {
-  const [c] = await db.delete(mediaCategories).where(eq(mediaCategories.id, id)).returning({ id: mediaCategories.id });
+  const [c] = await db.select({ id: mediaCategories.id }).from(mediaCategories).where(eq(mediaCategories.id, id));
   if (!c) throw AppError.notFound('Rubrique introuvable.');
+  await db.update(mediaArticleMeta).set({ categoryId: null }).where(eq(mediaArticleMeta.categoryId, id));
+  await deleteCatalogCategory(db, 'media.category', id, actorId);
   await audit(db, { actorId, action: 'media.category_deleted', targetType: 'media_category', targetId: id });
 }
 

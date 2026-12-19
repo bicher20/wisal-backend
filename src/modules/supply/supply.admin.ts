@@ -4,7 +4,6 @@ import { and, asc, count, desc, eq, inArray, ne } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { Db } from '../../db/client.js';
 import {
-  supplyCategories,
   supplyFlashSaleProducts,
   supplyFlashSales,
   supplyOrderItems,
@@ -24,41 +23,30 @@ import { audit } from '../audit/audit.service.js';
 import { cleanHtml } from '../cms/cms.schema.js';
 import { processImage } from '../uploads/images.js';
 import type { categoryInput, flashInput, productInput, productUpdate, promoInput, shippingCityInput, variantInput } from './supply.schema.js';
+import { fmt } from '../../shared/utils/message.js';
+import { createCatalogCategory, deleteCatalogCategory, updateCatalogCategory } from '../taxonomy/catalog.js';
 
 const MAX_IMAGES = 10;
 const pgCode = (e: unknown) => (e as { cause?: { code?: string }; code?: string }).cause?.code ?? (e as { code?: string }).code;
 
-// ------------------------------------------------------------ Catégories
+// ------------------------------------------------------------ Catégories (taxonomie commune, schéma `supply.category`, #50)
 export async function createCategory(db: Db, input: z.infer<typeof categoryInput>, actorId: string) {
-  try {
-    const [c] = await db
-      .insert(supplyCategories)
-      .values({ name: input.name, slug: input.slug ?? slugify(input.name), parentId: input.parentId ?? null, position: input.position ?? 0 })
-      .returning();
-    await audit(db, { actorId, action: 'supply.category_created', targetType: 'supply_category', targetId: c!.id });
-    return c!;
-  } catch (e) {
-    if (pgCode(e) === '23505') throw AppError.conflict('SLUG_TAKEN', 'Cette adresse de catégorie existe déjà.');
-    throw e;
-  }
+  const t = await createCatalogCategory(db, 'supply.category', { name: input.name, slug: input.slug ?? slugify(input.name), parentId: input.parentId ?? null, position: input.position ?? 0 }, actorId);
+  await audit(db, { actorId, action: 'supply.category_created', targetType: 'supply_category', targetId: t.id });
+  return { id: t.id, parentId: t.parentId, slug: t.slug, name: t.labelFr, position: t.sortOrder, createdAt: t.createdAt };
 }
 
 export async function updateCategory(db: Db, id: string, input: Partial<z.infer<typeof categoryInput>>, actorId: string) {
   if (input.parentId === id) throw AppError.badRequest('INVALID_PARENT', 'Une catégorie ne peut pas être son propre parent.');
-  const [c] = await db
-    .update(supplyCategories)
-    .set({ ...(input.name ? { name: input.name } : {}), ...(input.slug ? { slug: input.slug } : {}), ...(input.parentId !== undefined ? { parentId: input.parentId } : {}), ...(input.position !== undefined ? { position: input.position } : {}) })
-    .where(eq(supplyCategories.id, id))
-    .returning();
-  if (!c) throw AppError.notFound('Catégorie introuvable.');
+  const t = await updateCatalogCategory(db, 'supply.category', id, input, actorId);
   await audit(db, { actorId, action: 'supply.category_updated', targetType: 'supply_category', targetId: id });
-  return c;
+  return { id: t.id, parentId: t.parentId, slug: t.slug, name: t.labelFr, position: t.sortOrder, createdAt: t.createdAt };
 }
 
 export async function deleteCategory(db: Db, id: string, actorId: string) {
   const [{ n }] = (await db.select({ n: count() }).from(supplyProducts).where(eq(supplyProducts.categoryId, id))) as [{ n: number }];
   if (Number(n) > 0) throw AppError.conflict('CATEGORY_NOT_EMPTY', 'Déplacez d’abord les produits de cette catégorie.');
-  await db.delete(supplyCategories).where(eq(supplyCategories.id, id));
+  await deleteCatalogCategory(db, 'supply.category', id, actorId);
   await audit(db, { actorId, action: 'supply.category_deleted', targetType: 'supply_category', targetId: id });
 }
 
@@ -187,7 +175,7 @@ export async function addImages(db: Db, productId: string, files: Buffer[], acto
   const [p] = await db.select({ id: supplyProducts.id }).from(supplyProducts).where(eq(supplyProducts.id, productId));
   if (!p) throw AppError.notFound('Produit introuvable.');
   const [{ n }] = (await db.select({ n: count() }).from(supplyProductImages).where(eq(supplyProductImages.productId, productId))) as [{ n: number }];
-  if (Number(n) + files.length > MAX_IMAGES) throw AppError.badRequest('TOO_MANY_PHOTOS', `${MAX_IMAGES} images maximum par produit.`);
+  if (Number(n) + files.length > MAX_IMAGES) throw AppError.badRequest('TOO_MANY_PHOTOS', fmt('{max} images maximum par produit.', { max: MAX_IMAGES }));
   const processed = await Promise.all(files.map(processImage));
   const rows = [];
   for (const [i, img] of processed.entries()) {

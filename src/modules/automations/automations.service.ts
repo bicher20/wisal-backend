@@ -35,6 +35,7 @@ import {
 import { channelsFor, effectiveTemplate, getAutomationSetting, renderBell, renderEmail, ruleConfig, ruleStats, runContext, sweepConversions, userPrefs } from './automations.engine.js';
 import { OPS_RUNNERS, sendNewsletterDraft } from './automations.ops.js';
 import { BUSINESS_RUNNERS, type RuleResult, type RuleRunner } from './automations.rules.js';
+import { fmt } from '../../shared/utils/message.js';
 
 export const RUNNERS: Record<string, RuleRunner> = { ...BUSINESS_RUNNERS, ...OPS_RUNNERS };
 
@@ -178,12 +179,13 @@ export type RulePatch = { enabled?: boolean | undefined; channel?: Channel | und
 export async function updateRule(db: Db, key: string, patch: RulePatch, actorId: string, ip?: string) {
   const def = RULES_BY_KEY[key];
   if (!def) throw AppError.notFound('Automatisation introuvable.');
-  if (def.cadence === 'event') throw AppError.conflict('MANAGED_ELSEWHERE', `Cette automatisation est réglée dans ${def.managedBy}.`);
+  if (def.cadence === 'event') throw AppError.conflict('MANAGED_ELSEWHERE', fmt('Cette automatisation est réglée dans {ecran}.', { ecran: def.managedBy ?? '' }));
   if (patch.channel && !def.channels.includes(patch.channel)) throw AppError.badRequest('INVALID_CHANNEL', 'Canal non disponible pour cette automatisation.');
   const current = await ruleConfig(db, key);
   let params = current.params;
   if (patch.params) {
     const parsed = paramsSchema(def).partial().safeParse(patch.params);
+    // erreur-dynamique : message de validation technique (Zod) des réglages d'une automatisation
     if (!parsed.success) throw AppError.badRequest('INVALID_PARAMS', parsed.error.issues.map((i) => `${i.path.join('.')} : ${i.message}`).join(' ; '));
     params = { ...current.params, ...parsed.data };
   }

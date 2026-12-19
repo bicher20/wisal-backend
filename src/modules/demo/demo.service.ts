@@ -6,7 +6,7 @@
  * transaction, tout ce qui est marqué ou rattaché à ces comptes, puis les fichiers (photos, documents) et
  * demande la revalidation du site. Les vraies données ne sont jamais touchées : chaque requête filtre sur le marquage.
  */
-import { eq, inArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import {
   academyCourses,
@@ -33,6 +33,7 @@ import {
   projectForwards,
   projectQuotes,
   supplyCategories,
+  taxonomyTerms,
   supplyFlashSales,
   supplyProductImages,
   supplyProducts,
@@ -146,7 +147,9 @@ export async function purgeExamples(db: Db, opts: { actorId?: string | null; ip?
     await tx.delete(supplyFlashSales).where(eq(supplyFlashSales.isExample, true));
     await tx.delete(supplyPromoCodes).where(eq(supplyPromoCodes.isExample, true));
     if (sp.length) await tx.delete(supplyProducts).where(inArray(supplyProducts.id, sp.map((p) => p.id)));
-    await tx.delete(supplyCategories).where(eq(supplyCategories.isExample, true));
+    // Catégories Fournitures d'exemple : termes de la taxonomie depuis #50 (sous-catégories d'abord)
+    await tx.delete(taxonomyTerms).where(and(eq(taxonomyTerms.scheme, 'supply.category'), eq(taxonomyTerms.isExample, true), isNotNull(taxonomyTerms.parentId)));
+    await tx.delete(taxonomyTerms).where(and(eq(taxonomyTerms.scheme, 'supply.category'), eq(taxonomyTerms.isExample, true)));
     await tx.delete(adCampaigns).where(sql`${adCampaigns.organizationId} in ${exampleOrgs}`);
     // Structures puis comptes (adhésions, profils, sessions, favoris… en cascade)
     await tx.delete(organizations).where(eq(organizations.isExample, true));

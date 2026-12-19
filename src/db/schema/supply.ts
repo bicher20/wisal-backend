@@ -3,8 +3,9 @@
  * sur le modèle d'allmedicaldental. Montants en centimes de dirham. Le prix payé est toujours recalculé côté serveur.
  */
 import { sql } from 'drizzle-orm';
-import { bigserial, boolean, check, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
+import { bigserial, boolean, check, index, integer, jsonb, pgEnum, pgTable, pgView, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { users } from '../schema.js';
+import { taxonomyTerms } from './taxonomy.js';
 
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 const updatedAt = () =>
@@ -13,20 +14,17 @@ const updatedAt = () =>
     .defaultNow()
     .$onUpdate(() => new Date());
 
-export const supplyCategories = pgTable(
-  'supply_categories',
-  {
-    id: uuid('id').primaryKey().defaultRandom(),
-    parentId: uuid('parent_id').references((): AnyPgColumn => supplyCategories.id, { onDelete: 'set null' }),
-    slug: text('slug').notNull(),
-    name: text('name').notNull(),
-    position: integer('position').notNull().default(0),
-    /** Donnée d'exemple (démo client) : badge « Exemple », supprimée par `seed:demo -- --supprimer` ou depuis l'admin. */
-    isExample: boolean('is_example').notNull().default(false),
-    createdAt: createdAt(),
-  },
-  (t) => [uniqueIndex('supply_categories_slug_uq').on(t.slug)],
-);
+/** Catégories Fournitures : termes de la taxonomie (schéma `supply.category`, #50), vue en lecture seule (termes actifs). */
+export const supplyCategories = pgView('supply_categories', {
+  id: uuid('id').notNull(),
+  parentId: uuid('parent_id'),
+  slug: text('slug').notNull(),
+  name: text('name').notNull(),
+  position: integer('position').notNull(),
+  /** Donnée d'exemple (démo client) : `taxonomy_terms.is_example`. */
+  isExample: boolean('is_example').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+}).existing();
 
 export const supplyProductStatus = pgEnum('supply_product_status', ['draft', 'active', 'archived']);
 
@@ -38,7 +36,7 @@ export const supplyProducts = pgTable(
     name: text('name').notNull(),
     brand: text('brand'),
     description: text('description').notNull().default(''), // HTML nettoyé
-    categoryId: uuid('category_id').references(() => supplyCategories.id, { onDelete: 'set null' }),
+    categoryId: uuid('category_id').references(() => taxonomyTerms.id, { onDelete: 'set null' }),
     status: supplyProductStatus('status').notNull().default('draft'),
     featured: boolean('featured').notNull().default(false),
     /** Taux de TVA en points de base (2000 = 20 %) : les prix saisis sont TTC, la TVA est ventilée sur les reçus et devis. */

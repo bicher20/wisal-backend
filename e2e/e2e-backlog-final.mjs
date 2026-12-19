@@ -72,7 +72,8 @@ const listingId = one(
 ok('annonce Immo en ligne');
 
 // Supply : produit à 20 % (prix TTC 120 MAD), devis de la praticienne
-const catId = one(`insert into supply_categories (slug, name) values (${q('conso-' + tag)}, 'Consommables E2E') returning id`);
+// Catégorie Fournitures : terme de la taxonomie (schéma « supply.category », #50)
+const catId = one(`insert into taxonomy_terms (scheme, code, slug, label_fr) values ('supply.category', ${q('conso_' + tag)}, ${q('conso-' + tag)}, 'Consommables E2E') returning id`);
 const prodId = one(`insert into supply_products (slug, name, category_id, status, vat_rate_bp) values (${q('gants-' + tag)}, ${q('Gants nitrile ' + tag)}, ${q(catId)}, 'active', 2000) returning id`);
 const variantId = one(`insert into supply_variants (product_id, sku, label, price_cents, stock) values (${q(prodId)}, ${q('GN-' + tag)}, 'Boîte de 100', 12000, 30) returning id`);
 await dr('/api/supply/cart/items', { body: { variantId, qty: 2 } });

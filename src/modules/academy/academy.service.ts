@@ -23,6 +23,7 @@ import { cancelPendingPayments, createPayment, isCardPaymentAvailable } from '..
 import { getSetting } from '../settings/settings.service.js';
 import * as mails from './academy.emails.js';
 import type { CatalogQuery } from './academy.schema.js';
+import { fmt } from '../../shared/utils/message.js';
 
 type CourseInput = Partial<Omit<AcademyCourse, 'id' | 'slug' | 'status' | 'createdAt' | 'updatedAt'>> & Record<string, unknown>;
 
@@ -181,7 +182,7 @@ export async function updateSession(db: Db, userId: string, sessionId: string, i
     const next = { ...s!, ...input };
     if (next.endsAt < next.startsAt) throw AppError.badRequest('DATES', 'La fin doit être après le début.');
     if (next.capacity !== null && next.capacity < s!.seatsTaken) {
-      throw AppError.conflict('CAPACITY_BELOW_TAKEN', `${s!.seatsTaken} places sont déjà confirmées : la capacité ne peut pas être inférieure.`);
+      throw AppError.conflict('CAPACITY_BELOW_TAKEN', fmt('{n} places sont déjà confirmées : la capacité ne peut pas être inférieure.', { n: s!.seatsTaken }));
     }
     const [u] = await tx.update(academySessions).set(input).where(eq(academySessions.id, sessionId)).returning();
     // Capacité augmentée : la liste d'attente avance automatiquement

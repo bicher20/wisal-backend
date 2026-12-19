@@ -18,10 +18,16 @@ function snapshot(p: Page) {
   return { title: p.title, slug: p.slug, excerpt: p.excerpt, coverKey: p.coverKey, rubric: p.rubric, city: p.city, blocks: p.blocks, seo: p.seo };
 }
 
-async function saveVersion(tx: DbOrTx, p: Page, actorId: string) {
-  await tx.insert(cmsPageVersions).values({ pageId: p.id, version: p.version, snapshot: snapshot(p), createdById: actorId });
-  // On ne garde que les 30 dernières versions
-  await tx.execute(sql`delete from cms_page_versions where page_id = ${p.id} and version <= ${p.version - MAX_VERSIONS}`);
+async function saveVersion(tx: DbOrTx, p: Page, actorId: string, kind: 'published' | 'draft' = 'published', snap: Record<string, unknown> = snapshot(p), version = p.version) {
+  await tx.insert(cmsPageVersions).values({ pageId: p.id, version, snapshot: snap, kind, createdById: actorId });
+  // On ne garde que les 30 dernières versions (brouillons compris)
+  await tx.execute(sql`delete from cms_page_versions where page_id = ${p.id} and version <= ${version - MAX_VERSIONS}`);
+}
+
+/** Numéro de la prochaine version : brouillons et versions publiées partagent la même numérotation. */
+async function nextVersion(tx: DbOrTx, p: Page): Promise<number> {
+  const [r] = await tx.select({ v: sql<number>`coalesce(max(${cmsPageVersions.version}), 0)::int` }).from(cmsPageVersions).where(eq(cmsPageVersions.pageId, p.id));
+  return Math.max(p.version, r?.v ?? 0) + 1;
 }
 
 /**
@@ -55,7 +61,7 @@ export async function updatePage(db: Db, id: string, data: Partial<typeof cmsPag
       const [exists] = await tx.select({ id: cmsPages.id }).from(cmsPages).where(and(eq(cmsPages.type, current.type), eq(cmsPages.slug, data.slug), eq(cmsPages.locale, current.locale)));
       if (exists) throw AppError.conflict('SLUG_TAKEN', 'Cette adresse est déjà utilisée dans cette langue.');
     }
-    const [p] = await tx.update(cmsPages).set({ ...data, version: current.version + 1, updatedById: actorId }).where(eq(cmsPages.id, id)).returning();
+    const [p] = await tx.update(cmsPages).set({ ...data, version: await nextVersion(tx, current), updatedById: actorId }).where(eq(cmsPages.id, id)).returning();
     await saveVersion(tx, p!, actorId);
     await audit(tx, { actorId, action: 'cms.page_updated', targetType: 'cms_page', targetId: id, meta: { version: p!.version } });
     return { page: p!, previousSlug: current.slug, wasPublished: current.status === 'published' };
@@ -66,14 +72,77 @@ export async function updatePage(db: Db, id: string, data: Partial<typeof cmsPag
 }
 
 export async function listVersions(db: Db, id: string) {
-  return db.select({ version: cmsPageVersions.version, createdById: cmsPageVersions.createdById, createdAt: cmsPageVersions.createdAt }).from(cmsPageVersions).where(eq(cmsPageVersions.pageId, id)).orderBy(desc(cmsPageVersions.version));
+  return db
+    .select({ version: cmsPageVersions.version, kind: cmsPageVersions.kind, createdById: cmsPageVersions.createdById, createdAt: cmsPageVersions.createdAt })
+    .from(cmsPageVersions)
+    .where(eq(cmsPageVersions.pageId, id))
+    .orderBy(desc(cmsPageVersions.version));
 }
 
-/** Retour arrière : la version choisie devient une nouvelle version (l'historique n'est jamais réécrit). */
-export async function restoreVersion(db: Db, id: string, version: number, actorId: string) {
+/**
+ * Retour arrière : la version choisie devient une nouvelle version (l'historique n'est jamais réécrit).
+ * `toDraft` : elle est rechargée dans le brouillon (rien ne change sur le site avant « Publier », comme Storyblok).
+ */
+export async function restoreVersion(db: Db, id: string, version: number, actorId: string, toDraft = false) {
   const [v] = await db.select().from(cmsPageVersions).where(and(eq(cmsPageVersions.pageId, id), eq(cmsPageVersions.version, version)));
   if (!v) throw AppError.notFound('Version introuvable.');
+  if (toDraft) return saveDraft(db, id, v.snapshot as Partial<Page>, actorId);
   return updatePage(db, id, v.snapshot as Partial<Page>, actorId);
+}
+
+// ------------------------------------------------------------------ Brouillons (benchmark Storyblok / Webflow)
+
+/** Champs modifiables d'une page portés par un brouillon. */
+type Draft = ReturnType<typeof snapshot>;
+
+/**
+ * « Enregistrer le brouillon » : les modifications sont gardées (et versionnées) sans toucher au site.
+ * Le brouillon part de la version en ligne (ou du brouillon précédent) et reçoit les champs envoyés.
+ */
+export async function saveDraft(db: Db, id: string, data: Partial<typeof cmsPages.$inferInsert>, actorId: string) {
+  return db.transaction(async (tx) => {
+    const [current] = await tx.select().from(cmsPages).where(eq(cmsPages.id, id)).for('update');
+    if (!current) throw AppError.notFound('Page introuvable.');
+    const base: Draft = { ...snapshot(current), ...((current.draft as Partial<Draft> | null) ?? {}) };
+    const draft: Draft = { ...base, ...Object.fromEntries(Object.entries(data).filter(([k]) => k in base)) } as Draft;
+    checkRubricPage(current.type, draft.slug, draft.blocks);
+    if (draft.slug !== current.slug) {
+      const [exists] = await tx.select({ id: cmsPages.id }).from(cmsPages).where(and(eq(cmsPages.type, current.type), eq(cmsPages.slug, draft.slug), eq(cmsPages.locale, current.locale)));
+      if (exists) throw AppError.conflict('SLUG_TAKEN', 'Cette adresse est déjà utilisée dans cette langue.');
+    }
+    const version = await nextVersion(tx, current);
+    const [p] = await tx.update(cmsPages).set({ draft, draftUpdatedAt: new Date(), draftUpdatedById: actorId }).where(eq(cmsPages.id, id)).returning();
+    await saveVersion(tx, p!, actorId, 'draft', draft, version);
+    await audit(tx, { actorId, action: 'cms.draft_saved', targetType: 'cms_page', targetId: id, meta: { version } });
+    return p!;
+  });
+}
+
+/** « Publier » : le brouillon devient la version en ligne (nouvelle version publiée), puis le site est revalidé. */
+export async function publishDraft(db: Db, id: string, actorId: string) {
+  const [current] = await db.select().from(cmsPages).where(eq(cmsPages.id, id));
+  if (!current) throw AppError.notFound('Page introuvable.');
+  if (current.draft) {
+    await updatePage(db, id, current.draft as Partial<Page>, actorId);
+    await db.update(cmsPages).set({ draft: null, draftUpdatedAt: null, draftUpdatedById: null }).where(eq(cmsPages.id, id));
+  }
+  if (current.status !== 'published' || current.draft) return setPublication(db, id, 'publish', undefined, actorId);
+  return getPageForAdmin(db, id);
+}
+
+/** « Abandonner le brouillon » : retour à la version en ligne (l'historique garde le brouillon). */
+export async function discardDraft(db: Db, id: string, actorId: string) {
+  const [p] = await db.update(cmsPages).set({ draft: null, draftUpdatedAt: null, draftUpdatedById: null }).where(eq(cmsPages.id, id)).returning();
+  if (!p) throw AppError.notFound('Page introuvable.');
+  await audit(db, { actorId, action: 'cms.draft_discarded', targetType: 'cms_page', targetId: id });
+  return p;
+}
+
+/** Aperçu du brouillon enregistré (page /apercu du site, session du rédacteur) : brouillon, ou version en ligne s'il n'y en a pas. */
+export async function draftPreview(db: Db, id: string) {
+  const p = await getPageForAdmin(db, id);
+  const d: Draft = { ...snapshot(p), ...((p.draft as Partial<Draft> | null) ?? {}) };
+  return { slug: d.slug, type: p.type, title: d.title, blocks: d.blocks, isDraft: Boolean(p.draft), media: await mediaFor(db, d.blocks, d.coverKey, d.seo) };
 }
 
 export async function setPublication(db: Db, id: string, action: 'publish' | 'schedule' | 'unpublish' | 'archive', publishAt: Date | undefined, actorId: string) {
@@ -174,7 +243,39 @@ export async function getPageForAdmin(db: Db, id: string) {
 /** `exists` faux : menu jamais enregistré, le site affiche alors son menu par défaut. */
 export async function getMenu(db: Db, key: string) {
   const [m] = await db.select().from(cmsMenus).where(eq(cmsMenus.key, key));
-  return { key, items: m?.items ?? [], exists: Boolean(m), updatedAt: m?.updatedAt ?? null };
+  const exists = Boolean(m?.isPublished);
+  return { key, items: exists ? m!.items : [], exists, updatedAt: m?.updatedAt ?? null };
+}
+
+/** Menu pour l'admin : version en ligne + brouillon éventuel. */
+export async function getMenuForAdmin(db: Db, key: string) {
+  const [m] = await db.select().from(cmsMenus).where(eq(cmsMenus.key, key));
+  return { key, items: m?.items ?? [], exists: Boolean(m?.isPublished), updatedAt: m?.updatedAt ?? null, draft: (m?.draft as unknown[] | null) ?? null, draftUpdatedAt: m?.draftUpdatedAt ?? null, draftUpdatedById: m?.draftUpdatedById ?? null };
+}
+
+/** Brouillon de menu : gardé sans toucher au site ; « Publier » l'applique (setMenu, historique et revalidation). */
+export async function saveMenuDraft(db: Db, key: string, items: unknown[], actorId: string) {
+  await db
+    .insert(cmsMenus)
+    .values({ key, items: [], isPublished: false, draft: items, draftUpdatedAt: new Date(), draftUpdatedById: actorId })
+    .onConflictDoUpdate({ target: cmsMenus.key, set: { draft: items, draftUpdatedAt: new Date(), draftUpdatedById: actorId } });
+  // Un menu jamais publié reste « non publié » (isPublished faux) : le site garde son menu par défaut
+  await audit(db, { actorId, action: 'cms.menu_draft_saved', targetType: 'menu', targetId: key });
+  return getMenuForAdmin(db, key);
+}
+
+export async function publishMenuDraft(db: Db, key: string, actorId: string, parse: (v: unknown) => unknown[]) {
+  const [m] = await db.select().from(cmsMenus).where(eq(cmsMenus.key, key));
+  if (!m?.draft) throw AppError.conflict('NO_DRAFT', 'Aucun brouillon à publier.');
+  await setMenu(db, key, parse({ items: m.draft }), actorId);
+  await db.update(cmsMenus).set({ draft: null, draftUpdatedAt: null, draftUpdatedById: null }).where(eq(cmsMenus.key, key));
+  return getMenuForAdmin(db, key);
+}
+
+export async function discardMenuDraft(db: Db, key: string, actorId: string) {
+  await db.update(cmsMenus).set({ draft: null, draftUpdatedAt: null, draftUpdatedById: null }).where(eq(cmsMenus.key, key));
+  await audit(db, { actorId, action: 'cms.menu_draft_discarded', targetType: 'menu', targetId: key });
+  return getMenuForAdmin(db, key);
 }
 
 /** Historique des menus : même table que les libellés (clé « menu:<clé> »). */
@@ -182,7 +283,7 @@ const menuHistoryKey = (key: string) => `menu:${key}`;
 
 export async function setMenu(db: Db, key: string, items: unknown[], actorId: string) {
   await db.transaction(async (tx) => {
-    await tx.insert(cmsMenus).values({ key, items, updatedById: actorId }).onConflictDoUpdate({ target: cmsMenus.key, set: { items, updatedById: actorId } });
+    await tx.insert(cmsMenus).values({ key, items, updatedById: actorId }).onConflictDoUpdate({ target: cmsMenus.key, set: { items, isPublished: true, updatedById: actorId } });
     const hk = menuHistoryKey(key);
     const [last] = await tx.select({ v: sql<number>`coalesce(max(${contentEntryVersions.version}), 0)::int` }).from(contentEntryVersions).where(eq(contentEntryVersions.key, hk));
     const version = (last?.v ?? 0) + 1;
