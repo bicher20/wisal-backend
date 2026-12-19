@@ -97,7 +97,6 @@ export const LAB_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
 /** Le praticien peut annuler tant que le laboratoire n'a pas commencé la fabrication. */
 export const DENTIST_CANCELLABLE: OrderStatus[] = ['sent', 'received'];
 
-export const MOROCCAN_CITIES = ['Casablanca', 'Rabat', 'Marrakech', 'Tanger', 'Fès', 'Agadir', 'Meknès', 'Oujda', 'Kénitra', 'Tétouan', 'Salé', 'Témara', 'Mohammédia', 'El Jadida', 'Béni Mellal', 'Nador', 'Safi', 'Laâyoune'];
 
 /** Pièces jointes : empreintes optiques 3D (STL/PLY), photos, PDF. 50 Mo par fichier (une arcade STL fait typiquement 5 à 40 Mo). */
 export const LAB_MAX_FILE_BYTES = 50 * 1024 * 1024;

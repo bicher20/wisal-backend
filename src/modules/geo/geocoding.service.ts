@@ -11,6 +11,7 @@ import { cacheKeyText, normalizeQuery } from './geo.normalize.js';
 import { GeocoderUnavailableError, type AddressSuggestion, type GeoLang, type GeocodingProvider, type GeocodingResult, type PlaceDetails } from './geo.types.js';
 import { MapTilerProviderStub } from './maptiler.provider.js';
 import { PhotonProvider } from './photon.provider.js';
+import { fmt } from '../../shared/utils/message.js';
 
 export const MIN_QUERY_LENGTH = 3;
 export const MAX_LIMIT = 8;
@@ -62,7 +63,7 @@ async function run(op: 'search' | 'reverse', parts: unknown[], load: (p: Geocodi
 
 export async function searchAddresses(input: { q: string; city?: string | undefined; lang?: GeoLang | undefined; limit: number; lat?: number | undefined; lng?: number | undefined }) {
   const q = normalizeQuery(input.q);
-  if (q.length < MIN_QUERY_LENGTH) throw AppError.badRequest('QUERY_TOO_SHORT', `Saisissez au moins ${MIN_QUERY_LENGTH} caractères.`);
+  if (q.length < MIN_QUERY_LENGTH) throw AppError.badRequest('QUERY_TOO_SHORT', fmt('Saisissez au moins {min} caractères.', { min: MIN_QUERY_LENGTH }));
   const limit = Math.min(Math.max(input.limit, 1), MAX_LIMIT);
   // Orientation : position de la carte si fournie, sinon centre de la ville choisie
   const bias =
@@ -118,7 +119,7 @@ const sessionOf = (t: string | undefined) => (t && SESSION_TOKEN.test(t) ? t : u
  */
 export async function autocomplete(input: { q: string; city?: string | undefined; lang?: GeoLang | undefined; limit: number; lat?: number | undefined; lng?: number | undefined; sessionToken?: string | undefined }): Promise<{ provider: 'google' | 'photon'; items: AddressSuggestion[] }> {
   const q = normalizeQuery(input.q);
-  if (q.length < MIN_QUERY_LENGTH) throw AppError.badRequest('QUERY_TOO_SHORT', `Saisissez au moins ${MIN_QUERY_LENGTH} caractères.`);
+  if (q.length < MIN_QUERY_LENGTH) throw AppError.badRequest('QUERY_TOO_SHORT', fmt('Saisissez au moins {min} caractères.', { min: MIN_QUERY_LENGTH }));
   const limit = Math.min(Math.max(input.limit, 1), MAX_LIMIT);
   const state = await providerState(db);
   if (state.geocoder === 'google' && google) {

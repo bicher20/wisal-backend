@@ -11,6 +11,7 @@ import { refineGeo, toGeoFilters } from '../geo/geo.schema.js';
 import { searchImmoFields } from '../immo/immo.schema.js';
 import { searchTransferQuery } from '../transfer/transfer.schema.js';
 import { searchJobsQuery } from '../career/career.schema.js';
+import { fmt } from '../../shared/utils/message.js';
 
 type AlertRubric = 'immo' | 'transfer' | 'career';
 /** Lien public d'une annonce selon la rubrique. */
@@ -27,7 +28,7 @@ export function parseFilters(rubric: AlertRubric, filters: unknown) {
 
 export async function createAlert(db: Db, userId: string, input: { rubric: AlertRubric; name: string; filters: unknown; frequency: 'daily' | 'weekly' }) {
   const [{ n }] = (await db.select({ n: sql<number>`count(*)::int` }).from(savedSearches).where(eq(savedSearches.userId, userId))) as [{ n: number }];
-  if (n >= MAX_ALERTS) throw AppError.badRequest('TOO_MANY_ALERTS', `${MAX_ALERTS} alertes maximum.`);
+  if (n >= MAX_ALERTS) throw AppError.badRequest('TOO_MANY_ALERTS', fmt('{max} alertes maximum.', { max: MAX_ALERTS }));
   const filters = parseFilters(input.rubric, input.filters);
   const [a] = await db.insert(savedSearches).values({ userId, rubric: input.rubric, name: input.name, filters, frequency: input.frequency }).returning();
   return a!;

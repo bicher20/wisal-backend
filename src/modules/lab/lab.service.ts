@@ -14,6 +14,7 @@ import { notify } from '../notifications/notifications.service.js';
 import { processImage } from '../uploads/images.js';
 import { DENTIST_CANCELLABLE, LAB_TRANSITIONS, MATERIALS, ORDER_STATUSES, WORK_TYPES, type OrderStatus } from './lab.constants.js';
 import { listLabels } from '../content/content.service.js';
+import { fmt } from '../../shared/utils/message.js';
 
 /** Libellés des étapes d'un bon de travail, modifiables dans l'admin (Libellés et listes > Statuts) ; cache rafraîchi à chaque requête de l'API. */
 const statusLabels = () => listLabels('statut.bon_labo', ORDER_STATUSES);
@@ -178,7 +179,7 @@ export async function upsertProfile(
 export async function addLabPhoto(db: Db, userId: string, orgId: string, buffer: Buffer) {
   await assertManageLab(db, userId, orgId);
   const [n] = await db.select({ n: count() }).from(labProfilePhotos).where(eq(labProfilePhotos.organizationId, orgId));
-  if ((n?.n ?? 0) >= MAX_LAB_PHOTOS) throw AppError.badRequest('TOO_MANY_PHOTOS', `${MAX_LAB_PHOTOS} photos maximum.`);
+  if ((n?.n ?? 0) >= MAX_LAB_PHOTOS) throw AppError.badRequest('TOO_MANY_PHOTOS', fmt('{max} photos maximum.', { max: MAX_LAB_PHOTOS }));
   const img = await processImage(buffer);
   const key = `labs/${orgId}/${randomBytes(8).toString('hex')}`;
   await storage.put('public', `${key}-lg.webp`, img.large, 'image/webp');
@@ -374,7 +375,7 @@ export async function changeStatus(db: Db, userId: string, orderId: string, next
   const { order, role } = await loadOrderFor(db, userId, orderId);
   if (!role.isLab) throw AppError.forbidden('Seul le laboratoire fait avancer le bon de travail.');
   if (!LAB_TRANSITIONS[order.status].includes(next)) {
-    throw AppError.conflict('INVALID_TRANSITION', `Passage impossible de « ${statusLabels()[order.status]} » à « ${statusLabels()[next]} ».`);
+    throw AppError.conflict('INVALID_TRANSITION', fmt('Passage impossible de « {de} » à « {vers} ».', { de: statusLabels()[order.status], vers: statusLabels()[next] }));
   }
   if (next === 'cancelled' && !note) throw AppError.badRequest('REASON_REQUIRED', 'Indiquez la raison de l’annulation.');
   const updated = await db.transaction(async (tx) => {

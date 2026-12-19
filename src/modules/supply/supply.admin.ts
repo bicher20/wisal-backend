@@ -24,6 +24,7 @@ import { audit } from '../audit/audit.service.js';
 import { cleanHtml } from '../cms/cms.schema.js';
 import { processImage } from '../uploads/images.js';
 import type { categoryInput, flashInput, productInput, productUpdate, promoInput, shippingCityInput, variantInput } from './supply.schema.js';
+import { fmt } from '../../shared/utils/message.js';
 
 const MAX_IMAGES = 10;
 const pgCode = (e: unknown) => (e as { cause?: { code?: string }; code?: string }).cause?.code ?? (e as { code?: string }).code;
@@ -187,7 +188,7 @@ export async function addImages(db: Db, productId: string, files: Buffer[], acto
   const [p] = await db.select({ id: supplyProducts.id }).from(supplyProducts).where(eq(supplyProducts.id, productId));
   if (!p) throw AppError.notFound('Produit introuvable.');
   const [{ n }] = (await db.select({ n: count() }).from(supplyProductImages).where(eq(supplyProductImages.productId, productId))) as [{ n: number }];
-  if (Number(n) + files.length > MAX_IMAGES) throw AppError.badRequest('TOO_MANY_PHOTOS', `${MAX_IMAGES} images maximum par produit.`);
+  if (Number(n) + files.length > MAX_IMAGES) throw AppError.badRequest('TOO_MANY_PHOTOS', fmt('{max} images maximum par produit.', { max: MAX_IMAGES }));
   const processed = await Promise.all(files.map(processImage));
   const rows = [];
   for (const [i, img] of processed.entries()) {

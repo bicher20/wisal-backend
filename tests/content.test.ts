@@ -35,7 +35,8 @@ describe('dictionnaire du site (libellés et listes)', () => {
     expect(d.body.texts['footer.copyright']).toBe('© Wisal.ma — édité par ALL MEDICAL SARL AU, Meknès — Tous droits réservés');
     expect(d.body.lists.rubriques).toHaveLength(12);
     expect(d.body.lists.rubriques[1]).toEqual({ value: 'transfer', label: 'Cession de cabinets', description: 'Reprendre ou céder un cabinet' });
-    expect(Object.keys(d.body.texts).length + Object.keys(d.body.lists).length).toBe(CONTENT_DEFS.length);
+    // Messages d'erreur et textes des PDF : utilisés par l'API seulement, jamais servis au site
+    expect(Object.keys(d.body.texts).length + Object.keys(d.body.lists).length).toBe(CONTENT_DEFS.filter((x) => x.public !== false).length);
   });
 
   it('un rédacteur modifie un texte (fr + ar) : visible aussitôt, revalidation du site, audit', async () => {

@@ -1,6 +1,7 @@
 import { APPLICATION_STATUSES, BENEFITS, EXPERIENCE_LEVELS, SALARY_PERIODS, SCHEDULES } from '../career/career.schema.js';
 import { ORDER_STATUSES as LAB_ORDER_STATUSES } from '../lab/lab.constants.js';
 import { REVENUE_RANGES } from '../transfer/transfer.schema.js';
+import { ERROR_MESSAGES } from './errors.generated.js';
 
 /**
  * Dictionnaire du site : libellés et listes visibles par les utilisateurs, modifiables par l'équipe Wisal (« rien en dur »).
@@ -15,46 +16,9 @@ import { REVENUE_RANGES } from '../transfer/transfer.schema.js';
  * - La logique (machine à états, valeurs acceptées par l'API) reste dans le code ; seuls les textes affichés changent.
  */
 
-export type ListItemDefault = { value: string; label: string; description?: string };
-type Base = { key: string; group: GroupKey; label: string; help?: string; /** page où le texte est visible (lien « Voir sur le site ») */ path?: string };
-export type TextDef = Base & { kind: 'text'; default: string; max: number; multiline?: boolean; vars?: string[] };
-export type ListDef = Base & { kind: 'list'; mode: 'labels' | 'hideable' | 'free'; withDescription?: boolean; default: ListItemDefault[]; maxItems?: number };
-export type ContentDef = TextDef | ListDef;
-
-export const GROUPS = {
-  navigation: 'Menus et navigation',
-  footer: 'Pied de page',
-  rubrics: 'Rubriques',
-  statuses: 'Statuts',
-  options: 'Listes d’options',
-  account: 'Inscription et compte',
-  payment: 'Paiement',
-  pages: 'Textes des pages de rubrique',
-} as const;
-export type GroupKey = keyof typeof GROUPS;
-
-const fromRecord = (r: Record<string, string>): ListItemDefault[] => Object.entries(r).map(([value, label]) => ({ value, label }));
-const withHints = (r: Record<string, [string, string?]>): ListItemDefault[] =>
-  Object.entries(r).map(([value, [label, description]]) => (description ? { value, label, description } : { value, label }));
-
-const text = (key: string, group: GroupKey, label: string, def: string, opts: Partial<Pick<TextDef, 'max' | 'multiline' | 'vars' | 'help' | 'path'>> = {}): TextDef => ({
-  kind: 'text',
-  key,
-  group,
-  label,
-  default: def,
-  max: opts.max ?? 300,
-  ...opts,
-});
-const list = (key: string, group: GroupKey, label: string, mode: ListDef['mode'], def: ListItemDefault[], opts: Partial<Pick<ListDef, 'withDescription' | 'help' | 'path' | 'maxItems'>> = {}): ListDef => ({
-  kind: 'list',
-  key,
-  group,
-  label,
-  mode,
-  default: def,
-  ...opts,
-});
+export * from './content.defs.js';
+import { fromRecord, list, text, withHints, type ContentDef, type TextDef } from './content.defs.js';
+import { MORE_DEFS } from './content.registry.more.js';
 
 /** Les 12 rubriques : mêmes libellés que le site (src/lib/rubrics.ts), adresses et clés techniques inchangées. */
 const RUBRICS_DEFAULT = withHints({
@@ -253,4 +217,31 @@ export const CONTENT_DEFS: ContentDef[] = [
   text('designbuild.pro_bouton', 'pages', 'Aménagement et Travaux : bouton pour les professionnels', 'Créer mon profil professionnel', { max: 40, path: '/design' }),
 ];
 
+/** Noms lisibles des modules de l'API (libellé des messages d'erreur dans l'admin). */
+const MODULE_LABELS: Record<string, string> = {
+  academy: 'Formation', account: 'Compte', admin: 'Admin', 'admin-content': 'Admin (contenus)', ads: 'Publicité', alerts: 'Alertes', auth: 'Connexion et inscription',
+  authz: 'Droits', career: 'Emploi', chat: 'Messagerie', cms: 'Pages', commun: 'Commun', content: 'Libellés', credits: 'Crédits', designbuild: 'Aménagement et travaux',
+  documents: 'Documents', emails: 'E-mails', equip: 'Équipement', finance: 'Financement', geo: 'Cartes et adresses', immo: 'Immobilier', lab: 'Laboratoires', leads: 'Demandes',
+  listings: 'Annonces', media: 'Actualités', mediatheque: 'Médiathèque', mfa: 'Double authentification', moderation: 'Modération', newsletter: 'Lettre d’information',
+  notifications: 'Notifications', organizations: 'Structures', payments: 'Paiements', promotions: 'Mises en avant', seo: 'Référencement', settings: 'Réglages', supply: 'Fournitures',
+  tags: 'Tags', taxonomy: 'Catégories', 'team-notifications': 'Notifications équipe', transfer: 'Cession', uploads: 'Fichiers',
+};
+
+/**
+ * Messages d'erreur métier (AppError) : une clé par texte, générée depuis le code (scripts/errors-extract.ts).
+ * L'API les traduit au moment de répondre ; le code d'erreur (`code`) reste stable pour le site et les intégrations.
+ */
+export const ERROR_DEFS: TextDef[] = ERROR_MESSAGES.map((e) =>
+  text(e.key, 'errors', `${e.modules.map((m) => MODULE_LABELS[m] ?? m).join(', ')} — ${e.codes.join(', ')}`, e.message, {
+    max: 400,
+    multiline: true,
+    vars: e.vars,
+    public: false,
+    help: `Message montré à l’utilisateur quand l’API refuse l’action (code technique ${e.codes.join(', ')}, inchangé).${e.vars.length ? ' Les variables {…} sont remplacées par les valeurs du moment.' : ''}`,
+  }),
+);
+CONTENT_DEFS.push(...MORE_DEFS, ...ERROR_DEFS);
+
 export const CONTENT_INDEX = new Map(CONTENT_DEFS.map((d) => [d.key, d]));
+/** Message par défaut (gabarit) → clé du dictionnaire. */
+export const ERROR_KEY_BY_MESSAGE = new Map(ERROR_MESSAGES.map((e) => [e.message, e.key]));

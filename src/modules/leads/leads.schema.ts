@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { listLabels } from '../content/content.service.js';
 import { email, moroccanPhone } from '../auth/auth.schema.js';
 
 export const RUBRICS = [
@@ -11,12 +12,22 @@ export type Rubric = (typeof RUBRICS)[number];
 export const LEAD_RUBRICS = [...RUBRICS, 'account'] as const;
 export type LeadRubric = (typeof LEAD_RUBRICS)[number];
 
-export const RUBRIC_LABELS: Record<LeadRubric, string> = {
-  // Libellés en français depuis le 18/12/2026 (identiques au menu du site)
+/** Libellés par défaut (identiques au menu du site) ; « Compte » n'est pas une rubrique du site. */
+const RUBRIC_LABELS_DEFAULT: Record<LeadRubric, string> = {
   account: 'Compte',
   immo: 'Immobilier', transfer: 'Cession de cabinets', finance: 'Financement', equip: 'Équipement', career: 'Emploi', academy: 'Formation',
   design: 'Aménagement', build: 'Travaux', supply: 'Fournitures', campus: 'Campus', lab: 'Laboratoires', media: 'Actualités',
 };
+
+/**
+ * Nom des rubriques côté API (CRM, e-mails, notifications) : celui de la liste « rubriques » du dictionnaire
+ * (Libellés et listes > Rubriques), lu à chaque accès ; valeur par défaut ci-dessus si la liste n'est pas modifiée.
+ */
+export const RUBRIC_LABELS: Readonly<Record<LeadRubric, string>> = new Proxy(RUBRIC_LABELS_DEFAULT, {
+  get: (base, k) => (typeof k === 'string' && k in base ? listLabels('rubriques', base)[k as LeadRubric] : Reflect.get(base, k)),
+  ownKeys: (base) => Reflect.ownKeys(base),
+  getOwnPropertyDescriptor: (base, k) => (typeof k === 'string' && k in base ? { value: listLabels('rubriques', base)[k as LeadRubric], enumerable: true, configurable: true, writable: false } : undefined),
+});
 
 /** Provenance du lead (UTM, page d'arrivée, référent) : enregistrée sur chaque demande. */
 export const sourceSchema = z

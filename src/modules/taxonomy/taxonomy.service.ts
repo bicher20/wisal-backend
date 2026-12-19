@@ -12,6 +12,7 @@ import { audit } from '../audit/audit.service.js';
 import { tagSlug } from '../tags/tags.normalize.js';
 import { dropScheme, setScheme } from './taxonomy.cache.js';
 import { isLockedCode, SCHEMES, type SchemeDef, type Usage } from './taxonomy.registry.js';
+import { fmt } from '../../shared/utils/message.js';
 
 export type Term = typeof taxonomyTerms.$inferSelect;
 
@@ -272,7 +273,7 @@ export async function deleteTerm(db: Db, id: string, actorId: string) {
   const [child] = await db.select({ id: taxonomyTerms.id }).from(taxonomyTerms).where(eq(taxonomyTerms.parentId, id)).limit(1);
   if (child) throw AppError.conflict('HAS_CHILDREN', 'Déplacez ou supprimez d’abord ses sous-catégories.');
   const used = Object.values((await usageByCode(db, t.scheme)).get(t.code) ?? {}).reduce((a, b) => a + b, 0);
-  if (used) throw AppError.conflict('TERM_IN_USE', `Catégorie utilisée par ${used} contenu(s) : fusionnez-la dans une autre pour les réaffecter, ou archivez-la.`);
+  if (used) throw AppError.conflict('TERM_IN_USE', fmt('Catégorie utilisée par {n} contenu(s) : fusionnez-la dans une autre pour les réaffecter, ou archivez-la.', { n: used }));
   await db.update(taxonomyTerms).set({ mergedIntoId: null }).where(eq(taxonomyTerms.mergedIntoId, id));
   await db.delete(taxonomyTerms).where(eq(taxonomyTerms.id, id));
   await audit(db, { actorId, action: 'taxonomy.deleted', targetType: 'taxonomy_term', targetId: id, meta: { scheme: t.scheme, code: t.code } });

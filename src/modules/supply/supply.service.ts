@@ -39,6 +39,7 @@ import { sendOrderEmail } from './supply.emails.js';
 import { cityKey, totals, unitPrice, vatBreakdown, type PromoRule, type Tier } from './supply.pricing.js';
 import type { z } from 'zod';
 import type { catalogQuery, checkoutSchema } from './supply.schema.js';
+import { fmt } from '../../shared/utils/message.js';
 
 export type Product = typeof supplyProducts.$inferSelect;
 export type Variant = typeof supplyVariants.$inferSelect;
@@ -410,7 +411,7 @@ async function checkPromo(db: DbOrTx, code: string | undefined, subtotalCents: n
   if (!promo || !promo.active || (promo.startsAt && promo.startsAt > now)) throw AppError.badRequest('PROMO_INVALID', 'Code promo invalide.');
   if (promo.expiresAt && promo.expiresAt < now) throw AppError.badRequest('PROMO_EXPIRED', 'Ce code promo a expiré.');
   if (promo.maxUses !== null && promo.usedCount >= promo.maxUses) throw AppError.badRequest('PROMO_EXHAUSTED', 'Ce code promo n’est plus disponible.');
-  if (subtotalCents < promo.minSubtotalCents) throw AppError.badRequest('PROMO_MIN_SUBTOTAL', `Ce code est valable à partir de ${formatMad(promo.minSubtotalCents)} d’achat.`);
+  if (subtotalCents < promo.minSubtotalCents) throw AppError.badRequest('PROMO_MIN_SUBTOTAL', fmt('Ce code est valable à partir de {montant} d’achat.', { montant: formatMad(promo.minSubtotalCents) }));
   if (promo.oncePerCustomer && customerKeys.length) {
     const used = await db.select().from(supplyPromoUsages).where(and(eq(supplyPromoUsages.promoCodeId, promo.id), inArray(supplyPromoUsages.customerKey, customerKeys)));
     if (used.length) throw AppError.badRequest('PROMO_ALREADY_USED', 'Vous avez déjà utilisé ce code promo.');
@@ -463,7 +464,7 @@ export async function placeOrder(db: Db, owner: CartOwner | null, input: z.infer
     if (!items.length) throw AppError.badRequest('CART_EMPTY', 'Votre panier est vide.');
     const lines = await linesFor(tx, items);
     const unavailable = lines.filter((l) => !l.available);
-    if (unavailable.length || lines.length !== items.length) throw AppError.conflict('ITEM_UNAVAILABLE', `Un article n’est plus disponible : ${unavailable[0]?.productName ?? 'retirez-le du panier'}.`);
+    if (unavailable.length || lines.length !== items.length) throw AppError.conflict('ITEM_UNAVAILABLE', unavailable[0]?.productName ? fmt('Un article n’est plus disponible : {produit}.', { produit: unavailable[0].productName }) : 'Un article n’est plus disponible : retirez-le du panier.');
 
     // Réservation atomique du stock : échoue si un autre client a pris les dernières unités entre-temps
     for (const l of lines) {
@@ -472,7 +473,7 @@ export async function placeOrder(db: Db, owner: CartOwner | null, input: z.infer
         .set({ stock: sql`${supplyVariants.stock} - ${l.qty}` })
         .where(and(eq(supplyVariants.id, l.variantId), eq(supplyVariants.active, true), gte(supplyVariants.stock, l.qty)))
         .returning({ id: supplyVariants.id });
-      if (!updated.length) throw AppError.conflict('OUT_OF_STOCK', `Stock insuffisant pour « ${l.productName} — ${l.variantLabel} ». Ajustez la quantité.`);
+      if (!updated.length) throw AppError.conflict('OUT_OF_STOCK', fmt('Stock insuffisant pour « {produit} — {variante} ». Ajustez la quantité.', { produit: l.productName, variante: l.variantLabel }));
     }
 
     const subtotal = lines.reduce((s, l) => s + l.unitPriceCents * l.qty, 0);
@@ -745,7 +746,7 @@ export async function adminSetStatus(db: Db, code: string, input: { status: Orde
   const order = await db.transaction(async (tx) => {
     const [o] = await tx.select().from(supplyOrders).where(eq(supplyOrders.code, code)).for('update');
     if (!o) throw AppError.notFound('Commande introuvable.');
-    if (!NEXT[o.status].includes(input.status)) throw AppError.conflict('INVALID_TRANSITION', `Passage de « ${o.status} » à « ${input.status} » impossible.`);
+    if (!NEXT[o.status].includes(input.status)) throw AppError.conflict('INVALID_TRANSITION', fmt('Passage de « {de} » à « {vers} » impossible.', { de: o.status, vers: input.status }));
     if (input.status === 'confirmed' && o.paymentMethod === 'cmi' && o.paymentState !== 'paid') throw AppError.conflict('NOT_PAID', 'Cette commande par carte n’est pas encore payée.');
     if (input.status === 'cancelled') await releaseStock(tx, o);
     const patch: Partial<Order> = { status: input.status };

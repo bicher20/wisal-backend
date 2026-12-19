@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { fileTypeFromBuffer } from 'file-type';
 import sharp from 'sharp';
 import { AppError } from '../../shared/utils/AppError.js';
+import { fmt } from '../../shared/utils/message.js';
 
 const run = promisify(execFile);
 
@@ -40,7 +41,7 @@ export async function processVideo(buffer: Buffer): Promise<ProcessedVideo> {
       throw AppError.badRequest('INVALID_VIDEO', 'Vidéo illisible ou corrompue.');
     }
     if (!Number.isFinite(durationS) || durationS <= 0) throw AppError.badRequest('INVALID_VIDEO', 'Vidéo illisible ou corrompue.');
-    if (durationS > VIDEO_LIMITS.maxSeconds + 0.5) throw AppError.badRequest('VIDEO_TOO_LONG', `Vidéo trop longue (${VIDEO_LIMITS.maxSeconds} secondes maximum) : raccourcissez-la avant l’envoi.`);
+    if (durationS > VIDEO_LIMITS.maxSeconds + 0.5) throw AppError.badRequest('VIDEO_TOO_LONG', fmt('Vidéo trop longue ({max} secondes maximum) : raccourcissez-la avant l’envoi.', { max: VIDEO_LIMITS.maxSeconds }));
     try {
       await run(
         FFMPEG,

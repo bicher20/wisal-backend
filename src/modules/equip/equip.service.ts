@@ -11,6 +11,7 @@ import { CONDITIONS } from './equip.schema.js';
 import { notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { processImage } from '../uploads/images.js';
+import { fmt } from '../../shared/utils/message.js';
 
 export const MAX_PRODUCT_PHOTOS = 12;
 
@@ -257,7 +258,7 @@ export async function getProductOr404(db: DbOrTx, id: string): Promise<Product> 
 
 export async function addProductPhotos(db: Db, product: Product, files: Buffer[]) {
   const [{ n }] = (await db.select({ n: count() }).from(productPhotos).where(eq(productPhotos.productId, product.id))) as [{ n: number }];
-  if (n + files.length > MAX_PRODUCT_PHOTOS) throw AppError.badRequest('TOO_MANY_PHOTOS', `${MAX_PRODUCT_PHOTOS} photos maximum par produit.`);
+  if (n + files.length > MAX_PRODUCT_PHOTOS) throw AppError.badRequest('TOO_MANY_PHOTOS', fmt('{max} photos maximum par produit.', { max: MAX_PRODUCT_PHOTOS }));
   const processed = await Promise.all(files.map(processImage));
   const rows = [];
   for (const [i, img] of processed.entries()) {
