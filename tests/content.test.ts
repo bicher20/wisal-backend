@@ -25,8 +25,8 @@ beforeEach(async () => {
   revalidationRequests.length = 0;
 });
 
-const put = (ed: Awaited<ReturnType<typeof staffAgent>>, key: string, value: unknown) => ed.a.put(`/api/admin/content/entries/${key}`).set('X-CSRF-Token', ed.csrf).send({ value });
-const del = (ed: Awaited<ReturnType<typeof staffAgent>>, key: string) => ed.a.delete(`/api/admin/content/entries/${key}`).set('X-CSRF-Token', ed.csrf);
+const put = (ed: Awaited<ReturnType<typeof staffAgent>>, key: string, value: unknown) => ed.a.put(`/api/admin/dictionary/entries/${key}`).set('X-CSRF-Token', ed.csrf).send({ value });
+const del = (ed: Awaited<ReturnType<typeof staffAgent>>, key: string) => ed.a.delete(`/api/admin/dictionary/entries/${key}`).set('X-CSRF-Token', ed.csrf);
 
 describe('dictionnaire du site (libellés et listes)', () => {
   it('sert les valeurs par défaut du code tant que rien n’est modifié', async () => {
@@ -56,13 +56,13 @@ describe('dictionnaire du site (libellés et listes)', () => {
     const ed = await staffAgent('redaction@wisal.ma', 'editor');
     await put(ed, 'menu.more', { fr: 'Autres' }).expect(200);
     await put(ed, 'menu.more', { fr: 'Encore' }).expect(200);
-    const versions = (await ed.get('/api/admin/content/entries/menu.more/versions')).body.items;
+    const versions = (await ed.get('/api/admin/dictionary/entries/menu.more/versions')).body.items;
     expect(versions.map((v: { version: number }) => v.version)).toEqual([2, 1]);
-    const restored = await ed.a.post('/api/admin/content/entries/menu.more/versions/1/restore').set('X-CSRF-Token', ed.csrf).expect(200);
+    const restored = await ed.a.post('/api/admin/dictionary/entries/menu.more/versions/1/restore').set('X-CSRF-Token', ed.csrf).expect(200);
     expect(restored.body).toMatchObject({ value: { fr: 'Autres' }, version: 3 });
     const reset = await del(ed, 'menu.more').expect(200);
     expect(reset.body).toMatchObject({ modified: false, value: { fr: 'Plus' } });
-    expect((await ed.get('/api/admin/content/entries/menu.more/versions')).body.items[0]).toMatchObject({ version: 4, isDefault: true });
+    expect((await ed.get('/api/admin/dictionary/entries/menu.more/versions')).body.items[0]).toMatchObject({ version: 4, isDefault: true });
   });
 
   it('valide selon la déclaration : longueur, balises, variables obligatoires', async () => {
@@ -74,12 +74,12 @@ describe('dictionnaire du site (libellés et listes)', () => {
     const noVar = await put(ed, 'inscription.mention', { fr: 'En créant votre compte, vous acceptez les {conditions}.' });
     expect(noVar.status).toBe(400);
     expect(noVar.body.message).toContain('{confidentialite}');
-    expect((await ed.get('/api/admin/content/entries/inconnu.cle')).status).toBe(404);
+    expect((await ed.get('/api/admin/dictionary/entries/inconnu.cle')).status).toBe(404);
   });
 
   it('listes de statuts : libellés modifiables, valeurs figées ; options masquables', async () => {
     const ed = await staffAgent('redaction@wisal.ma', 'editor');
-    const current = (await ed.get('/api/admin/content/entries/statut.commande')).body.value;
+    const current = (await ed.get('/api/admin/dictionary/entries/statut.commande')).body.value;
     const renamed = { items: current.items.map((i: { value: string; label: { fr: string } }) => (i.value === 'shipped' ? { ...i, label: { fr: 'En route' } } : i)) };
     await put(ed, 'statut.commande', renamed).expect(200);
     expect((await put(ed, 'statut.commande', { items: [...renamed.items, { value: 'lost', label: { fr: 'Perdue' } }] })).status).toBe(400);
@@ -89,7 +89,7 @@ describe('dictionnaire du site (libellés et listes)', () => {
     const lists = (await a.get('/api/content/dictionary')).body.lists;
     expect(lists['statut.commande'].find((i: { value: string }) => i.value === 'shipped').label).toBe('En route');
 
-    const reasons = (await ed.get('/api/admin/content/entries/option.motif_signalement')).body.value.items;
+    const reasons = (await ed.get('/api/admin/dictionary/entries/option.motif_signalement')).body.value.items;
     await put(ed, 'option.motif_signalement', { items: reasons.map((i: { value: string }) => (i.value === 'duplicate' ? { ...i, hidden: true } : i)) }).expect(200);
     expect((await a.get('/api/content/dictionary')).body.lists['option.motif_signalement'].map((i: { value: string }) => i.value)).not.toContain('duplicate');
     expect((await put(ed, 'option.motif_signalement', { items: reasons.map((i: { value: string }) => (i.value === 'other' ? { ...i, hidden: true } : i)) })).status).toBe(400);
@@ -97,11 +97,11 @@ describe('dictionnaire du site (libellés et listes)', () => {
 
   it('les /meta des rubriques et les e-mails suivent les libellés modifiés', async () => {
     const ed = await staffAgent('redaction@wisal.ma', 'editor');
-    const v = (await ed.get('/api/admin/content/entries/option.tranche_ca')).body.value;
+    const v = (await ed.get('/api/admin/dictionary/entries/option.tranche_ca')).body.value;
     await put(ed, 'option.tranche_ca', { items: v.items.map((i: { value: string }) => (i.value === 'gt_4m' ? { ...i, label: { fr: 'Au-delà de 4 M MAD' } } : i)) }).expect(200);
     const { a } = await agent();
     expect((await a.get('/api/transfer/meta')).body.revenueRanges.gt_4m).toBe('Au-delà de 4 M MAD');
-    const s = (await ed.get('/api/admin/content/entries/statut.candidature')).body.value;
+    const s = (await ed.get('/api/admin/dictionary/entries/statut.candidature')).body.value;
     await put(ed, 'statut.candidature', { items: s.items.map((i: { value: string }) => (i.value === 'interview' ? { ...i, label: { fr: 'Entretien prévu' } } : i)) }).expect(200);
     expect((await a.get('/api/career/meta')).body.applicationStatuses.interview).toBe('Entretien prévu');
     expect(listLabels('statut.candidature', { interview: 'Entretien', x: 'X' })).toEqual({ interview: 'Entretien prévu', x: 'X' });
@@ -109,25 +109,25 @@ describe('dictionnaire du site (libellés et listes)', () => {
 
   it('droits : visiteur, praticien et modérateur refusés ; liste filtrable', async () => {
     const { a } = await agent();
-    expect((await a.get('/api/admin/content/entries')).status).toBe(401);
+    expect((await a.get('/api/admin/dictionary/entries')).status).toBe(401);
     const dr = await registeredAgent();
-    expect((await dr.get('/api/admin/content/entries')).status).toBe(403);
+    expect((await dr.get('/api/admin/dictionary/entries')).status).toBe(403);
     const mod = await staffAgent('moderation@wisal.ma', 'moderator');
-    expect((await mod.get('/api/admin/content/entries')).status).toBe(403);
+    expect((await mod.get('/api/admin/dictionary/entries')).status).toBe(403);
     expect((await put(mod, 'menu.more', { fr: 'Pirate' })).status).toBe(403);
     const ed = await staffAgent('redaction@wisal.ma', 'editor');
-    const statuses = (await ed.get('/api/admin/content/entries?group=statuses')).body.items;
+    const statuses = (await ed.get('/api/admin/dictionary/entries?group=statuses')).body.items;
     expect(statuses.length).toBeGreaterThan(5);
     expect(statuses.every((s: { group: string }) => s.group === 'statuses')).toBe(true);
-    const search = (await ed.get('/api/admin/content/entries?q=expédiée')).body.items;
+    const search = (await ed.get('/api/admin/dictionary/entries?q=expédiée')).body.items;
     expect(search.map((s: { key: string }) => s.key)).toContain('statut.commande');
-    expect((await ed.get('/api/admin/content/groups')).body.items.find((g: { key: string }) => g.key === 'payment').count).toBeGreaterThan(3);
+    expect((await ed.get('/api/admin/dictionary/groups')).body.items.find((g: { key: string }) => g.key === 'payment').count).toBeGreaterThan(3);
   });
 });
 
 describe('menus, pages par blocs et contenu repris', () => {
   it('le contenu repris (migration) passe les schémas : accueil, Financement, menus', () => {
-    const file = readFileSync(new URL('../drizzle/0037_contenu_seed.sql', import.meta.url), 'utf8');
+    const file = readFileSync(new URL('../drizzle/0039_contenu_seed.sql', import.meta.url), 'utf8');
     const json = [...file.matchAll(/\$wisal\$(.*?)\$wisal\$/gs)].map((m) => JSON.parse(m[1]!));
     expect(json).toHaveLength(6);
     const [home, finance, ...menus] = json;

@@ -21,7 +21,7 @@ Audit complet et priorités : `AUDIT` de l'agent (copié dans le rapport de PR).
   déplaçable, jamais supprimable — exactement un par page `rubrique-<clé>`, contrôlé par l'API) ; `hero` gagne étiquette,
   recherche par ville (exemple, bouton, cible), arguments, tuiles de rubriques ; `listings` gagne « tout voir » et texte vide.
 - Pages branchées : **accueil** (`page/accueil`) et **Financement** (`page/rubrique-finance`). Reprise à l'identique par la
-  migration `0037_contenu_seed` (captures avant/après identiques à 390 et 1440 px). Les pages `rubrique-*` ne vont pas dans le
+  migration `0039_contenu_seed` (captures avant/après identiques à 390 et 1440 px). Les pages `rubrique-*` ne vont pas dans le
   plan du site (ce sont des sections de `/finance`…).
 - Repli : si la page n'est pas publiée ou si l'API ne répond pas, le site affiche les blocs par défaut du code
   (`wisal-front/src/lib/content/defaults.ts`) — jamais de page cassée.

@@ -84,7 +84,7 @@ try {
 
   // ------------------------------------------------------------ 1. Libellé du menu (écran « Libellés et listes »)
   // Point de départ connu : texte d'origine (un passage précédent a pu le laisser modifié)
-  await call('/api/admin/content/entries/menu.more', { method: 'DELETE' });
+  await call('/api/admin/dictionary/entries/menu.more', { method: 'DELETE' });
   await waitText('Libellés et listes');
   await page.type('input[placeholder="Chercher un texte ou une clé"]', 'menu.more');
   await page.keyboard.press('Enter');
@@ -102,7 +102,7 @@ try {
   ok(`libellé du menu « Plus » → « Autres rubriques » : visible sur le site en ${(ms / 1000).toFixed(1)} s`);
 
   // Deuxième modification (v2), puis retour à la version 1 depuis l'historique (écran), puis texte par défaut (écran)
-  await call('/api/admin/content/entries/menu.more', { method: 'PUT', body: { value: { fr: 'Encore plus' } } });
+  await call('/api/admin/dictionary/entries/menu.more', { method: 'PUT', body: { value: { fr: 'Encore plus' } } });
   await siteShows('/', '>Encore plus</summary>');
   await page.keyboard.press('Escape');
   await page.reload({ waitUntil: 'domcontentloaded' });
@@ -190,34 +190,34 @@ try {
   ok(`menu : version précédente rétablie en ${(ms / 1000).toFixed(1)} s`);
 
   // ------------------------------------------------------------ 4. Nom d'une rubrique (suit menus, pied de page, accueil)
-  const rub = (await call('/api/admin/content/entries/rubriques')).value;
+  const rub = (await call('/api/admin/dictionary/entries/rubriques')).value;
   const rubEdited = { items: rub.items.map((i) => (i.value === 'lab' ? { ...i, label: { fr: 'Labos de prothèse' } } : i)) };
-  await call('/api/admin/content/entries/rubriques', { method: 'PUT', body: { value: rubEdited } });
+  await call('/api/admin/dictionary/entries/rubriques', { method: 'PUT', body: { value: rubEdited } });
   ms = await siteShows('/', 'Labos de prothèse');
   const html = await fetch(SITE + '/').then((r) => r.text());
   const count = html.split('Labos de prothèse').length - 1;
   if (count < 3) throw new Error(`nom de rubrique présent ${count} fois seulement (menu « Plus », grille, pied de page attendus)`);
   ok(`rubrique « Laboratoires » renommée : menu, grille et pied de page à jour (${count} occurrences) en ${(ms / 1000).toFixed(1)} s`);
-  await call('/api/admin/content/entries/rubriques', { method: 'DELETE' });
+  await call('/api/admin/dictionary/entries/rubriques', { method: 'DELETE' });
   await siteShows('/', 'Labos de prothèse', { present: false });
   ok('rubrique : texte par défaut rétabli');
 
   // ------------------------------------------------------------ 5. Libellé de statut et liste d'options
-  const st = (await call('/api/admin/content/entries/statut.commande')).value;
-  await call('/api/admin/content/entries/statut.commande', { method: 'PUT', body: { value: { items: st.items.map((i) => (i.value === 'shipped' ? { ...i, label: { fr: 'En route vers le cabinet' } } : i)) } } });
+  const st = (await call('/api/admin/dictionary/entries/statut.commande')).value;
+  await call('/api/admin/dictionary/entries/statut.commande', { method: 'PUT', body: { value: { items: st.items.map((i) => (i.value === 'shipped' ? { ...i, label: { fr: 'En route vers le cabinet' } } : i)) } } });
   const dict = await fetch(`${API}/api/content/dictionary`).then((r) => r.json());
   if (dict.lists['statut.commande'].find((i) => i.value === 'shipped').label !== 'En route vers le cabinet') throw new Error('statut non servi par le dictionnaire');
   ok('statut de commande « Expédiée » → « En route vers le cabinet » servi aux écrans de l’espace');
-  const tr = (await call('/api/admin/content/entries/option.tranche_ca')).value;
-  await call('/api/admin/content/entries/option.tranche_ca', { method: 'PUT', body: { value: { items: tr.items.map((i) => (i.value === 'gt_4m' ? { ...i, label: { fr: 'Au-delà de 4 millions MAD' } } : i)) } } });
+  const tr = (await call('/api/admin/dictionary/entries/option.tranche_ca')).value;
+  await call('/api/admin/dictionary/entries/option.tranche_ca', { method: 'PUT', body: { value: { items: tr.items.map((i) => (i.value === 'gt_4m' ? { ...i, label: { fr: 'Au-delà de 4 millions MAD' } } : i)) } } });
   ms = await siteShows('/transfer', 'Au-delà de 4 millions MAD');
   ok(`liste d’options (tranches de chiffre d’affaires) : visible sur le site en ${(ms / 1000).toFixed(1)} s`);
   // Retour à la version précédente (historique)
   for (const key of ['statut.commande', 'option.tranche_ca']) {
-    const v = (await call(`/api/admin/content/entries/${key}/versions`)).items;
+    const v = (await call(`/api/admin/dictionary/entries/${key}/versions`)).items;
     // version 1 = première modification ; rétablir le texte par défaut
-    await call(`/api/admin/content/entries/${key}`, { method: 'DELETE' });
-    if ((await call(`/api/admin/content/entries/${key}/versions`)).items.length !== v.length + 1) throw new Error('historique non tenu');
+    await call(`/api/admin/dictionary/entries/${key}`, { method: 'DELETE' });
+    if ((await call(`/api/admin/dictionary/entries/${key}/versions`)).items.length !== v.length + 1) throw new Error('historique non tenu');
   }
   await siteShows('/transfer', 'Au-delà de 4 millions MAD', { present: false });
   ok('statut et liste d’options : textes d’origine rétablis, historique conservé');
