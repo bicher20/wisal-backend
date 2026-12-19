@@ -23,6 +23,7 @@ import {
   leads,
   listingPhotos,
   listingPromotions,
+  mediaAssets,
   listings,
   organizations,
   productPhotos,
@@ -117,6 +118,9 @@ export async function purgeExamples(db: Db, opts: { actorId?: string | null; ip?
     const pages = await tx.select({ type: cmsPages.type, slug: cmsPages.slug, cover: cmsPages.coverKey }).from(cmsPages).where(eq(cmsPages.isExample, true));
     pages.forEach((p) => tags.add(`cms-${p.type}-${p.slug}`).add(`media-article-${p.slug}`));
     img(pages.map((p) => p.cover));
+    // Couvertures d'exemple : aussi retirées de la médiathèque
+    const covers = pages.map((p) => p.cover).filter((k): k is string => !!k);
+    if (covers.length) await tx.delete(mediaAssets).where(inArray(mediaAssets.key, covers));
     const docs = await tx.delete(documents).where(sql`${documents.uploadedById} in ${exampleUsers}`).returning({ k: documents.storageKey });
     docs.forEach((d) => files.push({ visibility: 'private', key: d.k }));
 

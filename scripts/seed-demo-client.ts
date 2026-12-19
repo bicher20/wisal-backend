@@ -354,7 +354,7 @@ ok(`Campus : ${n} événement(s) créé(s) (${D.EVENTS.length} au total)`);
 async function examplePage(type: 'guide' | 'article', slug: string, title: string, excerpt: string, rubric: string, html: string, cover: number) {
   const [found] = await db.select({ id: cmsPages.id }).from(cmsPages).where(and(eq(cmsPages.type, type), eq(cmsPages.slug, slug)));
   if (found) return { id: found.id, created: false };
-  const img = await uploadMedia(await illustration('couverture', cover));
+  const img = await uploadMedia(db, await illustration('couverture', cover), redaction.id);
   const page = await createPage(db, { type, slug, title, excerpt, rubric: rubric as 'media', city: null, coverKey: img.key, blocks: [{ type: 'rich_text', html: cleanHtml(`${html}<p><em>Contenu d’exemple rédigé pour la démonstration de Wisal.</em></p>`) }], seo: { noindex: true }, isExample: true } as never, redaction.id);
   await setPublication(db, page.id, 'publish', undefined, redaction.id);
   return { id: page.id, created: true };
