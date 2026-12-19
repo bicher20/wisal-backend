@@ -116,7 +116,8 @@ describe('données d’exemple (démo client)', () => {
       await new Promise((r) => setTimeout(r, 50)); // revalidation déclenchée à la fin de la réponse
       expect(revalidationRequests.flat()).toEqual(expect.arrayContaining(['campus-events', 'sitemap']));
       revalidationRequests.length = 0;
-      await editor.a.delete(`/api/admin/campus/events/${created.body.id}`).set('X-CSRF-Token', editor.csrf).expect(204);
+      // Suppression = corbeille 30 jours (ADMIN-CRUD-2) : l'événement quitte le site, le site est revalidé
+      await editor.a.delete(`/api/admin/campus/events/${created.body.id}`).set('X-CSRF-Token', editor.csrf).send({}).expect(200);
       await new Promise((r) => setTimeout(r, 50));
       expect(revalidationRequests.flat()).toEqual(expect.arrayContaining(['campus-events', 'sitemap']));
       // Lecture ou écriture refusée : aucune revalidation
@@ -153,7 +154,13 @@ describe('données d’exemple (démo client)', () => {
     const [img] = await db.select().from(supplyProductImages).where(eq(supplyProductImages.productId, p.body.id));
     const file = `./storage-test/public/${img!.storageKey}-lg.webp`;
     expect(existsSync(file)).toBe(true);
-    await boss.a.delete(`/api/admin/supply/products/${p.body.id}`).set('X-CSRF-Token', boss.csrf).expect(200);
+    // Suppression = corbeille 30 jours (ADMIN-CRUD-2) : fichiers conservés pour la restauration…
+    await boss.a.delete(`/api/admin/supply/products/${p.body.id}`).set('X-CSRF-Token', boss.csrf).send({}).expect(200);
+    expect(existsSync(file)).toBe(true);
+    // …puis effacés à la suppression définitive depuis la corbeille
+    const { contentTrash } = await import('../src/db/schema.js');
+    const [t] = await db.select().from(contentTrash).where(eq(contentTrash.targetId, p.body.id));
+    await boss.a.delete(`/api/admin/content/trash/${t!.id}`).set('X-CSRF-Token', boss.csrf).expect(200);
     expect(existsSync(file)).toBe(false);
   });
 });
