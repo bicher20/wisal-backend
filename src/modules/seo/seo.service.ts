@@ -3,6 +3,7 @@
  *
  * Les rubriques livrées sur d'autres branches (Media, Lab, Design/Build, Supply…) sont lues en SQL brut
  * après vérification de l'existence de la table (`to_regclass`) : ce module fonctionne avant et après leur fusion.
+ * Données d'exemple (`is_example`, démo client) : jamais dans le plan du site ni dans le décompte des pages villes / tags.
  */
 import { sitemap as tagSitemap } from '../tags/tags.service.js';
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
@@ -53,7 +54,7 @@ async function liveListings(db: Db, rubric: 'immo' | 'transfer' | 'career'): Pro
   const rows = await db
     .select({ slug: listings.slug, updatedAt: listings.updatedAt })
     .from(listings)
-    .where(and(eq(listings.rubric, rubric), eq(listings.status, 'published'), sql`(${listings.expiresAt} is null or ${listings.expiresAt} > now())`))
+    .where(and(eq(listings.rubric, rubric), eq(listings.status, 'published'), eq(listings.isExample, false), sql`(${listings.expiresAt} is null or ${listings.expiresAt} > now())`))
     .orderBy(desc(listings.updatedAt))
     .limit(45_000);
   return rows.map((r) => ({ path: LISTING_PATH[rubric]!(r.slug), lastmod: iso(r.updatedAt) }));
@@ -64,7 +65,7 @@ async function cmsEntries(db: Db): Promise<SitemapEntry[]> {
   const rows = await db
     .select({ type: cmsPages.type, slug: cmsPages.slug, locale: cmsPages.locale, updatedAt: cmsPages.updatedAt, seo: cmsPages.seo })
     .from(cmsPages)
-    .where(and(eq(cmsPages.status, 'published'), sql`${cmsPages.type} in ('page', 'faq', 'legal')`));
+    .where(and(eq(cmsPages.status, 'published'), eq(cmsPages.isExample, false), sql`${cmsPages.type} in ('page', 'faq', 'legal')`));
   const lang = (l: string) => (l === 'fr' ? '' : `/${l}`);
   return rows
     .filter((p) => !(p.seo as { noindex?: boolean }).noindex)
@@ -79,7 +80,7 @@ export async function cities(db: Db, rubric?: CityRubric) {
   const rows = await db
     .select({ rubric: listings.rubric, city: listings.city, n: sql<number>`count(*)::int`, lastmod: sql<string>`max(${listings.updatedAt})` })
     .from(listings)
-    .where(and(eq(listings.status, 'published'), sql`(${listings.expiresAt} is null or ${listings.expiresAt} > now())`, rubric ? eq(listings.rubric, rubric) : sql`${listings.rubric} in ('immo', 'transfer', 'career')`))
+    .where(and(eq(listings.status, 'published'), eq(listings.isExample, false), sql`(${listings.expiresAt} is null or ${listings.expiresAt} > now())`, rubric ? eq(listings.rubric, rubric) : sql`${listings.rubric} in ('immo', 'transfer', 'career')`))
     .groupBy(listings.rubric, listings.city)
     .orderBy(asc(listings.rubric), desc(sql`count(*)`));
   return rows.map((r) => ({ rubric: r.rubric as CityRubric, city: r.city, slug: citySlug(r.city), count: r.n, indexable: r.n >= CITY_MIN_LISTINGS, lastmod: iso(r.lastmod) }));
@@ -94,31 +95,31 @@ export async function sitemapSection(db: Db, section: SitemapSection): Promise<S
     case 'career':
       return liveListings(db, section);
     case 'equip': {
-      const rows = await db.select({ slug: products.slug, updatedAt: products.updatedAt }).from(products).where(eq(products.status, 'published')).limit(45_000);
+      const rows = await db.select({ slug: products.slug, updatedAt: products.updatedAt }).from(products).where(and(eq(products.status, 'published'), eq(products.isExample, false))).limit(45_000);
       return rows.map((p) => ({ path: `/equip/${p.slug}`, lastmod: iso(p.updatedAt) }));
     }
     case 'academy':
-      return rawEntries(db, 'academy_courses', sql`select slug, updated_at from academy_courses where status = 'published' order by updated_at desc limit 45000`, (r) => `/academy/${r.slug}`);
+      return rawEntries(db, 'academy_courses', sql`select slug, updated_at from academy_courses where status = 'published' and not is_example order by updated_at desc limit 45000`, (r) => `/academy/${r.slug}`);
     case 'campus':
       // Événements à venir ou récents (moins de 30 jours) : un événement passé n'a plus d'intérêt de recherche
-      return rawEntries(db, 'campus_events', sql`select slug, updated_at from campus_events where status = 'published' and starts_at > now() - interval '30 days' limit 45000`, (r) => `/campus/evenements/${r.slug}`);
+      return rawEntries(db, 'campus_events', sql`select slug, updated_at from campus_events where status = 'published' and not is_example and starts_at > now() - interval '30 days' limit 45000`, (r) => `/campus/evenements/${r.slug}`);
     case 'media':
       return rawEntries(
         db,
         'media_article_meta',
-        sql`select p.type, p.slug, p.updated_at from cms_pages p where p.status = 'published' and p.locale = 'fr' and p.type in ('article', 'guide') and coalesce((p.seo->>'noindex')::boolean, false) = false order by p.updated_at desc limit 45000`,
+        sql`select p.type, p.slug, p.updated_at from cms_pages p where p.status = 'published' and p.locale = 'fr' and p.type in ('article', 'guide') and not p.is_example and coalesce((p.seo->>'noindex')::boolean, false) = false order by p.updated_at desc limit 45000`,
         (r) => (r.type === 'guide' ? `/media/guides/${r.slug}` : `/media/${r.slug}`),
       );
     case 'lab':
-      return rawEntries(db, 'lab_profiles', sql`select slug, updated_at from lab_profiles where published = true limit 45000`, (r) => `/lab/${r.slug}`);
+      return rawEntries(db, 'lab_profiles', sql`select slug, updated_at from lab_profiles where published = true and not is_example limit 45000`, (r) => `/lab/${r.slug}`);
     case 'design':
     case 'build':
       return rawEntries(
         db,
         'pro_profiles',
         section === 'design'
-          ? sql`select slug, updated_at from pro_profiles where status = 'published' and 'design' = any(rubrics::text[]) limit 45000`
-          : sql`select slug, updated_at from pro_profiles where status = 'published' and 'build' = any(rubrics::text[]) and not ('design' = any(rubrics::text[])) limit 45000`,
+          ? sql`select slug, updated_at from pro_profiles where status = 'published' and not is_example and 'design' = any(rubrics::text[]) limit 45000`
+          : sql`select slug, updated_at from pro_profiles where status = 'published' and not is_example and 'build' = any(rubrics::text[]) and not ('design' = any(rubrics::text[])) limit 45000`,
         (r) => `/${section}/pro/${r.slug}`,
       );
     case 'supply': {
@@ -130,12 +131,12 @@ export async function sitemapSection(db: Db, section: SitemapSection): Promise<S
         sql`select c.slug, max(p.updated_at) as updated_at
             from supply_categories c
             join supply_categories leaf on leaf.id = c.id or leaf.parent_id = c.id
-            join supply_products p on p.category_id = leaf.id and p.status = 'active'
+            join supply_products p on p.category_id = leaf.id and p.status = 'active' and not p.is_example
             group by c.id, c.slug, c.position
             order by c.position, c.slug`,
         (r) => `/supply?categorie=${encodeURIComponent(String(r.slug))}`,
       );
-      const items = await rawEntries(db, 'supply_products', sql`select slug, updated_at from supply_products where status = 'active' limit 45000`, (r) => `/supply/${r.slug}`);
+      const items = await rawEntries(db, 'supply_products', sql`select slug, updated_at from supply_products where status = 'active' and not is_example limit 45000`, (r) => `/supply/${r.slug}`);
       return [...categories, ...items];
     }
     case 'villes':

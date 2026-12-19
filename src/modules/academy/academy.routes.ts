@@ -1,3 +1,4 @@
+import { deleteCourse } from '../listings/listings.delete.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { db } from '../../db/client.js';
@@ -119,6 +120,12 @@ academyRouter.post('/manage/courses/:id/submit', requireAuth, validate({ params:
 
 academyRouter.post('/manage/courses/:id/archive', requireAuth, validate({ params: idParams }), async (req, res) => {
   res.json(await svc.archiveCourse(db, req.auth!.userId, String(req.params.id)));
+});
+
+/** Suppression définitive par l'organisme propriétaire (OpenFGA) si personne n'est inscrit ; sinon 409 : l'archiver. */
+academyRouter.delete('/manage/courses/:id', requireAuth, validate({ params: idParams }), async (req, res) => {
+  await deleteCourse(db, String(req.params.id), req.auth!.userId, req.ip);
+  res.status(204).end();
 });
 
 academyRouter.post('/manage/courses/:id/sessions', requireAuth, validate({ params: idParams, body: createSessionSchema }), async (req, res) => {

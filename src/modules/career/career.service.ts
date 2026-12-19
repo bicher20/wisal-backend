@@ -1,3 +1,4 @@
+import { listingDeletability } from '../listings/listings.delete.js';
 import { tagFilterConditions, tagsOf, tagsOfOne } from '../tags/tags.service.js';
 import { termLabel } from '../taxonomy/taxonomy.cache.js';
 import { and, asc, count, desc, eq, inArray, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm';
@@ -501,6 +502,7 @@ export async function manageableJobs(db: Db, userId: string) {
         .groupBy(jobApplications.listingId)
     : [];
   const byId = new Map(counts.map((c) => [c.listingId, c]));
+  const deletion = await listingDeletability(db, rows.map((r) => r.id));
   return rows.map((l) => ({
     id: l.id,
     slug: l.slug,
@@ -514,6 +516,9 @@ export async function manageableJobs(db: Db, userId: string) {
     expiresAt: l.expiresAt,
     viewsCount: l.viewsCount,
     canEdit: l.ownerId === userId || adminOrgs.includes(l.organizationId ?? ''),
+    /** Suppression définitive : propriétaire de l'offre seulement, et sans candidature ni paiement liés. */
+    canDelete: l.ownerId === userId,
+    ...deletion.get(l.id)!,
     applications: byId.get(l.id)?.total ?? 0,
     newApplications: byId.get(l.id)?.fresh ?? 0,
   }));

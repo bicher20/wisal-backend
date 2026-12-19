@@ -11,6 +11,7 @@ import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { toGeoFilters } from '../geo/geo.schema.js';
 import * as svc from '../listings/listings.service.js';
+import { deleteListing, republishListing } from '../listings/listings.delete.js';
 import { MAX_IMAGE_BYTES } from '../uploads/images.js';
 import {
   contactListingSchema,
@@ -180,4 +181,19 @@ immoRouter.post('/my-listings/:id/archive', requireAuth, validate({ params: idPa
   const l = await loadEditable(String(req.params.id), req.auth!.userId);
   const u = await svc.archiveListing(db, l, req.auth!.userId);
   res.json({ id: u.id, status: u.status });
+});
+
+/** Remise en ligne d'une annonce retirée : nouvelle vérification par l'équipe Wisal (ou publication directe si annonceur de confiance). */
+immoRouter.post('/my-listings/:id/republish', requireAuth, validate({ params: idParams }), async (req, res) => {
+  const l = await loadEditable(String(req.params.id), req.auth!.userId);
+  const u = await svc.submitListing(db, await republishListing(db, l, req.auth!.userId), req.auth!.userId);
+  res.json({ id: u.id, status: u.status });
+});
+
+/** Suppression définitive (propriétaire uniquement, OpenFGA) si rien n'est lié à l'annonce ; sinon 409 avec la raison. */
+immoRouter.delete('/my-listings/:id', requireAuth, validate({ params: idParams }), async (req, res) => {
+  const l = await svc.getListingOr404(db, String(req.params.id));
+  if (l.rubric !== 'immo') throw AppError.notFound('Annonce introuvable.');
+  await deleteListing(db, l.id, req.auth!.userId, req.ip);
+  res.status(204).end();
 });

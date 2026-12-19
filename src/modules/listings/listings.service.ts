@@ -16,12 +16,20 @@ import { notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { processImage } from '../uploads/images.js';
 import { revalidateListings } from './listings.revalidate.js';
+import { listingDeletability } from './listings.delete.js';
 import { defaultSeed, pickFeatured, type PromotionKind } from '../promotions/promotions.service.js';
 import { fmt } from '../../shared/utils/message.js';
 
 export const LISTING_TTL_DAYS = 60;
 export const MAX_PHOTOS = 20;
 const listingRef = (id: string) => `listing:${id}`;
+
+/** Page de l'espace où l'annonceur retrouve l'annonce (liens des notifications). */
+export function ownerSpacePath(l: { id: string; rubric: string }): string {
+  if (l.rubric === 'transfer') return `/espace/cessions?annonce=${l.id}`;
+  if (l.rubric === 'career') return `/espace/career/offres/${l.id}`;
+  return `/espace/annonces?annonce=${l.id}`;
+}
 
 /** Position publique arrondie (~500 m) : l'emplacement exact n'est jamais exposé. */
 const roundCoord = (v: number | null) => (v === null ? null : Math.round(v * 200) / 200);
@@ -190,7 +198,7 @@ function moderateListingTx(db: Db, input: { listingId: string; decision: 'approv
       type: input.decision === 'approve' ? 'listing.published' : 'listing.rejected',
       title: input.decision === 'approve' ? 'Votre annonce est en ligne' : 'Votre annonce doit être corrigée',
       body: input.decision === 'approve' ? l.title : input.reason,
-      link: `/espace/annonces?annonce=${l.id}`,
+      link: ownerSpacePath(l),
     });
     await audit(tx, { actorId: input.actorId, action: `listing.${input.decision === 'approve' ? 'approved' : 'rejected'}`, targetType: 'listing', targetId: l.id, meta: input.reason ? { reason: input.reason } : undefined, ip: input.ip });
     return updated!;
@@ -440,7 +448,8 @@ export async function getListingBySlug(db: Db, rubric: Rubric, slug: string, vie
     lng: l.rubric === 'transfer' ? null : roundCoord(l.lng),
     contactMode: l.contactMode,
     photos,
-    ...(canEdit ? { status: l.status, rejectionReason: l.rejectionReason, addressPrivate: l.addressPrivate, viewsCount: l.viewsCount, contactsCount: l.contactsCount, expiresAt: l.expiresAt } : {}),
+    // Prix réel pour l'annonceur (une cession peut masquer son prix au public)
+    ...(canEdit ? { ownerPrice: l.price, status: l.status, rejectionReason: l.rejectionReason, addressPrivate: l.addressPrivate, viewsCount: l.viewsCount, contactsCount: l.contactsCount, expiresAt: l.expiresAt } : {}),
   };
 }
 
@@ -451,7 +460,17 @@ export async function myListings(db: Db, ownerId: string, rubric?: Rubric) {
     .where(and(eq(listings.ownerId, ownerId), rubric ? eq(listings.rubric, rubric) : undefined))
     .orderBy(desc(listings.updatedAt));
   const photos = await photosFor(db, rows.map((r) => r.id));
-  return rows.map((l) => ({ ...publicCard(l, photos.get(l.id)), status: l.status, rejectionReason: l.rejectionReason, viewsCount: l.viewsCount, contactsCount: l.contactsCount, expiresAt: l.expiresAt }));
+  // Suppression définitive possible seulement sans candidature, demande de dossier, commande ni paiement liés
+  const deletion = await listingDeletability(db, rows.map((r) => r.id));
+  return rows.map((l) => ({
+    ...publicCard(l, photos.get(l.id)),
+    status: l.status,
+    rejectionReason: l.rejectionReason,
+    viewsCount: l.viewsCount,
+    contactsCount: l.contactsCount,
+    expiresAt: l.expiresAt,
+    ...deletion.get(l.id)!,
+  }));
 }
 
 // ------------------------------------------------------------------ Contact, favoris, signalement
@@ -477,7 +496,7 @@ export async function contactListing(
     partnerConsent: input.partnerConsent,
   }, { ownerId: l.ownerId });
   await db.update(listings).set({ contactsCount: sql`${listings.contactsCount} + 1` }).where(eq(listings.id, l.id));
-  await notify(db, { userId: l.ownerId, type: 'listing.contact', title: 'Nouvelle demande sur votre annonce', body: l.title, link: `/espace/annonces?annonce=${l.id}` });
+  await notify(db, { userId: l.ownerId, type: 'listing.contact', title: 'Nouvelle demande sur votre annonce', body: l.title, link: ownerSpacePath(l) });
   return lead;
 }
 

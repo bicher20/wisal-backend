@@ -6,6 +6,8 @@ import { storage } from '../../shared/storage/storage.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { uniqueSlug } from '../../shared/utils/slug.js';
 import { audit } from '../audit/audit.service.js';
+import { enqueueTuples, userRef } from '../authz/authz.service.js';
+import { productDeletability } from '../listings/listings.delete.js';
 import { createLead, type GuestContact } from '../leads/leads.service.js';
 import { CONDITIONS } from './equip.schema.js';
 import { notify } from '../notifications/notifications.service.js';
@@ -234,7 +236,12 @@ type ProductData = Partial<Omit<typeof products.$inferInsert, 'id' | 'slug' | 'c
 
 export async function createProduct(db: Db, data: ProductData & { name: string; categoryId: string }, actorId: string) {
   await assertCategory(db, data.categoryId);
-  const [p] = await db.insert(products).values({ ...data, slug: uniqueSlug(`${data.brand ?? ''} ${data.name}`) }).returning();
+  const p = await db.transaction(async (tx) => {
+    const [row] = await tx.insert(products).values({ ...data, slug: uniqueSlug(`${data.brand ?? ''} ${data.name}`) }).returning();
+    // Revente d'un praticien : droit de suppression définitive du vendeur (OpenFGA)
+    if (row!.sellerType === 'practitioner' && row!.sellerId) await enqueueTuples(tx, { writes: [{ user: userRef(row!.sellerId), relation: 'owner', object: `product:${row!.id}` }] });
+    return row;
+  });
   await audit(db, { actorId, action: 'equip.product_created', targetType: 'product', targetId: p!.id });
   return p!;
 }
@@ -276,7 +283,76 @@ export async function myResales(db: Db, sellerId: string) {
   const rows = await db.select().from(products).where(eq(products.sellerId, sellerId)).orderBy(desc(products.updatedAt));
   const ctx = await pricingCtx(db);
   const photos = await photosFor(db, rows.map((r) => r.id));
-  return rows.map((p) => ({ ...card(p, ctx, photos.get(p.id)), status: p.status, rejectionReason: p.rejectionReason }));
+  const cats = await categoriesFor(db, rows.map((r) => r.categoryId));
+  return rows.map((p) => ({
+    ...card(p, ctx, photos.get(p.id), cats),
+    status: p.status,
+    rejectionReason: p.rejectionReason,
+    photosCount: photos.get(p.id)?.length ?? 0,
+    updatedAt: p.updatedAt,
+    // Une revente n'a ni commande ni paiement sur Wisal (contact par devis) : suppression définitive toujours possible
+    ...productDeletability(),
+  }));
+}
+
+/** Détail d'une revente pour son vendeur (formulaire de modification). */
+export async function resaleDetail(db: Db, p: Product) {
+  const photos = (await photosFor(db, [p.id])).get(p.id) ?? [];
+  const specs = (p.specs ?? {}) as Record<string, string>;
+  const year = Number(specs['Année d’achat']);
+  return {
+    id: p.id,
+    slug: p.slug,
+    status: p.status,
+    rejectionReason: p.rejectionReason,
+    categoryId: p.categoryId,
+    name: p.name,
+    brand: p.brand,
+    model: p.model,
+    description: p.description,
+    condition: p.condition,
+    basePrice: p.basePrice,
+    yearOfPurchase: Number.isInteger(year) && year > 0 ? year : null,
+    photos,
+  };
+}
+
+/**
+ * Modification d'une revente par son vendeur. Une revente en ligne ou en vérification modifiée repasse par la
+ * vérification de l'équipe Wisal (comme une annonce Immo) : le badge « Vérifié par Wisal » ne couvre que ce qui a été vu.
+ */
+export async function updateResale(
+  db: Db,
+  p: Product,
+  patch: Partial<{ categoryId: string; name: string; brand: string; model: string; description: string; condition: 'used' | 'refurbished'; basePrice: number; yearOfPurchase: number }>,
+  actorId: string,
+) {
+  if (p.status === 'archived') throw AppError.conflict('ARCHIVED', 'Revente retirée : republiez-la avant de la modifier.');
+  if (patch.categoryId) await assertCategory(db, patch.categoryId);
+  const { yearOfPurchase, ...rest } = patch;
+  const specs = { ...((p.specs ?? {}) as Record<string, string>) };
+  if (yearOfPurchase !== undefined) specs['Année d’achat'] = String(yearOfPurchase);
+  const backToReview = p.status === 'published' || p.status === 'pending_review';
+  const [u] = await db
+    .update(products)
+    .set({ ...rest, specs, ...(backToReview ? { status: 'pending_review' as const, verifiedByWisal: false } : {}) })
+    .where(eq(products.id, p.id))
+    .returning();
+  await audit(db, { actorId, action: 'equip.resale_updated', targetType: 'product', targetId: p.id, meta: { fields: Object.keys(patch), backToReview } });
+  return u!;
+}
+
+export async function deleteProductPhoto(db: Db, p: Product, photoId: string) {
+  const [x] = await db.delete(productPhotos).where(and(eq(productPhotos.id, photoId), eq(productPhotos.productId, p.id))).returning();
+  if (!x) throw AppError.notFound('Photo introuvable.');
+  await storage.delete('public', `${x.storageKey}-lg.webp`);
+  await storage.delete('public', `${x.storageKey}-sm.webp`);
+}
+
+export async function reorderProductPhotos(db: Db, p: Product, ids: string[]) {
+  await db.transaction(async (tx) => {
+    for (const [i, id] of ids.entries()) await tx.update(productPhotos).set({ position: i }).where(and(eq(productPhotos.id, id), eq(productPhotos.productId, p.id)));
+  });
 }
 
 export async function submitResale(db: Db, product: Product, actorId: string) {
@@ -303,6 +379,7 @@ export async function verifyResale(db: Db, productId: string, decision: 'approve
     type: decision === 'approve' ? 'equip.resale_published' : 'equip.resale_rejected',
     title: decision === 'approve' ? 'Votre matériel est en ligne, vérifié par Wisal' : 'Votre matériel doit être complété',
     body: decision === 'approve' ? p.name : reason,
+    link: `/espace/reventes?annonce=${p.id}`,
   });
   await audit(db, { actorId, action: `equip.resale_${decision === 'approve' ? 'verified' : 'rejected'}`, targetType: 'product', targetId: p.id });
   return u!;
