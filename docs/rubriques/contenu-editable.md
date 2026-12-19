@@ -58,9 +58,71 @@ Audit complet et priorités : `AUDIT` de l'agent (copié dans le rapport de PR).
 - Droit OpenFGA existant `can_edit_content` (rôle « rédacteur » `editor`, super admin) pour les trois écrans ; aucune
   relation ajoutée. Journal d'audit : `content.updated`, `content.reset`, `content.restored`, `cms.menu_updated`.
 
-## 5. Ce qui reste dans le code (et pourquoi)
+## 5. Ce qui reste dans le code (et pourquoi) — état au 18/12, voir § 11 pour l'état au 19/12
 - Logique : étapes des machines à états, valeurs acceptées par l'API, couleurs des statuts (charte), icônes.
 - Messages d'erreur techniques de validation (consigne) et messages d'erreur métier `AppError` (~400, à migrer par lots).
 - Restant à migrer (voir l'audit) : textes de Campus, Career (encadrés), en-têtes des pages de recherche (Immo, Transfer,
   Academy, Lab, Media), états vides des listes, 13 e-mails construits par `layout()` et les notifications in-app, textes
   des PDF (reçus, devis, bons Lab), listes de villes (4 copies), budgets des filtres, fil d'Ariane des autres pages.
+
+---
+
+# Lot 2 (19/12/2026, agent RIEN-EN-DUR-2)
+
+## 6. Nouveaux textes et listes du dictionnaire
+Déclarés dans `src/modules/content/content.registry.more.ts` (même mécanisme : valeur par défaut = texte d'avant).
+- Groupes ajoutés : **Pages de recherche et listes**, **États vides**, **Documents PDF**, **Messages d'erreur**.
+- `public: false` : clé utilisée seulement par l'API (PDF, erreurs), jamais servie au site par `/api/content/dictionary`.
+- Listes **libres** avec format de valeur (`valuePattern`) : `budget.immo|equip|fournitures|formation|cession`, `option.fauteuils`
+  (montants en chiffres, « gratuit » pour les formations), **`villes`** (code = adresse de la page ville).
+- Côté API : `textOf(clé, vars)` (PDF), `listItems('villes')` (annuaire Lab), `RUBRIC_LABELS` (proxy sur la liste
+  « rubriques » : CRM, e-mails et notifications suivent les noms de l'admin sans changer leurs gabarits).
+- Côté site : `free(clé, défaut, valide?)` (listes libres), `useCities()` / `getCities()`, composants communs
+  `Breadcrumb` (fil d'Ariane) et `Pagination`, `withLink(texte, variable, lien)` (lien dans un texte modifiable).
+- Contrôle : `/home/claude/swarm/rien2/tools/check-front.mjs` vérifie que chaque `t('clé', 'défaut')` du site existe dans
+  le registre avec le même texte par défaut, et qu'aucune copie de la liste des villes ni des budgets ne subsiste.
+
+## 7. Messages d'erreur métier
+- `scripts/errors-extract.ts` lit tous les `AppError.*(…)` de `src/` (TypeScript) et génère `src/modules/content/errors.generated.ts`
+  (clé = `erreur.<empreinte du texte>`, un texte utilisé à plusieurs endroits = une seule clé). Test `rien-en-dur-2.test.ts` :
+  échec si le fichier n'est pas à jour → `npx tsx scripts/errors-extract.ts --write` après avoir ajouté un message.
+- Message à variables : `fmt('{max} photos maximum.', { max })` (le gabarit est la clé ; l'équipe garde les `{x}`).
+  Exception justifiée : commentaire `// erreur-dynamique : raison` sur la ligne précédente (2 cas : validation technique,
+  écran équipe).
+- Le gestionnaire d'erreurs traduit au moment de répondre (`errorMessage`), `Accept-Language: ar` → texte arabe s'il existe.
+
+## 8. Brouillons (pages et menus)
+- `cms_pages.draft` (+ date, auteur) ; versions `kind = draft | published` dans `cms_page_versions` (numérotation commune).
+- `PUT /api/admin/cms/pages/:id/draft` (mêmes règles que l'enregistrement : bloc « Contenu de la rubrique » unique, adresse
+  libre), `POST …/draft/publish`, `DELETE …/draft`, `GET …/draft/preview` (aperçu, session du rédacteur),
+  `POST …/versions/:v/restore?to=draft`. Le `PATCH` existant reste (enregistrement direct, scripts).
+- Menus : `cms_menus.draft`, `is_published` (un menu créé en brouillon reste « jamais publié » : le site garde son menu par
+  défaut) ; `GET/PUT/POST/DELETE /api/admin/cms/menus/:clé[/draft[/publish]]`. Pas d'aperçu dédié pour les menus (l'aperçu
+  sobre de l'écran suffit) : à ajouter si l'équipe le demande.
+- Admin : « Enregistrer le brouillon », « Publier » (confirmation), bandeau « Brouillon non publié » avec « Abandonner »,
+  « Aperçu du brouillon », versions marquées Brouillon / Publiée, « Charger » une version dans le brouillon.
+
+## 9. Pages par blocs : Espace candidats, Aménagement, Travaux
+- Pages `rubrique-candidats`, `rubrique-design`, `rubrique-build` (migration `0041_rien_en_dur_2_contenu`, textes repris y
+  compris ceux déjà modifiés dans « Libellés et listes ») ; blocs par défaut dans le site (`defaults.ts`).
+- `Blocks` accepte un rendu propre à la page (`render`) : la mise en page d'avant est conservée bloc par bloc (introduction,
+  étapes avec icônes selon la position, mention, phrase recruteurs ; bandeau avec second bouton et garanties). Tout autre
+  bloc ajouté par l'équipe prend le rendu commun.
+- Captures avant/après **identiques au pixel** (390 et 1440 px, contrôle négatif vérifié) ; LCP mobile (médiane de 3,
+  réseau 1,6 Mb/s, CPU ×4) : candidats 1772 → 1792 ms, design 1804 → 1728 ms, build 1864 → 1756 ms.
+
+## 10. #50 et #53
+- Schémas `equip.category` (2 niveaux, champ `coefficient` dans `taxonomy_terms.extra`), `supply.category` (2 niveaux),
+  `media.category` ; usage de type `uuid` (produits, articles) pour les compteurs et la réaffectation lors d'une fusion.
+- Reprise sans perte (mêmes identifiants, adresses, ordre, statut ; clés étrangères vers `taxonomy_terms`), anciennes tables
+  remplacées par des **vues** de même nom (lecture seule, mêmes colonnes) : requêtes et scripts existants inchangés.
+- Une ancienne adresse fusionnée : filtres `?category=` / `?categorie=` suivent la fusion ; `/media/categorie/<ancienne>`
+  → **301** vers la nouvelle (proxy du site). Les écrans Équipement / Fournitures / Actualités restent des raccourcis.
+- #53 : offres, profils et alertes « assistant » réaffectés à `dental_assistant`, terme archivé avec redirection.
+
+## 11. Ce qui reste dans le code (et pourquoi)
+Voir le rapport de l'agent (tableau complet). En résumé : logique (machines à états, valeurs acceptées par l'API, règles des
+types de travaux Lab), charte (couleurs, icônes, mise en page), libellés d'interface des formulaires et filtres (« Ville »,
+« Prix max », « Sans limite »…), textes d'aide des formulaires de dépôt, métadonnées SEO par défaut (déjà remplaçables par
+`seo.rubrics`), textes générés des pages ville (introduction rédigeable dans le CMS), JSON-LD, écrans de l'espace connecté
+(hors états vides et statuts), messages de validation technique ; e-mails `layout()` et notifications : agent AUTOMATISATIONS.
