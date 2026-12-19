@@ -144,7 +144,8 @@ const careerRight = requireRelation('can_supervise_career', () => PLATFORM);
 
 // CRM
 adminOpsRouter.get('/leads/export.csv', leadsRight, validate({ query: ops.leadsExportQuery }), async (req, res) => {
-  const q = req.validatedQuery as z.infer<typeof ops.leadsExportQuery>;
+  const raw = req.validatedQuery as z.infer<typeof ops.leadsExportQuery>;
+  const q = { ...raw, assignee: raw.assignee === 'me' ? req.auth!.userId : raw.assignee };
   await exported(req, 'lead', q);
   sendCsv(res, 'leads', await ops.leadsCsv(db, q));
 });

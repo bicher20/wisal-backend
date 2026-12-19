@@ -38,7 +38,7 @@ const cents = (v: number | null | undefined) => (v === null || v === undefined ?
 export const leadsExportQuery = z.object({
   stage: z.string().max(40).optional(),
   rubric: z.enum(LEAD_RUBRICS).optional(),
-  assignee: z.union([z.uuid(), z.literal('none')]).optional(),
+  assignee: z.union([z.uuid(), z.literal('none'), z.literal('me')]).optional(),
   overdue: z.enum(['true', 'false']).optional(),
   q: z.string().trim().max(100).optional(),
   label: z.uuid().optional(),
