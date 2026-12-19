@@ -220,7 +220,7 @@ export const ERROR_MESSAGES: GeneratedError[] = [
   {"key":"erreur.04b3573a2d","codes":["UNSUPPORTED_FILE"],"message":"Format non accepté : STL, PLY, PDF, JPEG, PNG ou WebP.","vars":[],"modules":["documents"]},
   {"key":"erreur.c4c191349f","codes":["FORBIDDEN"],"message":"Lien invalide ou expiré.","vars":[],"modules":["documents"]},
   {"key":"erreur.8de1326df5","codes":["NOT_FOUND"],"message":"Adresse absente de la liste de suppression.","vars":[],"modules":["emails"]},
-  {"key":"erreur.0c65a92815","codes":["NOT_FOUND"],"message":"Aperçu indisponible (modèle non modifié : l’e-mail par défaut est utilisé).","vars":[],"modules":["emails"]},
+  {"key":"erreur.5064dc5b11","codes":["NOT_FOUND"],"message":"Aperçu indisponible : modèle inconnu.","vars":[],"modules":["emails"]},
   {"key":"erreur.c7635c81ae","codes":["NO_CONTENT"],"message":"Contenu non conservé (code à usage unique, ou envoi de plus de 30 jours).","vars":[],"modules":["emails"]},
   {"key":"erreur.c9bc1380cd","codes":["INVALID_JSON"],"message":"Corps illisible.","vars":[],"modules":["emails"]},
   {"key":"erreur.3900f13640","codes":["NOT_FOUND"],"message":"Envoi introuvable.","vars":[],"modules":["emails"]},

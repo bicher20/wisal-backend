@@ -5,9 +5,10 @@ import { geoUsage } from '../../db/schema.js';
 import { audit } from '../audit/audit.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { notifyTeam } from '../team-notifications/team-notifications.service.js';
-import { escape, layout } from '../../shared/email/templates.js';
+import { renderMail } from '../emails/emails.templates.js';
 import { logger } from '../../shared/utils/logger.js';
 import { GOOGLE_SKUS, type GeocoderName, type GoogleSku, type MapProviderName } from './geo.types.js';
+import { teamText } from '../notifications/notifications.service.js';
 
 /**
  * Compteur d'usage Google et décision de bascule (décision du 17/12/2026) :
@@ -145,19 +146,16 @@ const SKU_LABEL: Record<GoogleSku, string> = {
  */
 async function alertTeam(db: DbOrTx, a: { sku: GoogleSku; count: number; cap: number; thresholdPct: number; month: string; mode: string }) {
   const switched = a.mode === 'auto';
-  const subject = `Cartes Wisal : ${a.thresholdPct} % du quota gratuit Google atteint (${SKU_LABEL[a.sku]})`;
-  const text = `${SKU_LABEL[a.sku]} : ${a.count} appels sur ${a.cap} gratuits ce mois-ci (${a.month}). ${
-    switched ? 'Le site est passé automatiquement sur la carte et la recherche d’adresses hébergées jusqu’au mois prochain.' : `Mode actuel : ${a.mode} (aucune bascule automatique).`
-  }`;
+  const vars = { pct: a.thresholdPct, service: SKU_LABEL[a.sku], count: a.count, cap: a.cap, month: a.month, switched: switched ? '1' : '', mode: a.mode };
   logger.warn({ geo: { alert: a } }, 'quota Google : seuil atteint');
   await audit(db, { actorId: null, action: 'geo.quota_threshold', targetType: 'geo', targetId: a.sku, meta: a });
   try {
+    const mail = await renderMail(db, 'geo_quota', vars);
     await notifyTeam(db as Db, 'map_quota', {
-      title: subject,
-      summary: text,
+      ...(await teamText(db, switched ? 'equipe.quota_cartes_bascule' : 'equipe.quota_cartes', vars)),
       link: '/cartes',
       payload: a,
-      email: { subject, text, html: layout(subject, `<p>${escape(text)}</p>`), tag: 'geo-quota' },
+      email: { ...mail, tag: 'geo-quota' },
     });
   } catch (err) {
     logger.error({ err }, 'alerte quota Google : notification impossible');

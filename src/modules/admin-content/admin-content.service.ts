@@ -35,7 +35,7 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { orgRef, PLATFORM, userRef, enqueueTuples } from '../authz/authz.service.js';
 import { revalidateListings } from '../listings/listings.revalidate.js';
 import { createListing, LISTING_TTL_DAYS } from '../listings/listings.service.js';
-import { notify } from '../notifications/notifications.service.js';
+import { notifText, notify } from '../notifications/notifications.service.js';
 import { uniqueSlug } from '../../shared/utils/slug.js';
 import { resolveUserTags, setContentTags, tagsOfOne } from '../tags/tags.service.js';
 import { auditChange } from './admin-content.audit.js';
@@ -344,13 +344,8 @@ export async function setListingStatus(db: Db, id: string, action: ListingAction
   }
   const [after] = await db.update(listings).set(values).where(eq(listings.id, id)).returning();
   await auditChange(db, { actorId, action: `listing.${action}_by_staff`, targetType: 'listing', targetId: id, before: before as unknown as Record<string, unknown>, after: after as unknown as Record<string, unknown>, ip, extra: reason ? { reason } : undefined });
-  const msg: Record<ListingAction, [string, string]> = {
-    publish: ['listing.published', 'Votre annonce est en ligne'],
-    unpublish: ['listing.unpublished', 'Votre annonce a été retirée du site par l’équipe Wisal'],
-    request_changes: ['listing.rejected', 'Votre annonce doit être corrigée'],
-    archive: ['listing.archived', 'Votre annonce a été archivée par l’équipe Wisal'],
-  };
-  await notify(db, { userId: before.ownerId, type: msg[action][0], title: msg[action][1], body: reason ?? before.title, link: OWNER_LINK[rubric](id) });
+  const msg: Record<ListingAction, string> = { publish: 'listing.published', unpublish: 'listing.unpublished', request_changes: 'listing.rejected', archive: 'listing.archived' };
+  await notify(db, { userId: before.ownerId, type: msg[action], title: (await notifText(db, `annonce_${action}`)).title, body: reason ?? before.title, link: OWNER_LINK[rubric](id) });
   if (before.status === 'published' || after!.status === 'published') await revalidateListings([after!]);
   return after!;
 }
@@ -523,8 +518,7 @@ export async function setCourseStatus(db: Db, id: string, action: ListingAction,
   const [after] = await db.update(academyCourses).set(values).where(eq(academyCourses.id, id)).returning();
   await auditChange(db, { actorId, action: `academy.course_${action}_by_staff`, targetType: 'academy_course', targetId: id, before: before as unknown as Record<string, unknown>, after: after as unknown as Record<string, unknown>, ip, extra: reason ? { reason } : undefined });
   if (before.createdById !== actorId) {
-    const titles: Record<ListingAction, string> = { publish: 'Formation publiée', unpublish: 'Formation retirée du site par l’équipe Wisal', request_changes: 'Formation à corriger', archive: 'Formation archivée par l’équipe Wisal' };
-    await notify(db, { userId: before.createdById, type: 'academy.moderation', title: titles[action], body: reason ?? before.title, link: `/espace/academy/organisateur/${id}` });
+    await notify(db, { userId: before.createdById, type: 'academy.moderation', title: (await notifText(db, `formation_${action}`)).title, body: reason ?? before.title, link: `/espace/academy/organisateur/${id}` });
   }
   if (before.status === 'published' || after!.status === 'published') await requestSiteRevalidation(courseTags(after!.slug));
   return after!;

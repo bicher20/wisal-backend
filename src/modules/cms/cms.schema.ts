@@ -1,7 +1,6 @@
 import sanitizeHtml from 'sanitize-html';
 import { z } from 'zod';
 import { RUBRICS } from '../leads/leads.schema.js';
-import { AUTOMATION_TEMPLATE_KEYS, AUTOMATION_TEMPLATE_NAMES } from '../automations/automations.catalog.js';
 
 /** Texte riche saisi dans l'admin : nettoyé à l'enregistrement (liste blanche de balises, aucun script ni style). */
 export function cleanHtml(html: string): string {
@@ -10,6 +9,19 @@ export function cleanHtml(html: string): string {
     allowedAttributes: { a: ['href', 'title', 'target', 'rel'] },
     allowedSchemes: ['https', 'http', 'mailto', 'tel'],
     transformTags: { a: sanitizeHtml.simpleTransform('a', { rel: 'noopener noreferrer' }) },
+  });
+}
+
+/**
+ * Corps d'un e-mail saisi dans l'admin : mêmes règles que les textes du CMS, plus le grand titre (h1) et la note discrète
+ * (`<p class="note">`, rendue en petit texte gris par l'enveloppe commune).
+ */
+export function cleanEmailHtml(html: string): string {
+  return sanitizeHtml(html, {
+    allowedTags: ['h1', 'p', 'br', 'strong', 'em', 'u', 's', 'a', 'ul', 'ol', 'li', 'h2', 'h3', 'blockquote', 'hr'],
+    allowedAttributes: { a: ['href', 'title'], p: ['class'] },
+    allowedClasses: { p: ['note'] },
+    allowedSchemes: ['https', 'http', 'mailto', 'tel'],
   });
 }
 
@@ -167,20 +179,7 @@ export const menuSchema = z.strictObject({
     .max(12),
 });
 
-/** Libellés des modèles des automatisations (écran Contenus → E-mails automatiques). */
-export const AUTOMATION_TEMPLATE_LABELS: Record<string, string> = AUTOMATION_TEMPLATE_NAMES;
 
-/** Emails automatiques modifiables : clés connues et variables disponibles. */
-export const EMAIL_TEMPLATE_KEYS = {
-  lead_ack: ['firstName', 'reference', 'rubric', 'link'],
-  guest_lead_ack: ['name', 'reference', 'rubric', 'link'],
-  verify_email: ['firstName', 'code'],
-  login_otp: ['firstName', 'code'],
-  login_code: ['firstName', 'code'],
-  career_application_new: ['firstName', 'jobTitle', 'candidateName', 'link'],
-  career_application_status: ['firstName', 'jobTitle', 'status', 'link'],
-  // Automatisations (#55) : relances, rappels, rapports (auto_<règle>)
-  ...AUTOMATION_TEMPLATE_KEYS,
-  account_invite: ['firstName', 'code', 'link'],
-} as const;
 export const emailTemplateSchema = z.strictObject({ subject: text(150).min(3), body: z.string().max(10_000).transform(cleanHtml) });
+/** Modèle d'e-mail saisi dans Contenus → E-mails automatiques (corps nettoyé par le service, selon le modèle). */
+export const emailTemplateInputSchema = z.strictObject({ subject: text(150).min(3), preheader: text(150).optional(), body: z.string().max(10_000), buttonLabel: text(60).optional() });

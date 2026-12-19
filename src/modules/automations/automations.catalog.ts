@@ -722,3 +722,46 @@ export const WELCOME_TIPS_DEFAULT: Record<string, { profil: string; d3: string; 
   default: { profil: 'professionnel', d3: 'complétez votre profil pour être reconnu par la communauté', d7: 'explorez les rubriques de Wisal.ma', link: '/espace' },
 };
 export const welcomeTipsSchema = z.record(z.string().regex(/^[a-z_]{2,30}$/), z.strictObject({ profil: z.string().trim().min(2).max(60), d3: z.string().trim().min(5).max(300), d7: z.string().trim().min(5).max(300), link: z.string().regex(/^\/[a-z0-9/_-]*$/) }));
+
+/** Valeurs d'exemple des variables (aperçus de l'admin). */
+export const AUTOMATION_SAMPLE: Record<string, string> = {
+  firstName: 'Salma',
+  reference: 'WSL-2612-0042',
+  rubric: 'Équipement',
+  hours: '24',
+  days: '3',
+  stage: 'Devis / offre',
+  number: 'DEV-2612-0042',
+  total: '12 480 MAD',
+  validUntil: '31 décembre 2026',
+  count: '3',
+  amount: '1 250 MAD',
+  object: 'votre commande',
+  title: 'Fauteuil dentaire Sirona C8+ (2021)',
+  expiresOn: '22 décembre 2026',
+  endsOn: '22 décembre 2026',
+  listeHtml: '<ul><li>Assistant(e) dentaire — Rabat, 3 an(s) d’expérience (pour « Assistant(e) dentaire — Agdal »)</li><li>Hygiéniste — Salé, 5 an(s) d’expérience (pour « Assistant(e) dentaire — Agdal »)</li></ul>',
+  percent: '50',
+  missing: 'votre CV, vos compétences',
+  profil: 'praticien',
+  conseil: WELCOME_TIPS_DEFAULT.practitioner!.d3,
+  code: 'CMD-2612-0042',
+  mois: 'novembre 2026',
+  sommaireHtml: '<h2>À lire</h2><ul><li>Bien choisir son fauteuil dentaire</li></ul><h2>Nouvelles annonces</h2><ul><li>Immobilier : 12 nouvelles annonces</li></ul>',
+  score: '80',
+  motifs: 'Numéro de téléphone dans le texte ; Mot interdit : « crypto »',
+  detail: '2 structure(s), 1 praticien(s)',
+  months: '24',
+  date: '18 janvier 2027',
+  periode: '7 décembre 2026',
+  tableauHtml: '<table cellpadding="6"><tr><td>Inscriptions</td><td><strong>42</strong></td><td>+12 %</td></tr><tr><td>Leads reçus</td><td><strong>31</strong></td><td>+5 %</td></tr></table>',
+  resume: '42 inscriptions, 31 leads, 6 commandes, 280 e-mails',
+  size: '84 Mo',
+  action: 'aucune (rapport seulement)',
+  nouveautesHtml: '<ul><li>12 nouvelles annonces Immobilier à Rabat</li><li>3 offres d’emploi correspondent à vos compétences</li><li>5 sessions de formation dans les deux prochains mois</li></ul>',
+};
+
+/** Exemples propres à une règle quand une variable porte un autre sens ailleurs (ex. « resume »). */
+export const AUTOMATION_SAMPLE_BY_RULE: Record<string, Record<string, string>> = {
+  reactivation: { resume: '12 nouvelles annonces Immobilier à Rabat · 3 offres d’emploi correspondent à vos compétences' },
+};

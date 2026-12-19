@@ -283,12 +283,14 @@ describe('écran admin « E-mails »', () => {
   it('aperçus : exemples, modèle modifié avec son texte, brouillon de l’éditeur dans l’enveloppe commune', async () => {
     const admin = await staffAgent('sara@wisal.ma', 'super_admin');
     const keys = await admin.get('/api/admin/emails/previews');
-    expect(keys.body.items.map((i: { key: string }) => i.key)).toEqual(expect.arrayContaining(['login_code', 'notification', 'search_alert', 'template:lead_ack']));
+    expect(keys.body.items.map((i: { key: string }) => i.key)).toEqual(expect.arrayContaining(['login_code', 'lead_alert', 'search_alert', 'lead_ack', 'auto_lead_unhandled']));
+    expect((await admin.get('/api/admin/emails/previews/notification')).body.audience).toBe('team');
     const p = await admin.get('/api/admin/emails/previews/search_alert');
     expect(p.body).toMatchObject({ priority: 'engagement', audience: 'user' });
     expect(p.body.headers['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
     expect(p.body.html).toContain('data:image/png;base64,');
-    expect((await admin.get('/api/admin/emails/previews/template:lead_ack')).status).toBe(404);
+    // Modèle jamais modifié : aperçu du texte par défaut
+    expect((await admin.get('/api/admin/emails/previews/template:lead_ack')).body.subject).toBe('Votre demande WSL-2612-0042 est bien reçue');
     await admin.a.put('/api/admin/cms/email-templates/lead_ack').set('X-CSRF-Token', admin.csrf).send({ subject: 'Demande {{reference}} reçue', body: '<p>Bonjour {{firstName}},</p><p><a href="{{link}}">Suivre ma demande</a></p>' }).expect(204);
     const custom = await admin.get('/api/admin/emails/previews/template:lead_ack');
     expect(custom.body.subject).toBe('Demande WSL-2612-0042 reçue');

@@ -17,7 +17,7 @@ import { uniqueSlug } from '../../shared/utils/slug.js';
 import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
 import { createProfileSchema, updateProfileSchema } from '../designbuild/designbuild.schema.js';
 import { checkServicesMatchRubrics, MAX_PORTFOLIO_PHOTOS, PRO_ORG_TYPES, type Rubric } from '../designbuild/designbuild.service.js';
-import { notify } from '../notifications/notifications.service.js';
+import { notifText, notify } from '../notifications/notifications.service.js';
 import { processImage } from '../uploads/images.js';
 import { requestSiteRevalidation, RUBRIC_WRITE_TAGS } from '../../shared/revalidate.js';
 import { auditChange } from './admin-content.audit.js';
@@ -156,7 +156,8 @@ export async function createProByStaff(db: Db, input: z.infer<typeof createProBo
     await auditChange(tx, { actorId, action: 'pro_profile.created_by_staff', targetType: 'pro_profile', targetId: p!.id, after: p as unknown as Record<string, unknown>, ip, extra: { organizationId: orgId } });
     return p!;
   });
-  await notify(db, (await orgAdmins(db, created.organizationId)).map((o) => ({ userId: o.userId, type: 'pro_profile.created_by_staff', title: 'L’équipe Wisal a préparé votre fiche professionnelle', body: created.headline, link: '/espace/pro' })));
+  const nt = await notifText(db, 'fiche_pro_preparee');
+  await notify(db, (await orgAdmins(db, created.organizationId)).map((o) => ({ userId: o.userId, type: 'pro_profile.created_by_staff', title: nt.title, body: created.headline, link: '/espace/pro' })));
   return created;
 }
 
@@ -192,8 +193,8 @@ export async function setProStatus(db: Db, id: string, action: ProAction, reason
   }
   const [after] = await db.update(proProfiles).set(values).where(eq(proProfiles.id, id)).returning();
   await auditChange(db, { actorId, action: `pro_profile.${action}_by_staff`, targetType: 'pro_profile', targetId: id, before: before as unknown as Record<string, unknown>, after: after as unknown as Record<string, unknown>, ip, extra: reasonText ? { reason: reasonText } : undefined });
-  const titles: Record<ProAction, string> = { publish: 'Votre fiche est publiée', unpublish: 'Votre fiche a été retirée de l’annuaire par l’équipe Wisal', request_changes: 'Votre fiche doit être modifiée', suspend: 'Votre fiche est suspendue' };
-  await notify(db, (await orgAdmins(db, before.organizationId)).map((o) => ({ userId: o.userId, type: 'pro_profile.moderated', title: titles[action], body: reasonText ?? before.headline, link: '/espace/pro' })));
+  const title = (await notifText(db, `fiche_pro_${action}`)).title;
+  await notify(db, (await orgAdmins(db, before.organizationId)).map((o) => ({ userId: o.userId, type: 'pro_profile.moderated', title, body: reasonText ?? before.headline, link: '/espace/pro' })));
   await reval();
   return after!;
 }

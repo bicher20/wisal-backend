@@ -837,7 +837,11 @@ export const cmsMenus = pgTable('cms_menus', {
 export const emailTemplates = pgTable('email_templates', {
   key: text('key').primaryKey(),
   subject: text('subject').notNull(),
+  /** Texte d'aperçu (après l'objet dans la boîte de réception) ; null = déduit du corps. */
+  preheader: text('preheader'),
   body: text('body').notNull(),
+  /** Texte du bouton ; null = modèle enregistré avant le lot 3 (lien éventuel dans le corps, pas de bouton ajouté). */
+  buttonLabel: text('button_label'),
   updatedById: uuid('updated_by_id'),
   updatedAt: updatedAt(),
 });

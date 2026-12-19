@@ -10,7 +10,7 @@ import { enqueueTuples, userRef } from '../authz/authz.service.js';
 import { productDeletability } from '../listings/listings.delete.js';
 import { createLead, type GuestContact } from '../leads/leads.service.js';
 import { CONDITIONS } from './equip.schema.js';
-import { notify } from '../notifications/notifications.service.js';
+import { notifText, notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { processImage } from '../uploads/images.js';
 import { fmt } from '../../shared/utils/message.js';
@@ -377,7 +377,7 @@ export async function verifyResale(db: Db, productId: string, decision: 'approve
   await notify(db, {
     userId: p.sellerId!,
     type: decision === 'approve' ? 'equip.resale_published' : 'equip.resale_rejected',
-    title: decision === 'approve' ? 'Votre matériel est en ligne, vérifié par Wisal' : 'Votre matériel doit être complété',
+    title: (await notifText(db, decision === 'approve' ? 'revente_publiee' : 'revente_a_completer')).title,
     body: decision === 'approve' ? p.name : reason,
     link: `/espace/reventes?annonce=${p.id}`,
   });

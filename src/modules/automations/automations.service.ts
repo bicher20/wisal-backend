@@ -12,7 +12,7 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
 import { cleanHtml } from '../cms/cms.schema.js';
-import { resetEmailTemplate, setEmailTemplate } from '../cms/cms.service.js';
+import { effectiveTemplate as effectiveEmailTemplate, resetTemplate as resetEmailTemplate, saveTemplate as saveEmailTemplate } from '../emails/emails.templates.js';
 import { getSetting } from '../settings/settings.service.js';
 import {
   defaultParams,
@@ -26,6 +26,8 @@ import {
   extraTemplateKey,
   tagOf,
   templateKeyOf,
+  AUTOMATION_SAMPLE,
+  AUTOMATION_SAMPLE_BY_RULE,
   WELCOME_TIPS_DEFAULT,
   welcomeTipsSchema,
   type Cadence,
@@ -71,47 +73,6 @@ export async function runCadence(db: Db, cadence: Cadence, now = new Date()) {
 
 // ------------------------------------------------------------------ Administration
 
-const SAMPLE: Record<string, string> = {
-  firstName: 'Salma',
-  reference: 'WSL-2612-0042',
-  rubric: 'Équipement',
-  hours: '24',
-  days: '3',
-  stage: 'Devis / offre',
-  number: 'DEV-2612-0042',
-  total: '12 480 MAD',
-  validUntil: '31 décembre 2026',
-  count: '3',
-  amount: '1 250 MAD',
-  object: 'votre commande',
-  title: 'Fauteuil dentaire Sirona C8+ (2021)',
-  expiresOn: '22 décembre 2026',
-  endsOn: '22 décembre 2026',
-  listeHtml: '<ul><li>Assistant(e) dentaire — Rabat, 3 an(s) d’expérience (pour « Assistant(e) dentaire — Agdal »)</li><li>Hygiéniste — Salé, 5 an(s) d’expérience (pour « Assistant(e) dentaire — Agdal »)</li></ul>',
-  percent: '50',
-  missing: 'votre CV, vos compétences',
-  profil: 'praticien',
-  conseil: WELCOME_TIPS_DEFAULT.practitioner!.d3,
-  code: 'CMD-2612-0042',
-  mois: 'novembre 2026',
-  sommaireHtml: '<h2>À lire</h2><ul><li>Bien choisir son fauteuil dentaire</li></ul><h2>Nouvelles annonces</h2><ul><li>Immobilier : 12 nouvelles annonces</li></ul>',
-  score: '80',
-  motifs: 'Numéro de téléphone dans le texte ; Mot interdit : « crypto »',
-  detail: '2 structure(s), 1 praticien(s)',
-  months: '24',
-  date: '18 janvier 2027',
-  periode: '7 décembre 2026',
-  tableauHtml: '<table cellpadding="6"><tr><td>Inscriptions</td><td><strong>42</strong></td><td>+12 %</td></tr><tr><td>Leads reçus</td><td><strong>31</strong></td><td>+5 %</td></tr></table>',
-  resume: '42 inscriptions, 31 leads, 6 commandes, 280 e-mails',
-  size: '84 Mo',
-  action: 'aucune (rapport seulement)',
-  nouveautesHtml: '<ul><li>12 nouvelles annonces Immobilier à Rabat</li><li>3 offres d’emploi correspondent à vos compétences</li><li>5 sessions de formation dans les deux prochains mois</li></ul>',
-};
-
-/** Exemples propres à une règle quand une variable porte un autre sens ailleurs (ex. « resume »). */
-const SAMPLE_BY_RULE: Record<string, Record<string, string>> = {
-  reactivation: { resume: '12 nouvelles annonces Immobilier à Rabat · 3 offres d’emploi correspondent à vos compétences' },
-};
 
 function summary(def: RuleDef) {
   return {
@@ -231,7 +192,9 @@ function templateKeyFor(key: string, variant?: string) {
 }
 
 export async function saveTemplate(db: Db, key: string, subject: string, body: string, actorId: string, variant?: string) {
-  await setEmailTemplate(db, templateKeyFor(key, variant), subject, body, actorId);
+  const tk = templateKeyFor(key, variant);
+  const current = await effectiveEmailTemplate(db, tk);
+  await saveEmailTemplate(db, tk, { subject, body, preheader: current.preheader ?? undefined, buttonLabel: current.buttonLabel ?? undefined }, actorId);
 }
 
 export async function resetTemplate(db: Db, key: string, actorId: string, variant?: string) {
@@ -244,12 +207,12 @@ export async function previewRule(db: Db, key: string, draft?: { subject?: strin
   if (!def) throw AppError.notFound('Automatisation introuvable.');
   const cfg = await ruleConfig(db, key);
   const base = def.audience === 'team' ? env.ADMIN_URL : env.WEB_URL;
-  const vars = { ...SAMPLE, ...(SAMPLE_BY_RULE[key] ?? {}), link: `${base}/exemple` };
+  const vars = { ...AUTOMATION_SAMPLE, ...(AUTOMATION_SAMPLE_BY_RULE[key] ?? {}), link: `${base}/exemple` };
   if (draft?.variant) templateKeyFor(key, draft.variant);
   const tpl = await effectiveTemplate(db, def, draft?.variant);
   let email = null;
   if (tpl) {
-    const m = renderEmail({ subject: draft?.subject ?? tpl.subject, body: draft?.body !== undefined ? cleanHtml(draft.body) : tpl.body }, vars);
+    const m = renderEmail({ ...tpl, subject: draft?.subject ?? tpl.subject, body: draft?.body !== undefined ? cleanHtml(draft.body) : tpl.body, customized: tpl.customized || draft?.body !== undefined }, vars);
     const p = await prepareMail({ to: 'apercu@exemple.ma', ...m, tag: tagOf(def), priority: def.priority, audience: def.audience });
     email = { subject: p.subject, html: inlineLogoForPreview(p.html), text: p.text, priority: p.priority, audience: p.audience };
   }

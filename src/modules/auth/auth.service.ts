@@ -3,7 +3,6 @@ import { attachGuestLeads } from '../leads/leads.service.js';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { memberships, organizations, users, type User } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
-import { loginCodeEmail, loginOtpEmail, otpEmail } from '../../shared/email/templates.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { generateReferralCode, generateToken } from '../../shared/utils/crypto.js';
 import type { GoogleProfile } from './google.js';
@@ -12,7 +11,7 @@ import { audit } from '../audit/audit.service.js';
 import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
 import { addCredits, getBalance } from '../credits/credits.service.js';
 import { getSetting } from '../settings/settings.service.js';
-import { renderEmailTemplate } from '../cms/cms.service.js';
+import { renderMail } from '../emails/emails.templates.js';
 import { db } from '../../db/client.js';
 import { ORG_FOR_ACCOUNT, type RegisterInput } from './auth.schema.js';
 import { consumeOtp, issueOtp } from './otp.service.js';
@@ -33,9 +32,8 @@ async function findByEmail(db: Db, email: string): Promise<User | undefined> {
 }
 
 async function sendOtpMail(user: Pick<User, 'email' | 'firstName'>, code: string, purpose: 'verify_email' | 'reset_password') {
-  // Modèle modifié par l'équipe Wisal (CMS) s'il existe, sinon le texte par défaut
-  const custom = purpose === 'verify_email' ? await renderEmailTemplate(db, 'verify_email', { firstName: user.firstName, code }) : null;
-  const mail = custom ?? otpEmail({ firstName: user.firstName, code, purpose });
+  // Modèle modifiable dans l'admin (Contenus → E-mails automatiques), texte par défaut sinon
+  const mail = await renderMail(db, purpose, { firstName: user.firstName, code });
   await sendMail({ to: user.email, ...mail, tag: purpose });
 }
 
@@ -196,8 +194,7 @@ export async function login(db: Db, email: string, password: string, ctx: Ctx & 
   if (!(await isTrustedDevice(db, user.id, ctx.deviceToken))) {
     try {
       const code = await issueOtp(db, user.id, 'login');
-      const custom = await renderEmailTemplate(db, 'login_otp', { firstName: user.firstName, code });
-      await sendMail({ to: user.email, ...(custom ?? loginOtpEmail({ firstName: user.firstName, code })), tag: 'login_otp' });
+      await sendMail({ to: user.email, ...(await renderMail(db, 'login_otp', { firstName: user.firstName, code })), tag: 'login_otp' });
     } catch (err) {
       // Un code vient d'être envoyé : on poursuit avec celui-ci
       if (!(err instanceof AppError && err.status === 429)) throw err;
@@ -234,7 +231,7 @@ export async function resendLoginOtp(db: Db, userId: string) {
   const [user] = await db.select().from(users).where(eq(users.id, userId));
   if (!user || user.status !== 'active') throw AppError.unauthorized();
   const code = await issueOtp(db, user.id, 'login');
-  await sendMail({ to: user.email, ...loginOtpEmail({ firstName: user.firstName, code }), tag: 'login_otp' });
+  await sendMail({ to: user.email, ...(await renderMail(db, 'login_otp', { firstName: user.firstName, code })), tag: 'login_otp' });
   return GENERIC_SENT;
 }
 
@@ -258,8 +255,7 @@ export async function requestLoginCode(db: Db, email: string, ctx: Ctx) {
   }
   try {
     const code = await issueOtp(db, user.id, 'login_code');
-    const custom = await renderEmailTemplate(db, 'login_code', { firstName: user.firstName, code });
-    await sendMail({ to: user.email, ...(custom ?? loginCodeEmail({ firstName: user.firstName, code })), tag: 'login_code' });
+    await sendMail({ to: user.email, ...(await renderMail(db, 'login_code', { firstName: user.firstName, code })), tag: 'login_code' });
     await audit(db, { actorId: user.id, action: 'auth.login_code_requested', targetType: 'user', targetId: user.id, ip: ctx.ip, meta: { sent: true } });
   } catch (err) {
     // Délai entre deux codes non écoulé : même réponse (le site affiche son propre compte à rebours)

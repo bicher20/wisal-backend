@@ -25,7 +25,7 @@ import { hashPassword, verifyPassword } from '../auth/password.js';
 import { revokeAllSessions } from '../auth/session.service.js';
 import { forgetDevices } from '../auth/devices.service.js';
 import { getBalance } from '../credits/credits.service.js';
-import { notify } from '../notifications/notifications.service.js';
+import { notifText, notify } from '../notifications/notifications.service.js';
 import { removeProfileCv } from '../career/career.service.js';
 
 export async function updateProfile(db: Db, userId: string, data: { firstName?: string; lastName?: string; phone?: string }) {
@@ -127,7 +127,7 @@ export async function addMember(db: Db, actorId: string, orgId: string, email: s
   await db.transaction(async (tx) => {
     await tx.insert(memberships).values({ userId: target.id, organizationId: orgId, role });
     await enqueueTuples(tx, { writes: [{ user: userRef(target.id), relation: role, object: orgRef(orgId) }] });
-    await notify(tx, { userId: target.id, type: 'organization.member_added', title: 'Vous avez été ajouté à une structure', link: '/espace/profil' });
+    await notify(tx, { userId: target.id, type: 'organization.member_added', ...(await notifText(tx, 'structure_membre_ajoute')), link: '/espace/profil' });
     await audit(tx, { actorId, action: 'organization.member_added', targetType: 'organization', targetId: orgId, meta: { memberId: target.id, role } });
   });
 }
@@ -168,7 +168,7 @@ export async function decideVerification(db: Db, userId: string, decision: 'appr
   if (!u || u.professionalVerification !== 'pending') throw AppError.conflict('NOT_PENDING', 'Aucune demande de vérification en attente.');
   const approved = decision === 'approve';
   await db.update(users).set({ professionalVerification: approved ? 'approved' : 'rejected', professionalVerifiedAt: approved ? new Date() : null }).where(eq(users.id, userId));
-  await notify(db, { userId, type: approved ? 'account.verified' : 'account.verification_rejected', title: approved ? 'Votre compte praticien est vérifié' : 'Vérification non validée', body: approved ? 'Le badge « Vérifié » apparaît désormais sur votre profil.' : reason });
+  await notify(db, { userId, type: approved ? 'account.verified' : 'account.verification_rejected', ...(approved ? await notifText(db, 'compte_verifie') : { ...(await notifText(db, 'compte_verification_refusee')), body: reason }) });
   await audit(db, { actorId, action: `account.verification_${approved ? 'approved' : 'rejected'}`, targetType: 'user', targetId: userId, meta: reason ? { reason } : undefined });
 }
 

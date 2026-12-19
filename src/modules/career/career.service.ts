@@ -17,16 +17,16 @@ import {
   type Listing,
 } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
-import { escape, layout } from '../../shared/email/templates.js';
+import { escape } from '../../shared/email/templates.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
 import { check, enqueueTuples, orgRef, userRef } from '../authz/authz.service.js';
-import { renderEmailTemplate } from '../cms/cms.service.js';
+import { renderMail } from '../emails/emails.templates.js';
 import { listLabels, refreshContentCache } from '../content/content.service.js';
 import { getBalance, spendCredits } from '../credits/credits.service.js';
 import { deleteDocument, getDocument, signedLink, storeDocument } from '../documents/documents.service.js';
 import { getListingOr404 } from '../listings/listings.service.js';
-import { notify } from '../notifications/notifications.service.js';
+import { notifText, notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { APPLICATION_STATUSES, PROFESSIONS, type ProfileInput } from './career.schema.js';
 
@@ -136,7 +136,7 @@ export async function apply(db: Db, candidateId: string, listingId: string, inpu
     if (!a) throw AppError.conflict('ALREADY_APPLIED', 'Vous avez déjà postulé à cette offre.');
     await tx.insert(jobApplicationEvents).values({ applicationId: a.id, actorId: candidateId, fromStatus: null, toStatus: 'submitted' });
     await tx.update(listings).set({ contactsCount: sql`${listings.contactsCount} + 1` }).where(eq(listings.id, listingId));
-    await notify(tx, { userId: job.ownerId, type: 'career.application', title: 'Nouvelle candidature', body: job.title, link: `/espace/career/offres/${job.id}` });
+    await notify(tx, { userId: job.ownerId, type: 'career.application', title: (await notifText(tx, 'emploi_candidature')).title, body: job.title, link: `/espace/career/offres/${job.id}` });
     await audit(tx, { actorId: candidateId, action: 'career.applied', targetType: 'listing', targetId: listingId, meta: { applicationId: a.id } });
     return a;
   });
@@ -144,15 +144,9 @@ export async function apply(db: Db, candidateId: string, listingId: string, inpu
   const candidate = await getUser(db, candidateId);
   const link = `${env.WEB_URL}/espace/career/offres/${job.id}`;
   const vars = { firstName: owner.firstName, jobTitle: job.title, candidateName: `${candidate.firstName} ${candidate.lastName}`, link };
-  const custom = await renderEmailTemplate(db, 'career_application_new', vars);
-  const subject = `Nouvelle candidature : ${job.title}`;
   await sendMail({
     to: owner.email,
-    ...(custom ?? {
-      subject,
-      html: layout(subject, `<p>Bonjour ${escape(owner.firstName)},</p><p>${escape(vars.candidateName)} a postulé à votre offre « ${escape(job.title)} ».</p><p><a href="${link}" style="color:#0b5fa5">Voir la candidature</a></p>`),
-      text: `Bonjour ${owner.firstName},\n${vars.candidateName} a postulé à votre offre « ${job.title} ».\nVoir la candidature : ${link}`,
-    }),
+    ...(await renderMail(db, 'career_application_new', vars)),
     tag: 'career_application_new',
   });
   return { id: app.id, status: app.status };
@@ -285,23 +279,17 @@ export async function setApplicationStatus(db: Db, applicationId: string, userId
     await changeStatus(tx, a, to, userId, note);
     await audit(tx, { actorId: userId, action: 'career.application_status', targetType: 'job_application', targetId: a.id, meta: { from: a.status, to } });
     if (to !== a.status && to !== 'viewed') {
-      await notify(tx, { userId: a.candidateId, type: 'career.application_status', title: `Candidature : ${statusLabel}`, body: listing.title, link: '/espace/career/candidatures' });
+      await notify(tx, { userId: a.candidateId, type: 'career.application_status', title: (await notifText(tx, 'emploi_statut', { statut: statusLabel })).title, body: listing.title, link: '/espace/career/candidatures' });
     }
   });
   // Le candidat est prévenu des étapes importantes (pas de la simple lecture)
   if (to !== a.status && ['shortlisted', 'interview', 'offer', 'hired', 'rejected'].includes(to)) {
     const candidate = await getUser(db, a.candidateId);
     const link = `${env.WEB_URL}/espace/career/candidatures`;
-    const vars = { firstName: candidate.firstName, jobTitle: listing.title, status: statusLabel, link };
-    const custom = await renderEmailTemplate(db, 'career_application_status', vars);
-    const subject = `Votre candidature « ${listing.title} » : ${statusLabel.toLowerCase()}`;
+    const vars = { firstName: candidate.firstName, jobTitle: listing.title, status: statusLabel, statusLower: statusLabel.toLowerCase(), link };
     await sendMail({
       to: candidate.email,
-      ...(custom ?? {
-        subject,
-        html: layout(subject, `<p>Bonjour ${escape(candidate.firstName)},</p><p>Le statut de votre candidature « ${escape(listing.title)} » est passé à : <strong>${escape(statusLabel)}</strong>.</p><p><a href="${link}" style="color:#0b5fa5">Suivre mes candidatures</a></p>`),
-        text: `Bonjour ${candidate.firstName},\nVotre candidature « ${listing.title} » : ${statusLabel}.\nSuivre mes candidatures : ${link}`,
-      }),
+      ...(await renderMail(db, 'career_application_status', vars)),
       tag: 'career_application_status',
     });
   }
@@ -462,7 +450,7 @@ export async function unlockCandidate(db: Db, recruiterId: string, candidateId: 
     .values({ recruiterId, candidateId, organizationId: membership?.organizationId ?? null, creditsSpent: charged })
     .onConflictDoNothing();
   await audit(db, { actorId: recruiterId, action: 'career.cv_unlocked', targetType: 'user', targetId: candidateId, ip, meta: { charged, recruiterType: recruiter.accountType } });
-  await notify(db, { userId: candidateId, type: 'career.cv_unlocked', title: 'Un recruteur a consulté votre profil', link: '/espace/career/profil' });
+  await notify(db, { userId: candidateId, type: 'career.cv_unlocked', ...(await notifText(db, 'emploi_profil_consulte')), link: '/espace/career/profil' });
   return { charged, balance: await getBalance(db, recruiterId), ...(await candidateForRecruiter(db, recruiterId, candidateId)) };
 }
 
@@ -593,14 +581,11 @@ export async function runApplicationReminders(db: Db): Promise<number> {
   }
   for (const [email, o] of byOwner) {
     const total = o.appIds.length;
-    const subject = `${total} candidature${total > 1 ? 's' : ''} en attente de réponse`;
     const link = `${env.WEB_URL}/espace/career/offres`;
     const list = [...o.jobs.values()].map((j) => `<li>${escape(j.title)} : ${j.n}</li>`).join('');
     await sendMail({
       to: email,
-      subject,
-      html: layout(subject, `<p>Bonjour ${escape(o.firstName)},</p><p>Des candidats attendent votre réponse :</p><ul>${list}</ul><p><a href="${link}" style="color:#0b5fa5">Traiter les candidatures</a></p>`),
-      text: `Bonjour ${o.firstName},\n${subject} :\n${[...o.jobs.values()].map((j) => `- ${j.title} : ${j.n}`).join('\n')}\n${link}`,
+      ...(await renderMail(db, 'career_application_reminder', { firstName: o.firstName, total, plural: total > 1 ? '1' : '', jobsHtml: list, link })),
       tag: 'career_application_reminder',
     });
     await db.update(jobApplications).set({ reminderSentAt: new Date() }).where(inArray(jobApplications.id, o.appIds));

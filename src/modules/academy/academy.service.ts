@@ -19,7 +19,7 @@ import { uniqueSlug } from '../../shared/utils/slug.js';
 import { audit } from '../audit/audit.service.js';
 import { check, enqueueTuples, orgRef, PLATFORM } from '../authz/authz.service.js';
 import { createLead } from '../leads/leads.service.js';
-import { notify } from '../notifications/notifications.service.js';
+import { notifText, notify } from '../notifications/notifications.service.js';
 import { cancelPendingPayments, createPayment, isCardPaymentAvailable } from '../payments/payments.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import * as mails from './academy.emails.js';
@@ -230,8 +230,9 @@ export async function cancelSession(db: Db, userId: string, sessionId: string, r
     });
   }
   await audit(db, { actorId: userId, action: 'academy.session_cancelled', targetType: 'academy_session', targetId: sessionId, meta: { reason, registrants: regs.length, paidOnline: regs.filter((r) => r.paidOnline).length } });
-  await notify(db, regs.map((r) => ({ userId: r.userId, type: 'academy.session_cancelled', title: 'Session annulée', body: c.title, link: '/espace/academy' })));
-  for (const r of regs) await sendMail({ to: r.email, ...mails.sessionCancelledEmail({ firstName: r.firstName, course: c, session: s, reason }), tag: 'academy_session_cancelled' });
+  const nt = await notifText(db, 'formation_session_annulee');
+  await notify(db, regs.map((r) => ({ userId: r.userId, type: 'academy.session_cancelled', title: nt.title, body: c.title, link: '/espace/academy' })));
+  for (const r of regs) await sendMail({ to: r.email, ...(await mails.sessionCancelledEmail(db, { firstName: r.firstName, course: c, session: s, reason })), tag: 'academy_session_cancelled' });
   return s;
 }
 
@@ -543,14 +544,15 @@ export async function afterRegistration(db: Db, userId: string, c: AcademyCourse
     logger.error({ err, registrationId: r.id }, 'Lead d’inscription Academy');
   }
   const [u] = await db.select().from(users).where(eq(users.id, userId));
-  if (u) await sendMail({ to: u.email, ...mails.registrationEmail({ firstName: u.firstName, course: c, session: s, status: r.status, paidOnline: r.paidOnline }), tag: 'academy_registration' });
+  if (u) await sendMail({ to: u.email, ...(await mails.registrationEmail(db, { firstName: u.firstName, course: c, session: s, status: r.status, paidOnline: r.paidOnline })), tag: 'academy_registration' });
   const managers = await courseManagers(db, c);
+  const nt = await notifText(db, r.status === 'waitlisted' ? 'formation_inscrit_attente' : 'formation_inscrit');
   await notify(
     db,
-    managers.map((m) => ({ userId: m.id, type: 'academy.registration', title: r.status === 'waitlisted' ? 'Nouvelle inscription en liste d’attente' : 'Nouvelle inscription', body: c.title, link: `/espace/academy/organisateur/${c.id}` })),
+    managers.map((m) => ({ userId: m.id, type: 'academy.registration', title: nt.title, body: c.title, link: `/espace/academy/organisateur/${c.id}` })),
   );
   for (const m of managers) {
-    await sendMail({ to: m.email, ...mails.organizerNewRegistrationEmail({ firstName: m.firstName, course: c, session: s, status: r.status, attendee: u ? `${u.firstName} ${u.lastName}` : '', paidOnline: r.paidOnline }), tag: 'academy_organizer_registration' });
+    await sendMail({ to: m.email, ...(await mails.organizerNewRegistrationEmail(db, { firstName: m.firstName, course: c, session: s, status: r.status, attendee: u ? `${u.firstName} ${u.lastName}` : '', paidOnline: r.paidOnline })), tag: 'academy_organizer_registration' });
   }
 }
 
@@ -607,8 +609,8 @@ export async function notifyPromoted(db: Db, list: Promoted[]) {
       .innerJoin(academySessions, eq(academySessions.id, p.sessionId))
       .where(eq(academyRegistrations.id, p.registrationId));
     if (!row) continue;
-    await notify(db, { userId: p.userId, type: 'academy.promoted', title: p.payBy ? 'Une place s’est libérée : réglez pour la confirmer' : 'Une place s’est libérée', body: row.c.title, link: '/espace/academy' });
-    await sendMail({ to: row.u.email, ...mails.promotedEmail({ firstName: row.u.firstName, course: row.c, session: row.s, payBy: p.payBy }), tag: 'academy_promoted' });
+    await notify(db, { userId: p.userId, type: 'academy.promoted', title: (await notifText(db, p.payBy ? 'formation_place_a_payer' : 'formation_place')).title, body: row.c.title, link: '/espace/academy' });
+    await sendMail({ to: row.u.email, ...(await mails.promotedEmail(db, { firstName: row.u.firstName, course: row.c, session: row.s, payBy: p.payBy })), tag: 'academy_promoted' });
   }
 }
 
@@ -754,8 +756,8 @@ export async function decide(db: Db, staffId: string, courseId: string, decision
   await audit(db, { actorId: staffId, action: `academy.course_${decision === 'approve' ? 'approved' : 'rejected'}`, targetType: 'academy_course', targetId: courseId, meta: reason ? { reason } : {}, ip });
   const [author] = await db.select().from(users).where(eq(users.id, c.createdById));
   if (author) {
-    await notify(db, { userId: author.id, type: 'academy.moderation', title: decision === 'approve' ? 'Formation publiée' : 'Formation à corriger', body: c.title, link: `/espace/academy/organisateur/${c.id}` });
-    await sendMail({ to: author.email, ...mails.moderationEmail({ firstName: author.firstName, course: u, approved: decision === 'approve', reason }), tag: 'academy_moderation' });
+    await notify(db, { userId: author.id, type: 'academy.moderation', title: (await notifText(db, decision === 'approve' ? 'formation_publish' : 'formation_request_changes')).title, body: c.title, link: `/espace/academy/organisateur/${c.id}` });
+    await sendMail({ to: author.email, ...(await mails.moderationEmail(db, { firstName: author.firstName, course: u, approved: decision === 'approve', reason })), tag: 'academy_moderation' });
   }
   return u;
 }
@@ -806,7 +808,7 @@ export async function runReminders(db: Db, now = new Date()): Promise<{ d7: numb
         .where(and(eq(academyRegistrations.sessionId, s.id), eq(academyRegistrations.status, 'confirmed')));
       for (const r of regs) {
         if (!(await userPrefs(db, r.id)).formations.email) continue;
-        await sendMail({ to: r.email, ...mails.reminderEmail({ firstName: r.firstName, course: c, session: s, daysBefore: kind === 'd7' ? firstDays : lastDays }), tag: `academy_reminder_${kind}` });
+        await sendMail({ to: r.email, ...(await mails.reminderEmail(db, { firstName: r.firstName, course: c, session: s, daysBefore: kind === 'd7' ? firstDays : lastDays })), tag: `academy_reminder_${kind}` });
         if (kind === 'd7') d7++;
         else d1++;
       }

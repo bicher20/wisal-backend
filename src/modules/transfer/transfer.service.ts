@@ -5,7 +5,7 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
 import { check, enqueueTuples, userRef } from '../authz/authz.service.js';
 import { createLead } from '../leads/leads.service.js';
-import { notify } from '../notifications/notifications.service.js';
+import { notifText, notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { getListingOr404 } from '../listings/listings.service.js';
 import { NDA_VERSION } from './transfer.nda.js';
@@ -67,9 +67,9 @@ export async function staffReview(db: Db, requestId: string, decision: 'prequali
   const [u] = await db.update(accessRequests).set({ status, decidedById: actorId, decidedAt: new Date() }).where(eq(accessRequests.id, req.id)).returning();
   const l = await getListingOr404(db, req.listingId);
   if (status === 'prequalified') {
-    await notify(db, { userId: l.ownerId, type: 'transfer.access_request', title: 'Un repreneur qualifié demande votre dossier', body: l.title, link: `/espace/cessions/demandes?annonce=${l.id}` });
+    await notify(db, { userId: l.ownerId, type: 'transfer.access_request', title: (await notifText(db, 'cession_demande_dossier')).title, body: l.title, link: `/espace/cessions/demandes?annonce=${l.id}` });
   } else {
-    await notify(db, { userId: req.buyerId, type: 'transfer.declined', title: 'Demande de dossier non retenue', body: 'L’équipe Wisal vous recontacte pour d’autres opportunités.' });
+    await notify(db, { userId: req.buyerId, type: 'transfer.declined', ...(await notifText(db, 'cession_dossier_refuse_equipe')) });
   }
   await audit(db, { actorId, action: `transfer.access_${status}`, targetType: 'access_request', targetId: req.id });
   return u!;
@@ -89,7 +89,7 @@ export async function sellerDecide(db: Db, listing: Listing, requestId: string, 
     await notify(tx, {
       userId: req.buyerId,
       type: status === 'approved' ? 'transfer.access_granted' : 'transfer.declined',
-      title: status === 'approved' ? 'Accès au dossier accordé' : 'Demande de dossier non retenue',
+      title: (await notifText(tx, status === 'approved' ? 'cession_dossier_accorde' : 'cession_dossier_refuse')).title,
       body: listing.title,
       link: status === 'approved' ? `/transfer/dossier/${listing.id}` : undefined,
     });

@@ -37,6 +37,10 @@ export const GROUPS = {
   documents: 'Documents PDF (reçus, devis, bons)',
   errors: 'Messages d’erreur',
   espace: 'Espace personnel : mes annonces',
+  notifications: 'Notifications',
+  emails: 'E-mails (morceaux de phrases)',
+  forms: 'Formulaires et filtres',
+  cities: 'Pages ville',
 } as const;
 export type GroupKey = keyof typeof GROUPS;
 

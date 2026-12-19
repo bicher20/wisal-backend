@@ -1,15 +1,13 @@
-import { layout } from '../../shared/email/templates.js';
-import { htmlToText } from '../../shared/email/design/text.js';
 import { and, asc, desc, eq, lte, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
-import { cmsMenus, cmsPages, cmsPageVersions, contentEntryVersions, emailTemplates, listings, products } from '../../db/schema.js';
+import { cmsMenus, cmsPages, cmsPageVersions, contentEntryVersions, listings, products } from '../../db/schema.js';
 import { cmsTags, requestSiteRevalidation } from '../../shared/revalidate.js';
 import { storage } from '../../shared/storage/storage.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
 import { mediaFor, uploadAsset } from '../mediatheque/mediatheque.service.js';
 import { articlePath, listCategories as mediaCategories } from '../media/media.service.js';
-import { cleanHtml, RUBRIC_PAGE_PREFIX, type Locale } from './cms.schema.js';
+import { RUBRIC_PAGE_PREFIX, type Locale } from './cms.schema.js';
 
 const MAX_VERSIONS = 30;
 type Page = typeof cmsPages.$inferSelect;
@@ -310,28 +308,6 @@ export async function restoreMenuVersion(db: Db, key: string, version: number, a
 export async function uploadMedia(db: Db, buffer: Buffer, actorId: string) {
   const a = await uploadAsset(db, buffer, 'image', {}, actorId);
   return { key: a.key, large: a.large, small: a.small, width: a.width, height: a.height };
-}
-
-/** Modèle d'email modifié dans l'admin, avec variables {{prenom}} remplacées (valeurs échappées), dans l'enveloppe commune. Sinon null (texte par défaut). */
-export async function renderEmailTemplate(db: DbOrTx, key: string, vars: Record<string, string>): Promise<{ subject: string; html: string; text: string } | null> {
-  const [t] = await db.select().from(emailTemplates).where(eq(emailTemplates.key, key));
-  if (!t) return null;
-  const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
-  const fill = (s: string, escape: boolean) => s.replace(/\{\{\s*(\w+)\s*\}\}/g, (_m, k: string) => (k in vars ? (escape ? esc(vars[k]!) : vars[k]!) : ''));
-  const body = cleanHtml(fill(t.body, true));
-  const subject = fill(t.subject, false);
-  // Même enveloppe que les e-mails par défaut (logo, mise en page, pied de page) ; version texte soignée
-  return { subject, html: layout(subject, body), text: htmlToText(body) };
-}
-
-export async function setEmailTemplate(db: Db, key: string, subject: string, body: string, actorId: string) {
-  await db.insert(emailTemplates).values({ key, subject, body, updatedById: actorId }).onConflictDoUpdate({ target: emailTemplates.key, set: { subject, body, updatedById: actorId } });
-  await audit(db, { actorId, action: 'cms.email_template_updated', targetType: 'email_template', targetId: key });
-}
-
-export async function resetEmailTemplate(db: Db, key: string, actorId: string) {
-  await db.delete(emailTemplates).where(eq(emailTemplates.key, key));
-  await audit(db, { actorId, action: 'cms.email_template_reset', targetType: 'email_template', targetId: key });
 }
 
 // ------------------------------------------------------------------ SEO : pages ville et plan du site

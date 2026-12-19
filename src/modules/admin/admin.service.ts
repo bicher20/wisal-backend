@@ -15,7 +15,7 @@ import {
   users,
 } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
-import { escape, layout } from '../../shared/email/templates.js';
+import { renderMail } from '../emails/emails.templates.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { generateReferralCode, generateToken } from '../../shared/utils/crypto.js';
 import { env } from '../../config/env.js';
@@ -59,13 +59,10 @@ export async function inviteStaff(db: Db, input: { email: string; firstName: str
     return u!;
   });
   const code = await issueOtp(db, user.id, 'reset_password');
-  const subject = 'Invitation à rejoindre l’équipe Wisal';
   const link = `${env.ADMIN_URL}/activer?email=${encodeURIComponent(user.email)}`;
   await sendMail({
     to: user.email,
-    subject,
-    html: layout(subject, `<p>Bonjour ${escape(user.firstName)},</p><p>Vous êtes invité(e) à rejoindre l’équipe Wisal. Choisissez votre mot de passe avec ce code (valable 10 minutes, un nouveau code peut être demandé depuis la page) :</p><p style="font-size:32px;letter-spacing:8px;font-weight:bold">${code}</p><p><a href="${link}" style="color:#1a1a1a">Activer mon compte</a></p><p>Vous devrez ensuite activer la double authentification.</p>`),
-    text: `Bonjour ${user.firstName},\nInvitation à l’équipe Wisal. Code pour choisir votre mot de passe : ${code}\n${link}\nVous devrez ensuite activer la double authentification.`,
+    ...(await renderMail(db, 'staff_invite', { firstName: user.firstName, code, link })),
     tag: 'staff_invite',
   });
   return user;

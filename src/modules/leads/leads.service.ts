@@ -10,12 +10,11 @@ import { notifyTeam } from '../team-notifications/team-notifications.service.js'
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
 import { enqueueTuples, PLATFORM, userRef } from '../authz/authz.service.js';
-import { notify } from '../notifications/notifications.service.js';
+import { notifText, notify, teamText } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { scheduleSlaCheck } from './leads.jobs.js';
 import { LEAD_TYPE_LABELS, RUBRIC_LABELS, type CreateLeadInput, type LeadRubric as Rubric } from './leads.schema.js';
 import { listDocuments } from '../documents/documents.service.js';
-import { renderEmailTemplate } from '../cms/cms.service.js';
 import { env } from '../../config/env.js';
 
 const leadRef = (id: string) => `lead:${id}`;
@@ -114,8 +113,7 @@ export async function createLead(db: Db, who: string | GuestContact, input: Omit
       await notify(tx, {
         userId: assigneeId,
         type: 'lead.assigned',
-        title: `Nouveau lead ${l.reference}`,
-        body: `${input.rubric} · ${displayName}${requesterId ? '' : ' (sans compte)'}`,
+        ...(await notifText(tx, requesterId ? 'lead_nouveau' : 'lead_nouveau_invite', { reference: l.reference, rubrique: input.rubric, nom: displayName })),
         link: `/crm/leads/${l.id}`,
       });
     }
@@ -123,8 +121,7 @@ export async function createLead(db: Db, who: string | GuestContact, input: Omit
       await notify(tx, {
         userId: requesterId,
         type: 'lead.received',
-        title: 'Demande bien reçue',
-        body: `Référence ${l.reference}. Un conseiller Wisal vous contacte rapidement.`,
+        ...(await notifText(tx, 'demande_recue', { reference: l.reference })),
         link: `/espace/demandes`,
       });
     }
@@ -146,13 +143,11 @@ export async function createLead(db: Db, who: string | GuestContact, input: Omit
 
 async function afterLeadCreated(db: Db, lead: Lead, requester: { email: string; firstName: string } | null, contact: { name: string; email: string; phone: string | null }) {
   if (requester) {
-    const custom = await renderEmailTemplate(db, 'lead_ack', { firstName: requester.firstName, reference: lead.reference, rubric: RUBRIC_LABELS[lead.rubric], link: `${env.WEB_URL}/espace/demandes` });
-    await sendMail({ to: requester.email, ...(custom ?? leadAckEmail({ firstName: requester.firstName, reference: lead.reference, rubric: lead.rubric })), tag: 'lead_ack' });
+    await sendMail({ to: requester.email, ...(await leadAckEmail(db, { firstName: requester.firstName, reference: lead.reference, rubric: lead.rubric })), tag: 'lead_ack' });
   } else {
     // Visiteur sans compte : accusé de réception + invitation à créer un compte pour suivre la demande
     const link = `${env.WEB_URL}/inscription`;
-    const custom = await renderEmailTemplate(db, 'guest_lead_ack', { name: contact.name, reference: lead.reference, rubric: RUBRIC_LABELS[lead.rubric], link });
-    await sendMail({ to: contact.email, ...(custom ?? guestLeadAckEmail({ name: contact.name, reference: lead.reference, rubric: lead.rubric, link })), tag: 'guest_lead_ack' });
+    await sendMail({ to: contact.email, ...(await guestLeadAckEmail(db, { name: contact.name, reference: lead.reference, rubric: lead.rubric, link })), tag: 'guest_lead_ack' });
   }
   const extra: string[] = [];
   if (lead.assigneeId) {
@@ -160,11 +155,10 @@ async function afterLeadCreated(db: Db, lead: Lead, requester: { email: string; 
     if (a) extra.push(a.email);
   }
   await notifyTeam(db, 'new_lead', {
-    title: `Nouveau lead ${RUBRIC_LABELS[lead.rubric]} : ${lead.reference}`,
-    summary: `${contact.name}${requester ? '' : ' (sans compte)'}`,
+    ...(await teamText(db, requester ? 'equipe.nouveau_lead' : 'equipe.nouveau_lead_invite', { rubrique: RUBRIC_LABELS[lead.rubric], reference: lead.reference, nom: contact.name })),
     link: `/crm/leads/${lead.id}`,
     payload: { leadId: lead.id, reference: lead.reference, rubric: lead.rubric, hasAccount: !!requester },
-    email: { ...leadAlertEmail({ reference: lead.reference, rubric: lead.rubric, leadId: lead.id, slaDueAt: lead.slaDueAt, contact, hasAccount: !!requester }), tag: 'lead_alert' },
+    email: { ...(await leadAlertEmail(db, { reference: lead.reference, rubric: lead.rubric, leadId: lead.id, slaDueAt: lead.slaDueAt, contact, hasAccount: !!requester })), tag: 'lead_alert' },
     extraRecipients: extra,
   });
   await scheduleSlaCheck(lead.id, lead.slaDueAt);
@@ -239,7 +233,7 @@ export async function assignLead(db: Db, input: { leadId: string; assigneeId: st
       writes: input.assigneeId ? [{ user: userRef(input.assigneeId), relation: 'assignee', object: leadRef(lead.id) }] : [],
     });
     if (input.assigneeId && input.assigneeId !== input.actorId) {
-      await notify(tx, { userId: input.assigneeId, type: 'lead.assigned', title: `Lead ${lead.reference} attribué`, link: `/crm/leads/${lead.id}` });
+      await notify(tx, { userId: input.assigneeId, type: 'lead.assigned', ...(await notifText(tx, 'lead_attribue', { reference: lead.reference })), link: `/crm/leads/${lead.id}` });
     }
     return updated!;
   });
@@ -258,7 +252,7 @@ export async function autoAssignLead(db: Db, leadId: string): Promise<string | n
     await tx.update(leads).set({ assigneeId }).where(eq(leads.id, lead.id));
     await tx.insert(leadEvents).values({ leadId: lead.id, type: 'assigned', actorId: null, meta: { from: null, to: assigneeId, auto: true } });
     await enqueueTuples(tx, { writes: [{ user: userRef(assigneeId), relation: 'assignee', object: leadRef(lead.id) }] });
-    await notify(tx, { userId: assigneeId, type: 'lead.assigned', title: `Lead ${lead.reference} attribué`, link: `/crm/leads/${lead.id}` });
+    await notify(tx, { userId: assigneeId, type: 'lead.assigned', ...(await notifText(tx, 'lead_attribue', { reference: lead.reference })), link: `/crm/leads/${lead.id}` });
     return assigneeId;
   });
 }
@@ -484,17 +478,16 @@ export async function checkSla(db: Db, leadId: string): Promise<boolean> {
     await tx.update(leads).set({ escalatedAt: new Date() }).where(eq(leads.id, lead.id));
     await tx.insert(leadEvents).values({ leadId: lead.id, type: 'sla_escalated' });
     if (lead.assigneeId) {
-      await notify(tx, { userId: lead.assigneeId, type: 'lead.sla', title: `Délai dépassé : ${lead.reference}`, body: 'Le praticien attend votre appel.', link: `/crm/leads/${lead.id}` });
+      await notify(tx, { userId: lead.assigneeId, type: 'lead.sla', ...(await notifText(tx, 'lead_delai', { reference: lead.reference })), link: `/crm/leads/${lead.id}` });
     }
     return lead;
   });
   if (!escalated) return false;
   await notifyTeam(db, 'overdue_callback', {
-    title: `Délai dépassé : ${escalated.reference}`,
-    summary: `${RUBRIC_LABELS[escalated.rubric]} — aucun premier contact dans le délai`,
+    ...(await teamText(db, 'equipe.lead_delai', { reference: escalated.reference, rubrique: RUBRIC_LABELS[escalated.rubric] })),
     link: `/crm/leads/${escalated.id}`,
     payload: { leadId: escalated.id, reference: escalated.reference, rubric: escalated.rubric },
-    email: { ...leadEscalationEmail({ reference: escalated.reference, leadId: escalated.id, rubric: escalated.rubric }), tag: 'lead_sla' },
+    email: { ...(await leadEscalationEmail(db, { reference: escalated.reference, leadId: escalated.id, rubric: escalated.rubric })), tag: 'lead_sla' },
   });
   return true;
 }

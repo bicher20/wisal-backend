@@ -4,6 +4,7 @@ import { isTest } from '../../config/env.js';
 import type { Db } from '../../db/client.js';
 import { leads, leadStages } from '../../db/schema.js';
 import { bullConnection } from '../../shared/jobs/redis.js';
+import { teamText } from '../notifications/notifications.service.js';
 import { notifyTeam } from '../team-notifications/team-notifications.service.js';
 import { dailyDigestEmail } from './leads.emails.js';
 import type { LeadRubric as Rubric } from './leads.schema.js';
@@ -70,7 +71,7 @@ export async function sendDailyDigest(db: Db, now = new Date()): Promise<number>
     .from(leads)
     .where(and(isNull(leads.firstContactAt), isNull(leads.closedAt), lt(leads.slaDueAt, now)))
     .limit(30);
-  const mail = dailyDigestEmail({
+  const mail = await dailyDigestEmail(db, {
     date: new Intl.DateTimeFormat('fr-FR', { dateStyle: 'long', timeZone: 'Africa/Casablanca' }).format(start),
     total: byRubric.reduce((s, r) => s + r.n, 0),
     byRubric,
@@ -79,8 +80,7 @@ export async function sendDailyDigest(db: Db, now = new Date()): Promise<number>
   });
   const total = byRubric.reduce((sum, r) => sum + r.n, 0);
   const result = await notifyTeam(db, 'daily_summary', {
-    title: `Résumé du ${new Intl.DateTimeFormat('fr-FR', { dateStyle: 'long', timeZone: 'Africa/Casablanca' }).format(start)}`,
-    summary: `${total} nouveau(x) lead(s), ${open?.n ?? 0} ouvert(s), ${overdue.length} en retard`,
+    ...(await teamText(db, 'equipe.resume_quotidien', { date: new Intl.DateTimeFormat('fr-FR', { dateStyle: 'long', timeZone: 'Africa/Casablanca' }).format(start), total, ouverts: open?.n ?? 0, retard: overdue.length })),
     link: '/crm',
     payload: { total, open: open?.n ?? 0, overdue: overdue.length },
     email: { ...mail, tag: 'daily_digest' },

@@ -93,20 +93,19 @@ async function maybeAlert(db: Db, kind: 'day' | 'month', period: string, value: 
     .where(and(eq(emailUsage.kind, kind), eq(emailUsage.period, period), sql`${emailUsage.alertedAt} is null`))
     .returning({ kind: emailUsage.kind });
   if (!marked.length) return;
-  const label = kind === 'day' ? `du jour (${period})` : `du mois (${period})`;
-  const subject = `E-mails Wisal : ${Math.round((value / cap) * 100)} % du plafond ${label} atteint`;
-  const summary = `${value} e-mails envoyés sur ${cap} autorisés ${label} (seuil d’alerte : ${alertPct} %). Les e-mails « engagement » et « marketing » (alertes de recherche, résumés, newsletter) sont reportés ; les codes, commandes et reçus partent toujours. Si cela se répète : passer en offre Pro chez Resend puis activer le « mode Pro » dans l’admin (E-mails).`;
+  const vars = { pct: Math.round((value / cap) * 100), day: kind === 'day' ? '1' : '', period, value, cap, alertPct, link: `${env.ADMIN_URL}/emails` };
   logger.warn({ emails: { kind, period, value, cap } }, 'quota e-mails : seuil atteint');
   await audit(db, { actorId: null, action: 'emails.quota_threshold', targetType: 'emails', targetId: `${kind}:${period}`, meta: { value, cap, alertPct } });
   try {
     const { notifyTeam } = await import('../team-notifications/team-notifications.service.js');
-    const { escape, layout } = await import('../../shared/email/templates.js');
+    const { renderMail } = await import('./emails.templates.js');
+    const { teamText } = await import('../notifications/notifications.service.js');
+    const mail = await renderMail(db, 'email_quota', vars);
     await notifyTeam(db, 'email_quota', {
-      title: subject,
-      summary,
+      ...(await teamText(db, kind === 'day' ? 'equipe.quota_emails_jour' : 'equipe.quota_emails_mois', vars)),
       link: '/emails',
       payload: { kind, period, value, cap },
-      email: { subject, text: summary, html: layout(subject, `<h1>Plafond d’e-mails bientôt atteint</h1><p>${escape(summary)}</p><p><a href="${env.ADMIN_URL}/emails">Voir la consommation</a></p>`), tag: 'email_quota' },
+      email: { ...mail, tag: 'email_quota' },
     });
   } catch (err) {
     logger.error({ err }, 'alerte quota e-mails : notification impossible');

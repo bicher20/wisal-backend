@@ -1,8 +1,28 @@
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { DbOrTx } from '../../db/client.js';
 import { notifications } from '../../db/schema.js';
+import { CONTENT_INDEX } from '../content/content.registry.js';
+import { refreshContentCache, textOf } from '../content/content.service.js';
 
 export type NewNotification = { userId: string; type: string; title: string; body?: string; link?: string };
+
+/**
+ * Titre et texte d'une notification (cloche ou centre de notifications de l'équipe), rédigés par l'équipe dans
+ * Contenus → Libellés et listes → Notifications (clés `notif.<nom>.titre` et `notif.<nom>.texte`), variables {x}.
+ * Le texte est facultatif (clé absente : pas de texte).
+ */
+export async function notifText(db: DbOrTx, name: string, vars: Record<string, string | number> = {}): Promise<{ title: string; body?: string }> {
+  await refreshContentCache(db);
+  const title = textOf(`notif.${name}.titre`, vars);
+  const bodyKey = `notif.${name}.texte`;
+  return CONTENT_INDEX.has(bodyKey) ? { title, body: textOf(bodyKey, vars) } : { title };
+}
+
+/** Même chose pour le centre de notifications de l'équipe : { title, summary }. */
+export async function teamText(db: DbOrTx, name: string, vars: Record<string, string | number> = {}): Promise<{ title: string; summary: string }> {
+  const t = await notifText(db, name, vars);
+  return { title: t.title, summary: t.body ?? '' };
+}
 
 export async function notify(db: DbOrTx, items: NewNotification | NewNotification[]): Promise<void> {
   const list = Array.isArray(items) ? items : [items];

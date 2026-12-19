@@ -12,7 +12,8 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
 import { PLATFORM, requireRelation } from '../authz/authz.service.js';
-import { EMAIL_TEMPLATE_KEYS, emailTemplateSchema } from '../cms/cms.schema.js';
+import { emailTemplateInputSchema } from '../cms/cms.schema.js';
+import { EMAIL_KEYS } from './emails.catalog.js';
 import { setSetting, SETTINGS } from '../settings/settings.service.js';
 import * as svc from './emails.service.js';
 import { previewKeys, renderDraftPreview, renderPreview } from './emails.previews.js';
@@ -152,10 +153,10 @@ adminEmailsRouter.get('/previews', (_req, res) => {
 });
 adminEmailsRouter.get('/previews/:key', validate({ params: z.object({ key: z.string().regex(/^(template:)?[a-z_]{2,60}$/) }) }), async (req, res) => {
   const p = await renderPreview(db, String(req.params.key));
-  if (!p) throw AppError.notFound('Aperçu indisponible (modèle non modifié : l’e-mail par défaut est utilisé).');
+  if (!p) throw AppError.notFound('Aperçu indisponible : modèle inconnu.');
   res.json(p);
 });
-const templateKey = z.object({ key: z.enum(Object.keys(EMAIL_TEMPLATE_KEYS) as [keyof typeof EMAIL_TEMPLATE_KEYS]) });
-adminEmailsRouter.post('/previews/template/:key', validate({ params: templateKey, body: emailTemplateSchema }), async (req, res) => {
-  res.json(await renderDraftPreview(String(req.params.key), req.body.subject, req.body.body));
+const templateKey = z.object({ key: z.enum(EMAIL_KEYS) });
+adminEmailsRouter.post('/previews/template/:key', validate({ params: templateKey, body: emailTemplateInputSchema }), async (req, res) => {
+  res.json(await renderDraftPreview(db, String(req.params.key), req.body));
 });

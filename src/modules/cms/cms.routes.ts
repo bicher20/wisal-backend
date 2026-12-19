@@ -9,8 +9,10 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { check, PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { RUBRICS } from '../leads/leads.schema.js';
 import { MAX_IMAGE_BYTES } from '../uploads/images.js';
-import { AUTOMATION_TEMPLATE_LABELS, blockSchema, createPageSchema, EMAIL_TEMPLATE_KEYS, LOCALES, MENU_KEYS, type Locale, emailTemplateSchema, menuSchema, publishSchema, updatePageSchema } from './cms.schema.js';
+import { blockSchema, createPageSchema, LOCALES, MENU_KEYS, type Locale, emailTemplateInputSchema, menuSchema, publishSchema, updatePageSchema } from './cms.schema.js';
 import * as svc from './cms.service.js';
+import { EMAIL_KEYS } from '../emails/emails.catalog.js';
+import { adminTemplates, resetTemplate, saveTemplate } from '../emails/emails.templates.js';
 import { mediaFor } from '../mediatheque/mediatheque.service.js';
 
 const types = ['page', 'article', 'guide', 'faq', 'city', 'legal'] as const;
@@ -146,15 +148,16 @@ adminCmsRouter.post('/media', mediaUpload.single('file'), async (req, res) => {
   res.status(201).json(await svc.uploadMedia(db, req.file.buffer, req.auth!.userId));
 });
 
-const templateKey = z.object({ key: z.enum(Object.keys(EMAIL_TEMPLATE_KEYS) as [keyof typeof EMAIL_TEMPLATE_KEYS]) });
-adminCmsRouter.get('/email-templates', (_req, res) => {
-  res.json({ templates: EMAIL_TEMPLATE_KEYS, labels: AUTOMATION_TEMPLATE_LABELS });
+const templateKey = z.object({ key: z.enum(EMAIL_KEYS) });
+/** Modèles d'e-mails : textes par défaut, textes modifiés, variables documentées (Contenus → E-mails automatiques). */
+adminCmsRouter.get('/email-templates', async (_req, res) => {
+  res.json(await adminTemplates(db));
 });
-adminCmsRouter.put('/email-templates/:key', validate({ params: templateKey, body: emailTemplateSchema }), async (req, res) => {
-  await svc.setEmailTemplate(db, String(req.params.key), req.body.subject, req.body.body, req.auth!.userId);
+adminCmsRouter.put('/email-templates/:key', validate({ params: templateKey, body: emailTemplateInputSchema }), async (req, res) => {
+  await saveTemplate(db, String(req.params.key), req.body, req.auth!.userId);
   res.status(204).end();
 });
 adminCmsRouter.delete('/email-templates/:key', validate({ params: templateKey }), async (req, res) => {
-  await svc.resetEmailTemplate(db, String(req.params.key), req.auth!.userId);
+  await resetTemplate(db, String(req.params.key), req.auth!.userId);
   res.status(204).end();
 });

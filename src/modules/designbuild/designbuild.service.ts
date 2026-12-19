@@ -20,7 +20,7 @@ import {
   users,
 } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
-import { escape, layout } from '../../shared/email/templates.js';
+import { renderMail } from '../emails/emails.templates.js';
 import { storage } from '../../shared/storage/storage.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { slugify, uniqueSlug } from '../../shared/utils/slug.js';
@@ -28,7 +28,7 @@ import { env } from '../../config/env.js';
 import { audit } from '../audit/audit.service.js';
 import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
 import { createLead, type GuestContact } from '../leads/leads.service.js';
-import { notify } from '../notifications/notifications.service.js';
+import { notifText, notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { processImage } from '../uploads/images.js';
 import { BUILD_TRADES, DESIGN_SERVICES, type CreateProjectInput } from './designbuild.schema.js';
@@ -519,16 +519,14 @@ export async function submitQuote(
     await addEvent(tx, f.requestId, 'quote_received', userId, 'Un professionnel vous a envoyé un devis.');
     await tx.insert(leadEvents).values({ leadId: row.r.leadId, type: 'note', actorId: userId, meta: { kind: 'pro_quote', forwardId: f.id, amountMad: input.amountMad ?? null } });
     if (row.requesterId) {
-      await notify(tx, { userId: row.requesterId, type: 'project.quote', title: 'Nouveau devis reçu', body: `${RUBRIC_NAMES[row.r.rubric as Rubric]} · ${row.reference}`, link: `/espace/projets/${f.requestId}` });
+      await notify(tx, { userId: row.requesterId, type: 'project.quote', title: (await notifText(tx, 'projet_devis')).title, body: `${RUBRIC_NAMES[row.r.rubric as Rubric]} · ${row.reference}`, link: `/espace/projets/${f.requestId}` });
     }
     return q!;
   });
   const to = row.requesterId ? (await db.select({ email: users.email, firstName: users.firstName }).from(users).where(eq(users.id, row.requesterId)))[0] : row.guestEmail ? { email: row.guestEmail, firstName: row.guestName ?? '' } : undefined;
   if (to) {
     const link = row.requesterId ? `${env.WEB_URL}/espace/projets/${f.requestId}` : `${env.WEB_URL}/inscription`;
-    const subject = `Nouveau devis pour votre demande ${row.reference}`;
-    const html = layout(subject, `<p>Bonjour ${escape(to.firstName)},</p><p>Un professionnel sélectionné par l’équipe Wisal a répondu à votre demande <strong>${escape(row.reference)}</strong>.</p><p><a href="${link}">${row.requesterId ? 'Voir le devis' : 'Créer un compte pour suivre votre demande'}</a></p>`);
-    await sendMail({ to: to.email, subject, html, text: `Bonjour ${to.firstName},\n\nUn professionnel a répondu à votre demande ${row.reference}.\n${link}`, tag: 'project_quote' });
+    await sendMail({ to: to.email, ...(await renderMail(db, row.requesterId ? 'project_quote' : 'project_quote_guest', { firstName: to.firstName, reference: row.reference, link })), tag: 'project_quote' });
   }
   return quote;
 }
@@ -635,11 +633,12 @@ export async function forwardProject(db: Db, staffId: string, requestId: string,
     await tx.insert(leadEvents).values({ leadId: row.r.leadId, type: 'transferred_to_partner', actorId: staffId, meta: { profiles: fresh.map((p) => ({ id: p.id, name: p.name })), contactShared } });
     // Notification aux membres des structures destinataires
     const members = await tx.select({ userId: memberships.userId, organizationId: memberships.organizationId }).from(memberships).where(inArray(memberships.organizationId, fresh.map((p) => p.organizationId)));
+    const nt = await notifText(tx, 'projet_transmis');
     await notify(
       tx,
       members.map((m) => {
         const fw = inserted.find((x) => fresh.find((p) => p.id === x.profileId)?.organizationId === m.organizationId)!;
-        return { userId: m.userId, type: 'project.forwarded', title: 'Nouvelle demande de projet', body: `${RUBRIC_NAMES[row.r.rubric as Rubric]} · ${row.r.city}`, link: `/espace/pro/demandes/${fw.id}` };
+        return { userId: m.userId, type: 'project.forwarded', title: nt.title, body: `${RUBRIC_NAMES[row.r.rubric as Rubric]} · ${row.r.city}`, link: `/espace/pro/demandes/${fw.id}` };
       }),
     );
     await audit(tx, { actorId: staffId, action: 'project.forwarded', targetType: 'project_request', targetId: requestId, meta: { profileIds: fresh.map((p) => p.id), contactShared } });
@@ -652,13 +651,10 @@ export async function forwardProject(db: Db, staffId: string, requestId: string,
     .innerJoin(users, eq(users.id, memberships.userId))
     .where(and(inArray(memberships.organizationId, fresh.map((p) => p.organizationId)), inArray(memberships.role, ['owner', 'admin'])));
   for (const a of admins) {
-    const subject = `Nouvelle demande ${RUBRIC_NAMES[row.r.rubric as Rubric]} à ${row.r.city}`;
     const link = `${env.WEB_URL}/espace/pro/demandes`;
     await sendMail({
       to: a.email,
-      subject,
-      html: layout(subject, `<p>Bonjour ${escape(a.firstName)},</p><p>L’équipe Wisal vous a transmis une demande de projet à ${escape(row.r.city)}.</p><p><a href="${link}">Voir la demande et répondre</a></p>`),
-      text: `Bonjour ${a.firstName},\n\nL’équipe Wisal vous a transmis une demande de projet à ${row.r.city}.\n${link}`,
+      ...(await renderMail(db, 'project_forwarded', { firstName: a.firstName, rubric: RUBRIC_NAMES[row.r.rubric as Rubric], city: row.r.city, link })),
       tag: 'project_forwarded',
     });
   }
@@ -672,7 +668,7 @@ export async function setProjectStatus(db: Db, staffId: string, requestId: strin
   const defaults = { in_progress: 'Votre projet est en cours de réalisation.', completed: 'Projet terminé.', cancelled: 'Demande clôturée par l’équipe Wisal.' };
   await addEvent(db, requestId, status, staffId, note ?? defaults[status]);
   await audit(db, { actorId: staffId, action: 'project.status', targetType: 'project_request', targetId: requestId, meta: { status } });
-  if (row.requesterId) await notify(db, { userId: row.requesterId, type: 'project.status', title: 'Votre projet avance', body: defaults[status], link: `/espace/projets/${requestId}` });
+  if (row.requesterId) await notify(db, { userId: row.requesterId, type: 'project.status', ...(await notifText(db, `projet_${status}`)), link: `/espace/projets/${requestId}` });
 }
 
 export async function adminListProfiles(db: Db, status: string | undefined, page: number, perPage: number) {
@@ -699,8 +695,8 @@ export async function moderateProfile(db: Db, staffId: string, profileId: string
   const [updated] = await db.update(proProfiles).set(set).where(eq(proProfiles.id, p.id)).returning();
   await audit(db, { actorId: staffId, action: `pro_profile.${decision}`, targetType: 'pro_profile', targetId: p.id, meta: reason ? { reason } : {} });
   const owners = await db.select({ userId: memberships.userId }).from(memberships).where(and(eq(memberships.organizationId, p.organizationId), inArray(memberships.role, ['owner', 'admin'])));
-  const labels = { approve: 'Votre fiche est publiée', reject: 'Votre fiche doit être modifiée', suspend: 'Votre fiche est suspendue' };
-  await notify(db, owners.map((o) => ({ userId: o.userId, type: 'pro_profile.moderated', title: labels[decision], body: reason ?? undefined, link: '/espace/pro' })));
+  const nt = await notifText(db, `fiche_pro_${decision}`);
+  await notify(db, owners.map((o) => ({ userId: o.userId, type: 'pro_profile.moderated', title: nt.title, body: reason ?? undefined, link: '/espace/pro' })));
   return updated!;
 }
 

@@ -126,3 +126,54 @@ types de travaux Lab), charte (couleurs, icônes, mise en page), libellés d'int
 « Prix max », « Sans limite »…), textes d'aide des formulaires de dépôt, métadonnées SEO par défaut (déjà remplaçables par
 `seo.rubrics`), textes générés des pages ville (introduction rédigeable dans le CMS), JSON-LD, écrans de l'espace connecté
 (hors états vides et statuts), messages de validation technique ; e-mails `layout()` et notifications : agent AUTOMATISATIONS.
+
+---
+
+# Lot 3 (19/12/2026, agent RIEN-EN-DUR-3)
+
+## 12. E-mails : un catalogue unique, tous modifiables
+- Plus aucun e-mail construit en dur (`layout()` n'est plus appelé par aucun module ; test qui l'interdit). Catalogue
+  `src/modules/emails/emails.catalog.ts` : 39 e-mails (compte et sécurité, demandes, emploi, formation, fournitures,
+  laboratoires, aménagement et travaux, messagerie, alertes, équipe) + les modèles des automatisations, chacun avec son
+  texte par défaut (= texte envoyé jusqu'ici), ses variables documentées (signification, exemple, obligatoire) et son bouton.
+- Moteur commun `src/shared/email/render.ts` (utilisé aussi par les automatisations : aucun second système) :
+  `{{nom}}` (échappé ; `…Html` = fragment construit par le code), `{{#nom}}…{{/nom}}` / `{{^nom}}…{{/nom}}` (passage affiché si
+  la variable a une valeur / est vide — syntaxe Mustache, comme Postmark, SendGrid, Customer.io), `{{bouton}}` (emplacement
+  du bouton : texte modifiable, lien fixé par le code ; à la fin si absent). Paragraphe vide retiré.
+- `email_templates` gagne `preheader` et `button_label` (migration `0045_rien_en_dur_3`) ; une ligne = texte modifié ; la
+  supprimer = retour au défaut. `button_label` null = modèle enregistré avant ce lot (son lien éventuel reste dans le corps).
+- Enregistrement refusé (400 `INVALID_TEMPLATE`) si une variable obligatoire manque (ex. `{{code}}`), si une variable est
+  inconnue, si un passage n'est pas refermé, ou `{{bouton}}` dans un modèle sans bouton.
+- Éditeur riche « e-mail » : grand titre (H1) et « Note » (petit texte gris, `<p class="note">`, même rendu que l'ancien texte
+  gris) ; nettoyage `cleanEmailHtml` (liste blanche).
+- API : `GET/PUT/DELETE /api/admin/cms/email-templates[/:clé]` (droit `can_edit_content`) → `{ groups, items: [{ key, group,
+  label, when, audience, vars, hasButton, default, custom }] }` ; aperçu `POST /api/admin/emails/previews/template/:clé`
+  (brouillon : `{ subject, preheader?, body, buttonLabel? }` → aperçu + `errors`), `GET /api/admin/emails/previews/:clé`.
+- Rendu identique vérifié : 879 e-mails envoyés par la suite de tests comparés avant/après (main vs branche, HTML normalisé :
+  0 différence) + 13 variantes non couvertes par les tests ; captures 600/375 px clair/sombre comparées au pixel (248
+  comparaisons, 0 différence). Seule la version texte brut change : elle est désormais déduite du HTML (comme pour les
+  modèles déjà modifiés).
+- Morceaux de phrases calculés (lieu d'une session, « Gratuit », « demain »…) : groupe « E-mails (morceaux de phrases) ».
+
+## 13. Notifications (cloche et centre de l'équipe)
+- Groupe « Notifications » du dictionnaire (`content.registry.notifications.ts`, `public: false`) : `notif.<nom>.titre` et
+  `notif.<nom>.texte`, variables `{x}`. Code : `notifText(db, nom, vars)` → `{ title, body? }`, `teamText(db, nom, vars)` →
+  `{ title, summary }`. Quand une notification n'a pas de clé « texte », son texte est une donnée (titre d'annonce, motif).
+- Les notifications des automatisations gardent leur texte réglable dans l'écran Automatisations (inchangé).
+
+## 14. Formulaires, filtres et pages ville
+- Groupe « Formulaires et filtres » : libellés, aides, placeholders, boutons, messages des formulaires publics (inscription,
+  connexion, mot de passe oublié, compte Google, dépôt Immobilier, céder son cabinet, estimation, candidature, proposer une
+  formation, bon de travail Lab, demande Aménagement/Travaux) et des filtres (Immobilier, Cession, Emploi, Équipement,
+  Formation, Fournitures, Laboratoires) : 495 textes, `tf('form.<zone>.<clé>', 'texte')` côté site.
+  `content.registry.forms.ts` est **généré depuis le site** (outil de l'agent, texte par défaut = texte du site).
+- Groupe « Pages ville » : titres, phrases d'introduction (aucune / une / plusieurs annonces), titres et descriptions SEO
+  par défaut, page /villes ; variables `{ville}`, `{nombre}`.
+- Captures 390 et 1440 px avant/après identiques au pixel (19 pages) ; libellés toujours liés à leur champ (e2e).
+
+## 15. Ce qui reste dans le code (et pourquoi)
+- Écrans `/espace/*` (profil, offres du recruteur, reventes d'équipement, organisateur Academy hors formulaire) : agent
+  ESPACE-ANNONCES, lot ultérieur. Écrans de l'admin (outil interne) hors éditeur des e-mails.
+- Listes d'options codées (types de compte, `WORK_TYPES` Lab, états Équipement…) déjà servies par des `/meta` : à passer en
+  listes « labels » dans un lot dédié. Textes des étapes (« timeline ») des projets Aménagement/Travaux.
+- Logique : valeurs envoyées à l'API, formats de dates et montants, couleurs, icônes.

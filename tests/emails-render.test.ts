@@ -5,7 +5,10 @@ import { derivePreheader, FOOTER_SLOT, LOGO_SRC_TOKEN, renderFooter } from '../s
 import { htmlToText } from '../src/shared/email/design/text.js';
 import { EMAIL_COLORS as C } from '../src/shared/email/design/theme.js';
 import { inlineLogoForPreview, logoBuffer, resolveLogo, setAssetsProbe } from '../src/shared/email/design/assets.js';
-import { layout, loginCodeEmail } from '../src/shared/email/templates.js';
+import { layout } from '../src/shared/email/templates.js';
+import { renderMail } from '../src/modules/emails/emails.templates.js';
+
+const loginCodeEmail = (v: { firstName: string; code: string }) => renderMail(null, 'login_code', v);
 import { prepareMail } from '../src/shared/email/mailer.js';
 import { audienceFor, isCodeTag, journalSubject, normalizePriority, priorityFor } from '../src/shared/email/policy.js';
 import { signSvix, verifySvix } from '../src/modules/emails/emails.webhook.js';
@@ -52,8 +55,8 @@ describe('gabarit commun des e-mails', () => {
     expect(html).toMatch(/class="btn"[^>]*>Ouvrir mon espace<\/a>/);
   });
 
-  it('les e-mails à code sont rendus avec le bloc code et un préheader explicite', () => {
-    const m = loginCodeEmail({ firstName: 'Salma', code: '123456' });
+  it('les e-mails à code sont rendus avec le bloc code et un préheader explicite', async () => {
+    const m = await loginCodeEmail({ firstName: 'Salma', code: '123456' });
     expect((m.html.match(/class="code"/g) ?? []).length).toBe(1);
     expect(m.html).toContain('Valable 10 minutes');
     expect(m.text).toContain('123456');
@@ -106,7 +109,7 @@ describe('gabarit commun des e-mails', () => {
 
 describe('finalisation et pied de page', () => {
   it('transactionnel : préférences, éditeur, pas de désinscription ni d’en-tête List-Unsubscribe', async () => {
-    const m = await prepareMail({ to: 'a@exemple.ma', ...loginCodeEmail({ firstName: 'A', code: '111222' }), tag: 'login_code' });
+    const m = await prepareMail({ to: 'a@exemple.ma', ...(await loginCodeEmail({ firstName: 'A', code: '111222' })), tag: 'login_code' });
     expect(m.priority).toBe('critical');
     expect(m.html).not.toContain(FOOTER_SLOT);
     expect(m.html).toContain('Édité par ALL MEDICAL SARL AU, Meknès');

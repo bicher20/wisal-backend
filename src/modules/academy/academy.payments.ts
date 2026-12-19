@@ -8,7 +8,7 @@ import { and, eq, lt, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { academyCourses, academyRegistrations, academySessions } from '../../db/schema.js';
 import { logger } from '../../shared/utils/logger.js';
-import { notify } from '../notifications/notifications.service.js';
+import { notifText, notify } from '../notifications/notifications.service.js';
 import { hasLivePayment, registerPayable } from '../payments/payments.service.js';
 import { afterRegistration, notifyPromoted, promoteWaitlist } from './academy.service.js';
 
@@ -84,7 +84,7 @@ export async function expireUnpaidRegistrations(db: Db, now = new Date()): Promi
       if (!res) continue;
       n++;
       const [c] = await db.select({ title: academyCourses.title }).from(academyCourses).where(eq(academyCourses.id, res.courseId));
-      await notify(db, { userId: res.userId, type: 'academy.registration_expired', title: 'Inscription annulée faute de paiement', body: c?.title ?? '', link: '/espace/academy' });
+      await notify(db, { userId: res.userId, type: 'academy.registration_expired', title: (await notifText(db, 'formation_expiree')).title, body: c?.title ?? '', link: '/espace/academy' });
       await notifyPromoted(db, res.promoted);
     } catch (err) {
       logger.error({ err, registrationId: id }, 'Expiration d’une inscription Academy non payée');

@@ -24,6 +24,8 @@ const isMutedStyle = (attrs: string) => /color\s*:\s*#(666|666666|777|888|5b6b7c
 export function styleBody(html: string): string {
   let out = html.replace(/<(p|h1|h2|h3|ul|ol|li|blockquote|a|img)\b([^>]*?)(\/?)>/gi, (_m, tag: string, attrs: string, selfClose: string) => {
     const t = tag.toLowerCase();
+    // Note discrète saisie dans l'éditeur de l'admin (« Note ») : même rendu que l'ancien texte gris
+    if (t === 'p' && /\bclass\s*=\s*"note"/i.test(attrs)) return `<p${restyle(attrs, S.small, 'muted')}>`;
     if (/\bclass\s*=\s*"(?:[^"]*\s)?(btn|code|keep|muted)(?:\s[^"]*)?"/.test(attrs)) return `<${tag}${attrs}${selfClose}>`;
     switch (t) {
       case 'p':

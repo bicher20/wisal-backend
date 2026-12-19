@@ -20,6 +20,8 @@ export * from './content.defs.js';
 import { fromRecord, list, text, withHints, type ContentDef, type TextDef } from './content.defs.js';
 import { MORE_DEFS } from './content.registry.more.js';
 import { ESPACE_ANNONCES_DEFS } from './content.registry.espace.js';
+import { EMAIL_FRAGMENT_DEFS, NOTIFICATION_DEFS } from './content.registry.notifications.js';
+import { FORM_DEFS } from './content.registry.forms.js';
 
 /** Les 12 rubriques : mêmes libellés que le site (src/lib/rubrics.ts), adresses et clés techniques inchangées. */
 const RUBRICS_DEFAULT = withHints({
@@ -186,7 +188,7 @@ export const ERROR_DEFS: TextDef[] = ERROR_MESSAGES.map((e) =>
     help: `Message montré à l’utilisateur quand l’API refuse l’action (code technique ${e.codes.join(', ')}, inchangé).${e.vars.length ? ' Les variables {…} sont remplacées par les valeurs du moment.' : ''}`,
   }),
 );
-CONTENT_DEFS.push(...MORE_DEFS, ...ESPACE_ANNONCES_DEFS, ...ERROR_DEFS);
+CONTENT_DEFS.push(...MORE_DEFS, ...ESPACE_ANNONCES_DEFS, ...ERROR_DEFS, ...NOTIFICATION_DEFS, ...EMAIL_FRAGMENT_DEFS, ...FORM_DEFS);
 
 export const CONTENT_INDEX = new Map(CONTENT_DEFS.map((d) => [d.key, d]));
 /** Message par défaut (gabarit) → clé du dictionnaire. */
