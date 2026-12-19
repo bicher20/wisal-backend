@@ -56,7 +56,7 @@ export const blockSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('cards'), title: text(120).optional(), items: z.array(z.strictObject({ title: text(80).min(1), text: text(300).optional(), href: href.optional(), icon: text(40).optional() })).min(1).max(12) }),
   z.strictObject({ type: z.literal('faq'), title: text(120).optional(), items: z.array(z.strictObject({ question: text(200).min(3), answer: z.string().max(4000).transform(cleanHtml) })).min(1).max(40) }),
   z.strictObject({ type: z.literal('testimonials'), items: z.array(z.strictObject({ quote: text(600).min(10), author: text(80).min(2), role: text(80).optional() })).min(1).max(9) }),
-  z.strictObject({ type: z.literal('cta'), title: text(120).min(3), text: text(300).optional(), ctaLabel: text(40).min(2), ctaHref: href }),
+  z.strictObject({ type: z.literal('cta'), title: text(120).min(3), text: text(300).optional(), ctaLabel: text(60).min(2), ctaHref: href }),
   z.strictObject({
     type: z.literal('listings'),
     title: text(120).optional(),

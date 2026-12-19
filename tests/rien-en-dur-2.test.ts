@@ -9,6 +9,8 @@ import { RUBRIC_LABELS } from '../src/modules/leads/leads.schema.js';
 import { revalidationRequests } from '../src/shared/revalidate.js';
 import { build, errorKey, extract, render } from '../scripts/errors-extract.js';
 import { readFileSync } from 'node:fs';
+import { z } from 'zod';
+import { blockSchema } from '../src/modules/cms/cms.schema.js';
 import { agent, registeredAgent, resetDb, staffAgent } from './helpers.js';
 
 type Staff = Awaited<ReturnType<typeof staffAgent>>;
@@ -234,5 +236,21 @@ describe('#50 : catégories Équipement, Fournitures, Actualités dans la taxono
   it('#53 : plus aucune offre ni profil sur l’ancienne catégorie « assistant »', async () => {
     const r = await db.execute<{ n: number }>(sql`select (select count(*) from listings where rubric = 'career' and category = 'assistant') + (select count(*) from candidate_profiles where profession = 'assistant') as n`);
     expect(Number(r.rows[0]!.n)).toBe(0);
+  });
+});
+
+describe('reprise des pages par blocs (migration 0041)', () => {
+  it('Espace candidats, Aménagement, Travaux : blocs valides (mêmes règles que l’admin), un seul « Contenu de la rubrique »', async () => {
+    const file = readFileSync(new URL('../drizzle/0041_rien_en_dur_2_contenu.sql', import.meta.url), 'utf8');
+    const inserts = file.split('--> statement-breakpoint').filter((s) => s.includes('INSERT INTO "cms_pages"'));
+    expect(inserts).toHaveLength(3);
+    for (const stmt of inserts) await db.execute(sql.raw(stmt));
+    for (const slug of ['rubrique-candidats', 'rubrique-design', 'rubrique-build']) {
+      const r = await db.execute<{ blocks: unknown[] }>(sql`select blocks from cms_pages where slug = ${slug}`);
+      const blocks = r.rows[0]!.blocks;
+      const parsed = z.array(blockSchema).safeParse(blocks);
+      expect(parsed.success, `${slug} : ${JSON.stringify(parsed.error?.issues[0])}`).toBe(true);
+      expect(blocks.filter((b) => (b as { type: string }).type === 'main')).toHaveLength(1);
+    }
   });
 });
