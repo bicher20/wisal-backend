@@ -18,7 +18,25 @@ import { existsSync, readFileSync } from 'node:fs';
 import { authenticator } from 'otplib';
 import puppeteer from 'puppeteer-core';
 import { ADMIN, API, BACKEND_DIR, CHROME, DB, E2E_DIR, SITE, apiClient, logMark, otpFor, psql, sleep } from './e2e-env.mjs';
-import { api as staff, staffLogin } from './staff-session.mjs';
+import { api as staffApi, staffLogin } from './staff-session.mjs';
+
+/**
+ * Jeton d'accès de 15 min : sur une machine lente un parcours dure plus longtemps ; on renouvelle la session
+ * (POST /api/auth/refresh, comme le site et l'admin) puis on rejoue la requête une fois.
+ */
+function withRefresh(call) {
+  const wrapped = async (p, o) => {
+    try {
+      return await call(p, o);
+    } catch (e) {
+      if (!/TOKEN_EXPIRED/.test(e.message)) throw e;
+      await call('/api/auth/refresh', { method: 'POST' });
+      return call(p, o);
+    }
+  };
+  return Object.assign(wrapped, call);
+}
+const staff = withRefresh(staffApi);
 
 const ALL = ['immo', 'transfer', 'career', 'campus', 'academy', 'media', 'lab', 'designbuild', 'supply', 'equip', 'finance', 'promotions', 'exemples'];
 const wanted = process.argv.slice(2).length ? process.argv.slice(2) : ALL;
@@ -61,7 +79,7 @@ async function newAccount(accountType, label, org) {
   c.email = email;
   c.userId = psql(`select id from users where email='${email}'`);
   if (org) c.orgId = psql(`select o.id from organizations o join memberships m on m.organization_id=o.id where m.user_id='${c.userId}' limit 1`);
-  return c;
+  return withRefresh(c);
 }
 /** Droits OpenFGA écrits par l'outbox (worker) : on attend qu'une requête protégée passe. */
 const waitRights = (fn) => until(async () => (await fn().then(() => true)), 'droits OpenFGA non appliqués par le worker', 30000);
