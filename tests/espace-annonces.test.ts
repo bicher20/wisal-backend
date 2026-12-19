@@ -4,7 +4,8 @@ import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
 import { and, eq } from 'drizzle-orm';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { env } from '../src/config/env.js';
 import { db } from '../src/db/client.js';
 import { academyRegistrations, auditLogs, equipCategories, jobApplications, listingPhotos, listings, products, promotionOrders, users } from '../src/db/schema.js';
 import { NDA_VERSION } from '../src/modules/transfer/transfer.nda.js';
@@ -16,11 +17,21 @@ import { flushOutbox, registeredAgent, resetDb, staffAgent } from './helpers.js'
  * droits OpenFGA (propriétaire uniquement), effacement des fichiers, audit, revalidation ; reventes de matériel
  * gérées de bout en bout ; données d'exemple hors du plan du site.
  */
+// Revalidation du site activée pour ce fichier (comme en production), quel que soit l'environnement (CI sans .env)
+const saved = { u: env.SITE_REVALIDATE_URL, t: env.REVALIDATE_TOKEN };
+beforeAll(() => {
+  (env as { SITE_REVALIDATE_URL?: string }).SITE_REVALIDATE_URL = 'http://site.test/api/revalidate';
+  (env as { REVALIDATE_TOKEN?: string }).REVALIDATE_TOKEN = 'r'.repeat(40);
+});
 beforeEach(async () => {
   await resetDb();
   revalidationRequests.length = 0;
 });
-afterAll(() => rm('./storage-test', { recursive: true, force: true }));
+afterAll(async () => {
+  (env as { SITE_REVALIDATE_URL?: string }).SITE_REVALIDATE_URL = saved.u;
+  (env as { REVALIDATE_TOKEN?: string }).REVALIDATE_TOKEN = saved.t;
+  await rm('./storage-test', { recursive: true, force: true });
+});
 
 type Ag = Awaited<ReturnType<typeof registeredAgent>>;
 const del = (ag: Ag, url: string) => ag.a.delete(url).set('X-CSRF-Token', ag.csrf);
