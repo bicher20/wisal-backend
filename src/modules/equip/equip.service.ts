@@ -385,8 +385,10 @@ export async function verifyResale(db: Db, productId: string, decision: 'approve
   return u!;
 }
 
-export async function adminListProducts(db: Db, f: { status?: string | undefined; seller?: string | undefined; q?: string | undefined; limit: number; offset: number }) {
-  const where: (SQL | undefined)[] = [];
+export async function adminListProducts(db: Db, f: { status?: string | undefined; seller?: string | undefined; q?: string | undefined; trash?: 'exclude' | 'only' | undefined; limit: number; offset: number }) {
+  // Corbeille commune (ADMIN-CRUD-2) : les produits supprimés n'apparaissent que dans la vue « Corbeille »
+  const inTrash = sql`exists (select 1 from content_trash t where t.target_type = 'product' and t.target_id = ${products.id})`;
+  const where: (SQL | undefined)[] = [f.trash === 'only' ? inTrash : sql`not ${inTrash}`];
   if (f.status) where.push(eq(products.status, f.status as Product['status']));
   if (f.seller) where.push(eq(products.sellerType, f.seller as Product['sellerType']));
   if (f.q) where.push(or(ilike(products.name, `%${f.q}%`), ilike(products.sku, `%${f.q}%`)));
@@ -399,6 +401,6 @@ export async function adminListProducts(db: Db, f: { status?: string | undefined
     .orderBy(desc(products.updatedAt))
     .limit(f.limit)
     .offset(f.offset);
-  return rows.map((r) => ({ ...card(r.p, ctx), sku: r.p.sku, status: r.p.status, basePrice: r.p.basePrice, coefficient: r.p.coefficient, source: r.p.source, sellerName: r.sellerName }));
+  return rows.map((r) => ({ ...card(r.p, ctx), sku: r.p.sku, status: r.p.status, basePrice: r.p.basePrice, coefficient: r.p.coefficient, source: r.p.source, sellerName: r.sellerName, sellerType: r.p.sellerType, sellerId: r.p.sellerId }));
 }
 

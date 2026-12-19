@@ -1,6 +1,6 @@
 /** Administration de la boutique Supply : catalogue, images, codes promo, ventes flash, villes de livraison. */
 import { randomUUID } from 'node:crypto';
-import { and, asc, count, desc, eq, inArray, ne } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { Db } from '../../db/client.js';
 import {
@@ -130,8 +130,10 @@ export async function updateVariant(db: Db, variantId: string, v: Partial<z.infe
   });
 }
 
-export async function adminListProducts(db: Db, page: number) {
-  const rows = await db.select().from(supplyProducts).orderBy(desc(supplyProducts.updatedAt)).limit(50).offset((page - 1) * 50);
+export async function adminListProducts(db: Db, page: number, trash: 'exclude' | 'only' = 'exclude') {
+  // Corbeille commune (ADMIN-CRUD-2) : les produits supprimés n'apparaissent que dans la vue « Corbeille »
+  const inTrash = sql`exists (select 1 from content_trash t where t.target_type = 'supply_product' and t.target_id = "supply_products"."id")`;
+  const rows = await db.select().from(supplyProducts).where(trash === 'only' ? inTrash : sql`not ${inTrash}`).orderBy(desc(supplyProducts.updatedAt)).limit(50).offset((page - 1) * 50);
   const vars = rows.length
     ? await db
         .select()

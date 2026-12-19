@@ -14,6 +14,7 @@ import { check, PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { MAX_IMAGE_BYTES } from '../uploads/images.js';
 import * as admin from './supply.admin.js';
+import * as trashSvc from '../admin-content/admin-content.catalog.js';
 import { renderPdf } from './supply.pdf.js';
 import {
   adminOrdersQuery,
@@ -209,8 +210,9 @@ adminSupplyRouter.delete('/categories/:id', catalog, validate({ params: id }), a
   res.status(204).end();
 });
 
-adminSupplyRouter.get('/products', catalog, validate({ query: z.object({ page: z.coerce.number().int().min(1).max(1000).default(1) }) }), async (req, res) => {
-  res.json({ items: await admin.adminListProducts(db, (req.validatedQuery as { page: number }).page) });
+adminSupplyRouter.get('/products', catalog, validate({ query: z.object({ page: z.coerce.number().int().min(1).max(1000).default(1), trash: z.enum(['exclude', 'only']).default('exclude') }) }), async (req, res) => {
+  const q = req.validatedQuery as { page: number; trash: 'exclude' | 'only' };
+  res.json({ items: await admin.adminListProducts(db, q.page, q.trash) });
 });
 adminSupplyRouter.post('/products', catalog, validate({ body: productInput }), async (req, res) => {
   const { tags, ...input } = req.body as z.infer<typeof productInput>;
@@ -229,8 +231,14 @@ adminSupplyRouter.patch('/products/:id', catalog, validate({ params: id, body: p
   if (chosen) await tagsSvc.setContentTags(db, 'product', String(req.params.id), { manual: chosen });
   res.json(p);
 });
-adminSupplyRouter.delete('/products/:id', catalog, validate({ params: id }), async (req, res) => {
-  res.json(await admin.deleteProduct(db, String(req.params.id), req.auth!.userId));
+/** Suppression : corbeille 30 jours (restaurable) ; un produit présent dans des commandes n'est jamais purgé. */
+adminSupplyRouter.delete('/products/:id', catalog, validate({ params: id, body: z.strictObject({ reason: z.string().trim().min(3).max(500).optional() }) }), async (req, res) => {
+  const p = await trashSvc.trashSupplyProduct(db, String(req.params.id), req.body?.reason, req.auth!.userId, req.ip);
+  res.json({ id: p.id, status: p.status, inTrash: true, archived: true, orders: p.orders });
+});
+adminSupplyRouter.post('/products/:id/restore', catalog, validate({ params: id }), async (req, res) => {
+  const p = await trashSvc.restoreSupplyProduct(db, String(req.params.id), req.auth!.userId, req.ip);
+  res.json({ id: p.id, status: p.status });
 });
 adminSupplyRouter.post('/products/:id/variants', catalog, validate({ params: id, body: variantInput }), async (req, res) => {
   res.status(201).json(await admin.addVariant(db, String(req.params.id), req.body, req.auth!.userId));

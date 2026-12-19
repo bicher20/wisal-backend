@@ -13,6 +13,7 @@ import { MAX_IMAGE_BYTES } from '../uploads/images.js';
 import { auditChange } from './admin-content.audit.js';
 import * as s from './admin-content.schema.js';
 import * as svc from './admin-content.service.js';
+import * as pros from './admin-content.pros.js';
 
 /**
  * Contenus des rubriques pour l'équipe Wisal (/api/admin/content) : annonces Immobilier, Cession, Emploi,
@@ -187,4 +188,81 @@ adminContentRouter.delete('/trash/:id', purgeRight, validate({ params: idParams 
 adminContentRouter.get('/history', validate({ query: s.historyQuery }), async (req, res) => {
   const q = req.validatedQuery as z.infer<typeof s.historyQuery>;
   res.json(await svc.history(db, q.targetType, q.targetId));
+});
+
+// ----------------------------------------------------------------- Aménagement / Travaux : fiches professionnelles (ADMIN-CRUD-2)
+const runBulk = async (ids: string[], fn: (id: string) => Promise<unknown>) => {
+  const results: { id: string; ok: boolean; error?: string }[] = [];
+  for (const id of ids) {
+    try {
+      await fn(id);
+      results.push({ id, ok: true });
+    } catch (err) {
+      results.push({ id, ok: false, error: err instanceof AppError ? err.message : 'Erreur inattendue.' });
+    }
+  }
+  return { done: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length, results };
+};
+adminContentRouter.get('/pros', validate({ query: pros.proQuery }), async (req, res) => {
+  res.json(await pros.listPros(db, req.validatedQuery as pros.ProQuery));
+});
+adminContentRouter.get('/pros/export.csv', validate({ query: pros.proQuery }), async (req, res) => {
+  const q = req.validatedQuery as pros.ProQuery;
+  await auditChange(db, { actorId: req.auth!.userId, action: 'pro_profile.exported', targetType: 'pro_export', targetId: '00000000-0000-0000-0000-000000000000', ip: req.ip, extra: { filters: q } });
+  const { items } = await pros.listPros(db, { ...q, limit: 5000, offset: 0 });
+  sendCsv(
+    res,
+    'fiches-pros',
+    svc.toCsv(
+      ['Identifiant', 'Structure', 'Rubriques', 'Statut', 'Corbeille', 'Vérifiée', 'Accroche', 'Villes', 'Services', 'Prix min (MAD)', 'Prix max (MAD)', 'Unité', 'Photos', 'Demandes transmises', 'Publiée le', 'Modifiée le', 'Adresse sur le site'],
+      items.map((p) => [p.id, p.organizationName, p.rubrics.join(' + '), p.status, p.trashId ? 'oui' : 'non', p.verified ? 'oui' : 'non', p.headline, p.cities.join(', '), p.services.join(', '), p.priceMinMad, p.priceMaxMad, p.priceUnit, p.photos, p.forwards, p.publishedAt, p.updatedAt, `/${p.rubrics[0]}/pro/${p.slug}`]),
+    ),
+  );
+});
+adminContentRouter.get('/pros/:id', validate({ params: idParams }), async (req, res) => {
+  res.json(await pros.getPro(db, String(req.params.id)));
+});
+adminContentRouter.post('/pros', validate({ body: pros.createProBody }), async (req, res) => {
+  const p = await pros.createProByStaff(db, req.body, req.auth!.userId, req.ip);
+  res.status(201).json({ id: p.id, slug: p.slug, status: p.status, organizationId: p.organizationId });
+});
+adminContentRouter.patch('/pros/:id', validate({ params: idParams, body: pros.updateProBody }), async (req, res) => {
+  const p = await pros.updateProByStaff(db, String(req.params.id), req.body.data, req.auth!.userId, req.ip);
+  res.json({ id: p.id, status: p.status });
+});
+adminContentRouter.post('/pros/:id/status', validate({ params: idParams, body: pros.proStatusBody }), async (req, res) => {
+  const p = await pros.setProStatus(db, String(req.params.id), req.body.action, req.body.reason, req.auth!.userId, req.ip);
+  res.json({ id: p.id, status: p.status });
+});
+adminContentRouter.post('/pros/:id/photos', validate({ params: idParams }), upload.array('photos', 10), async (req, res) => {
+  const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+  if (files.length === 0) throw AppError.badRequest('NO_FILE', 'Aucune photo reçue.');
+  const captions = ([] as string[]).concat((req.body?.captions as string | string[] | undefined) ?? []);
+  const items = await pros.addProPhotosByStaff(db, String(req.params.id), files.map((f, i) => ({ buffer: f.buffer, caption: captions[i]?.trim().slice(0, 160) || undefined })), req.auth!.userId, req.ip);
+  res.status(201).json({ items });
+});
+adminContentRouter.delete('/pros/:id/photos/:photoId', validate({ params: z.object({ id: z.uuid(), photoId: z.uuid() }) }), async (req, res) => {
+  await pros.deleteProPhotoByStaff(db, String(req.params.id), String(req.params.photoId), req.auth!.userId, req.ip);
+  res.status(204).end();
+});
+adminContentRouter.post('/pros/:id/photos/order', validate({ params: idParams, body: z.strictObject({ ids: z.array(z.uuid()).min(1).max(20) }) }), async (req, res) => {
+  await pros.reorderProPhotos(db, String(req.params.id), req.body.ids, req.auth!.userId, req.ip);
+  res.status(204).end();
+});
+adminContentRouter.delete('/pros/:id', validate({ params: idParams, body: s.trashBody }), async (req, res) => {
+  const p = await pros.trashPro(db, String(req.params.id), req.body?.reason, req.auth!.userId, req.ip);
+  res.json({ id: p.id, status: p.status, inTrash: true });
+});
+adminContentRouter.post('/pros/:id/restore', validate({ params: idParams }), async (req, res) => {
+  const p = await pros.restorePro(db, String(req.params.id), req.auth!.userId, req.ip);
+  res.json({ id: p.id, status: p.status });
+});
+adminContentRouter.post('/pros/bulk', validate({ body: pros.proBulkBody }), async (req, res) => {
+  const { ids, action } = req.body as z.infer<typeof pros.proBulkBody>;
+  const actor = req.auth!.userId;
+  res.json(
+    await runBulk(ids, (id) =>
+      action === 'trash' ? pros.trashPro(db, id, undefined, actor, req.ip) : action === 'restore' ? pros.restorePro(db, id, actor, req.ip) : pros.setProStatus(db, id, action, undefined, actor, req.ip),
+    ),
+  );
 });

@@ -16,6 +16,7 @@ import { MAX_DOCUMENT_BYTES, signedLink } from '../documents/documents.service.j
 import { createLead } from '../leads/leads.service.js';
 import * as listingsSvc from '../listings/listings.service.js';
 import { deleteListing, republishListing } from '../listings/listings.delete.js';
+import * as trashSvc from '../admin-content/admin-content.catalog.js';
 import { getSetting } from '../settings/settings.service.js';
 import {
   APPLICATION_STATUSES,
@@ -337,7 +338,8 @@ export const adminCampusRouter = Router();
 adminCampusRouter.use(requireAuth, requireRelation('can_edit_content', () => PLATFORM));
 
 adminCampusRouter.get('/events', async (_req, res) => {
-  res.json({ items: await db.select().from(campusEvents).orderBy(desc(campusEvents.startsAt)).limit(500) });
+  const trashId = sql<string | null>`(select t.id from content_trash t where t.target_type = 'campus_event' and t.target_id = "campus_events"."id")`;
+  res.json({ items: await db.select({ e: campusEvents, trashId }).from(campusEvents).orderBy(desc(campusEvents.startsAt)).limit(500).then((rows) => rows.map((r) => ({ ...r.e, trashId: r.trashId }))) });
 });
 
 adminCampusRouter.post('/events', validate({ body: campusEventSchema }), async (req, res) => {
@@ -357,11 +359,14 @@ adminCampusRouter.patch('/events/:id', validate({ params: idParams, body: campus
   res.json(e);
 });
 
-adminCampusRouter.delete('/events/:id', validate({ params: idParams }), async (req, res) => {
-  const [e] = await db.delete(campusEvents).where(eq(campusEvents.id, String(req.params.id))).returning({ id: campusEvents.id });
-  if (!e) throw AppError.notFound('Événement introuvable.');
-  await audit(db, { actorId: req.auth!.userId, action: 'campus.event_deleted', targetType: 'campus_event', targetId: e.id });
-  res.status(204).end();
+/** Suppression : corbeille 30 jours (restaurable depuis la corbeille commune ou ici). */
+adminCampusRouter.delete('/events/:id', validate({ params: idParams, body: z.strictObject({ reason: z.string().trim().min(3).max(500).optional() }) }), async (req, res) => {
+  const e = await trashSvc.trashCampusEvent(db, String(req.params.id), req.body?.reason, req.auth!.userId, req.ip);
+  res.json({ id: e.id, status: e.status, inTrash: true });
+});
+adminCampusRouter.post('/events/:id/restore', validate({ params: idParams }), async (req, res) => {
+  const e = await trashSvc.restoreCampusEvent(db, String(req.params.id), req.auth!.userId, req.ip);
+  res.json({ id: e.id, status: e.status });
 });
 
 

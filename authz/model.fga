@@ -41,6 +41,12 @@ type platform
     define can_manage_content: moderator or editor
     # Suppression définitive depuis la corbeille (irréversible)
     define can_purge_content: super_admin
+    # Comptes clients et structures (admin-crud-2) : coordonnées, création au nom d'un client (invitation), désactivation
+    define can_manage_accounts: moderator
+    # Droit à l'effacement (loi 09-08) : anonymisation d'un compte client, irréversible
+    define can_erase_accounts: super_admin
+    # Journal d'audit global filtré (sans IP ni données sensibles) : rôles de modération
+    define can_view_audit: moderator
 
 # Cabinet, agence, fournisseur, laboratoire, organisme de formation, annonceur…
 type organization

@@ -48,3 +48,58 @@ Comptes et structures pour « au nom de » : `GET /owners?q=` (clients seulement
 - Position : saisie latitude/longitude + lien de vérification sur une carte OpenStreetMap ; une carte à épingle déplaçable dans l'admin viendra avec la couche MapProvider du site.
 - Une formation proposée par Wisal (sans organisme) : ses sessions ne sont gérables que par un membre « rédaction » (règle existante `canManageCourse`).
 - Les listes de valeurs (types, métiers, spécialités) seront remplacées par les sélecteurs de la taxonomie (catégories et tags) à la fusion de `feat/tags`.
+
+---
+
+# ADMIN-CRUD-2 (19/12/2026) : les trous restants comblés, sur le même socle
+
+Même module (`src/modules/admin-content`), même corbeille (`content_trash`, 30 jours, purge planifiée), même journal avant/après (`meta.byStaff`), mêmes composants admin (liste + tiroir à onglets Fiche / Photos / Publication / Historique, création en deux temps, actions groupées, export CSV « ce que je vois » ou lignes cochées). Aucune nouvelle table ni migration.
+
+## Ce qui est livré
+
+| Trou | API | Admin |
+|---|---|---|
+| **Aménagement / Travaux — fiches pros** | `GET/POST /api/admin/content/pros`, `GET/PATCH/DELETE /pros/:id`, `POST /pros/:id/status` (publier, retirer, corriger, suspendre), `POST/DELETE /pros/:id/photos…`, `POST /pros/:id/photos/order`, `POST /pros/:id/restore`, `POST /pros/bulk`, `GET /pros/export.csv` | Aménagement et travaux › « Fiches (gérer) » |
+| **Comptes clients** | `GET/POST /api/admin/accounts/users`, `GET/PATCH /users/:id`, `POST /users/:id/status`, `POST /users/:id/invite`, `POST /users/:id/erase` (super admin), `GET /users/:id/history`, `GET /users/export.csv` | Utilisateurs › « Comptes clients » |
+| **Structures** | `GET/POST /api/admin/accounts/organizations`, `GET/PATCH /organizations/:id`, `PUT /organizations/:id/members`, `DELETE /organizations/:id/members/:userId`, `GET /organizations/export.csv` | Utilisateurs › « Structures » |
+| **Équipement** | `POST /api/admin/equip/resales` (au nom d'un praticien), `POST /resales/:id/submit`, `DELETE /products/:id` (corbeille), `POST /products/:id/restore` ; liste `?trash=only` | Équipement › Produits : « Revente au nom d'un praticien », « Corbeille » |
+| **Fournitures** | `DELETE /api/admin/supply/products/:id` = corbeille (plus de suppression définitive), `POST /products/:id/restore` ; liste `?trash=only` | Fournitures › Produits : « Mettre à la corbeille », vue « Corbeille » |
+| **Campus — événements** | `DELETE /api/admin/campus/events/:id` = corbeille, `POST /events/:id/restore` | Emploi et Campus › Événements |
+| **Exports et actions groupées** | `/api/admin/ops` : `leads/export.csv`, `leads/bulk` (attribuer, changer d'étape), `supply-orders/export.csv`, `supply-orders/bulk` (statut), `academy-registrations` (+ `export.csv`, `bulk` : confirmer, présent, absent, annuler), `job-applications` (+ `export.csv`), `payments/export.csv` | CRM › Toutes les demandes ; Fournitures › Commandes ; Formation › Inscriptions ; Emploi et Campus › Candidatures ; Paiements |
+| **Journal global** | `GET /api/admin/journal` (filtres action, type, cible, auteur, période, « équipe seulement ») | Journal d'audit › « Journal de l'équipe » |
+| **Carte à épingle** | (règle existante `locationConfirmed` + `placeId`) | Fiche d'annonce › Adresse et position : carte Google ou carte Wisal, recherche `/api/geo`, « Confirmer la position » |
+
+## Droits (OpenFGA, modèle publié au démarrage)
+
+- `can_manage_content` (modération ou rédaction) : fiches pros, corbeille commune, historique.
+- **Nouvelles relations** : `can_manage_accounts` = modération (comptes clients et structures) ; `can_erase_accounts` = super admin (effacement) ; `can_view_audit` = modération (journal filtré).
+- Exports et actions groupées : relation du domaine (`can_manage_leads` CRM, `can_manage_orders` commandes et paiements, `can_moderate` inscriptions, `can_supervise_career` candidatures). Catalogues : `can_manage_catalog`. Campus : `can_edit_content`.
+- Tests : anonyme 401, client 403, rôle insuffisant 403 sur chaque nouvelle route ; corps Zod `.strict()` (un mot de passe ou un statut glissé dans le corps est refusé) — `tests/admin-crud-2.test.ts`.
+
+## Règles
+
+- **Création d'un compte au nom d'un client** : mot de passe aléatoire jamais communiqué ; e-mail d'invitation avec un code (10 min) et un lien vers « mot de passe oublié » prérempli (nouveau code possible). L'équipe ne choisit ni ne voit jamais de mot de passe. Modèle modifiable « account_invite » (Contenus › Emails automatiques). E-mail classé **critique à code** (jamais reporté par le plafond Resend, jamais stocké pour renvoi). Structure créée en même temps pour les comptes qui en ont une (praticien → cabinet, agence…).
+- **Modification d'un compte** : changement d'adresse → sessions fermées et client prévenu dans son espace ; l'adresse reste unique ; les comptes de l'équipe sont exclus (écran Équipe, super admin).
+- **Droit à l'effacement (loi 09-08)** : même anonymisation que le libre-service (`anonymizeUser`), refusée si le compte possède une structure avec d'autres membres (transférer d'abord la propriété) ; confirmation par recopie de l'adresse + motif obligatoire ; journal `account.deleted` avec `byStaff`.
+- **Structures** : transfert de propriété (l'ancien propriétaire devient administrateur), ajout de membres existants, retrait (jamais le propriétaire) ; droits OpenFGA suivis par l'outbox.
+- **Fiches pros** : une modification par l'équipe ne renvoie pas en modération ; à la corbeille la fiche est « suspendue » (le pro ne peut pas la renvoyer) ; purge refusée si des demandes de projet ont été transmises (historique des leads).
+- **Revente au nom d'un praticien** : réservée aux praticiens ; brouillon → 2 photos → vérification (la vérification « Vérifié par Wisal » reste à la modération).
+- **Fournitures** : un produit présent dans des commandes n'est jamais purgé (reste archivé dans la corbeille). **Campus** : l'événement à la corbeille disparaît du site, restauré au même statut.
+- **Exports** : 5 000 lignes au plus, protégés contre les formules, chaque export tracé (filtres, jamais les données) ; candidatures sans lettre, CV ni note du recruteur ; paiements sans identifiant bancaire.
+- **Journal de l'équipe** : sans adresse IP ; e-mails, téléphones, codes, notes, messages, adresses masqués (« [masqué] ») à toute profondeur ; actions de sécurité (`auth.`, `mfa.`, `staff.`, `role.`, `session.`, `payment(s).`, `settings.`) réservées au journal complet du super admin ; un client auteur est affiché « Client ».
+- **Carte** : couche fournisseur reprise du site (Google tant que le quota gratuit le permet, sinon carte Wisal) ; la position proposée par Google sert seulement à centrer ; rien n'est enregistré sans « Confirmer la position » ; seuls la position confirmée et le `place_id` sont envoyés. CSP de l'admin élargie aux tuiles (`tiles.<domaine>` déduit de l'API ou `NEXT_PUBLIC_TILES_URL`) et à Google Maps (connexions et images ; aucun script ajouté, chargé via le nonce).
+
+## Choix d'interface (benchmark Shopify, WordPress, Strapi, Stripe Dashboard)
+
+- Comptes : fiche à onglets Fiche / Structures / Accès / Historique (Shopify Clients, Stripe Customers) ; invitation au lieu d'un mot de passe saisi (Shopify « Envoyer une invitation de compte », WordPress « envoyer une notification »).
+- Effacement : action rouge séparée, confirmation par recopie (GitHub, Stripe pour les suppressions irréversibles).
+- Export « sélection ou filtres » sur un seul bouton dont le libellé change (Shopify « Exporter : page actuelle / sélection / tous »).
+- Actions groupées par cases à cocher avec bilan « traités / refusés » (WordPress).
+- Carte : recherche + épingle déplaçable + confirmation explicite (même parcours que le dépôt d'annonce du site, Airbnb hôtes).
+
+## Limites et questions
+
+- **Question** : un compte créé par l'équipe n'a pas coché les CGU ; l'invitation indique qu'utiliser le compte vaut acceptation. À valider par le conseil juridique (loi 09-08) — option plus prudente : demander l'acceptation à la première connexion.
+- Pointage groupé des inscriptions : seulement sur les formations que l'équipe organise (règle existante `canManageCourse`) ; ailleurs la décision reste à l'organisme (refus ligne par ligne, message explicite).
+- Candidatures : lecture et export seulement (les décisions appartiennent au recruteur). Paiements : export seulement (le remboursement reste unitaire, super admin, avec note).
+- Changement de type d'une structure possible (correction de saisie) : il ne migre pas les contenus déjà rattachés.

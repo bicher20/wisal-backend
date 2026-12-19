@@ -182,7 +182,7 @@ type ProfileInput = {
   website?: string | undefined;
 };
 
-function checkServicesMatchRubrics(rubrics: Rubric[], services: string[]) {
+export function checkServicesMatchRubrics(rubrics: Rubric[], services: string[]) {
   const bad = services.filter((s) => !((rubrics.includes('design') && isActiveCode('design.service', s, DESIGN_SERVICES)) || (rubrics.includes('build') && isActiveCode('build.trade', s, BUILD_TRADES))));
   if (bad.length) throw AppError.badRequest('INVALID_SERVICES', 'Certains services ne correspondent pas aux rubriques choisies.', { services: bad });
 }

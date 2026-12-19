@@ -120,6 +120,26 @@ tests:
       - user: user:youssef
         object: platform:wisal
         assertions: { can_manage_content: false, can_purge_content: false }
+  - name: comptes, effacement et journal (admin-crud-2)
+    check:
+      - user: user:sara
+        object: platform:wisal
+        assertions: { can_manage_accounts: true, can_erase_accounts: true, can_view_audit: true }
+      - user: user:nadia
+        object: platform:wisal
+        assertions: { can_manage_accounts: true, can_erase_accounts: false, can_view_audit: true }
+      - user: user:karim
+        object: platform:wisal
+        assertions: { can_manage_accounts: false, can_erase_accounts: false, can_view_audit: false }
+      - user: user:redac-omar
+        object: platform:wisal
+        assertions: { can_manage_accounts: false, can_erase_accounts: false, can_view_audit: false }
+      - user: user:leila
+        object: platform:wisal
+        assertions: { can_manage_accounts: false, can_erase_accounts: false, can_view_audit: false }
+      - user: user:youssef
+        object: platform:wisal
+        assertions: { can_manage_accounts: false, can_erase_accounts: false, can_view_audit: false }
   - name: organisation
     check:
       - user: user:youssef

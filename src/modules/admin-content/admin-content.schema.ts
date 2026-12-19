@@ -76,14 +76,14 @@ export const staffCreateCourseBody = createCourseSchema;
 export const staffUpdateCourseBody = updateCourseSchema.extend({ organizationId: z.uuid().nullable().optional() }).strict();
 
 export const trashQuery = z.object({
-  type: z.enum(['listing', 'academy_course', 'cms_page']).optional(),
+  type: z.enum(['listing', 'academy_course', 'cms_page', 'pro_profile', 'product', 'supply_product', 'campus_event']).optional(),
   rubric: z.string().trim().max(40).optional(),
   q: z.string().trim().max(100).optional(),
   ...page,
 });
 
 export const historyQuery = z.object({
-  targetType: z.enum(['listing', 'academy_course', 'academy_session', 'cms_page', 'organization']),
+  targetType: z.enum(['listing', 'academy_course', 'academy_session', 'cms_page', 'organization', 'pro_profile', 'product', 'supply_product', 'campus_event']),
   targetId: z.uuid(),
 });
 
