@@ -70,6 +70,8 @@ type listing
     define can_view_private: can_edit
     # Career : traiter les candidatures reçues (CV des candidats) : la structure, et côté Wisal les super admins seulement
     define can_manage_applications: owner or admin from organization or recruiter from organization or super_admin from platform
+    # Suppression définitive depuis l'espace : l'annonceur propriétaire uniquement (ni l'agence, ni l'équipe Wisal)
+    define can_delete: owner
 
 # Data room d'un dossier de cession
 type data_room
@@ -107,3 +109,15 @@ type lab_order
     define can_participate: dentist or member from lab
     # Lecture équipe : support (commercial) et modération, pas les rédacteurs
     define can_view: can_participate or moderator from platform or sales from platform
+
+# Revente de matériel par un praticien (Équipement) : suppression définitive par le vendeur uniquement
+type product
+  relations
+    define owner: [user]
+    define can_delete: owner
+
+# Formation Academy d'un organisme : suppression définitive par l'organisme propriétaire (ses administrateurs)
+type course
+  relations
+    define organization: [organization]
+    define can_delete: admin from organization

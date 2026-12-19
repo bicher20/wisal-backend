@@ -36,6 +36,7 @@ export const GROUPS = {
   empty: 'États vides (aucun résultat)',
   documents: 'Documents PDF (reçus, devis, bons)',
   errors: 'Messages d’erreur',
+  espace: 'Espace personnel : mes annonces',
 } as const;
 export type GroupKey = keyof typeof GROUPS;
 

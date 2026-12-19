@@ -12,6 +12,7 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { accessLog, deleteDocument, getDocument, listDocuments, MAX_DOCUMENT_BYTES, signedLink, storeDocument } from '../documents/documents.service.js';
 import * as listingsSvc from '../listings/listings.service.js';
+import { deleteListing, republishListing } from '../listings/listings.delete.js';
 import { MAX_IMAGE_BYTES } from '../uploads/images.js';
 import { getSetting } from '../settings/settings.service.js';
 import { NDA_TEXT, NDA_VERSION } from './transfer.nda.js';
@@ -147,6 +148,33 @@ transferRouter.post('/my-listings/:id/archive', requireAuth, validate({ params: 
   const l = await loadEditable(String(req.params.id), req.auth!.userId);
   const u = await listingsSvc.archiveListing(db, l, req.auth!.userId);
   res.json({ id: u.id, status: u.status });
+});
+
+transferRouter.delete('/my-listings/:id/photos/:photoId', requireAuth, validate({ params: z.object({ id: z.uuid(), photoId: z.uuid() }) }), async (req, res) => {
+  const l = await loadEditable(String(req.params.id), req.auth!.userId);
+  await listingsSvc.deletePhoto(db, l, String(req.params.photoId));
+  res.status(204).end();
+});
+
+transferRouter.post('/my-listings/:id/photos/order', requireAuth, validate({ params: idParams, body: z.strictObject({ ids: z.array(z.uuid()).min(1).max(20) }) }), async (req, res) => {
+  const l = await loadEditable(String(req.params.id), req.auth!.userId);
+  await listingsSvc.reorderPhotos(db, l, req.body.ids);
+  res.status(204).end();
+});
+
+/** Remise en ligne d'une annonce retirée : elle repasse en vérification. */
+transferRouter.post('/my-listings/:id/republish', requireAuth, validate({ params: idParams }), async (req, res) => {
+  const l = await loadEditable(String(req.params.id), req.auth!.userId);
+  const u = await listingsSvc.submitListing(db, await republishListing(db, l, req.auth!.userId), req.auth!.userId);
+  res.json({ id: u.id, status: u.status });
+});
+
+/** Suppression définitive (propriétaire uniquement) si aucune demande d'accès au dossier ni paiement n'est lié. */
+transferRouter.delete('/my-listings/:id', requireAuth, validate({ params: idParams }), async (req, res) => {
+  const l = await listingsSvc.getListingOr404(db, String(req.params.id));
+  if (l.rubric !== 'transfer') throw AppError.notFound('Annonce introuvable.');
+  await deleteListing(db, l.id, req.auth!.userId, req.ip);
+  res.status(204).end();
 });
 
 transferRouter.get('/my-listings/:id/access-requests', requireAuth, validate({ params: idParams }), async (req, res) => {

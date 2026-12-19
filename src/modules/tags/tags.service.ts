@@ -329,10 +329,11 @@ export async function tagPage(db: Db, slug: string, perType: number) {
 }
 
 /** Plan du site : tags actifs avec au moins 3 contenus publiés. */
+/** Pages tag du plan du site : les données d'exemple (démo) ne comptent pas (jamais indexées). */
 export async function sitemap(db: Db) {
   const parts = (Object.keys(PUBLIC_SOURCES) as PublicTarget[]).map((target) => {
     const src = PUBLIC_SOURCES[target];
-    return sql`select l.tag_id, ${sql.raw(src.date)} as d from tag_links l join ${sql.raw(src.table)} c on c.id = l.${sql.raw(LINK_COLUMN_NAME[target])} where l.target = ${target} and ${sql.raw(src.published)}`;
+    return sql`select l.tag_id, ${sql.raw(src.date)} as d from tag_links l join ${sql.raw(src.table)} c on c.id = l.${sql.raw(LINK_COLUMN_NAME[target])} where l.target = ${target} and ${sql.raw(src.published)} and not c.is_example`;
   });
   const rows = await db.execute<{ slug: string; updated_at: string | null }>(sql`
     select t.slug, max(x.d) as updated_at from (${sql.join(parts, sql` union all `)}) x join tags t on t.id = x.tag_id

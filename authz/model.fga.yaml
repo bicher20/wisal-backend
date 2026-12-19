@@ -25,6 +25,8 @@ tuples:
   - { user: platform:wisal, relation: platform, object: listing:job-1 }
   - { user: organization:cabinet-sourire, relation: organization, object: listing:job-1 }
   - { user: user:dr-hind, relation: owner, object: listing:job-1 }
+  - { user: user:dr-amal, relation: owner, object: product:revente-1 }
+  - { user: organization:cabinet-sourire, relation: organization, object: course:formation-1 }
   - { user: platform:wisal, relation: platform, object: organization:labo-atlas }
   - { user: user:hamid, relation: owner, object: organization:labo-atlas }
   - { user: user:salma-tech, relation: member, object: organization:labo-atlas }
@@ -132,6 +134,35 @@ tests:
       - user: user:dr-amal
         object: organization:agence-atlas
         assertions: { can_view: false }
+  - name: suppression définitive par le propriétaire uniquement
+    check:
+      - user: user:imane
+        object: listing:immo-1
+        assertions: { can_delete: true }
+      - user: user:youssef
+        object: listing:immo-1
+        assertions: { can_delete: false, can_edit: true }
+      - user: user:nadia
+        object: listing:immo-1
+        assertions: { can_delete: false, can_edit: true }
+      - user: user:sara
+        object: listing:immo-1
+        assertions: { can_delete: false }
+      - user: user:dr-amal
+        object: product:revente-1
+        assertions: { can_delete: true }
+      - user: user:nadia
+        object: product:revente-1
+        assertions: { can_delete: false }
+      - user: user:dr-hind
+        object: course:formation-1
+        assertions: { can_delete: true }
+      - user: user:rh-salma
+        object: course:formation-1
+        assertions: { can_delete: false }
+      - user: user:sara
+        object: course:formation-1
+        assertions: { can_delete: false }
   - name: annonce, data room et documents
     check:
       - user: user:youssef

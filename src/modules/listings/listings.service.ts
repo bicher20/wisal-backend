@@ -16,6 +16,7 @@ import { notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { processImage } from '../uploads/images.js';
 import { revalidateListings } from './listings.revalidate.js';
+import { listingDeletability } from './listings.delete.js';
 import { defaultSeed, pickFeatured, type PromotionKind } from '../promotions/promotions.service.js';
 import { fmt } from '../../shared/utils/message.js';
 
@@ -440,7 +441,8 @@ export async function getListingBySlug(db: Db, rubric: Rubric, slug: string, vie
     lng: l.rubric === 'transfer' ? null : roundCoord(l.lng),
     contactMode: l.contactMode,
     photos,
-    ...(canEdit ? { status: l.status, rejectionReason: l.rejectionReason, addressPrivate: l.addressPrivate, viewsCount: l.viewsCount, contactsCount: l.contactsCount, expiresAt: l.expiresAt } : {}),
+    // Prix réel pour l'annonceur (une cession peut masquer son prix au public)
+    ...(canEdit ? { ownerPrice: l.price, status: l.status, rejectionReason: l.rejectionReason, addressPrivate: l.addressPrivate, viewsCount: l.viewsCount, contactsCount: l.contactsCount, expiresAt: l.expiresAt } : {}),
   };
 }
 
@@ -451,7 +453,17 @@ export async function myListings(db: Db, ownerId: string, rubric?: Rubric) {
     .where(and(eq(listings.ownerId, ownerId), rubric ? eq(listings.rubric, rubric) : undefined))
     .orderBy(desc(listings.updatedAt));
   const photos = await photosFor(db, rows.map((r) => r.id));
-  return rows.map((l) => ({ ...publicCard(l, photos.get(l.id)), status: l.status, rejectionReason: l.rejectionReason, viewsCount: l.viewsCount, contactsCount: l.contactsCount, expiresAt: l.expiresAt }));
+  // Suppression définitive possible seulement sans candidature, demande de dossier, commande ni paiement liés
+  const deletion = await listingDeletability(db, rows.map((r) => r.id));
+  return rows.map((l) => ({
+    ...publicCard(l, photos.get(l.id)),
+    status: l.status,
+    rejectionReason: l.rejectionReason,
+    viewsCount: l.viewsCount,
+    contactsCount: l.contactsCount,
+    expiresAt: l.expiresAt,
+    ...deletion.get(l.id)!,
+  }));
 }
 
 // ------------------------------------------------------------------ Contact, favoris, signalement

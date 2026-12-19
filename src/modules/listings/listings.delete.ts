@@ -1,0 +1,235 @@
+/**
+ * Suppression définitive par l'annonceur depuis son espace (décision du 19/12/2026, benchmark Leboncoin, Avito,
+ * Indeed, Doctolib) et retour en ligne d'une annonce retirée.
+ *
+ * Règle : une annonce, une revente de matériel ou une formation se supprime définitivement si rien n'y est lié
+ * (ni candidature, ni demande de dossier, ni commande, ni paiement). Sinon, seul le retrait (archivage) est
+ * possible : l'historique des personnes et des paiements concernés doit rester consultable.
+ * Droit : relation OpenFGA `can_delete` (propriétaire uniquement ; ni l'agence, ni l'équipe Wisal).
+ * Effets : fichiers effacés du stockage, droits retirés (outbox), revalidation immédiate du site, entrée d'audit.
+ */
+import { and, count, eq, inArray, sql } from 'drizzle-orm';
+import type { Db, DbOrTx } from '../../db/client.js';
+import {
+  academyCourses,
+  academyRegistrations,
+  accessRequests,
+  documents,
+  jobApplications,
+  listingPhotos,
+  listingPromotions,
+  listings,
+  payments,
+  productPhotos,
+  products,
+  promotionOrders,
+  type Listing,
+  type Product,
+} from '../../db/schema.js';
+import { requestSiteRevalidation, RUBRIC_WRITE_TAGS } from '../../shared/revalidate.js';
+import { storage } from '../../shared/storage/storage.js';
+import { AppError } from '../../shared/utils/AppError.js';
+import { logger } from '../../shared/utils/logger.js';
+import { audit } from '../audit/audit.service.js';
+import { check, enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
+import { revalidateListings } from './listings.revalidate.js';
+
+/** Ce qui empêche la suppression définitive (l'annonce peut toujours être retirée). */
+export type DeletionBlocker = 'applications' | 'access_requests' | 'orders' | 'payments' | 'registrations';
+export type Deletability = { deletable: boolean; blockers: DeletionBlocker[] };
+
+/** Message affiché quand la suppression est refusée : dit pourquoi et ce qui reste possible. */
+const BLOCKER_TEXT: Record<DeletionBlocker, string> = {
+  applications: 'des candidatures',
+  access_requests: 'des demandes d’accès au dossier',
+  orders: 'des commandes',
+  payments: 'des paiements',
+  registrations: 'des inscriptions',
+};
+export function blockedMessage(blockers: DeletionBlocker[], what = 'Cette annonce'): string {
+  const list = blockers.map((b) => BLOCKER_TEXT[b]);
+  const joined = list.length > 1 ? `${list.slice(0, -1).join(', ')} et ${list.at(-1)}` : list[0];
+  return `${what} a reçu ${joined} : elle ne peut pas être supprimée, pour garder l’historique des personnes concernées. Vous pouvez la retirer : elle disparaît du site.`;
+}
+
+const listingRef = (id: string) => `listing:${id}`;
+export const productRef = (id: string) => `product:${id}`;
+export const courseRef = (id: string) => `course:${id}`;
+
+const toMap = (rows: { id: string; n: number }[]) => new Map(rows.map((r) => [r.id, Number(r.n)]));
+
+/** Liens qui bloquent la suppression, pour plusieurs annonces à la fois (listes de l'espace). */
+export async function listingDeletability(db: DbOrTx, ids: string[]): Promise<Map<string, Deletability>> {
+  const out = new Map<string, Deletability>();
+  if (!ids.length) return out;
+  const [apps, access, orders, paid] = await Promise.all([
+    db.select({ id: jobApplications.listingId, n: count() }).from(jobApplications).where(inArray(jobApplications.listingId, ids)).groupBy(jobApplications.listingId),
+    db.select({ id: accessRequests.listingId, n: count() }).from(accessRequests).where(inArray(accessRequests.listingId, ids)).groupBy(accessRequests.listingId),
+    db.select({ id: promotionOrders.listingId, n: count() }).from(promotionOrders).where(inArray(promotionOrders.listingId, ids)).groupBy(promotionOrders.listingId),
+    // Mise en avant payante (sponsorisée) ou paiement lié à une commande de mise en avant
+    db
+      .select({ id: listingPromotions.listingId, n: count() })
+      .from(listingPromotions)
+      .where(and(inArray(listingPromotions.listingId, ids), eq(listingPromotions.kind, 'sponsored')))
+      .groupBy(listingPromotions.listingId),
+  ]);
+  const paidOrders = await db
+    .select({ id: promotionOrders.listingId, n: count() })
+    .from(payments)
+    .innerJoin(promotionOrders, sql`${payments.payableId} = ${promotionOrders.id}::text`)
+    .where(and(eq(payments.payableType, 'promotion'), inArray(promotionOrders.listingId, ids)))
+    .groupBy(promotionOrders.listingId);
+  const [a, r, o, p, po] = [toMap(apps), toMap(access), toMap(orders), toMap(paid), toMap(paidOrders)];
+  for (const id of ids) {
+    const blockers: DeletionBlocker[] = [];
+    if (a.get(id)) blockers.push('applications');
+    if (r.get(id)) blockers.push('access_requests');
+    if (o.get(id)) blockers.push('orders');
+    if (p.get(id) || po.get(id)) blockers.push('payments');
+    out.set(id, { deletable: blockers.length === 0, blockers });
+  }
+  return out;
+}
+
+/** Une revente de matériel n'a ni commande ni paiement sur Wisal (contact par devis) : toujours supprimable. */
+export function productDeletability(): Deletability {
+  return { deletable: true, blockers: [] };
+}
+
+export async function courseDeletability(db: DbOrTx, ids: string[]): Promise<Map<string, Deletability>> {
+  const out = new Map<string, Deletability>();
+  if (!ids.length) return out;
+  const regs = toMap(
+    await db.select({ id: academyRegistrations.courseId, n: count() }).from(academyRegistrations).where(inArray(academyRegistrations.courseId, ids)).groupBy(academyRegistrations.courseId),
+  );
+  const paid = toMap(
+    await db
+      .select({ id: academyRegistrations.courseId, n: count() })
+      .from(payments)
+      .innerJoin(academyRegistrations, sql`${payments.payableId} = ${academyRegistrations.id}::text`)
+      .where(and(eq(payments.payableType, 'academy_registration'), inArray(academyRegistrations.courseId, ids)))
+      .groupBy(academyRegistrations.courseId),
+  );
+  for (const id of ids) {
+    const blockers: DeletionBlocker[] = [];
+    if (regs.get(id)) blockers.push('registrations');
+    if (paid.get(id)) blockers.push('payments');
+    out.set(id, { deletable: blockers.length === 0, blockers });
+  }
+  return out;
+}
+
+async function removeFiles(keys: { bucket: 'public' | 'private'; key: string }[]) {
+  for (const f of keys) {
+    try {
+      await storage.delete(f.bucket, f.key);
+    } catch (err) {
+      // Le fichier orphelin n'est plus référencé : on journalise sans faire échouer la suppression
+      logger.warn({ err, key: f.key }, 'Fichier non effacé après suppression');
+    }
+  }
+}
+
+async function assertCanDelete(userId: string, object: string) {
+  if (!(await check(userId, 'can_delete', object))) throw AppError.forbidden('Seul le propriétaire peut supprimer définitivement.');
+}
+
+/** Supprime définitivement une annonce (Immo, Cession, Emploi) de son propriétaire. */
+export async function deleteListing(db: Db, listingId: string, actorId: string, ip?: string): Promise<void> {
+  await assertCanDelete(actorId, listingRef(listingId));
+  const { removed, files } = await db.transaction(async (tx) => {
+    // Verrou de la ligne : une candidature ou une demande créée en même temps attend la fin de la transaction
+    // (clé étrangère), puis échoue ; aucune n'est effacée en cascade à l'insu de son auteur.
+    const [l] = await tx.select().from(listings).where(eq(listings.id, listingId)).for('update');
+    if (!l) throw AppError.notFound('Annonce introuvable.');
+    const d = (await listingDeletability(tx, [l.id])).get(l.id)!;
+    if (!d.deletable) throw new AppError(409, 'LISTING_LINKED', blockedMessage(d.blockers), { blockers: d.blockers });
+    const photos = await tx.select({ key: listingPhotos.storageKey }).from(listingPhotos).where(eq(listingPhotos.listingId, l.id));
+    const docs = await tx
+      .delete(documents)
+      .where(and(eq(documents.contextType, 'data_room'), eq(documents.contextId, l.id)))
+      .returning({ key: documents.storageKey });
+    await tx.delete(listings).where(eq(listings.id, l.id));
+    await enqueueTuples(tx, {
+      deletes: [
+        { user: PLATFORM, relation: 'platform', object: listingRef(l.id) },
+        { user: userRef(l.ownerId), relation: 'owner', object: listingRef(l.id) },
+        ...(l.organizationId ? [{ user: orgRef(l.organizationId), relation: 'organization', object: listingRef(l.id) }] : []),
+        ...(l.rubric === 'transfer' ? [{ user: listingRef(l.id), relation: 'deal', object: `data_room:${l.id}` }] : []),
+      ],
+    });
+    await audit(tx, { actorId, action: 'listing.deleted', targetType: 'listing', targetId: l.id, meta: { rubric: l.rubric, title: l.title, status: l.status, photos: photos.length, documents: docs.length }, ip });
+    return {
+      removed: l,
+      files: [
+        ...photos.flatMap((p) => [`${p.key}-lg.webp`, `${p.key}-sm.webp`].map((key) => ({ bucket: 'public' as const, key }))),
+        ...docs.map((x) => ({ bucket: 'private' as const, key: x.key })),
+      ],
+    };
+  });
+  await removeFiles(files);
+  // Fiche, recherche et plan du site : même une annonce non publiée a pu être en cache (aperçu, ancienne version)
+  await revalidateListings([removed]);
+}
+
+/** Supprime définitivement une revente de matériel de son vendeur. */
+export async function deleteProduct(db: Db, productId: string, actorId: string, ip?: string): Promise<void> {
+  await assertCanDelete(actorId, productRef(productId));
+  const files = await db.transaction(async (tx) => {
+    const [p] = await tx.select().from(products).where(eq(products.id, productId)).for('update');
+    if (!p) throw AppError.notFound('Produit introuvable.');
+    if (p.sellerType !== 'practitioner') throw AppError.forbidden('Seules les reventes de praticiens se suppriment depuis l’espace.');
+    const photos = await tx.select({ key: productPhotos.storageKey }).from(productPhotos).where(eq(productPhotos.productId, p.id));
+    await tx.delete(products).where(eq(products.id, p.id));
+    await enqueueTuples(tx, { deletes: [{ user: userRef(p.sellerId!), relation: 'owner', object: productRef(p.id) }] });
+    await audit(tx, { actorId, action: 'equip.resale_deleted', targetType: 'product', targetId: p.id, meta: { name: p.name, status: p.status, photos: photos.length }, ip });
+    return photos.flatMap((x) => [`${x.key}-lg.webp`, `${x.key}-sm.webp`].map((key) => ({ bucket: 'public' as const, key })));
+  });
+  await removeFiles(files);
+  await requestSiteRevalidation([...RUBRIC_WRITE_TAGS.equip]);
+}
+
+/** Supprime définitivement une formation d'un organisme (sessions comprises) si personne n'y est inscrit. */
+export async function deleteCourse(db: Db, courseId: string, actorId: string, ip?: string): Promise<void> {
+  await assertCanDelete(actorId, courseRef(courseId));
+  await db.transaction(async (tx) => {
+    const [c] = await tx.select().from(academyCourses).where(eq(academyCourses.id, courseId)).for('update');
+    if (!c) throw AppError.notFound('Formation introuvable.');
+    const d = (await courseDeletability(tx, [c.id])).get(c.id)!;
+    if (!d.deletable) throw new AppError(409, 'COURSE_LINKED', blockedMessage(d.blockers, 'Cette formation'), { blockers: d.blockers });
+    await tx.delete(academyCourses).where(eq(academyCourses.id, c.id));
+    if (c.organizationId) await enqueueTuples(tx, { deletes: [{ user: orgRef(c.organizationId), relation: 'organization', object: courseRef(c.id) }] });
+    await audit(tx, { actorId, action: 'academy.course_deleted', targetType: 'academy_course', targetId: c.id, meta: { title: c.title, status: c.status }, ip });
+  });
+  await requestSiteRevalidation([...RUBRIC_WRITE_TAGS.academy]);
+}
+
+// ------------------------------------------------------------------ Remise en ligne après retrait
+
+/**
+ * « Republier » une annonce retirée (archivée) : elle repart en vérification (ou en ligne directement pour un
+ * annonceur de confiance), comme une nouvelle soumission ; une annonce expirée se prolonge (renew).
+ */
+export async function republishListing(db: Db, listing: Listing, actorId: string): Promise<Listing> {
+  if (listing.status !== 'archived') throw AppError.conflict('INVALID_STATUS', 'Seule une annonce retirée peut être republiée.');
+  const [u] = await db.update(listings).set({ status: 'draft' }).where(and(eq(listings.id, listing.id), eq(listings.status, 'archived'))).returning();
+  if (!u) throw AppError.conflict('INVALID_STATUS', 'Seule une annonce retirée peut être republiée.');
+  await audit(db, { actorId, action: 'listing.republished', targetType: 'listing', targetId: listing.id });
+  return u;
+}
+
+/** Retrait d'une revente (elle disparaît du site ; republiable). */
+export async function archiveProduct(db: Db, p: Product, actorId: string): Promise<Product> {
+  if (p.status === 'archived') return p;
+  const [u] = await db.update(products).set({ status: 'archived' }).where(eq(products.id, p.id)).returning();
+  await audit(db, { actorId, action: 'equip.resale_archived', targetType: 'product', targetId: p.id });
+  return u!;
+}
+
+/** Republier une revente retirée : elle repasse par la vérification de l'équipe Wisal. */
+export async function republishProduct(db: Db, p: Product, actorId: string): Promise<Product> {
+  if (p.status !== 'archived') throw AppError.conflict('INVALID_STATUS', 'Seule une revente retirée peut être republiée.');
+  const [u] = await db.update(products).set({ status: 'draft', verifiedByWisal: false }).where(eq(products.id, p.id)).returning();
+  await audit(db, { actorId, action: 'equip.resale_republished', targetType: 'product', targetId: p.id });
+  return u!;
+}

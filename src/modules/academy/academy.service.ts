@@ -1,3 +1,4 @@
+import { courseDeletability } from '../listings/listings.delete.js';
 import { tagFilterConditions } from '../tags/tags.service.js';
 import { and, asc, desc, eq, gt, inArray, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
@@ -16,7 +17,7 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { logger } from '../../shared/utils/logger.js';
 import { uniqueSlug } from '../../shared/utils/slug.js';
 import { audit } from '../audit/audit.service.js';
-import { check, orgRef, PLATFORM } from '../authz/authz.service.js';
+import { check, enqueueTuples, orgRef, PLATFORM } from '../authz/authz.service.js';
 import { createLead } from '../leads/leads.service.js';
 import { notify } from '../notifications/notifications.service.js';
 import { cancelPendingPayments, createPayment, isCardPaymentAvailable } from '../payments/payments.service.js';
@@ -79,6 +80,8 @@ export async function createCourse(db: Db, userId: string, input: CourseInput & 
     .insert(academyCourses)
     .values({ ...(rest as object), organizationId: orgId, createdById: userId, slug: uniqueSlug(String(input.title)), status: 'draft' } as typeof academyCourses.$inferInsert)
     .returning();
+  // Droit de suppression définitive (OpenFGA) : l'organisme propriétaire de la formation
+  if (orgId) await enqueueTuples(db, { writes: [{ user: orgRef(orgId), relation: 'organization', object: `course:${c!.id}` }] });
   await audit(db, { actorId: userId, action: 'academy.course_created', targetType: 'academy_course', targetId: c!.id });
   return c!;
 }
@@ -142,7 +145,16 @@ export async function myCourses(db: Db, userId: string) {
     .leftJoin(organizations, eq(organizations.id, academyCourses.organizationId))
     .where(or(...conds))
     .orderBy(desc(academyCourses.updatedAt));
-  return rows.map((r) => ({ ...r.c, organizationName: r.orgName ?? 'Wisal', upcomingSessions: r.sessions, registrations: r.registrations, waitlisted: r.waitlisted }));
+  // Suppression définitive : formation d'un organisme (pas une formation Wisal), sans inscription ni paiement liés
+  const deletion = await courseDeletability(db, rows.map((r) => r.c.id));
+  return rows.map((r) => ({
+    ...r.c,
+    organizationName: r.orgName ?? 'Wisal',
+    upcomingSessions: r.sessions,
+    registrations: r.registrations,
+    waitlisted: r.waitlisted,
+    ...(r.c.organizationId ? deletion.get(r.c.id)! : { deletable: false, blockers: [] }),
+  }));
 }
 
 /** Détail complet pour l'organisateur (toutes les sessions, liens privés compris). */

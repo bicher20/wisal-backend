@@ -15,6 +15,7 @@ import { PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { MAX_DOCUMENT_BYTES, signedLink } from '../documents/documents.service.js';
 import { createLead } from '../leads/leads.service.js';
 import * as listingsSvc from '../listings/listings.service.js';
+import { deleteListing, republishListing } from '../listings/listings.delete.js';
 import { getSetting } from '../settings/settings.service.js';
 import {
   APPLICATION_STATUSES,
@@ -215,6 +216,20 @@ careerRouter.post('/my-jobs/:id/archive', requireAuth, validate({ params: idPara
   const l = await loadEditableJob(String(req.params.id), req.auth!.userId);
   const u = await listingsSvc.archiveListing(db, l, req.auth!.userId);
   res.json({ id: u.id, status: u.status });
+});
+
+careerRouter.post('/my-jobs/:id/republish', requireAuth, validate({ params: idParams }), async (req, res) => {
+  const l = await loadEditableJob(String(req.params.id), req.auth!.userId);
+  const u = await listingsSvc.submitListing(db, await republishListing(db, l, req.auth!.userId), req.auth!.userId, { requirePhoto: false });
+  res.json({ id: u.id, status: u.status });
+});
+
+/** Suppression définitive d'une offre sans candidature (propriétaire uniquement) ; sinon 409 : la retirer. */
+careerRouter.delete('/my-jobs/:id', requireAuth, validate({ params: idParams }), async (req, res) => {
+  const l = await listingsSvc.getListingOr404(db, String(req.params.id));
+  if (l.rubric !== 'career') throw AppError.notFound('Offre introuvable.');
+  await deleteListing(db, l.id, req.auth!.userId, req.ip);
+  res.status(204).end();
 });
 
 // ------------------------------------------------------------ Recruteur : candidatures

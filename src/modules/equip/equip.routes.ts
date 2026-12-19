@@ -24,6 +24,7 @@ import {
   updateProductSchema,
 } from './equip.schema.js';
 import * as svc from './equip.service.js';
+import { archiveProduct, deleteProduct, republishProduct } from '../listings/listings.delete.js';
 
 const idParams = z.object({ id: z.uuid() });
 const photoUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_IMAGE_BYTES, files: 10, fields: 5 } });
@@ -113,6 +114,45 @@ equipRouter.post('/my-resales/:id/submit', requireAuth, validate({ params: idPar
   const p = await loadResale(String(req.params.id), req.auth!.userId);
   const u = await svc.submitResale(db, p, req.auth!.userId);
   res.json({ id: u.id, status: u.status });
+});
+
+equipRouter.get('/my-resales/:id', requireAuth, validate({ params: idParams }), async (req, res) => {
+  res.json(await svc.resaleDetail(db, await loadResale(String(req.params.id), req.auth!.userId)));
+});
+
+equipRouter.patch('/my-resales/:id', requireAuth, validate({ params: idParams, body: resaleSchema.partial() }), async (req, res) => {
+  const p = await loadResale(String(req.params.id), req.auth!.userId);
+  const u = await svc.updateResale(db, p, req.body as Partial<z.infer<typeof resaleSchema>>, req.auth!.userId);
+  res.json({ id: u.id, status: u.status });
+});
+
+equipRouter.delete('/my-resales/:id/photos/:photoId', requireAuth, validate({ params: z.object({ id: z.uuid(), photoId: z.uuid() }) }), async (req, res) => {
+  await svc.deleteProductPhoto(db, await loadResale(String(req.params.id), req.auth!.userId), String(req.params.photoId));
+  res.status(204).end();
+});
+
+equipRouter.post('/my-resales/:id/photos/order', requireAuth, validate({ params: idParams, body: z.strictObject({ ids: z.array(z.uuid()).min(1).max(20) }) }), async (req, res) => {
+  await svc.reorderProductPhotos(db, await loadResale(String(req.params.id), req.auth!.userId), req.body.ids);
+  res.status(204).end();
+});
+
+/** Retrait : la revente disparaît du site ; elle reste dans l'espace du vendeur, republiable. */
+equipRouter.post('/my-resales/:id/archive', requireAuth, validate({ params: idParams }), async (req, res) => {
+  const u = await archiveProduct(db, await loadResale(String(req.params.id), req.auth!.userId), req.auth!.userId);
+  res.json({ id: u.id, status: u.status });
+});
+
+/** Republier une revente retirée : nouvelle vérification par l'équipe Wisal (2 photos au moins). */
+equipRouter.post('/my-resales/:id/republish', requireAuth, validate({ params: idParams }), async (req, res) => {
+  const p = await loadResale(String(req.params.id), req.auth!.userId);
+  const u = await svc.submitResale(db, await republishProduct(db, p, req.auth!.userId), req.auth!.userId);
+  res.json({ id: u.id, status: u.status });
+});
+
+/** Suppression définitive par le vendeur (OpenFGA `can_delete`), photos effacées. */
+equipRouter.delete('/my-resales/:id', requireAuth, validate({ params: idParams }), async (req, res) => {
+  await deleteProduct(db, String(req.params.id), req.auth!.userId, req.ip);
+  res.status(204).end();
 });
 
 // ------------------------------------------------------------ Catalogue (équipe Wisal)
