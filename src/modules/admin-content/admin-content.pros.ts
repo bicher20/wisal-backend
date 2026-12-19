@@ -18,6 +18,7 @@ import { createProfileSchema, updateProfileSchema } from '../designbuild/designb
 import { checkServicesMatchRubrics, MAX_PORTFOLIO_PHOTOS, PRO_ORG_TYPES, type Rubric } from '../designbuild/designbuild.service.js';
 import { notify } from '../notifications/notifications.service.js';
 import { processImage } from '../uploads/images.js';
+import { requestSiteRevalidation, RUBRIC_WRITE_TAGS } from '../../shared/revalidate.js';
 import { auditChange } from './admin-content.audit.js';
 import { putInTrash, TRASH_DAYS, trashOf } from './admin-content.trash.js';
 
@@ -51,6 +52,9 @@ export const proStatusBody = z
   .refine((v) => v.action === 'publish' || v.action === 'unpublish' || !!v.reason, { path: ['reason'], message: 'Indiquez le motif.' });
 export const proBulkBody = z.strictObject({ ids: z.array(z.uuid()).min(1).max(100), action: z.enum(['publish', 'unpublish', 'trash', 'restore']) });
 export type ProAction = z.infer<typeof proStatusBody>['action'];
+
+/** Annuaire Aménagement / Travaux du site revalidé après chaque écriture de l'équipe. */
+const reval = () => requestSiteRevalidation([...RUBRIC_WRITE_TAGS.designbuild]);
 
 const inTrashSql = sql`exists (select 1 from content_trash t where t.target_type = 'pro_profile' and t.target_id = ${proProfiles.id})`;
 
@@ -166,6 +170,7 @@ export async function updateProByStaff(db: Db, id: string, raw: Record<string, u
   if (min !== null && max !== null && min > max) throw AppError.badRequest('INVALID_PRICE', 'Le prix maximum doit être supérieur au minimum.');
   const [after] = await db.update(proProfiles).set(data).where(eq(proProfiles.id, id)).returning();
   await auditChange(db, { actorId, action: 'pro_profile.updated_by_staff', targetType: 'pro_profile', targetId: id, before: before as unknown as Record<string, unknown>, after: after as unknown as Record<string, unknown>, ip });
+  await reval();
   return after!;
 }
 
@@ -188,6 +193,7 @@ export async function setProStatus(db: Db, id: string, action: ProAction, reason
   await auditChange(db, { actorId, action: `pro_profile.${action}_by_staff`, targetType: 'pro_profile', targetId: id, before: before as unknown as Record<string, unknown>, after: after as unknown as Record<string, unknown>, ip, extra: reasonText ? { reason: reasonText } : undefined });
   const titles: Record<ProAction, string> = { publish: 'Votre fiche est publiée', unpublish: 'Votre fiche a été retirée de l’annuaire par l’équipe Wisal', request_changes: 'Votre fiche doit être modifiée', suspend: 'Votre fiche est suspendue' };
   await notify(db, (await orgAdmins(db, before.organizationId)).map((o) => ({ userId: o.userId, type: 'pro_profile.moderated', title: titles[action], body: reasonText ?? before.headline, link: '/espace/pro' })));
+  await reval();
   return after!;
 }
 
@@ -207,6 +213,7 @@ export async function addProPhotosByStaff(db: Db, id: string, files: { buffer: B
   }
   const inserted = await db.insert(proPhotos).values(rows).returning();
   await auditChange(db, { actorId, action: 'pro_profile.photos_added_by_staff', targetType: 'pro_profile', targetId: id, ip, extra: { count: inserted.length } });
+  await reval();
   return inserted.map((r) => ({ id: r.id, position: r.position }));
 }
 
@@ -217,6 +224,7 @@ export async function deleteProPhotoByStaff(db: Db, id: string, photoId: string,
   await storage.delete('public', `${row.storageKey}-lg.webp`).catch(() => undefined);
   await storage.delete('public', `${row.storageKey}-sm.webp`).catch(() => undefined);
   await auditChange(db, { actorId, action: 'pro_profile.photo_deleted_by_staff', targetType: 'pro_profile', targetId: id, ip, extra: { photoId } });
+  await reval();
 }
 
 export async function reorderProPhotos(db: Db, id: string, ids: string[], actorId: string, ip?: string) {
@@ -228,6 +236,7 @@ export async function reorderProPhotos(db: Db, id: string, ids: string[], actorI
     for (const [i, photoId] of ids.entries()) await tx.update(proPhotos).set({ position: i }).where(and(eq(proPhotos.id, photoId), eq(proPhotos.profileId, id)));
   });
   await auditChange(db, { actorId, action: 'pro_profile.photos_reordered_by_staff', targetType: 'pro_profile', targetId: id, ip });
+  await reval();
 }
 
 // ----------------------------------------------------------------- Corbeille
@@ -236,24 +245,28 @@ export async function reorderProPhotos(db: Db, id: string, ids: string[], actorI
 export async function trashPro(db: Db, id: string, reasonText: string | undefined, actorId: string, ip?: string) {
   const before = await proOr404(db, id);
   const [org] = await db.select({ name: organizations.name }).from(organizations).where(eq(organizations.id, before.organizationId));
-  return db.transaction(async (tx) => {
+  const r = await db.transaction(async (tx) => {
     await putInTrash(tx, { targetType: 'pro_profile', targetId: id, rubric: before.rubrics.join('+'), title: org?.name ?? before.headline, previousStatus: before.status, reason: reasonText, snapshot: before, actorId });
     const [u] = await tx.update(proProfiles).set({ status: 'suspended' }).where(eq(proProfiles.id, id)).returning();
     await auditChange(tx, { actorId, action: 'pro_profile.trashed', targetType: 'pro_profile', targetId: id, before: { status: before.status }, after: { status: 'suspended' }, ip, extra: { reason: reasonText ?? null, purgeInDays: TRASH_DAYS } });
     return u!;
   });
+  await reval();
+  return r;
 }
 
 export async function restorePro(db: Db, id: string, actorId: string, ip?: string) {
   const before = await proOr404(db, id);
   const t = await trashOf(db, 'pro_profile', id);
   if (!t) throw AppError.conflict('NOT_IN_TRASH', 'Cette fiche n’est pas dans la corbeille.');
-  return db.transaction(async (tx) => {
+  const r = await db.transaction(async (tx) => {
     await tx.delete(contentTrash).where(eq(contentTrash.id, t.id));
     const [u] = await tx.update(proProfiles).set({ status: t.previousStatus as Profile['status'] }).where(eq(proProfiles.id, id)).returning();
     await auditChange(tx, { actorId, action: 'pro_profile.restored', targetType: 'pro_profile', targetId: id, before: { status: before.status }, after: { status: u!.status }, ip });
     return u!;
   });
+  await reval();
+  return r;
 }
 
 async function purgePro(db: Db, t: typeof contentTrash.$inferSelect, actorId: string | null, ip?: string) {
@@ -270,6 +283,7 @@ async function purgePro(db: Db, t: typeof contentTrash.$inferSelect, actorId: st
     await storage.delete('public', `${p.k}-lg.webp`).catch(() => undefined);
     await storage.delete('public', `${p.k}-sm.webp`).catch(() => undefined);
   }
+  await reval();
 }
 
 export const proTrashHandlers = { pro_profile: { restore: restorePro, purge: purgePro } };

@@ -13,10 +13,19 @@ import { storage } from '../../shared/storage/storage.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { createProduct } from '../equip/equip.service.js';
 import { notify } from '../notifications/notifications.service.js';
+import { requestSiteRevalidation, RUBRIC_WRITE_TAGS } from '../../shared/revalidate.js';
 import { auditChange } from './admin-content.audit.js';
 import { putInTrash, TRASH_DAYS, trashOf } from './admin-content.trash.js';
 
 type TrashRow = typeof contentTrash.$inferSelect;
+/** Revalidation du site après une écriture (même étiquettes que les routes des rubriques). */
+const reval = (k: keyof typeof RUBRIC_WRITE_TAGS) => requestSiteRevalidation([...RUBRIC_WRITE_TAGS[k]]);
+/** Exécute l'écriture puis revalide la rubrique. */
+async function then<T>(k: keyof typeof RUBRIC_WRITE_TAGS, p: Promise<T>): Promise<T> {
+  const r = await p;
+  await reval(k);
+  return r;
+}
 
 async function deleteImageFiles(keys: string[]) {
   for (const k of keys) {
@@ -42,22 +51,22 @@ async function equipOr404(db: DbOrTx, id: string) {
 
 export async function trashEquipProduct(db: Db, id: string, reason: string | undefined, actorId: string, ip?: string) {
   const before = await equipOr404(db, id);
-  return db.transaction(async (tx) => {
+  return then('equip', db.transaction(async (tx) => {
     await putInTrash(tx, { targetType: 'product', targetId: id, rubric: 'equip', title: before.name, previousStatus: before.status, reason, snapshot: before, actorId });
     const [u] = await tx.update(products).set({ status: 'archived' }).where(eq(products.id, id)).returning();
     await auditChange(tx, { actorId, action: 'equip.product_trashed', targetType: 'product', targetId: id, before: { status: before.status }, after: { status: 'archived' }, ip, extra: { reason: reason ?? null, purgeInDays: TRASH_DAYS } });
     return u!;
-  });
+  }));
 }
 
 export async function restoreEquipProduct(db: Db, id: string, actorId: string, ip?: string) {
   const before = await equipOr404(db, id);
-  return db.transaction(async (tx) => {
+  return then('equip', db.transaction(async (tx) => {
     const t = await leaveTrash(tx, 'product', id, 'Ce produit');
     const [u] = await tx.update(products).set({ status: t.previousStatus as typeof before.status }).where(eq(products.id, id)).returning();
     await auditChange(tx, { actorId, action: 'equip.product_restored', targetType: 'product', targetId: id, before: { status: before.status }, after: { status: u!.status }, ip });
     return u!;
-  });
+  }));
 }
 
 async function purgeEquipProduct(db: Db, t: TrashRow, actorId: string | null, ip?: string) {
@@ -68,6 +77,7 @@ async function purgeEquipProduct(db: Db, t: TrashRow, actorId: string | null, ip
     await auditChange(tx, { actorId, action: 'equip.product_purged', targetType: 'product', targetId: t.targetId, ip, extra: { title: t.title, automatic: actorId === null, photos: photos.length } });
   });
   await deleteImageFiles(photos.map((p) => p.k));
+  await reval('equip');
 }
 
 /**
@@ -114,22 +124,22 @@ async function supplyOr404(db: DbOrTx, id: string) {
 export async function trashSupplyProduct(db: Db, id: string, reason: string | undefined, actorId: string, ip?: string) {
   const before = await supplyOr404(db, id);
   const [{ n }] = (await db.select({ n: count() }).from(supplyOrderItems).where(eq(supplyOrderItems.productId, id))) as [{ n: number }];
-  return db.transaction(async (tx) => {
+  return then('supply', db.transaction(async (tx) => {
     await putInTrash(tx, { targetType: 'supply_product', targetId: id, rubric: 'supply', title: before.name, previousStatus: before.status, reason, snapshot: before, actorId });
     const [u] = await tx.update(supplyProducts).set({ status: 'archived' }).where(eq(supplyProducts.id, id)).returning();
     await auditChange(tx, { actorId, action: 'supply.product_trashed', targetType: 'supply_product', targetId: id, before: { status: before.status }, after: { status: 'archived' }, ip, extra: { reason: reason ?? null, purgeInDays: TRASH_DAYS, orders: Number(n) } });
     return { ...u!, orders: Number(n) };
-  });
+  }));
 }
 
 export async function restoreSupplyProduct(db: Db, id: string, actorId: string, ip?: string) {
   const before = await supplyOr404(db, id);
-  return db.transaction(async (tx) => {
+  return then('supply', db.transaction(async (tx) => {
     const t = await leaveTrash(tx, 'supply_product', id, 'Ce produit');
     const [u] = await tx.update(supplyProducts).set({ status: t.previousStatus as typeof before.status }).where(eq(supplyProducts.id, id)).returning();
     await auditChange(tx, { actorId, action: 'supply.product_restored', targetType: 'supply_product', targetId: id, before: { status: before.status }, after: { status: u!.status }, ip });
     return u!;
-  });
+  }));
 }
 
 async function purgeSupplyProduct(db: Db, t: TrashRow, actorId: string | null, ip?: string) {
@@ -142,6 +152,7 @@ async function purgeSupplyProduct(db: Db, t: TrashRow, actorId: string | null, i
     await auditChange(tx, { actorId, action: 'supply.product_purged', targetType: 'supply_product', targetId: t.targetId, ip, extra: { title: t.title, automatic: actorId === null, images: images.length } });
   });
   await deleteImageFiles(images.map((i) => i.k));
+  await reval('supply');
 }
 
 // ======================================================================= Campus (campus_events)
@@ -154,22 +165,22 @@ async function eventOr404(db: DbOrTx, id: string) {
 
 export async function trashCampusEvent(db: Db, id: string, reason: string | undefined, actorId: string, ip?: string) {
   const before = await eventOr404(db, id);
-  return db.transaction(async (tx) => {
+  return then('campus', db.transaction(async (tx) => {
     await putInTrash(tx, { targetType: 'campus_event', targetId: id, rubric: 'campus', title: before.title, previousStatus: before.status, reason, snapshot: before, actorId });
     const [u] = await tx.update(campusEvents).set({ status: 'archived' }).where(eq(campusEvents.id, id)).returning();
     await auditChange(tx, { actorId, action: 'campus.event_trashed', targetType: 'campus_event', targetId: id, before: { status: before.status }, after: { status: 'archived' }, ip, extra: { reason: reason ?? null, purgeInDays: TRASH_DAYS } });
     return u!;
-  });
+  }));
 }
 
 export async function restoreCampusEvent(db: Db, id: string, actorId: string, ip?: string) {
   const before = await eventOr404(db, id);
-  return db.transaction(async (tx) => {
+  return then('campus', db.transaction(async (tx) => {
     const t = await leaveTrash(tx, 'campus_event', id, 'Cet événement');
     const [u] = await tx.update(campusEvents).set({ status: t.previousStatus as typeof before.status }).where(eq(campusEvents.id, id)).returning();
     await auditChange(tx, { actorId, action: 'campus.event_restored', targetType: 'campus_event', targetId: id, before: { status: before.status }, after: { status: u!.status }, ip });
     return u!;
-  });
+  }));
 }
 
 async function purgeCampusEvent(db: Db, t: TrashRow, actorId: string | null, ip?: string) {
@@ -178,6 +189,7 @@ async function purgeCampusEvent(db: Db, t: TrashRow, actorId: string | null, ip?
     await tx.delete(contentTrash).where(eq(contentTrash.id, t.id));
     await auditChange(tx, { actorId, action: 'campus.event_purged', targetType: 'campus_event', targetId: t.targetId, ip, extra: { title: t.title, automatic: actorId === null } });
   });
+  await reval('campus');
 }
 
 export const catalogTrashHandlers = {
