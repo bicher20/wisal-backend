@@ -112,6 +112,40 @@ try {
   // Retour au délai par défaut (API) pour laisser l'environnement propre
   psql("delete from automation_rules where key='cart_abandoned'");
 
+  // Réactivation : délai modifié, texte de la seconde tentative modifié et prévisualisé
+  psql("delete from automation_rules where key='reactivation'; delete from email_templates where key='auto_reactivation_relance'");
+  await page.goto(`${ADMIN}/automatisations?regle=reactivation`, { waitUntil: 'domcontentloaded' });
+  const first = '[data-testid="param-firstMonths"] input';
+  await page.waitForSelector(first);
+  await page.waitForFunction((s) => document.querySelector(s)?.value === '6', {}, first);
+  await page.$eval(first, (el) => {
+    el.focus();
+    el.select();
+  });
+  await page.keyboard.press('Backspace');
+  await page.type(first, '5');
+  await page.waitForSelector('[data-testid="extra-relance"] input');
+  await page.$eval('[data-testid="extra-relance"] input', (el) => {
+    el.focus();
+    el.select();
+  });
+  await page.keyboard.press('Backspace');
+  await page.type('[data-testid="extra-relance"] input', '{{firstName}}, on vous attend sur Wisal.ma');
+  await page.evaluate(() => document.querySelector('[data-testid="rule-save"]').click());
+  await waitText('Automatisation enregistrée');
+  if (!rule('reactivation').includes('"firstMonths": 5')) throw new Error(`délai de réactivation non enregistré : ${rule('reactivation')}`);
+  if (!psql("select subject from email_templates where key='auto_reactivation_relance'").includes('on vous attend')) throw new Error('texte de la relance non enregistré');
+  await page.waitForFunction((s) => document.querySelector(s)?.value === '5', {}, first);
+  await page.evaluate(() => document.querySelector('[data-testid="preview-relance"]').click());
+  await page.waitForSelector('[data-testid="preview-email"] iframe');
+  await waitText('Salma, on vous attend sur Wisal.ma');
+  await page.screenshot({ path: `${SHOTS}/automatisations-reactivation.png` });
+  ok('réactivation : délai (5 mois) et texte de la seconde tentative modifiés, aperçu');
+  psql("delete from automation_rules where key='reactivation'; delete from email_templates where key='auto_reactivation_relance'");
+  await page.keyboard.press('Escape');
+  await page.goto(`${ADMIN}/automatisations`, { waitUntil: 'domcontentloaded' });
+  await waitText('Lead non traité');
+
   await clickText('[role="tab"]', 'Newsletter');
   await waitText('jamais envoyé sans validation');
   await clickText('[role="tab"]', 'Garde-fous et réglages');
@@ -156,6 +190,23 @@ try {
   const days = Number(psql(`select extract(day from expires_at - now())::int from listings where id='${lid}'`));
   if (!(days > 30)) throw new Error(`annonce non renouvelée (${days} jours)`);
   ok(`renouvellement en un clic depuis le lien du rappel (${days} jours restants)`);
+
+  // Lien des e-mails de réactivation : adresse pré-remplie, « Recevoir mon code » en un clic
+  const anon = await browser.newPage();
+  await anon.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+  anon.setDefaultTimeout(180000);
+  const m2 = logMark();
+  await gotoReady(anon, `${SITE}/connexion?methode=code&email=${encodeURIComponent(userEmail)}`);
+  await anon.waitForSelector('[data-testid="quick-code"] button');
+  await anon.screenshot({ path: `${SHOTS}/connexion-code-un-clic.png` });
+  await anon.click('[data-testid="quick-code"] button');
+  await anon.waitForFunction(() => document.body.innerText.includes('code de connexion vient d’y être envoyé'));
+  await anon.type('input[autocomplete="one-time-code"], input#code', await otpFor(userEmail, { after: m2 }));
+  await anon.waitForFunction(() => location.pathname.startsWith('/espace'), { timeout: 120000 }).catch(async () => {
+    await anon.evaluate(() => [...document.querySelectorAll('button')].find((b) => /Valider|Se connecter|Continuer/.test(b.textContent ?? ''))?.click());
+    await anon.waitForFunction(() => location.pathname.startsWith('/espace'));
+  });
+  ok('connexion par code en un clic depuis le lien de réactivation');
 
   if (errors.length) throw new Error(`erreurs JavaScript : ${errors.join(' | ')}`);
   console.log('E2E_AUTOMATISATIONS_OK');
