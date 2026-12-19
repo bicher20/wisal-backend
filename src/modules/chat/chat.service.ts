@@ -2,11 +2,11 @@ import { and, asc, desc, eq, gt, isNull, sql, type SQL } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { conversations, leads, messages, users } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
-import { escape, layout } from '../../shared/email/templates.js';
+import { renderMail } from '../emails/emails.templates.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { env } from '../../config/env.js';
 import { audit } from '../audit/audit.service.js';
-import { notify } from '../notifications/notifications.service.js';
+import { notifText, notify, teamText } from '../notifications/notifications.service.js';
 import { notifyTeam } from '../team-notifications/team-notifications.service.js';
 
 type Conversation = typeof conversations.$inferSelect;
@@ -26,16 +26,16 @@ export async function getOwned(db: Db, id: string, userId: string) {
 
 async function alertTeam(db: Db, c: Conversation, preview: string) {
   if (c.assigneeId) {
-    await notify(db, { userId: c.assigneeId, type: 'chat.message', title: `Nouveau message : ${c.subject}`, body: preview.slice(0, 140), link: `/chat/${c.id}` });
+    await notify(db, { userId: c.assigneeId, type: 'chat.message', title: (await notifText(db, 'message_equipe', { objet: c.subject })).title, body: preview.slice(0, 140), link: `/chat/${c.id}` });
   }
-  const subject = `Nouveau message — ${c.subject}`;
   const link = `${env.ADMIN_URL}/chat/${c.id}`;
+  const mail = await renderMail(db, 'chat_team', { subject: c.subject, link });
   await notifyTeam(db, 'chat_message', {
-    title: subject,
+    title: (await teamText(db, 'equipe.message', { objet: c.subject })).title,
     summary: preview.slice(0, 140),
     link: `/chat/${c.id}`,
     payload: { conversationId: c.id },
-    email: { subject, html: layout(subject, `<p>Un utilisateur a écrit à l’équipe Wisal.</p><p><a href="${link}" style="color:#1a1a1a">Répondre</a></p>`), text: `${subject}\n${link}`, tag: 'chat_team' },
+    email: { ...mail, tag: 'chat_team' },
   });
 }
 
@@ -72,12 +72,11 @@ export async function postMessage(db: Db, c: Conversation, authorId: string, fro
     return inserted;
   });
   if (fromStaff) {
-    await notify(db, { userId: c.userId, type: 'chat.reply', title: 'L’équipe Wisal vous a répondu', body: c.subject, link: `/espace/messages/${c.id}` });
+    await notify(db, { userId: c.userId, type: 'chat.reply', title: (await notifText(db, 'message_reponse')).title, body: c.subject, link: `/espace/messages/${c.id}` });
     const [u] = await db.select({ email: users.email, firstName: users.firstName }).from(users).where(eq(users.id, c.userId));
     if (u) {
-      const subject = `Réponse de l’équipe Wisal — ${c.subject}`;
       const link = `${env.WEB_URL}/espace/messages/${c.id}`;
-      await sendMail({ to: u.email, subject, html: layout(subject, `<p>Bonjour ${escape(u.firstName)},</p><p>L’équipe Wisal a répondu à votre message.</p><p><a href="${link}" style="color:#1a1a1a">Lire la réponse</a></p>`), text: `Bonjour ${u.firstName},\nL’équipe Wisal a répondu : ${link}`, tag: 'chat_reply' });
+      await sendMail({ to: u.email, ...(await renderMail(db, 'chat_reply', { firstName: u.firstName, subject: c.subject, link })), tag: 'chat_reply' });
     }
   } else {
     await alertTeam(db, c, body);

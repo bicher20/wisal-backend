@@ -11,7 +11,6 @@ import { env } from '../../config/env.js';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { auditLogs, listings, memberships, organizations, organizationType, users } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
-import { escape, layout } from '../../shared/email/templates.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { generateReferralCode, generateToken } from '../../shared/utils/crypto.js';
 import { anonymizeAccount } from '../account/account.service.js';
@@ -20,8 +19,8 @@ import { issueOtp } from '../auth/otp.service.js';
 import { hashPassword } from '../auth/password.js';
 import { revokeAllSessions } from '../auth/session.service.js';
 import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
-import { renderEmailTemplate } from '../cms/cms.service.js';
-import { notify } from '../notifications/notifications.service.js';
+import { renderMail } from '../emails/emails.templates.js';
+import { notifText, notify } from '../notifications/notifications.service.js';
 import { auditChange } from './admin-content.audit.js';
 
 const like = (q: string) => `%${q.replace(/[%_\\]/g, '')}%`;
@@ -174,18 +173,9 @@ export async function sendInvite(db: Db, userId: string, actorId: string, ip?: s
   if (u.deletionRequestedAt) throw AppError.conflict('ERASED', 'Ce compte a été anonymisé.');
   const code = await issueOtp(db, u.id, 'reset_password');
   const link = `${env.WEB_URL}/mot-de-passe-oublie?email=${encodeURIComponent(u.email)}`;
-  const custom = await renderEmailTemplate(db, 'account_invite', { firstName: u.firstName, code, link });
-  const subject = 'Votre compte Wisal est prêt';
   await sendMail({
     to: u.email,
-    subject: custom?.subject ?? subject,
-    html:
-      custom?.html ??
-      layout(
-        subject,
-        `<p>Bonjour ${escape(u.firstName)},</p><p>L’équipe Wisal a créé votre compte à votre demande. Choisissez votre mot de passe avec ce code (valable 10 minutes) :</p><p style="font-size:32px;letter-spacing:8px;font-weight:bold">${code}</p><p><a href="${link}" style="color:#1a1a1a">Choisir mon mot de passe</a> (vous pourrez y demander un nouveau code).</p><p>Vous pouvez aussi vous connecter avec un code reçu par e-mail. En utilisant votre compte, vous acceptez les conditions d’utilisation et la politique de confidentialité de Wisal.</p>`,
-      ),
-    text: custom?.text ?? `Bonjour ${u.firstName},\nL’équipe Wisal a créé votre compte. Code pour choisir votre mot de passe (10 minutes) : ${code}\n${link}`,
+    ...(await renderMail(db, 'account_invite', { firstName: u.firstName, code, link })),
     tag: 'account_invite',
     priority: 'critical',
   });
@@ -247,7 +237,7 @@ export async function updateUser(db: Db, id: string, data: z.infer<typeof update
   await auditChange(db, { actorId, action: 'user.updated_by_staff', targetType: 'user', targetId: id, before: pick(before), after: pick(after!), ip });
   // Changement d'adresse : sessions fermées (la connexion se refait avec la nouvelle adresse), client prévenu dans son espace
   if (emailChanged) await revokeAllSessions(db, id);
-  await notify(db, { userId: id, type: 'account.updated_by_staff', title: 'L’équipe Wisal a mis à jour votre compte', body: emailChanged ? `Nouvelle adresse de connexion : ${after!.email}` : undefined, link: '/espace/profil' });
+  await notify(db, { userId: id, type: 'account.updated_by_staff', ...(await notifText(db, emailChanged ? 'compte_modifie_email' : 'compte_modifie', { email: after!.email })), link: '/espace/profil' });
   return after!;
 }
 
@@ -383,7 +373,7 @@ export async function setMember(db: Db, orgId: string, input: z.infer<typeof mem
     } else {
       await tx.insert(memberships).values({ userId: u.id, organizationId: orgId, role: input.role });
       await enqueueTuples(tx, { writes: [{ user: userRef(u.id), relation: input.role, object: orgRef(orgId) }] });
-      await notify(tx, { userId: u.id, type: 'organization.member_added', title: 'Vous avez été ajouté à une structure', link: '/mon-espace/structures' });
+      await notify(tx, { userId: u.id, type: 'organization.member_added', ...(await notifText(tx, 'structure_membre_ajoute')), link: '/mon-espace/structures' });
     }
     await auditChange(tx, { actorId, action: 'organization.member_set_by_staff', targetType: 'organization', targetId: orgId, before: { role: current?.role ?? null }, after: { role: input.role }, ip, extra: { memberId: u.id } });
   });

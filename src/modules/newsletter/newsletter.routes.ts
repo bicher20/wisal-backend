@@ -6,7 +6,7 @@ import { env } from '../../config/env.js';
 import { db } from '../../db/client.js';
 import { newsletterSubscribers } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
-import { layout } from '../../shared/email/templates.js';
+import { renderMail } from '../emails/emails.templates.js';
 import { authLimiter } from '../../shared/middlewares/rateLimit.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
@@ -28,12 +28,9 @@ newsletterRouter.post('/subscribe', authLimiter, validate({ body: z.strictObject
     if (existing) await db.update(newsletterSubscribers).set({ status: 'pending', confirmTokenHash: hashToken(`nl:${token}`) }).where(eq(newsletterSubscribers.id, existing.id));
     else await db.insert(newsletterSubscribers).values({ email: addr, confirmTokenHash: hashToken(`nl:${token}`), source: req.body.source ?? null });
     const link = `${env.WEB_URL}/newsletter/confirmation?t=${token}`;
-    const subject = 'Confirmez votre inscription à la newsletter Wisal';
     await sendMail({
       to: addr,
-      subject,
-      html: layout(subject, `<p>Un clic pour recevoir chaque mois les nouvelles annonces, le baromètre des prix et nos guides :</p><p><a href="${link}" style="color:#1a1a1a">Je confirme mon inscription</a></p><p style="color:#666">Si vous n’avez rien demandé, ignorez cet email.</p>`),
-      text: `${subject}\n${link}`,
+      ...(await renderMail(db, 'newsletter_confirm', { link })),
       tag: 'newsletter_confirm',
     });
   }

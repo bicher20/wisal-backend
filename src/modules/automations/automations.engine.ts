@@ -8,10 +8,10 @@
 import { and, count, eq, gte, inArray, isNull, sql } from 'drizzle-orm';
 import { env, isTest } from '../../config/env.js';
 import type { Db, DbOrTx } from '../../db/client.js';
-import { automationRules, automationSends, automationSettings, emailDeliveries, emailTemplates, notificationPreferences, staffNotifications } from '../../db/schema.js';
-import { htmlToText } from '../../shared/email/design/text.js';
+import { automationRules, automationSends, automationSettings, emailDeliveries, notificationPreferences, staffNotifications } from '../../db/schema.js';
+import { renderTemplate, fillText, type TemplateParts } from '../../shared/email/render.js';
+import { effectiveTemplate as effectiveEmailTemplate, renderParts } from '../emails/emails.templates.js';
 import { EMAIL_MAX_ATTEMPTS, sendMail } from '../../shared/email/mailer.js';
-import { escape, layout } from '../../shared/email/templates.js';
 import { logger } from '../../shared/utils/logger.js';
 import { cleanHtml } from '../cms/cms.schema.js';
 import { notify } from '../notifications/notifications.service.js';
@@ -51,34 +51,27 @@ export async function getAutomationSetting<T>(db: DbOrTx, key: 'guards' | 'welco
 
 // ------------------------------------------------------------------ Textes
 
-const fill = (s: string, vars: Record<string, string>, escapeValues: boolean) =>
-  s.replace(/\{\{\s*(\w+)\s*\}\}/g, (_m, k: string) => {
-    if (!(k in vars)) return '';
-    // Variables *Html : fragments déjà échappés, construits par le moteur (listes, tableaux)
-    return escapeValues && !k.endsWith('Html') ? escape(vars[k]!) : vars[k]!;
-  });
+const fill = (s: string, vars: Record<string, string>) => fillText(s, vars);
 
-/** Modèle effectif (texte modifié dans l'admin, sinon texte par défaut du catalogue) ; `variant` = e-mail supplémentaire. */
-export async function effectiveTemplate(db: DbOrTx, def: RuleDef, variant?: string): Promise<{ subject: string; body: string; customized: boolean } | null> {
+/** Modèle effectif (texte modifié dans l'admin, sinon texte par défaut du catalogue des e-mails) ; `variant` = e-mail supplémentaire. */
+export async function effectiveTemplate(db: DbOrTx, def: RuleDef, variant?: string): Promise<(TemplateParts & { customized: boolean; key: string }) | null> {
   const extra = variant ? def.extraEmails?.find((e) => e.key === variant) : undefined;
   if (variant && !extra) return null;
+  if (!extra && !def.email && !def.templateKey) return null;
   const key = extra ? extraTemplateKey(def, extra.key) : templateKeyOf(def);
-  const [t] = await db.select().from(emailTemplates).where(eq(emailTemplates.key, key));
-  if (t) return { subject: t.subject, body: t.body, customized: true };
-  if (extra) return { subject: extra.subject, body: extra.body, customized: false };
-  return def.email ? { subject: def.email.subject, body: def.email.body, customized: false } : null;
+  return { ...(await effectiveEmailTemplate(db, key)), key };
 }
 
-/** E-mail rendu dans l'enveloppe commune (variables échappées, HTML nettoyé). */
-export function renderEmail(tpl: { subject: string; body: string }, vars: Record<string, string>) {
-  const body = cleanHtml(fill(tpl.body, vars, true));
-  const subject = fill(tpl.subject, vars, false).replace(/\s+/g, ' ').trim();
-  return { subject, html: layout(subject, body), text: htmlToText(body) };
+/** E-mail rendu dans l'enveloppe commune (moteur commun des modèles : variables échappées, passages, bouton). */
+export function renderEmail(tpl: TemplateParts & { key?: string; customized?: boolean }, vars: Record<string, string>) {
+  // Modèle d'un autre module (ex. candidature reçue) : rendu de ce modèle ; sinon règles des automatisations (HTML nettoyé)
+  if (tpl.key && !tpl.key.startsWith('auto_')) return renderParts(tpl.key, tpl, vars, tpl.customized ?? false);
+  return renderTemplate(tpl, vars, { homeUrl: env.WEB_URL, clean: cleanHtml });
 }
 
 export const renderBell = (cfg: Pick<RuleConfig, 'bellTitle' | 'bellBody'>, vars: Record<string, string>) => ({
-  title: fill(cfg.bellTitle, vars, false).slice(0, 200),
-  body: fill(cfg.bellBody, vars, false).slice(0, 500),
+  title: fill(cfg.bellTitle, vars).slice(0, 200),
+  body: fill(cfg.bellBody, vars).slice(0, 500),
 });
 
 // ------------------------------------------------------------------ Préférences

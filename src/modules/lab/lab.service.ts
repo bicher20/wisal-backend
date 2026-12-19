@@ -4,16 +4,16 @@ import { env } from '../../config/env.js';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { labOrderEvents, labOrderMessages, labOrders, labProfilePhotos, labProfiles, memberships, organizations, users } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
-import { escape, layout } from '../../shared/email/templates.js';
 import { storage } from '../../shared/storage/storage.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { slugify, uniqueSlug } from '../../shared/utils/slug.js';
 import { audit } from '../audit/audit.service.js';
 import { check, enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
-import { notify } from '../notifications/notifications.service.js';
+import { notifText, notify } from '../notifications/notifications.service.js';
 import { processImage } from '../uploads/images.js';
 import { DENTIST_CANCELLABLE, LAB_TRANSITIONS, MATERIALS, ORDER_STATUSES, WORK_TYPES, type OrderStatus } from './lab.constants.js';
 import { listLabels } from '../content/content.service.js';
+import { renderMail } from '../emails/emails.templates.js';
 import { fmt } from '../../shared/utils/message.js';
 
 /** Libellés des étapes d'un bon de travail, modifiables dans l'admin (Libellés et listes > Statuts) ; cache rafraîchi à chaque requête de l'API. */
@@ -216,17 +216,6 @@ async function labMemberIds(db: DbOrTx, orgId: string): Promise<{ id: string; em
 
 const orderLink = (id: string) => `${env.WEB_URL}/espace/lab/commandes/${id}`;
 
-function orderEmail(p: { title: string; intro: string; reference: string; workType: string; link: string }) {
-  const subject = `${p.title} — ${p.reference}`;
-  const html = layout(
-    subject,
-    `<p>${escape(p.intro)}</p>
-<p>Bon de travail <strong>${escape(p.reference)}</strong> · ${escape(p.workType)}</p>
-<p><a href="${p.link}" style="color:#054A87">Ouvrir le bon de travail</a></p>
-<p style="color:#64748b;font-size:13px">Pour protéger les patients, aucun nom de patient ne circule par email.</p>`,
-  );
-  return { subject, html, text: `${p.intro}\nBon de travail ${p.reference} · ${p.workType}\n${p.link}` };
-}
 
 /** Création d'un bon de travail par un praticien, vers un laboratoire vérifié. */
 export async function createOrder(
@@ -264,9 +253,10 @@ export async function createOrder(
         { user: userRef(dentistId), relation: 'dentist', object: orderRef(row!.id) },
       ],
     });
+    const nt = await notifText(tx, 'lab_bon_recu', { reference: row!.reference });
     await notify(
       tx,
-      members.map((m) => ({ userId: m.id, type: 'lab.order_received', title: `Nouveau bon de travail ${row!.reference}`, body: WORK_TYPES[input.workType]!.label, link: `/espace/lab/commandes/${row!.id}` })),
+      members.map((m) => ({ userId: m.id, type: 'lab.order_received', title: nt.title, body: WORK_TYPES[input.workType]!.label, link: `/espace/lab/commandes/${row!.id}` })),
     );
     await audit(tx, { actorId: dentistId, action: 'lab.order_created', targetType: 'lab_order', targetId: row!.id, meta: { lab: lab.id, workType: input.workType } });
     return row!;
@@ -274,7 +264,7 @@ export async function createOrder(
   for (const m of members.filter((x) => x.role === 'owner' || x.role === 'admin')) {
     await sendMail({
       to: m.email,
-      ...orderEmail({ title: 'Nouveau bon de travail', intro: `Bonjour ${m.firstName}, un praticien vous a envoyé un bon de travail sur Wisal.`, reference: order.reference, workType: WORK_TYPES[input.workType]!.label, link: orderLink(order.id) }),
+      ...(await renderMail(db, 'lab_order_received', { firstName: m.firstName, reference: order.reference, workType: WORK_TYPES[input.workType]!.label, link: orderLink(order.id) })),
       tag: 'lab_order_received',
     }).catch(() => undefined);
   }
@@ -386,7 +376,7 @@ export async function changeStatus(db: Db, userId: string, orderId: string, next
       .returning();
     if (!row) throw AppError.conflict('CONCURRENT_UPDATE', 'Le bon de travail vient d’être modifié. Rechargez la page.');
     await tx.insert(labOrderEvents).values({ orderId: order.id, status: next, actorId: userId, note: note ?? null });
-    await notify(tx, { userId: order.dentistId, type: 'lab.order_status', title: `${order.reference} : ${statusLabels()[next]}`, body: note, link: `/espace/lab/commandes/${order.id}` });
+    await notify(tx, { userId: order.dentistId, type: 'lab.order_status', title: (await notifText(tx, 'lab_bon_etape', { reference: order.reference, etape: statusLabels()[next] })).title, body: note, link: `/espace/lab/commandes/${order.id}` });
     await audit(tx, { actorId: userId, action: 'lab.order_status', targetType: 'lab_order', targetId: order.id, meta: { from: order.status, to: next } });
     return row;
   });
@@ -394,7 +384,7 @@ export async function changeStatus(db: Db, userId: string, orderId: string, next
   if (dentist) {
     await sendMail({
       to: dentist.email,
-      ...orderEmail({ title: statusLabels()[next], intro: `Bonjour Dr ${dentist.firstName}, votre bon de travail est passé à l’étape « ${statusLabels()[next]} ».`, reference: order.reference, workType: WORK_TYPES[order.workType]?.label ?? order.workType, link: orderLink(order.id) }),
+      ...(await renderMail(db, 'lab_order_status', { firstName: dentist.firstName, status: statusLabels()[next], reference: order.reference, workType: WORK_TYPES[order.workType]?.label ?? order.workType, link: orderLink(order.id) })),
       tag: 'lab_order_status',
     }).catch(() => undefined);
   }
@@ -413,7 +403,8 @@ export async function cancelByDentist(db: Db, userId: string, orderId: string, r
     const [row] = await tx.update(labOrders).set({ status: 'cancelled', cancelReason: reason }).where(and(eq(labOrders.id, order.id), eq(labOrders.status, order.status))).returning();
     if (!row) throw AppError.conflict('CONCURRENT_UPDATE', 'Le bon de travail vient d’être modifié. Rechargez la page.');
     await tx.insert(labOrderEvents).values({ orderId: order.id, status: 'cancelled', actorId: userId, note: reason });
-    await notify(tx, members.map((m) => ({ userId: m.id, type: 'lab.order_cancelled', title: `${order.reference} annulé par le praticien`, body: reason, link: `/espace/lab/commandes/${order.id}` })));
+    const nt = await notifText(tx, 'lab_bon_annule', { reference: order.reference });
+    await notify(tx, members.map((m) => ({ userId: m.id, type: 'lab.order_cancelled', title: nt.title, body: reason, link: `/espace/lab/commandes/${order.id}` })));
     await audit(tx, { actorId: userId, action: 'lab.order_cancelled', targetType: 'lab_order', targetId: order.id });
     return publicOrder(row);
   });
@@ -459,7 +450,8 @@ export async function postMessage(db: Db, userId: string, orderId: string, body:
   return db.transaction(async (tx) => {
     const [msg] = await tx.insert(labOrderMessages).values({ orderId: order.id, authorId: userId, fromLab: role.isLab, body }).returning();
     await tx.update(labOrders).set({ updatedAt: new Date() }).where(eq(labOrders.id, order.id));
-    await notify(tx, recipients.map((id) => ({ userId: id, type: 'lab.order_message', title: `Nouveau message sur ${order.reference}`, body: body.slice(0, 140), link: `/espace/lab/commandes/${order.id}` })));
+    const nt = await notifText(tx, 'lab_bon_message', { reference: order.reference });
+    await notify(tx, recipients.map((id) => ({ userId: id, type: 'lab.order_message', title: nt.title, body: body.slice(0, 140), link: `/espace/lab/commandes/${order.id}` })));
     return { id: msg!.id, body: msg!.body, fromLab: msg!.fromLab, createdAt: msg!.createdAt, mine: true };
   });
 }

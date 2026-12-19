@@ -12,7 +12,7 @@ import { distanceOrder, geoConditions } from '../geo/geo.service.js';
 import type { GeoFilters } from '../geo/geo.schema.js';
 import { createLead, type GuestContact } from '../leads/leads.service.js';
 import type { Rubric } from '../leads/leads.schema.js';
-import { notify } from '../notifications/notifications.service.js';
+import { notifText, notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { processImage } from '../uploads/images.js';
 import { revalidateListings } from './listings.revalidate.js';
@@ -196,7 +196,7 @@ function moderateListingTx(db: Db, input: { listingId: string; decision: 'approv
     await notify(tx, {
       userId: l.ownerId,
       type: input.decision === 'approve' ? 'listing.published' : 'listing.rejected',
-      title: input.decision === 'approve' ? 'Votre annonce est en ligne' : 'Votre annonce doit être corrigée',
+      title: (await notifText(tx, input.decision === 'approve' ? 'annonce_publish' : 'annonce_request_changes')).title,
       body: input.decision === 'approve' ? l.title : input.reason,
       link: ownerSpacePath(l),
     });
@@ -496,7 +496,7 @@ export async function contactListing(
     partnerConsent: input.partnerConsent,
   }, { ownerId: l.ownerId });
   await db.update(listings).set({ contactsCount: sql`${listings.contactsCount} + 1` }).where(eq(listings.id, l.id));
-  await notify(db, { userId: l.ownerId, type: 'listing.contact', title: 'Nouvelle demande sur votre annonce', body: l.title, link: ownerSpacePath(l) });
+  await notify(db, { userId: l.ownerId, type: 'listing.contact', title: (await notifText(db, 'annonce_contact')).title, body: l.title, link: ownerSpacePath(l) });
   return lead;
 }
 

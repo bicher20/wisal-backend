@@ -10,7 +10,7 @@ import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
 import { PLATFORM, requireRelation } from '../authz/authz.service.js';
-import { notify } from '../notifications/notifications.service.js';
+import { notifText, notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { isCardPaymentAvailable } from '../payments/payments.service.js';
 import { addCredits, getBalance, ledger } from './credits.service.js';
@@ -83,7 +83,7 @@ adminCreditsRouter.post(
     }
     if (amount < 0 && (await getBalance(db, userId)) + amount < 0) throw AppError.badRequest('NEGATIVE_BALANCE', 'Le solde ne peut pas devenir négatif.');
     await addCredits(db, { userId, amount, reason: packKey ? 'purchase' : 'admin_adjustment', referenceId: `admin:${randomUUID()}`, note, channel, createdById: req.auth!.userId });
-    await notify(db, { userId, type: 'credits.updated', title: amount > 0 ? `${amount} crédit${amount > 1 ? 's' : ''} ajouté${amount > 1 ? 's' : ''} à votre compte` : 'Votre solde de crédits a été ajusté', link: '/espace/credits' });
+    await notify(db, { userId, type: 'credits.updated', ...(await notifText(db, amount > 1 ? 'credits_ajoutes' : amount === 1 ? 'credit_ajoute' : 'credits_ajustes', { nombre: amount })), link: '/espace/credits' });
     await audit(db, { actorId: req.auth!.userId, action: 'credits.adjusted', targetType: 'user', targetId: userId, meta: { amount, channel, packKey: packKey ?? null }, ip: req.ip });
     res.status(201).json({ balance: await getBalance(db, userId) });
   },

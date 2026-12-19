@@ -4,7 +4,8 @@ import { env } from '../../config/env.js';
 import type { Db } from '../../db/client.js';
 import { savedSearches, users } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
-import { escape, layout } from '../../shared/email/templates.js';
+import { escape } from '../../shared/email/templates.js';
+import { renderMail } from '../emails/emails.templates.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { searchListings } from '../listings/listings.service.js';
 import { refineGeo, toGeoFilters } from '../geo/geo.schema.js';
@@ -54,14 +55,11 @@ export async function runAlerts(db: Db, now = new Date()): Promise<number> {
     const geo = rubric === 'immo' ? toGeoFilters({ nearLat, nearLng, radiusM, neighborhood, neighborhoodId, bbox, polygon }) : undefined;
     const result = await searchListings(db, rubric, { ...rest, tags: tag, geo, detailsFlags: [...detailsFlags], detailsEquals, publishedAfter: row.a.lastNotifiedAt, sort: 'recent', page: 1, perPage: 10 }, { withFeatured: false });
     if (result.total > 0) {
-      const subject = `${result.total} nouvelle${result.total > 1 ? 's' : ''} annonce${result.total > 1 ? 's' : ''} pour « ${row.a.name} »`;
-      const items = result.items.map((i) => `<li><a href="${env.WEB_URL}${publicPath(rubric, i.slug)}" style="color:#1a1a1a">${escape(i.title)}</a> — ${escape(i.city)}${i.price ? ` — ${i.price.toLocaleString('fr-FR')} MAD` : ''}</li>`).join('');
+      const items = result.items.map((i) => `<li><a href="${env.WEB_URL}${publicPath(rubric, i.slug)}">${escape(i.title)}</a> — ${escape(i.city)}${i.price ? ` — ${i.price.toLocaleString('fr-FR')} MAD` : ''}</li>`).join('');
       const manage = `${env.WEB_URL}/espace/alertes`;
       await sendMail({
         to: row.email,
-        subject,
-        html: layout(subject, `<p>Bonjour ${escape(row.firstName)},</p><ul>${items}</ul><p><a href="${manage}" style="color:#666">Gérer mes alertes</a></p>`),
-        text: `${subject}\n${result.items.map((i) => `- ${i.title} (${i.city}) ${env.WEB_URL}${publicPath(rubric, i.slug)}`).join('\n')}\nGérer mes alertes : ${manage}`,
+        ...(await renderMail(db, 'search_alert', { firstName: row.firstName, total: result.total, plural: result.total > 1 ? '1' : '', alertName: row.a.name, itemsHtml: items, link: manage })),
         tag: 'search_alert',
       });
       sent++;

@@ -43,7 +43,7 @@ import {
 import { RULES, paramsSchema, defaultParams, AUTOMATION_TEMPLATE_KEYS } from '../src/modules/automations/automations.catalog.js';
 import { runRule, RUNNERS, setPreferences } from '../src/modules/automations/automations.service.js';
 import { normalize } from '../src/modules/automations/automations.ops.js';
-import { EMAIL_TEMPLATE_KEYS } from '../src/modules/cms/cms.schema.js';
+import { EMAIL_INDEX } from '../src/modules/emails/emails.catalog.js';
 import { setSetting } from '../src/modules/settings/settings.service.js';
 import { runListingLifecycle } from '../src/modules/listings/listings.service.js';
 import { devOutbox } from '../src/shared/email/mailer.js';
@@ -132,7 +132,7 @@ describe('catalogue des automatisations', () => {
       expect(paramsSchema(r).safeParse(defaultParams(r)).success, r.key).toBe(true);
       expect(r.channels, r.key).toContain(r.defaultChannel);
     }
-    for (const k of Object.keys(AUTOMATION_TEMPLATE_KEYS)) expect(EMAIL_TEMPLATE_KEYS).toHaveProperty(k);
+    for (const k of Object.keys(AUTOMATION_TEMPLATE_KEYS)) expect(EMAIL_INDEX.has(k)).toBe(true);
     // Comptes inactifs : désactivé par défaut (à valider avec le conseil juridique)
     expect(RULES.find((r) => r.key === 'inactive_accounts')!.defaultEnabled).toBe(false);
   });

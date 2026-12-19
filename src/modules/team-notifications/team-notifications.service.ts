@@ -2,7 +2,7 @@ import { and, count, desc, eq, gte, inArray, isNull, lte, notExists, sql, type S
 import type { Db, DbOrTx } from '../../db/client.js';
 import { emailDeliveries, staffNotificationReads, staffNotifications } from '../../db/schema.js';
 import { EMAIL_MAX_ATTEMPTS, sendMail, type Mail } from '../../shared/email/mailer.js';
-import { layout } from '../../shared/email/templates.js';
+import { renderMail } from '../emails/emails.templates.js';
 import { env, isTest } from '../../config/env.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { logger } from '../../shared/utils/logger.js';
@@ -114,11 +114,10 @@ export async function notifyTeam(db: Db, category: TeamCategory, event: TeamEven
 export async function sendTestEmail(db: Db, category: TeamCategory, actorId: string, ip?: string) {
   const config = (await getTeamConfig(db))[category];
   if (config.recipients.length === 0) throw AppError.conflict('NO_RECIPIENTS', 'Ajoutez au moins un destinataire avant d’envoyer un test.');
-  const subject = `[Test] Notifications « ${CATEGORY_LABELS[category]} » — Wisal`;
-  const body = `Cet email confirme que les notifications « ${CATEGORY_LABELS[category]} » arrivent bien à cette adresse.${config.enabled ? '' : ' Attention : cette catégorie est actuellement désactivée.'}`;
+  const mail = await renderMail(db, 'team_test', { category: CATEGORY_LABELS[category], disabled: config.enabled ? '' : '1', link: `${env.ADMIN_URL}/parametres/notifications` });
   const ids: string[] = [];
   for (const to of config.recipients) {
-    ids.push(await sendLogged(db, category, { to, subject, html: layout(subject, `<p>${body}</p><p><a href="${env.ADMIN_URL}/parametres/notifications" style="color:#0b5fa5">Régler les notifications</a></p>`), text: `${subject}\n\n${body}`, tag: 'team_test' }, true));
+    ids.push(await sendLogged(db, category, { to, ...mail, tag: 'team_test' }, true));
   }
   await audit(db, { actorId, action: 'notifications.test_sent', targetType: 'setting', targetId: `notifications.team.${category}`, meta: { recipients: config.recipients.length }, ip });
   const rows = await db.select({ id: emailDeliveries.id, status: emailDeliveries.status, recipients: emailDeliveries.recipients, lastError: emailDeliveries.lastError }).from(emailDeliveries).where(inArray(emailDeliveries.id, ids));
