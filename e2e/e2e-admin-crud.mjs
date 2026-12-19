@@ -3,7 +3,9 @@
 // le voit sur le site, le retire, le met à la corbeille, le restaure, et vérifie l'historique (journal avant/après).
 // Puis : actions groupées, export CSV, suppression définitive depuis la Corbeille.
 // Résultat par rubrique dans $E2E_STATE/admin-crud-result.json (lu par les gates) ; jeton E2E_ADMIN_CRUD_OK en fin.
-// Usage : set -a; . ./e2e.env; set +a; node e2e-admin-crud.mjs [immo transfer career academy corbeille]
+// Usage : set -a; . ./e2e.env; set +a; node e2e-admin-crud.mjs [immo transfer career academy lab corbeille pros comptes catalogue campus exports journal carte]
+// ADMIN-CRUD-2 : fiches Aménagement/Travaux, comptes et structures, revente et corbeille des catalogues, Campus, exports et
+// actions groupées, journal de l'équipe, carte à épingle (serveur de tuiles synthétique : node /home/claude/swarm/maps/server.mjs).
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -52,6 +54,7 @@ function customer(kind, orgType, orgName) {
 const practitioner = customer('practitioner', 'cabinet', `Cabinet Sourire E2E ${tag}`);
 const trainer = customer('training_org', 'training_org', `Institut Atlas E2E ${tag}`);
 const labOwner = customer('lab', 'lab', `Laboratoire Rif E2E ${tag}`);
+const proOwner = customer('advertiser', null, null);
 ok('comptes clients (praticien + organisme de formation)');
 
 const sharpPkg = createRequire(path.join(BACKEND, 'package.json'))('sharp');
@@ -59,7 +62,7 @@ const photo = path.join(SHOTS, `photo-${tag}.jpg`);
 await sharpPkg({ create: { width: 1200, height: 800, channels: 3, background: { r: 120, g: 160, b: 200 } } }).jpeg().toFile(photo);
 
 // ------------------------------------------------------------------ Navigateur
-const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, timeout: 180000, protocolTimeout: 600000, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, timeout: 180000, protocolTimeout: 600000, args: ['--no-sandbox', '--disable-dev-shm-usage', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const page = await browser.newPage();
 await page.setViewport({ width: 1440, height: 950 });
 const errors = [];
@@ -315,6 +318,7 @@ try {
         await typeIn('Prix (MAD)', '15000');
         await choose('Unité du prix', 'par mois');
         await typeIn('Surface (m²)', '110');
+        await clickText('.ant-drawer-open .ant-collapse-header', 'Saisie manuelle');
         await typeIn('Latitude', '33.587');
         await typeIn('Longitude', '-7.632');
         await clickText('.ant-drawer-open label', 'Position vérifiée');
@@ -512,6 +516,301 @@ try {
     await shot('corbeille-purge');
     ok('Corbeille : suppression définitive par le super admin (journalisée)');
     done('corbeille');
+  }
+
+
+  /** Téléchargement d'un export : vide le dossier, clique, renvoie le contenu du CSV reçu. */
+  const exportCsv = async (selector) => {
+    rmSync(DL, { recursive: true, force: true });
+    mkdirSync(DL, { recursive: true });
+    await (await page.waitForSelector(selector, { visible: true })).click();
+    await until(() => readdirSync(DL).some((f) => f.endsWith('.csv')), `CSV ${selector}`, 60);
+    await sleep(300);
+    return readFileSync(path.join(DL, readdirSync(DL).find((f) => f.endsWith('.csv'))), 'utf8');
+  };
+  /** Champ « tags » (villes) : saisie puis Entrée. */
+  const typeTag = async (label, value) => {
+    const item = await formItem(label);
+    await (await item.$('.ant-select')).click();
+    await page.keyboard.type(value);
+    await page.keyboard.press('Enter');
+    await sleep(200);
+  };
+
+  if (want('pros')) {
+    // Fiche Aménagement créée au nom d'un compte (structure créée), photo, publication visible, corbeille, restauration, historique
+    const orgName = `Atelier Concept E2E ${tag}`;
+    const meta = await (await fetch(`${process.env.API}/api/pros/meta`)).json();
+    const serviceLabel = Object.values(meta.designServices)[0];
+    await page.goto(ADMIN + '/design-build', { waitUntil: 'domcontentloaded' });
+    await clickText('.ant-tabs-tab', 'Fiches (gérer)');
+    await clickText('button', 'Nouvelle fiche');
+    await waitText('Compte du professionnel');
+    await choose('Compte du professionnel', proOwner.email, proOwner.email);
+    await typeIn('Nom de la structure', orgName);
+    await typeIn('Accroche', 'Conception de cabinets dentaires ergonomiques clés en main');
+    await typeIn('Présentation', 'Plans, ergonomie des postes, circuits de stérilisation et suivi de chantier pour cabinets dentaires au Maroc.');
+    await choose('Services et corps de métier', serviceLabel);
+    await typeTag('Villes desservies', 'Casablanca');
+    await shot('pros-1-creation');
+    await submitAndWait('button', 'Créer en brouillon', drawer, 'Photos (0)');
+    const id = psql(`select p.id from pro_profiles p join organizations o on o.id = p.organization_id where o.name = ${q(orgName)}`);
+    if (!id) throw new Error('pros : fiche non créée');
+    if (psql(`select m.user_id from memberships m join pro_profiles p on p.organization_id = m.organization_id where p.id = ${q(id)} and m.role = 'owner'`) !== proOwner.id) throw new Error('pros : propriétaire inattendu');
+    ok('pros : fiche créée au nom du compte (structure créée)');
+    await typeIn('Accroche', 'Conception de cabinets dentaires ergonomiques et lumineux');
+    await clickText('button', 'Enregistrer', drawer);
+    await until(() => psql(`select headline from pro_profiles where id = ${q(id)}`) === 'Conception de cabinets dentaires ergonomiques et lumineux', 'fiche modifiée');
+    ok('pros : modifiée');
+    await tab('Photos');
+    const input = await page.waitForSelector('.ant-drawer-open input[type=file]');
+    await input.uploadFile(photo);
+    await until(() => Number(psql(`select count(*) from pro_photos where profile_id = ${q(id)}`)) === 1, 'photo du portfolio');
+    ok('pros : photo ajoutée');
+    await tab('Publication');
+    await clickText('button', 'Publier', drawer);
+    await until(() => psql(`select status from pro_profiles where id = ${q(id)}`) === 'published', 'publication');
+    const slug = psql(`select slug from pro_profiles where id = ${q(id)}`);
+    await until(() => siteHas(`/design/pro/${slug}`, orgName), 'fiche visible sur le site', 240);
+    await shot('pros-2-publiee');
+    ok('pros : publiée et visible sur le site');
+    await clickText('button', 'Mettre à la corbeille', drawer);
+    await confirmModal('Mettre à la corbeille');
+    await until(() => psql(`select count(*) from content_trash where target_id = ${q(id)}`) === '1', 'corbeille');
+    await until(async () => !(await siteHas(`/design/pro/${slug}`, orgName)), 'retirée du site', 240);
+    ok('pros : corbeille, retirée de l’annuaire');
+    await clickText('button', 'Restaurer', drawer);
+    await until(() => psql(`select status from pro_profiles where id = ${q(id)}`) === 'published', 'restauration');
+    ok('pros : restaurée');
+    await historyHas(['Créé par l’équipe', 'Modifié par l’équipe', 'Photos ajoutées', 'Mis à la corbeille', 'Restauré']);
+    await shot('pros-3-historique');
+    await page.keyboard.press('Escape');
+    done('pros');
+  }
+
+  if (want('comptes')) {
+    const email = `e2e.invite.${stamp}@wisal.test`;
+    await page.goto(ADMIN + '/utilisateurs', { waitUntil: 'domcontentloaded' });
+    await clickText('button', 'Nouveau compte');
+    await waitText('Le client choisit lui-même son mot de passe');
+    await choose('Type de compte', 'Candidat');
+    await typeIn('Prénom', 'Salma');
+    await typeIn('Nom', `Invitée ${tag}`);
+    await typeIn('Email', email);
+    await typeIn('Téléphone', '0612345670');
+    await shot('comptes-1-creation');
+    await submitAndWait('button', 'Créer le compte', drawer, 'Structures (0)');
+    const uid = psql(`select id from users where email = ${q(email)}`);
+    if (!uid) throw new Error('comptes : compte non créé');
+    if (psql(`select count(*) from audit_logs where target_id = ${q(uid)} and action = 'user.invited_by_staff'`) !== '1') throw new Error('comptes : invitation non envoyée');
+    ok('comptes : compte créé au nom du client, invitation envoyée');
+    await typeIn('Téléphone', '0698765430');
+    await clickText('button', 'Enregistrer', drawer);
+    await until(() => psql(`select phone from users where id = ${q(uid)}`) === '+212698765430', 'téléphone modifié');
+    ok('comptes : coordonnées modifiées');
+    await tab('Accès');
+    await clickText('button', 'Désactiver', drawer);
+    await confirmModal('Désactiver');
+    await until(() => psql(`select status from users where id = ${q(uid)}`) === 'disabled', 'désactivation');
+    await clickText('button', 'Réactiver', drawer);
+    await until(() => psql(`select status from users where id = ${q(uid)}`) === 'active', 'réactivation');
+    ok('comptes : désactivé puis réactivé');
+    await historyHas(['Invitation envoyée', 'Modifié par l’équipe', 'Compte désactivé', 'Compte réactivé']);
+    await shot('comptes-2-historique');
+    await page.keyboard.press('Escape');
+    // Structure : ville modifiée
+    await sleep(800);
+    await page.waitForFunction(() => {
+      const t = [...document.querySelectorAll('.ant-tabs-tab')].find((x) => x.offsetParent !== null && x.textContent.trim() === 'Structures');
+      if (!t) return false;
+      if (t.classList.contains('ant-tabs-tab-active')) return true;
+      (t.querySelector('[role=tab]') ?? t).click();
+      return false;
+    }, { polling: 500, timeout: 60000 });
+    const search = await page.waitForSelector('input[data-testid="org-search"], [data-testid="org-search"] input', { visible: true });
+    await search.type(`Sourire E2E ${tag}`);
+    await page.keyboard.press('Enter');
+    await page.waitForFunction((t) => {
+      const a = [...document.querySelectorAll('.ant-table-tbody a')].find((x) => x.offsetParent !== null && x.textContent.trim() === t);
+      if (!a) return false;
+      a.click();
+      return true;
+    }, { timeout: 60000, polling: 500 }, `Cabinet Sourire E2E ${tag}`);
+    await waitText('Membres (1)');
+    await typeIn('Ville', 'Rabat');
+    await clickText('button', 'Enregistrer', drawer);
+    await until(() => psql(`select city from organizations where id = ${q(practitioner.orgId)}`) === 'Rabat', 'structure modifiée');
+    await shot('comptes-3-structure');
+    await page.keyboard.press('Escape');
+    ok('comptes : structure modifiée');
+    done('comptes');
+  }
+
+  if (want('catalogue')) {
+    // Revente au nom d'un praticien (2 photos → vérification), corbeille et restauration ; produit Fournitures à la corbeille
+    const name = `Autoclave classe B E2E ${tag}`;
+    const catName = psql(`select name from equip_categories where parent_id is not null and active order by position limit 1`);
+    await page.goto(ADMIN + '/equip/produits', { waitUntil: 'domcontentloaded' });
+    await (await page.waitForSelector('[data-testid="new-resale"]', { visible: true })).click();
+    await waitText('Praticien vendeur');
+    await choose('Praticien vendeur', practitioner.email, practitioner.email);
+    await choose('Catégorie', catName, catName);
+    await typeIn('Matériel', name);
+    await typeIn('Description', 'Autoclave entretenu chaque année, carnet de maintenance disponible, vendu pour cause de déménagement du cabinet.');
+    await choose('État', 'Occasion');
+    await typeIn('Prix (MAD)', '22000');
+    const files = await page.waitForSelector('.ant-modal-wrap input[type=file]');
+    await files.uploadFile(photo, photo);
+    await sleep(800);
+    await shot('catalogue-1-revente');
+    await clickText('.ant-modal button', 'Créer');
+    await until(() => psql(`select status from products where name = ${q(name)}`) === 'pending_review', 'revente en vérification', 120);
+    const pid = psql(`select id from products where name = ${q(name)}`);
+    if (psql(`select seller_id from products where id = ${q(pid)}`) !== practitioner.id) throw new Error('catalogue : vendeur inattendu');
+    ok('catalogue : revente créée au nom du praticien et envoyée en vérification');
+    await page.goto(ADMIN + '/equip/produits', { waitUntil: 'domcontentloaded' });
+    await (await page.waitForSelector(`[data-testid="trash-${pid}"]`, { visible: true })).click();
+    await confirmModal('Mettre à la corbeille');
+    await until(() => psql(`select status from products where id = ${q(pid)}`) === 'archived', 'produit à la corbeille');
+    await clickText('.ant-segmented-item', 'Corbeille');
+    await (await page.waitForSelector(`[data-testid="restore-${pid}"]`, { visible: true })).click();
+    await until(() => psql(`select status from products where id = ${q(pid)}`) === 'pending_review', 'produit restauré');
+    ok('catalogue : Équipement — corbeille puis restauration au statut d’origine');
+    const sname = `Gants nitrile E2E ${tag}`;
+    const sid = psql(`insert into supply_products (slug, name, status) values (${q('gants-' + tag)}, ${q(sname)}, 'active') returning id`).split('\n')[0];
+    await page.goto(ADMIN + '/supply/produits', { waitUntil: 'domcontentloaded' });
+    await clickText('a', sname);
+    await (await page.waitForSelector('[data-testid="supply-trash"]', { visible: true })).click();
+    await confirmModal('Mettre à la corbeille');
+    await until(() => psql(`select count(*) from content_trash where target_id = ${q(sid)}`) === '1', 'produit Fournitures à la corbeille');
+    await clickText('.ant-segmented-item', 'Corbeille');
+    await (await page.waitForSelector(`[data-testid="supply-restore-${sid}"]`, { visible: true })).click();
+    await until(() => psql(`select status from supply_products where id = ${q(sid)}`) === 'active', 'produit Fournitures restauré');
+    await shot('catalogue-2-fournitures');
+    ok('catalogue : Fournitures — corbeille au lieu de la suppression définitive, restauration');
+    done('catalogue');
+  }
+
+  if (want('campus')) {
+    const title = `Forum des métiers dentaires E2E ${tag}`;
+    const eid = psql(`insert into campus_events (slug, title, kind, description, city, starts_at, status) values (${q('forum-' + tag)}, ${q(title)}, 'fair', 'Rencontres entre étudiants et cabinets recruteurs.', 'Rabat', now() + interval '20 days', 'published') returning id`).split('\n')[0];
+    await page.goto(ADMIN + '/career', { waitUntil: 'domcontentloaded' });
+    await clickText('.ant-tabs-tab', 'Événements Campus');
+    await (await page.waitForSelector(`[data-testid="event-trash-${eid}"]`, { visible: true })).click();
+    await confirmModal('Mettre à la corbeille');
+    await until(() => psql(`select status from campus_events where id = ${q(eid)}`) === 'archived', 'événement à la corbeille');
+    if (psql(`select count(*) from content_trash where target_id = ${q(eid)}`) !== '1') throw new Error('campus : pas dans la corbeille');
+    ok('campus : événement à la corbeille (plus de suppression définitive)');
+    await (await page.waitForSelector(`[data-testid="event-restore-${eid}"]`, { visible: true })).click();
+    await until(() => psql(`select status from campus_events where id = ${q(eid)}`) === 'published', 'événement restauré');
+    await shot('campus-restaure');
+    ok('campus : restauré');
+    done('campus');
+  }
+
+  if (want('exports')) {
+    // CRM : export filtré puis action groupée (attribution) sur une sélection
+    await page.goto(ADMIN + '/crm/liste', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.ant-table-tbody tr.ant-table-row');
+    const leads = await exportCsv('[data-testid="export-leads"]');
+    if (!leads.includes('Référence') || leads.split('\n').length < 3) throw new Error('export CRM vide');
+    ok('exports : CRM (filtres appliqués)');
+    const ref1 = await page.$eval('.ant-table-tbody tr.ant-table-row', (r) => r.textContent);
+    await page.$eval('.ant-table-tbody tr.ant-table-row .ant-checkbox-input', (e) => e.click());
+    const sel = await exportCsv('[data-testid="export-leads"]');
+    if (sel.trim().split('\n').length !== 2) throw new Error('export de la sélection CRM : une ligne attendue');
+    ok('exports : CRM (lignes cochées)');
+    const leadRef = sel.trim().split('\n')[1].split(';')[0];
+    await page.evaluate(() => {
+      const s = document.querySelector('[data-testid="bulk-bar"] .ant-select');
+      s?.querySelector('.ant-select-selector, .ant-select-content')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    });
+    await page.waitForFunction(() => {
+      const o = [...document.querySelectorAll('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option')].find((x) => x.offsetParent !== null && x.textContent.includes('Personne'));
+      if (!o) return false;
+      o.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      o.click();
+      return true;
+    });
+    await (await page.waitForSelector('[data-testid="bulk-assign"]:not([disabled])')).click();
+    await confirmModal('Attribuer');
+    await until(() => psql(`select assignee_id is null from leads where reference = ${q(leadRef)}`) === 't', 'attribution groupée');
+    await shot('exports-1-crm');
+    ok(`exports : action groupée CRM (${ref1 ? 'lead désattribué' : ''})`);
+    for (const [url, tabName, sel2, header] of [
+      ['/supply/commandes', null, '[data-testid="export-orders"]', 'Commande'],
+      ['/academy', 'Inscriptions', '[data-testid="export-registrations"]', 'Formation'],
+      ['/career', 'Candidatures', '[data-testid="export-applications"]', 'Offre'],
+      ['/paiements', null, '[data-testid="export-payments"]', 'Référence'],
+    ]) {
+      await page.goto(ADMIN + url, { waitUntil: 'domcontentloaded' });
+      if (tabName) await clickText('.ant-tabs-tab', tabName);
+      const csv = await exportCsv(sel2);
+      if (!csv.split('\n')[0].includes(header)) throw new Error(`export ${url} : en-tête inattendu`);
+      ok(`exports : ${url}${tabName ? ` › ${tabName}` : ''}`);
+    }
+    if (Number(psql(`select count(*) from audit_logs where action like '%.exported' and created_at > now() - interval '30 minutes'`)) < 6) throw new Error('exports non journalisés');
+    done('exports');
+  }
+
+  if (want('journal')) {
+    await page.goto(ADMIN + '/audit', { waitUntil: 'domcontentloaded' });
+    await waitText('Journal de l’équipe');
+    await waitText('user.updated_by_staff');
+    const headers = await page.$$eval('.ant-tabs-tabpane-active .ant-table-thead th', (ths) => ths.map((t) => t.textContent.trim()));
+    if (headers.includes('IP')) throw new Error('journal : colonne IP visible');
+    const text = await page.evaluate(() => document.querySelector('.ant-tabs-tabpane-active')?.textContent ?? '');
+    if (/auth\.login/.test(text)) throw new Error('journal : action de sécurité visible');
+    await shot('journal');
+    ok('journal : actions de l’équipe, sans IP ni actions de sécurité');
+    done('journal');
+  }
+
+  if (want('carte')) {
+    // Fiche d'annonce : épingle posée sur la carte Wisal (tuiles synthétiques), confirmation obligatoire, position enregistrée
+    const title = `Local carte E2E ${tag} Maârif`;
+    psql(
+      `insert into listings (rubric, transaction, category, title, slug, description, city, owner_id, organization_id, status, price, price_unit, surface_m2, details) values ('immo', 'rent', 'medical_floor', ${q(title)}, ${q('carte-' + tag)}, 'Plateau lumineux au 2e étage avec ascenseur, arrivées d’eau prévues pour trois fauteuils, proche du tramway.', 'Casablanca', ${q(practitioner.id)}, ${q(practitioner.orgId)}, 'draft', 14000, 'month', 100, '{}')`,
+    );
+    const lid = psql(`select id from listings where title = ${q(title)}`);
+    await page.goto(ADMIN + '/immo', { waitUntil: 'domcontentloaded' });
+    const search = await page.waitForSelector('[data-testid="listing-search"] input', { visible: true });
+    await search.type(`carte E2E ${tag}`);
+    await page.keyboard.press('Enter');
+    await clickText('a', title);
+    await page.waitForSelector('[data-testid="location-picker"] [data-map-status="ready"]', { timeout: 120000 });
+    const mapEl = await page.$('[data-testid="location-picker"] [data-map-status="ready"]');
+    await mapEl.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+    await sleep(2000);
+    const box = await mapEl.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await sleep(80);
+    await page.mouse.up();
+    await page.waitForSelector('[data-testid="pin-pending"]');
+    // Sans confirmation : rien n'est enregistré
+    await clickText('button', 'Enregistrer', drawer);
+    await sleep(2000);
+    if (psql(`select lat is null from listings where id = ${q(lid)}`) !== 't') throw new Error('carte : position enregistrée sans confirmation');
+    // La fiche rechargée a oublié l'épingle non confirmée : on la repose puis on confirme
+    const map2 = await page.waitForSelector('[data-testid="location-picker"] [data-map-status="ready"]', { timeout: 120000 });
+    await map2.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+    await sleep(2000);
+    const box2 = await map2.boundingBox();
+    await page.mouse.move(box2.x + box2.width / 2 + 20, box2.y + box2.height / 2);
+    await page.mouse.down();
+    await sleep(80);
+    await page.mouse.up();
+    await page.waitForSelector('[data-testid="pin-pending"]');
+    await (await page.waitForSelector('[data-testid="pin-confirm"]:not([disabled])')).click();
+    await page.waitForSelector('[data-testid="pin-confirmed"]');
+    await shot('carte-1-epingle');
+    await clickText('button', 'Enregistrer', drawer);
+    await until(() => psql(`select location_source from listings where id = ${q(lid)}`) === 'pin_confirmed', 'position confirmée enregistrée');
+    if (psql(`select place_id is null from listings where id = ${q(lid)}`) !== 't') throw new Error('carte : place_id inattendu');
+    ok('carte : épingle posée sur la carte Wisal, confirmée, enregistrée (pin_confirmed)');
+    await page.keyboard.press('Escape');
+    done('carte');
   }
 
   const fatal = errors.filter((e) => !/ResizeObserver|hydrat/i.test(e));
