@@ -1,5 +1,6 @@
 /** Objet payable « pack de crédits » : achat en ligne d'un pack défini dans les paramètres (credits.packs). */
 import { eq } from 'drizzle-orm';
+import { textOf } from '../content/content.service.js';
 import type { Db } from '../../db/client.js';
 import { creditPackOrders, users } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
@@ -14,7 +15,7 @@ registerPayable('credit_pack', {
     if (!o || o.status === 'paid') return;
     await tx.update(creditPackOrders).set({ status: 'paid' }).where(eq(creditPackOrders.id, orderId));
     // Référence = paiement : un rappel rejoué ne crédite jamais deux fois
-    await addCredits(tx, { userId: o.userId, amount: o.credits, reason: 'purchase', referenceId: `payment:${payment.id}`, note: `Pack ${o.label} payé par carte`, channel: 'cmi' });
+    await addCredits(tx, { userId: o.userId, amount: o.credits, reason: 'purchase', referenceId: `payment:${payment.id}`, note: textOf('api.credits.note_pack', { pack: o.label }), channel: 'cmi' });
     await notify(tx, { userId: o.userId, type: 'credits.updated', ...(await notifText(tx, 'credits_pack', { credits: o.credits, pack: o.label })), link: '/espace/credits' });
   },
   async onFailed(tx, orderId) {

@@ -3,6 +3,7 @@
  * Inspirés des bons de travail des grands laboratoires et plateformes (Glidewell, 3Shape Communicate…) : voir docs/rubriques/lab.md.
  */
 
+// @taxonomie lab.work
 export const WORK_CATEGORIES = {
   fixed: 'Prothèse fixe',
   removable: 'Prothèse amovible',
@@ -13,6 +14,7 @@ export const WORK_CATEGORIES = {
 export type WorkCategory = keyof typeof WORK_CATEGORIES;
 
 /** Types de travaux proposés au lancement. `teeth` : sélection de dents requise ; `arch` : arcade entière. */
+// @taxonomie lab.work
 export const WORK_TYPES: Record<string, { label: string; category: WorkCategory; teeth: 'required' | 'optional' | 'none' }> = {
   couronne: { label: 'Couronne', category: 'fixed', teeth: 'required' },
   bridge: { label: 'Bridge', category: 'fixed', teeth: 'required' },
@@ -41,6 +43,7 @@ export const WORK_TYPES: Record<string, { label: string; category: WorkCategory;
   orthese_ronflement: { label: 'Orthèse d’avancée mandibulaire', category: 'appliances', teeth: 'none' },
 };
 
+// @dictionnaire option.materiaux_labo
 export const MATERIALS: Record<string, string> = {
   zircone: 'Zircone',
   zircone_multicouche: 'Zircone multicouche',
@@ -59,6 +62,7 @@ export const MATERIALS: Record<string, string> = {
   autre: 'Autre (préciser dans les notes)',
 };
 
+// @dictionnaire option.teintier_labo
 export const SHADE_SYSTEMS = {
   vita_classical: { label: 'VITA classical', values: ['A1', 'A2', 'A3', 'A3.5', 'A4', 'B1', 'B2', 'B3', 'B4', 'C1', 'C2', 'C3', 'C4', 'D2', 'D3', 'D4'] },
   vita_3d_master: {
@@ -73,6 +77,7 @@ export const PERMANENT_TEETH = [11, 12, 13, 14, 15, 16, 17, 18, 21, 22, 23, 24, 
 export const DECIDUOUS_TEETH = [51, 52, 53, 54, 55, 61, 62, 63, 64, 65, 71, 72, 73, 74, 75, 81, 82, 83, 84, 85];
 export const ALL_TEETH = new Set([...PERMANENT_TEETH, ...DECIDUOUS_TEETH]);
 
+// @dictionnaire statut.bon_labo
 export const ORDER_STATUSES = {
   sent: 'Envoyé',
   received: 'Reçu par le laboratoire',

@@ -1,4 +1,5 @@
 import { termLabels } from '../taxonomy/taxonomy.cache.js';
+import { listLabels, refreshContentCache, textOf } from '../content/content.service.js';
 import { Router } from 'express';
 import multer from 'multer';
 import { eq } from 'drizzle-orm';
@@ -17,11 +18,13 @@ import { capacity, simulate } from './finance.service.js';
 
 export const financeRouter = Router();
 const docUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_DOCUMENT_BYTES, files: 1, fields: 5 } });
-const DISCLAIMER = 'Simulation indicative, sans valeur d’offre. Le taux, la durée et l’accord dépendent de l’étude de votre dossier par le partenaire financier.';
+/** Avertissement des simulations : texte du dictionnaire (finance.avertissement), modifiable dans l'admin. */
+const disclaimer = () => textOf('finance.avertissement');
 
 financeRouter.get('/meta', async (_req, res) => {
+  await refreshContentCache(db);
   const rates = await getSetting(db, 'finance.indicativeRates');
-  res.json({ objects: termLabels('finance.object', FINANCE_OBJECTS), types: FINANCE_TYPES, situations: SITUATIONS, indicativeRates: rates, disclaimer: DISCLAIMER });
+  res.json({ objects: termLabels('finance.object', FINANCE_OBJECTS), types: listLabels('option.type_financement', FINANCE_TYPES), situations: listLabels('option.situation_financement', SITUATIONS), indicativeRates: rates, disclaimer: disclaimer() });
 });
 
 financeRouter.get('/documents-checklist', validate({ query: z.object({ situation: z.enum(['installed', 'installing', 'student']) }) }), async (req, res) => {
@@ -31,16 +34,17 @@ financeRouter.get('/documents-checklist', validate({ query: z.object({ situation
 });
 
 financeRouter.post('/simulate', validate({ body: simulateSchema }), async (req, res) => {
+  await refreshContentCache(db);
   const rates = await getSetting(db, 'finance.indicativeRates');
   const type = req.body.type as 'credit' | 'leasing';
   const annualRate = req.body.annualRate ?? (rates[type].min + rates[type].max) / 2;
-  res.json({ ...simulate({ ...req.body, annualRate }), disclaimer: DISCLAIMER });
+  res.json({ ...simulate({ ...req.body, annualRate }), disclaimer: disclaimer() });
 });
 
 financeRouter.post('/capacity', validate({ body: capacitySchema }), async (req, res) => {
   const rates = await getSetting(db, 'finance.indicativeRates');
   const annualRate = req.body.annualRate ?? (rates.credit.min + rates.credit.max) / 2;
-  res.json({ ...capacity({ ...req.body, annualRate, maxDebtRatio: rates.maxDebtRatio }), disclaimer: DISCLAIMER });
+  res.json({ ...capacity({ ...req.body, annualRate, maxDebtRatio: rates.maxDebtRatio }), disclaimer: disclaimer() });
 });
 
 financeRouter.post('/requests', requireAuth, validate({ body: financeRequestSchema }), async (req, res) => {

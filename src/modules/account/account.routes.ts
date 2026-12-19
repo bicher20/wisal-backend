@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { textOf } from '../content/content.service.js';
 import { z } from 'zod';
 import { db } from '../../db/client.js';
 import { requireAuth } from '../../shared/middlewares/auth.js';
@@ -51,7 +52,7 @@ accountRouter.delete('/organizations/:id/members/:memberId', validate({ params: 
 
 accountRouter.post('/verification', validate({ body: z.strictObject({ professionalNumber: z.string().trim().min(3).max(40) }) }), async (req, res) => {
   await svc.requestProfessionalVerification(db, req.auth!.userId, req.body.professionalNumber);
-  res.status(202).json({ message: 'Demande envoyée : l’équipe Wisal vérifie votre inscription.' });
+  res.status(202).json({ message: textOf('api.compte.verification_pro_envoyee') });
 });
 
 accountRouter.get('/export', async (req, res) => {

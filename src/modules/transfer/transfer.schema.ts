@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { termCode } from '../taxonomy/taxonomy.cache.js';
 
 /** Rubrique Transfer — inspirée de BizBuySell / BizQuest (annonce anonyme, NDA, dossier) et des cessions de cabinets. */
+// @taxonomie transfer.transaction
 export const TRANSFER_TRANSACTIONS = {
   full_sale: 'Cession totale',
   progressive_sale: 'Cession progressive',
@@ -10,6 +11,7 @@ export const TRANSFER_TRANSACTIONS = {
   wanted: 'Recherche de cabinet (repreneur)',
 } as const;
 
+// @taxonomie transfer.practice
 export const PRACTICE_TYPES = {
   general: 'Omnipratique',
   orthodontics: 'Orthodontie',
@@ -19,6 +21,7 @@ export const PRACTICE_TYPES = {
   multi: 'Cabinet de groupe / centre',
 } as const;
 
+// @dictionnaire option.tranche_ca
 export const REVENUE_RANGES = {
   lt_500k: 'Moins de 500 000 MAD',
   '500k_1m': '500 000 à 1 M MAD',

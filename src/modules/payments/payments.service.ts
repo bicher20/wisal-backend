@@ -9,6 +9,7 @@
  * - statut d'un paiement consultable seulement par son titulaire (compte ou email), pas par la seule référence.
  */
 import { randomBytes } from 'node:crypto';
+import { textOf } from '../content/content.service.js';
 import { and, count, desc, eq, ilike, inArray, lt, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { paymentEvents, payments } from '../../db/schema.js';
@@ -210,7 +211,7 @@ export async function paymentStatus(db: Db, reference: string, who: { userId?: s
     amountCents: p.amountCents,
     payableType: p.payableType,
     paidAt: p.paidAt,
-    failureReason: p.status === 'failed' ? 'Le paiement a été refusé par la banque.' : null,
+    failureReason: p.status === 'failed' ? textOf('api.paiement.refuse_banque') : null,
     ...details,
   };
 }

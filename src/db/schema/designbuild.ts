@@ -120,6 +120,9 @@ export const projectEvents = pgTable(
     actorId: uuid('actor_id'),
     /** Texte destiné au praticien (jamais de donnée interne). */
     note: text('note'),
+    /** Texte du dictionnaire (historique.*) affiché quand `note` est vide : modifiable dans l'admin, variables dans message_vars. */
+    messageKey: text('message_key'),
+    messageVars: jsonb('message_vars').$type<Record<string, string | number>>(),
     createdAt: createdAt(),
   },
   (t) => [index('project_events_request_idx').on(t.requestId, t.createdAt)],

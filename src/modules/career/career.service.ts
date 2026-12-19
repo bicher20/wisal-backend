@@ -1,4 +1,5 @@
 import { listingDeletability } from '../listings/listings.delete.js';
+import { textOf } from '../content/content.service.js';
 import { tagFilterConditions, tagsOf, tagsOfOne } from '../tags/tags.service.js';
 import { termLabel } from '../taxonomy/taxonomy.cache.js';
 import { and, asc, count, desc, eq, inArray, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm';
@@ -433,7 +434,7 @@ export async function unlockCandidate(db: Db, recruiterId: string, candidateId: 
   let charged = 0;
   if (cost > 0) {
     try {
-      await spendCredits(db, { userId: recruiterId, amount: cost, referenceId: `cv_unlock:${candidateId}`, note: `CV débloqué : ${p.headline}` });
+      await spendCredits(db, { userId: recruiterId, amount: cost, referenceId: `cv_unlock:${candidateId}`, note: textOf('api.credits.note_cv', { profil: p.headline }) });
       charged = cost;
     } catch (err) {
       // Débit déjà passé (double clic) : on enregistre simplement le déblocage

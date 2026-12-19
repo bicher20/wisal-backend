@@ -177,3 +177,58 @@ types de travaux Lab), charte (couleurs, icônes, mise en page), libellés d'int
 - Listes d'options codées (types de compte, `WORK_TYPES` Lab, états Équipement…) déjà servies par des `/meta` : à passer en
   listes « labels » dans un lot dédié. Textes des étapes (« timeline ») des projets Aménagement/Travaux.
 - Logique : valeurs envoyées à l'API, formats de dates et montants, couleurs, icônes.
+
+---
+
+# Lot 4 (19/12/2026, agent RIEN-EN-DUR-4) — dernier lot
+
+## 16. Espace personnel et autres pages du site
+- Tous les textes des écrans `/espace/*` (menu, aperçu, profil, notifications, annonces, cessions, reventes, emploi candidat
+  et recruteur, CVthèque, formations et espace organisateur, laboratoire, projets et espace pro, messages, commandes, crédits,
+  favoris, alertes, demandes), états vides compris : groupe **« Espace personnel »** (clés `espace.<zone>.<clé>`).
+- Les autres textes restés dans le code (fiches annonce/produit/formation/labo, panier et commande, paiement, cartes,
+  métadonnées des fiches, pages légales…) : groupe **« Fiches, panier et parcours du site »** (clés `site.<zone>.<clé>`).
+- `content.registry.site.ts` est **généré depuis le site** (outil `gen-site-registry.mjs` de l'agent, comme le lot 3) :
+  défaut = texte affiché jusqu'ici ; pluriels en deux clés (`…_1` / `…_n`, ou `…_pluriel`) ; variables nommées (`{n}`,
+  `{numero}`, `{montant}`…).
+- Mécanismes du site (un seul système : le dictionnaire) :
+  - composants : `tf()` (navigateur, `useDictionary`) ou `await dict()` (serveur) ; métadonnées : `generateMetadata` + `dict()` ;
+  - tableaux déclarés hors composant (menus, onglets) : `msg('clé', 'texte')`, affichés par `tm()` ;
+  - fonctions hors composant (mise en forme des prix, messages d'envoi de fichiers, validations) : `ct()` lit le
+    **dictionnaire courant** (`lib/content/current.ts`, mis à jour par `dict()` et `useDictionary()`) ;
+  - tables de libellés du code (statuts, options) : `dictRecord(clé, TABLE)` / `dictLabels(clé, TABLE)` / `dictArray` —
+    proxys qui lisent la liste du dictionnaire à chaque accès (les écrans existants gardent `TABLE[valeur]`).
+- Repère `// @dictionnaire <clé>` au-dessus d'une table de valeurs par défaut (le texte du code reste le repli) ;
+  `// rien-en-dur: <raison>` pour une exception justifiée.
+
+## 17. Listes d'options servies par l'API
+- `content.registry.listes.ts` : formats, publics, niveaux, langues (Formation) ; états, affichage du prix, services
+  (Équipement) ; types et situations (Financement) + avertissement des simulations ; unité du prix (Immobilier) ;
+  spécialités et langues (Emploi) ; matériaux et teintiers (Laboratoires) ; délai, local, unité des tarifs (Aménagement /
+  Travaux) ; types de compte ; et les listes affichées par le site seul (patientèle, motif, délai, local, nom court des
+  cessions ; format court ; types de demande ; caractéristiques d'un local ; étapes du dépôt ; contenus d'un tag ; noms
+  des dents ; motifs de crédits ; données d'une demande ; boutons et étapes courtes des bons de travail ; suggestions ;
+  actions de devis ; problèmes de panier ; familles de tags).
+- Mode `labels` (libellés et ordre ; valeurs fixées par l'API) pour toutes, sauf **types de compte** (`hideable` : un type
+  masqué n'est plus proposé à l'inscription, l'API accepte toujours la valeur pour les comptes existants). Les types de
+  travaux Lab et les autres catégories restent dans l'écran « Catégories » (taxonomie, lot 2).
+- `listLabels()` rend désormais l'**ordre de l'admin** (puis les valeurs du code absentes) ; chaque `/meta` l'applique
+  (cache rafraîchi par requête, 30 s au plus).
+
+## 18. Historiques
+- `project_events` et `supply_order_events` gagnent `message_key` + `message_vars` (migration `0046_rien_en_dur_4`) ; les
+  phrases écrites en base deviennent des clés `historique.projet.*` / `historique.commande.*` (reprise `0047`, retour
+  arrière `drizzle/rollback/0046-0047_rien_en_dur_4.down.sql`) ; l'API compose le texte à la lecture (`historyText`) :
+  une modification vaut aussi pour l'historique passé. Une note saisie par l'équipe reste une donnée.
+- Messages composés par l'API (confirmations, export CSV des inscrits, comparateur, reçu PDF, page de désinscription,
+  notes de crédits, estimation de cession) : groupe « Messages et documents de l’API » (`content.registry.api.ts`).
+
+## 19. Audit final « rien en dur »
+- Site : `src/lib/content/__tests__/rien-en-dur.test.ts` (vitest, CI) — AST TypeScript de tout `src/` : texte JSX,
+  attributs affichés, chaînes et gabarits affichés ; échec au premier texte en dur. Exceptions : fichiers listés avec leur
+  raison, repères `rien-en-dur:`, données structurées JSON-LD (non affichées), jetons techniques. Contrôle négatif inclus.
+- API : `tests/rien-en-dur-audit.test.ts` — mêmes règles sur `src/modules` (AppError, journaux, validations Zod et SQL
+  ne sont pas des textes visibles ; catalogues éditables et modules de l'équipe listés).
+- Admin : outil interne de l'équipe, hors audit (consigne).
+- Limites connues : un mot isolé en minuscules sans accent dans une chaîne (« voir ») n'est pas détecté par l'heuristique ;
+  les noms de marques (navigateurs, systèmes) et l'attribution des fonds de carte restent dans le code (justifié).

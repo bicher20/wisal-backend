@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { tagSlug } from './tags.normalize.js';
 
+// @dictionnaire option.facettes_tags
 export const TAG_FACETS = {
   specialty: 'Spécialité clinique',
   skill: 'Compétence',

@@ -44,6 +44,7 @@ const testLimiter = rateLimit({
   limit: isTest ? 3 : 5,
   standardHeaders: 'draft-8',
   legacyHeaders: false,
+  // rien-en-dur: écran de l’équipe (envoi d’e-mails de test)
   message: { code: 'TOO_MANY_REQUESTS', message: 'Trop d’emails de test. Réessayez dans quelques minutes.' },
   keyGenerator: (req) => `team-test:${req.auth?.userId ?? 'anonyme'}`,
 });

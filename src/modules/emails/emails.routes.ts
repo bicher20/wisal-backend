@@ -1,4 +1,5 @@
 import express, { Router } from 'express';
+import { refreshContentCache, textOf } from '../content/content.service.js';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { env, isTest } from '../../config/env.js';
@@ -53,23 +54,32 @@ resendWebhookRouter.post('/', express.raw({ type: '*/*', limit: '256kb' }), asyn
 
 const unsubscribeLimiter = rateLimit({ windowMs: 10 * 60_000, limit: isTest ? 1000 : 30, standardHeaders: 'draft-8', legacyHeaders: false });
 
+/** Texte du dictionnaire échappé, l'adresse insérée en gras à la place de {email}. */
+const withEmail = (text: string, email: string) => escapeHtml(text).replace('{email}', `<strong>${escapeHtml(email)}</strong>`);
+
+// rien-en-dur: formulaire HTML (balises ; texte du bouton : dictionnaire)
+const confirmForm = (token: string) => `<form method="post"><input type="hidden" name="t" value="${escapeHtml(token)}"><button type="submit">${escapeHtml(textOf('api.desinscription.bouton'))}</button></form>`;
+
+// rien-en-dur: gabarit HTML de la page (balises et styles ; textes : dictionnaire)
 function page(title: string, message: string, form?: string): string {
   return `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>${escapeHtml(title)} — ${ID.brand}</title>
 <style>body{margin:0;background:${C.page};font-family:${FONT_STACK};color:${C.text}}main{max-width:480px;margin:64px auto;background:#fff;border:1px solid ${C.border};border-top:4px solid ${C.teal};border-radius:12px;padding:32px}h1{color:${C.navy};font-size:22px;margin:0 0 12px}p{line-height:1.6}button{background:${C.blue};color:#fff;border:0;border-radius:10px;padding:14px 24px;font:inherit;font-weight:700;cursor:pointer}a{color:${C.blue}}</style></head>
-<body><main><h1>${escapeHtml(title)}</h1><p>${message}</p>${form ?? ''}<p style="font-size:13px;color:${C.muted}"><a href="${escapeHtml(env.WEB_URL)}">${ID.brand}</a> — édité par ${ID.publisher}, ${ID.city}</p></main></body></html>`;
+<body><main><h1>${escapeHtml(title)}</h1><p>${message}</p>${form ?? ''}<p style="font-size:13px;color:${C.muted}"><a href="${escapeHtml(env.WEB_URL)}">${ID.brand}</a> — ${escapeHtml(textOf('api.desinscription.edite_par', { editeur: ID.publisher, ville: ID.city }))}</p></main></body></html>`;
 }
 
 export const unsubscribeRouter = Router();
 unsubscribeRouter.use(unsubscribeLimiter);
+// Hors /api : textes de la page lus dans le dictionnaire (cache rafraîchi ici)
+unsubscribeRouter.use((_req, _res, next) => void refreshContentCache(db).finally(() => next()));
 // GET : page de confirmation (les antivirus de messagerie ouvrent les liens : un GET ne désinscrit jamais)
 unsubscribeRouter.get('/', (req, res) => {
   const email = verifyUnsubscribeToken(String(req.query.t ?? ''));
-  if (!email) return res.status(400).type('html').send(page('Lien invalide', 'Ce lien de désinscription est incomplet ou invalide.'));
+  if (!email) return res.status(400).type('html').send(page(textOf('api.desinscription.lien_invalide_titre'), escapeHtml(textOf('api.desinscription.lien_invalide_texte'))));
   res.type('html').send(
     page(
-      'Se désinscrire',
-      `Ne plus recevoir les e-mails non essentiels de Wisal.ma (alertes de recherche, résumés, newsletter, offres) à l’adresse <strong>${escapeHtml(email)}</strong> ? Les e-mails liés à votre compte (codes de connexion, commandes, reçus) continueront d’arriver.`,
-      `<form method="post"><input type="hidden" name="t" value="${escapeHtml(String(req.query.t))}"><button type="submit">Confirmer la désinscription</button></form>`,
+      textOf('api.desinscription.titre'),
+      withEmail(textOf('api.desinscription.texte'), email),
+      confirmForm(String(req.query.t)),
     ),
   );
 });
@@ -77,10 +87,10 @@ unsubscribeRouter.get('/', (req, res) => {
 unsubscribeRouter.post('/', express.urlencoded({ extended: false, limit: '4kb' }), async (req, res) => {
   const token = String(req.query.t ?? (req.body as Record<string, unknown> | undefined)?.t ?? '');
   const email = verifyUnsubscribeToken(token);
-  if (!email) return res.status(400).type('html').send(page('Lien invalide', 'Ce lien de désinscription est incomplet ou invalide.'));
-  await svc.suppress(db, email, 'unsubscribe', 'Désinscription en un clic');
+  if (!email) return res.status(400).type('html').send(page(textOf('api.desinscription.lien_invalide_titre'), escapeHtml(textOf('api.desinscription.lien_invalide_texte'))));
+  await svc.suppress(db, email, 'unsubscribe', textOf('api.desinscription.un_clic'));
   await audit(db, { actorId: null, action: 'emails.unsubscribed', targetType: 'email_suppression', targetId: email, ip: req.ip });
-  res.type('html').send(page('Désinscription confirmée', `Vous ne recevrez plus d’e-mails non essentiels de Wisal.ma à l’adresse <strong>${escapeHtml(email)}</strong>.`));
+  res.type('html').send(page(textOf('api.desinscription.confirmee_titre'), withEmail(textOf('api.desinscription.confirmee_texte'), email)));
 });
 
 // ------------------------------------------------------------------ Admin : écran « E-mails »
@@ -127,7 +137,7 @@ const resendLimiter = rateLimit({
   limit: isTest ? 5 : 20,
   standardHeaders: 'draft-8',
   legacyHeaders: false,
-  message: { code: 'TOO_MANY_REQUESTS', message: 'Trop de renvois. Réessayez dans quelques minutes.' },
+  message: () => ({ code: 'TOO_MANY_REQUESTS', message: textOf('api.limite.renvois') }),
   keyGenerator: (req) => `email-resend:${req.auth?.userId ?? 'anonyme'}`,
 });
 adminEmailsRouter.post('/deliveries/:id/resend', manage, resendLimiter, validate({ params: idParams }), async (req, res) => {

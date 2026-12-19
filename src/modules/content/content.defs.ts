@@ -36,11 +36,14 @@ export const GROUPS = {
   empty: 'États vides (aucun résultat)',
   documents: 'Documents PDF (reçus, devis, bons)',
   errors: 'Messages d’erreur',
-  espace: 'Espace personnel : mes annonces',
+  espace: 'Espace personnel',
   notifications: 'Notifications',
   emails: 'E-mails (morceaux de phrases)',
   forms: 'Formulaires et filtres',
   cities: 'Pages ville',
+  history: 'Historiques (suivi des projets et des commandes)',
+  fiches: 'Fiches, panier et parcours du site',
+  api: 'Messages et documents de l’API (confirmations, exports, reçus)',
 } as const;
 export type GroupKey = keyof typeof GROUPS;
 

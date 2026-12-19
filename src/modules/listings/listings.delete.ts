@@ -9,6 +9,7 @@
  * Effets : fichiers effacés du stockage, droits retirés (outbox), revalidation immédiate du site, entrée d'audit.
  */
 import { and, count, eq, inArray, ne, sql } from 'drizzle-orm';
+import { listLabels } from '../content/content.service.js';
 import type { Db, DbOrTx } from '../../db/client.js';
 import {
   academyCourses,
@@ -41,6 +42,7 @@ export type DeletionBlocker = 'applications' | 'access_requests' | 'orders' | 'p
 export type Deletability = { deletable: boolean; blockers: DeletionBlocker[] };
 
 /** Message affiché quand la suppression est refusée : dit pourquoi et ce qui reste possible. */
+// @dictionnaire espace.annonces.liens
 const BLOCKER_TEXT: Record<DeletionBlocker, string> = {
   applications: 'des candidatures',
   access_requests: 'des demandes d’accès au dossier',
@@ -49,7 +51,8 @@ const BLOCKER_TEXT: Record<DeletionBlocker, string> = {
   registrations: 'des inscriptions',
 };
 function joinBlockers(blockers: DeletionBlocker[]): string {
-  const list = blockers.map((b) => BLOCKER_TEXT[b]);
+  const labels = listLabels('espace.annonces.liens', BLOCKER_TEXT);
+  const list = blockers.map((b) => labels[b]);
   return list.length > 1 ? `${list.slice(0, -1).join(', ')} et ${list.at(-1)}` : (list[0] ?? '');
 }
 
@@ -135,6 +138,7 @@ async function cancelUnpaidPromotionOrders(tx: DbOrTx, listingId: string): Promi
     .select({ id: promotionOrders.id, status: promotionOrders.status })
     .from(promotionOrders)
     .where(and(eq(promotionOrders.listingId, listingId), ne(promotionOrders.status, 'paid')));
+  // rien-en-dur: motif interne d'annulation d'un paiement (journal des paiements de l'équipe)
   for (const o of unpaid) await cancelPendingPayments(tx, 'promotion', o.id, 'annonce supprimée par l’annonceur');
   const pending = unpaid.filter((o) => o.status === 'pending').map((o) => o.id);
   if (pending.length) await tx.update(promotionOrders).set({ status: 'cancelled' }).where(and(inArray(promotionOrders.id, pending), eq(promotionOrders.status, 'pending')));

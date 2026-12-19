@@ -3,6 +3,7 @@
  * Conception : docs/00-decisions.md (18/12/2026 — Tags communs) et docs/rubriques/tags.md.
  */
 import { and, asc, eq, inArray, ne, or, sql, type SQL } from 'drizzle-orm';
+import { listLabels } from '../content/content.service.js';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { academyCourses, cmsPages, inspirations, listings, supplyProducts, tagLinks, tags } from '../../db/schema.js';
 import { storage } from '../../shared/storage/storage.js';
@@ -215,7 +216,7 @@ export async function autocomplete(db: Db, q: { q?: string | undefined; facet?: 
     .where(and(...where))
     .orderBy(norm ? sql`(${tags.norm} like ${`${norm}%`}) desc` : asc(tags.facet), asc(tags.facet), asc(tags.sortOrder), asc(tags.labelFr))
     .limit(q.limit);
-  return { items: rows.map((r) => ({ slug: r.slug, label: r.labelFr, labelAr: r.labelAr, facet: r.facet, facetLabel: TAG_FACETS[r.facet], usage: r.usage })) };
+  return { items: rows.map((r) => ({ slug: r.slug, label: r.labelFr, labelAr: r.labelAr, facet: r.facet, facetLabel: listLabels('option.facettes_tags', TAG_FACETS)[r.facet], usage: r.usage })) };
 }
 
 type Preview = { target: PublicTarget; id: string; slug: string; title: string; subtitle: string | null; image: string | null; kind: string | null };
@@ -321,7 +322,7 @@ export async function tagPage(db: Db, slug: string, perType: number) {
     groups[target] = { total: n, items: items.map((i) => ({ ...i, tags: chips.get(i.id) ?? [] })) };
   }
   return {
-    tag: { slug: t.slug, label: t.labelFr, labelAr: t.labelAr, description: t.description, facet: t.facet, facetLabel: TAG_FACETS[t.facet] },
+    tag: { slug: t.slug, label: t.labelFr, labelAr: t.labelAr, description: t.description, facet: t.facet, facetLabel: listLabels('option.facettes_tags', TAG_FACETS)[t.facet] },
     total,
     indexable: total >= TAG_PAGE_MIN_CONTENT,
     groups,
@@ -398,7 +399,7 @@ export async function adminList(db: Db, q: { facet?: TagFacet | undefined; statu
     .offset((q.page - 1) * q.pageSize);
   const [{ total }] = (await db.select({ total: sql<number>`count(*)::int` }).from(tags).where(cond)) as [{ total: number }];
   return {
-    items: rows.map((r) => ({ ...r.t, facetLabel: TAG_FACETS[r.t.facet], usage: r.usage, usageTotal: Object.values(r.usage).reduce((a, b) => a + b, 0), mergedInto: r.mergedInto })),
+    items: rows.map((r) => ({ ...r.t, facetLabel: listLabels('option.facettes_tags', TAG_FACETS)[r.t.facet], usage: r.usage, usageTotal: Object.values(r.usage).reduce((a, b) => a + b, 0), mergedInto: r.mergedInto })),
     total,
     page: q.page,
     pageSize: q.pageSize,

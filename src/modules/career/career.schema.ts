@@ -7,6 +7,7 @@ import { tagQueryParam, tagSlugsInput } from '../tags/tags.schema.js';
  * (voir docs/rubriques/career.md). Les offres sont des annonces `listings` (rubrique career) :
  * transaction = type de contrat, category = métier, price = salaire minimum.
  */
+// @taxonomie career.contract
 export const CONTRACT_TYPES = {
   cdi: 'CDI',
   cdd: 'CDD',
@@ -16,6 +17,7 @@ export const CONTRACT_TYPES = {
   internship: 'Stage',
 } as const;
 
+// @taxonomie career.profession
 export const PROFESSIONS = {
   dentist: 'Chirurgien-dentiste',
   orthodontist: 'Orthodontiste',
@@ -30,6 +32,7 @@ export const PROFESSIONS = {
   other: 'Autre métier',
 } as const;
 
+// @dictionnaire option.experience
 export const EXPERIENCE_LEVELS = {
   student: 'Étudiant(e) / stage',
   junior: 'Débutant(e) (0 à 2 ans)',
@@ -37,10 +40,13 @@ export const EXPERIENCE_LEVELS = {
   senior: 'Expert(e) (8 ans et plus)',
 } as const;
 
+// @dictionnaire option.horaires
 export const SCHEDULES = { full_time: 'Temps plein', part_time: 'Temps partiel' } as const;
 
+// @dictionnaire option.periode_salaire
 export const SALARY_PERIODS = { month: 'par mois', day: 'par jour', percent: '% des honoraires (rétrocession)' } as const;
 
+// @dictionnaire option.specialites
 export const SPECIALTIES = {
   general: 'Omnipratique',
   orthodontics: 'Orthodontie',
@@ -53,8 +59,10 @@ export const SPECIALTIES = {
   surgery: 'Chirurgie orale',
 } as const;
 
+// @dictionnaire option.langues
 export const LANGUAGES = { fr: 'Français', ar: 'Arabe', amz: 'Amazigh', en: 'Anglais', es: 'Espagnol' } as const;
 
+// @dictionnaire option.avantages
 export const BENEFITS = {
   health_insurance: 'Mutuelle / assurance maladie',
   transport: 'Prime de transport',
@@ -64,6 +72,7 @@ export const BENEFITS = {
   flexible_hours: 'Horaires aménageables',
 } as const;
 
+// @dictionnaire statut.candidature
 export const APPLICATION_STATUSES = {
   submitted: 'Envoyée',
   viewed: 'Vue par le recruteur',
@@ -75,6 +84,7 @@ export const APPLICATION_STATUSES = {
   withdrawn: 'Retirée',
 } as const;
 
+// @taxonomie campus.event_kind
 export const CAMPUS_EVENT_KINDS = { fair: 'Salon / forum', open_day: 'Journée portes ouvertes', congress: 'Congrès / journée scientifique', workshop: 'Atelier', other: 'Autre' } as const;
 
 const keys = <T extends Record<string, string>>(o: T) => Object.keys(o) as [keyof T & string, ...(keyof T & string)[]];

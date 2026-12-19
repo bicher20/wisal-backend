@@ -1,4 +1,5 @@
 import { deleteCourse } from '../listings/listings.delete.js';
+import { listLabels, refreshContentCache } from '../content/content.service.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { db } from '../../db/client.js';
@@ -34,8 +35,9 @@ import { termLabels } from '../taxonomy/taxonomy.cache.js';
 export const academyRouter = Router();
 
 academyRouter.get('/meta', async (_req, res) => {
+  await refreshContentCache(db);
   res.set('Cache-Control', 'public, max-age=300');
-  res.json({ themes: termLabels('academy.theme', THEMES), formats: FORMATS, audiences: AUDIENCES, levels: LEVELS, languages: LANGUAGES, cities: await svc.upcomingCities(db) });
+  res.json({ themes: termLabels('academy.theme', THEMES), formats: listLabels('option.format_formation', FORMATS), audiences: listLabels('option.public_formation', AUDIENCES), levels: listLabels('option.niveau_formation', LEVELS), languages: listLabels('option.langue_formation', LANGUAGES), cities: await svc.upcomingCities(db) });
 });
 
 academyRouter.get('/courses', validate({ query: catalogQuery }), async (req, res) => {

@@ -2,7 +2,7 @@ import { cachedTerms } from '../taxonomy/taxonomy.cache.js';
 import { Router } from 'express';
 import multer from 'multer';
 import PDFDocument from 'pdfkit';
-import { listItems, textOf } from '../content/content.service.js';
+import { listItems, listLabels, refreshContentCache, textOf } from '../content/content.service.js';
 import { and, count, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../../db/client.js';
@@ -45,6 +45,12 @@ const fileUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize:
 const id = z.object({ id: z.uuid() });
 const orgParams = z.object({ orgId: z.uuid() });
 
+/** Teintiers : nom modifiable (Libellés et listes), teintes fixées par le code. */
+function shadeSystems() {
+  const names = listLabels('option.teintier_labo', Object.fromEntries(Object.entries(SHADE_SYSTEMS).map(([k, v]) => [k, v.label as string])));
+  return Object.fromEntries(Object.entries(names).map(([k, label]) => [k, { ...SHADE_SYSTEMS[k as keyof typeof SHADE_SYSTEMS], label }]));
+}
+
 /** Libellés et ordre des types de travaux : taxonomie (écran « Catégories » de l'admin) ; règles (dents) : code. */
 function labWorkMeta() {
   const terms = cachedTerms('lab.work');
@@ -54,12 +60,13 @@ function labWorkMeta() {
   return { workCategories, workTypes };
 }
 
-labRouter.get('/meta', (_req, res) => {
+labRouter.get('/meta', async (_req, res) => {
+  await refreshContentCache(db);
   res.json({
     ...labWorkMeta(),
-    materials: MATERIALS,
-    shadeSystems: SHADE_SYSTEMS,
-    statuses: ORDER_STATUSES,
+    materials: listLabels('option.materiaux_labo', MATERIALS),
+    shadeSystems: shadeSystems(),
+    statuses: listLabels('statut.bon_labo', ORDER_STATUSES),
     teeth: { permanent: PERMANENT_TEETH, deciduous: DECIDUOUS_TEETH },
     // Liste unique des villes (Libellés et listes > Villes proposées)
     cities: listItems('villes').map((c) => c.label),

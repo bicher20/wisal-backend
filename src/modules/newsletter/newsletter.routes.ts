@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto';
+import { textOf } from '../content/content.service.js';
 import { Router } from 'express';
 import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -35,7 +36,7 @@ newsletterRouter.post('/subscribe', authLimiter, validate({ body: z.strictObject
     });
   }
   // Même réponse dans tous les cas (pas d'énumération des adresses)
-  res.status(202).json({ message: 'Vérifiez votre boîte email pour confirmer votre inscription.' });
+  res.status(202).json({ message: textOf('api.newsletter.verifier') });
 });
 
 newsletterRouter.post('/confirm', validate({ body: z.strictObject({ token: z.string().min(10).max(100) }) }), async (req, res) => {
@@ -45,11 +46,11 @@ newsletterRouter.post('/confirm', validate({ body: z.strictObject({ token: z.str
     .where(and(eq(newsletterSubscribers.confirmTokenHash, hashToken(`nl:${req.body.token}`)), eq(newsletterSubscribers.status, 'pending')))
     .returning({ id: newsletterSubscribers.id });
   if (!s) throw AppError.badRequest('INVALID_TOKEN', 'Lien de confirmation invalide ou déjà utilisé.');
-  res.json({ message: 'Inscription confirmée. Merci !' });
+  res.json({ message: textOf('api.newsletter.confirmee') });
 });
 
 newsletterRouter.post('/unsubscribe', validate({ body: z.strictObject({ email, token: z.string().min(10).max(100) }) }), async (req, res) => {
   if (!safeEqual(req.body.token, unsubscribeToken(req.body.email))) throw AppError.badRequest('INVALID_TOKEN', 'Lien de désinscription invalide.');
   await db.update(newsletterSubscribers).set({ status: 'unsubscribed', unsubscribedAt: new Date() }).where(sql`lower(${newsletterSubscribers.email}) = ${req.body.email}`);
-  res.json({ message: 'Vous êtes désinscrit(e).' });
+  res.json({ message: textOf('api.newsletter.desinscrit') });
 });

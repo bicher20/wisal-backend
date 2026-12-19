@@ -1,4 +1,5 @@
 import { resolveStaffTags, setContentTags, tagFilterConditions, tagsOfOne } from '../tags/tags.service.js';
+import { textOf } from '../content/content.service.js';
 import { and, desc, eq, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { cmsPages, mediaArticleMeta, mediaCategories, users } from '../../db/schema.js';
@@ -131,7 +132,7 @@ export async function getArticle(db: Db, type: ArticleType, slug: string) {
     id: p.page.id,
     sources: (p.meta?.sources as Source[] | undefined) ?? [],
     featured: p.meta?.featured ?? false,
-    author: p.authorFirst ? { name: `${p.authorFirst} ${p.authorLast ?? ''}`.trim() } : { name: 'Rédaction Wisal' },
+    author: p.authorFirst ? { name: `${p.authorFirst} ${p.authorLast ?? ''}`.trim() } : { name: textOf('api.media.redaction') },
     readingMinutes: readingMinutes(blocks),
     faq,
     publishedAt: p.page.publishedAt,

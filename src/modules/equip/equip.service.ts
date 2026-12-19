@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { listLabels, textOf } from '../content/content.service.js';
 import { and, asc, count, desc, eq, ilike, inArray, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { equipCategories, productPhotos, products, users, type Product } from '../../db/schema.js';
@@ -9,7 +10,7 @@ import { audit } from '../audit/audit.service.js';
 import { enqueueTuples, userRef } from '../authz/authz.service.js';
 import { productDeletability } from '../listings/listings.delete.js';
 import { createLead, type GuestContact } from '../leads/leads.service.js';
-import { CONDITIONS } from './equip.schema.js';
+import { CONDITIONS, PRICE_MODES } from './equip.schema.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { processImage } from '../uploads/images.js';
@@ -191,11 +192,12 @@ export async function compare(db: Db, ids: string[]) {
   const ctx = await pricingCtx(db);
   const ordered = ids.map((id) => rows.find((r) => r.id === id)!);
   const keys = [...new Set(ordered.flatMap((p) => Object.keys(p.specs as Record<string, string>)))];
+  // rien-en-dur: « key » = identifiant technique de la ligne (le site s'en sert pour traduire l'état) ; « label » = texte affiché (dictionnaire)
   const base = [
-    { key: 'Marque', values: ordered.map((p) => p.brand ?? '—') },
-    { key: 'État', values: ordered.map((p) => p.condition) },
-    { key: 'Garantie', values: ordered.map((p) => (p.warrantyMonths ? `${p.warrantyMonths} mois` : '—')) },
-    { key: 'Prix', values: ordered.map((p) => { const v = displayPrice(p, ctx); return v === null ? 'Sur devis' : `${p.priceMode === 'from' ? 'À partir de ' : ''}${v} MAD`; }) },
+    { key: 'Marque', label: textOf('api.comparateur.marque'), values: ordered.map((p) => p.brand ?? '—') },
+    { key: 'État', label: textOf('api.comparateur.etat'), values: ordered.map((p) => p.condition) },
+    { key: 'Garantie', label: textOf('api.comparateur.garantie'), values: ordered.map((p) => (p.warrantyMonths ? textOf('api.comparateur.garantie_mois', { mois: p.warrantyMonths }) : '—')) },
+    { key: 'Prix', label: textOf('api.comparateur.prix'), values: ordered.map((p) => { const v = displayPrice(p, ctx); const modes = listLabels('option.mode_prix_equipement', PRICE_MODES); return v === null ? modes.quote : `${p.priceMode === 'from' ? `${modes.from} ` : ''}${v} MAD`; }) },
   ];
   const specRows = keys.map((k) => ({ key: k, values: ordered.map((p) => (p.specs as Record<string, string>)[k] ?? '—') }));
   return {
@@ -299,6 +301,7 @@ export async function myResales(db: Db, sellerId: string) {
 export async function resaleDetail(db: Db, p: Product) {
   const photos = (await photosFor(db, [p.id])).get(p.id) ?? [];
   const specs = (p.specs ?? {}) as Record<string, string>;
+  // rien-en-dur: nom de la caractéristique enregistrée avec l'annonce (donnée affichée telle quelle)
   const year = Number(specs['Année d’achat']);
   return {
     id: p.id,
@@ -331,6 +334,7 @@ export async function updateResale(
   if (patch.categoryId) await assertCategory(db, patch.categoryId);
   const { yearOfPurchase, ...rest } = patch;
   const specs = { ...((p.specs ?? {}) as Record<string, string>) };
+  // rien-en-dur: nom de la caractéristique enregistrée avec l'annonce (donnée affichée telle quelle)
   if (yearOfPurchase !== undefined) specs['Année d’achat'] = String(yearOfPurchase);
   const backToReview = p.status === 'published' || p.status === 'pending_review';
   const [u] = await db

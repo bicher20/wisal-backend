@@ -24,6 +24,10 @@ import { EMAIL_FRAGMENT_DEFS, NOTIFICATION_DEFS } from './content.registry.notif
 import { FORM_DEFS } from './content.registry.forms.js';
 import { CATEGORY_PAGE_DEFS } from './content.registry.categories.js';
 import { MATCHING_DEFS } from './content.registry.matching.js';
+import { LISTES_DEFS } from './content.registry.listes.js';
+import { HISTORY_DEFS } from './content.registry.historiques.js';
+import { SITE_DEFS } from './content.registry.site.js';
+import { API_DEFS } from './content.registry.api.js';
 
 /** Les 12 rubriques : mêmes libellés que le site (src/lib/rubrics.ts), adresses et clés techniques inchangées. */
 const RUBRICS_DEFAULT = withHints({
@@ -207,7 +211,7 @@ export const ERROR_DEFS: TextDef[] = ERROR_MESSAGES.map((e) =>
     help: `Message montré à l’utilisateur quand l’API refuse l’action (code technique ${e.codes.join(', ')}, inchangé).${e.vars.length ? ' Les variables {…} sont remplacées par les valeurs du moment.' : ''}`,
   }),
 );
-CONTENT_DEFS.push(...MORE_DEFS, ...ESPACE_ANNONCES_DEFS, ...ERROR_DEFS, ...NOTIFICATION_DEFS, ...EMAIL_FRAGMENT_DEFS, ...FORM_DEFS);
+CONTENT_DEFS.push(...MORE_DEFS, ...ESPACE_ANNONCES_DEFS, ...ERROR_DEFS, ...NOTIFICATION_DEFS, ...EMAIL_FRAGMENT_DEFS, ...FORM_DEFS, ...LISTES_DEFS, ...HISTORY_DEFS, ...SITE_DEFS, ...API_DEFS);
 // Pages catégories (#51)
 CONTENT_DEFS.push(...CATEGORY_PAGE_DEFS);
 // Correspondance CV ↔ offres (#52)

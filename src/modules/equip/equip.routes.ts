@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { listLabels, refreshContentCache } from '../content/content.service.js';
 import { Router, type RequestHandler } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
@@ -35,7 +36,8 @@ const importUpload = multer({ storage: multer.memoryStorage(), limits: { fileSiz
 export const equipRouter = Router();
 
 equipRouter.get('/meta', async (_req, res) => {
-  res.json({ conditions: CONDITIONS, priceModes: PRICE_MODES, services: SERVICES, categories: await svc.categoryTree(db) });
+  await refreshContentCache(db);
+  res.json({ conditions: listLabels('option.etat_equipement', CONDITIONS), priceModes: listLabels('option.mode_prix_equipement', PRICE_MODES), services: listLabels('option.services_equipement', SERVICES), categories: await svc.categoryTree(db) });
 });
 
 equipRouter.get('/products', validate({ query: catalogQuery }), async (req, res) => {
