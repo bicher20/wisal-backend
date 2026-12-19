@@ -223,7 +223,7 @@ Règles : chaque **secret** se génère sur votre ordinateur avec `openssl rand 
 | `GOOGLE_GEOCODING_ENABLED` | géocodage Google côté serveur | `true` si l'API Geocoding est activée sur la clé serveur | `false` |
 | `TILES_PUBLIC_URL` | carte de secours hébergée | `https://tiles.wisal.ma/current.pmtiles` une fois la carte construite (section 15), sinon vide | vide |
 | `CMI_CLIENT_ID`, `CMI_STORE_KEY` | paiement par carte | contrat CMI du client (espace marchand) ; vides = paiement par carte désactivé | vides |
-| `CMI_GATEWAY_URL` | passerelle CMI | test : `https://testpayment.cmi.co.ma/fim/est3Dgate` ; production : URL fournie par le CMI | (test) |
+| `CMI_GATEWAY_URL` | passerelle CMI | test : `https://testpayment.cmi.co.ma/fim/est3Dgate` ; production : URL fournie par le CMI (allmedicaldental.ma utilise `https://attijari-payment.cmi.co.ma/fim/est3Dgate`, banque Attijariwafa) | (test) |
 | `CMI_TEST_MODE` | mode test | `true` jusqu'à la validation par le CMI | `true` |
 | `CMI_CALLBACK_RESPONSE` | réponse au rappel du CMI | `POSTAUTH` ou `APPROVED` selon le contrat | `POSTAUTH` |
 | `BACKUP_AGE_RECIPIENTS` | **clé publique** de chiffrement des sauvegardes (`age1…`) | section 13.1 ; **jamais la clé privée** | `age1factice…` |
@@ -264,6 +264,15 @@ Build-time Arguments : `NEXT_PUBLIC_API_URL=https://api.wisal.ma`, `NEXT_PUBLIC_
 ### 8.4 Google (connexion)
 
 Google Cloud → Identifiants → client OAuth « Web » → **Origines JavaScript autorisées** : `https://wisal.ma`, `https://www.wisal.ma`, `http://localhost:3000`. Aucune URI de redirection ni secret client.
+
+### 8.5 Paiement CMI : ce qu'il faut demander à la banque
+
+Le protocole est le même que sur allmedicaldental.ma (3D Pay Hosting, `PreAuth`, empreinte SHA-512 ver3, devise 504) : aucun développement supplémentaire.
+1. **Un magasin CMI dédié à wisal.ma** (nouveau `clientid` et `storekey` sous le contrat ALL MEDICAL), car un magasin est validé pour un site précis ; ne pas réutiliser celui d'allmedicaldental.ma.
+2. **Les identifiants de test** (`testpayment.cmi.co.ma`) et des cartes de test, pour la recette.
+3. Confirmer la réponse attendue au rappel serveur (`POSTAUTH` ou `APPROVED`) et l'URL de production.
+4. Faire valider par la banque l'encaissement pour le compte de tiers (formations d'organismes partenaires reversées) : à défaut, désactiver le paiement en ligne de ces formations (Admin → Paramètres → Academy).
+URLs à déclarer si la banque les demande : `https://api.wisal.ma/api/payments/cmi/ok`, `…/fail`, `…/callback`.
 
 ## 9. Premier déploiement (dans cet ordre)
 
