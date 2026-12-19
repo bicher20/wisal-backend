@@ -5,7 +5,7 @@ import { db } from '../src/db/client.js';
 import { devOutbox } from '../src/shared/email/mailer.js';
 import { processOutboxBatch } from '../src/modules/outbox/outbox.processor.js';
 import { eq } from 'drizzle-orm';
-import { users } from '../src/db/schema.js';
+import { taxonomyTerms, users } from '../src/db/schema.js';
 import { enqueueTuples, PLATFORM, userRef } from '../src/modules/authz/authz.service.js';
 import { hotp, base32Decode, currentCounter } from '../src/shared/utils/totp.js';
 
@@ -24,14 +24,23 @@ export async function agent() {
   };
 }
 
+/**
+ * Catégories des catalogues (Équipement, Fournitures, Actualités) reprises par la migration : depuis #50 elles vivent dans
+ * `taxonomy_terms`, vidée par le « truncate users cascade » (colonne created_by_id). Gardées en mémoire au premier appel
+ * puis remises après chaque remise à zéro, comme les anciennes tables dédiées qui survivaient à la remise à zéro.
+ */
+let catalogTerms: (typeof taxonomyTerms.$inferSelect)[] | undefined;
+
 export async function resetDb() {
+  catalogTerms ??= await db.select().from(taxonomyTerms).where(sql`${taxonomyTerms.scheme} in ('equip.category', 'media.category') and ${taxonomyTerms.slug} not like 'test-%'`);
   await db.execute(sql`truncate table email_usage, email_suppressions, geo_usage, neighborhoods, lab_order_messages, lab_order_events, lab_orders, lab_profile_photos, lab_profiles, campus_events, promotion_exposures, listing_promotions, email_deliveries, staff_notification_reads, staff_notifications, ad_campaigns, newsletter_subscribers, saved_searches, messages, conversations, staff_role_members, staff_roles, staff_grants, cms_page_versions, cms_pages, cms_menus, email_templates, trusted_devices, recovery_codes, product_photos, products, document_access_logs, documents, access_requests, reports, favorites, listing_photos, listings, notifications, lead_events, leads, lead_routing_rules, audit_logs, credit_transactions, memberships, organizations, otp_codes, sessions, settings, outbox, users restart identity cascade`);
   await db.execute(sql`delete from lead_stages where is_system = false`);
   await db.execute(sql`delete from lead_lost_reasons where is_system = false`);
-  // Catégories Équipement, Fournitures, Actualités : termes de la taxonomie depuis #50
-  await db.execute(sql`delete from taxonomy_terms where scheme in ('equip.category', 'media.category') and slug like 'test-%' and parent_id is not null`);
-  await db.execute(sql`delete from taxonomy_terms where scheme in ('equip.category', 'media.category') and slug like 'test-%'`);
-  await db.execute(sql`update taxonomy_terms set extra = extra - 'coefficient' where scheme = 'equip.category'`);
+  // Catégories Équipement et Actualités : termes de la taxonomie depuis #50 (voir catalogTerms)
+  await db.execute(sql`delete from taxonomy_terms where scheme in ('equip.category', 'media.category') and parent_id is not null`);
+  await db.execute(sql`delete from taxonomy_terms where scheme in ('equip.category', 'media.category')`);
+  const rows = [...catalogTerms].sort((x, y) => Number(Boolean(x.parentId)) - Number(Boolean(y.parentId)));
+  for (const r of rows) await db.insert(taxonomyTerms).values({ ...r, createdById: null, mergedIntoId: null, extra: {} }).onConflictDoNothing();
   devOutbox.length = 0;
 }
 

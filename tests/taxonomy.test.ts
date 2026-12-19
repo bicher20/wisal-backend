@@ -7,7 +7,11 @@ import { seedVocabulary } from './vocab.js';
 
 beforeEach(async () => {
   await resetDb();
-  await db.execute(sql`truncate tags, taxonomy_terms, crm_labels cascade`);
+  await db.execute(sql`truncate tags, crm_labels cascade`);
+  // Catégories des catalogues (Équipement, Fournitures, Actualités) gardées : produits et articles y sont rattachés (#50)
+  await db.execute(sql`update taxonomy_terms set merged_into_id = null where scheme not in ('equip.category', 'supply.category', 'media.category')`);
+  await db.execute(sql`delete from taxonomy_terms where parent_id is not null and scheme not in ('equip.category', 'supply.category', 'media.category')`);
+  await db.execute(sql`delete from taxonomy_terms where scheme not in ('equip.category', 'supply.category', 'media.category')`);
   await seedVocabulary();
 });
 
@@ -39,7 +43,9 @@ describe('Taxonomie : catégories gérées sans code', () => {
     const editor = await staffAgent('redaction@wisal.ma', 'editor');
     const all = await editor.get('/api/admin/taxonomy').expect(200);
     expect(all.body.schemes.map((s: { key: string }) => s.key)).toContain('immo.category');
-    expect(all.body.dedicated.map((d: { rubric: string }) => d.rubric)).toEqual(['equip', 'supply', 'media']);
+    // #50 : plus de table dédiée, les catalogues sont des listes de la taxonomie
+    expect(all.body.dedicated).toEqual([]);
+    expect(all.body.schemes.map((s: { key: string }) => s.key)).toEqual(expect.arrayContaining(['equip.category', 'supply.category', 'media.category']));
   });
 
   it('créer une catégorie : visible dans /meta, acceptée par le formulaire ; renommer ; archiver la retire des formulaires', async () => {

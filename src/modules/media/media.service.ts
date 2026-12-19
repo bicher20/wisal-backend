@@ -164,7 +164,8 @@ export async function listCategories(db: Db) {
     .from(mediaCategories)
     .leftJoin(mediaArticleMeta, eq(mediaArticleMeta.categoryId, mediaCategories.id))
     .leftJoin(cmsPages, and(eq(cmsPages.id, mediaArticleMeta.pageId), isPublished))
-    .groupBy(mediaCategories.id)
+    // Vue (taxonomie, #50) : pas de clé primaire, toutes les colonnes lues sont regroupées
+    .groupBy(mediaCategories.id, mediaCategories.slug, mediaCategories.name, mediaCategories.description, mediaCategories.sortOrder)
     .orderBy(mediaCategories.sortOrder, mediaCategories.name);
 }
 
