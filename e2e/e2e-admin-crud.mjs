@@ -197,6 +197,21 @@ async function tab(name) {
   );
 }
 
+/** Clic DOM sur un élément visible repéré par un sélecteur (robuste aux animations des tiroirs et des fenêtres). */
+async function clickSel(sel) {
+  await page.waitForFunction(
+    (sel) => {
+      const el = [...document.querySelectorAll(sel)].find((x) => x.offsetParent !== null && !x.disabled);
+      if (!el) return false;
+      el.click();
+      return true;
+    },
+    { timeout: 60000, polling: 500 },
+    sel,
+  );
+  await sleep(300);
+}
+
 /** Choix d'un segment (Produits / Corbeille…) : clic répété jusqu'à la sélection effective. */
 async function segment(name) {
   await page.waitForFunction(
@@ -560,7 +575,7 @@ try {
   const exportCsv = async (selector) => {
     rmSync(DL, { recursive: true, force: true });
     mkdirSync(DL, { recursive: true });
-    await (await page.waitForSelector(selector, { visible: true })).click();
+    await clickSel(selector);
     await until(() => readdirSync(DL).some((f) => f.endsWith('.csv')), `CSV ${selector}`, 60);
     await sleep(300);
     return readFileSync(path.join(DL, readdirSync(DL).find((f) => f.endsWith('.csv'))), 'utf8');
@@ -688,7 +703,7 @@ try {
     const name = `Autoclave classe B E2E ${tag}`;
     const catName = psql(`select name from equip_categories where parent_id is not null and active order by position limit 1`);
     await page.goto(ADMIN + '/equip/produits', { waitUntil: 'domcontentloaded' });
-    await (await page.waitForSelector('[data-testid="new-resale"]', { visible: true })).click();
+    await clickSel('[data-testid="new-resale"]');
     await waitText('Praticien vendeur');
     await choose('Praticien vendeur', practitioner.email, practitioner.email);
     await choose('Catégorie', catName, catName);
@@ -706,22 +721,22 @@ try {
     if (psql(`select seller_id from products where id = ${q(pid)}`) !== practitioner.id) throw new Error('catalogue : vendeur inattendu');
     ok('catalogue : revente créée au nom du praticien et envoyée en vérification');
     await page.goto(ADMIN + '/equip/produits', { waitUntil: 'domcontentloaded' });
-    await (await page.waitForSelector(`[data-testid="trash-${pid}"]`, { visible: true })).click();
+    await clickSel(`[data-testid="trash-${pid}"]`);
     await confirmModal('Mettre à la corbeille');
     await until(() => psql(`select status from products where id = ${q(pid)}`) === 'archived', 'produit à la corbeille');
     await segment('Corbeille');
-    await (await page.waitForSelector(`[data-testid="restore-${pid}"]`, { visible: true })).click();
+    await clickSel(`[data-testid="restore-${pid}"]`);
     await until(() => psql(`select status from products where id = ${q(pid)}`) === 'pending_review', 'produit restauré');
     ok('catalogue : Équipement — corbeille puis restauration au statut d’origine');
     const sname = `Gants nitrile E2E ${tag}`;
     const sid = psql(`insert into supply_products (slug, name, status) values (${q('gants-' + tag)}, ${q(sname)}, 'active') returning id`).split('\n')[0];
     await page.goto(ADMIN + '/supply/produits', { waitUntil: 'domcontentloaded' });
     await clickText('a', sname);
-    await (await page.waitForSelector('[data-testid="supply-trash"]', { visible: true })).click();
+    await clickSel('[data-testid="supply-trash"]');
     await confirmModal('Mettre à la corbeille');
     await until(() => psql(`select count(*) from content_trash where target_id = ${q(sid)}`) === '1', 'produit Fournitures à la corbeille');
     await segment('Corbeille');
-    await (await page.waitForSelector(`[data-testid="supply-restore-${sid}"]`, { visible: true })).click();
+    await clickSel(`[data-testid="supply-restore-${sid}"]`);
     await until(() => psql(`select status from supply_products where id = ${q(sid)}`) === 'active', 'produit Fournitures restauré');
     await shot('catalogue-2-fournitures');
     ok('catalogue : Fournitures — corbeille au lieu de la suppression définitive, restauration');
@@ -733,12 +748,12 @@ try {
     const eid = psql(`insert into campus_events (slug, title, kind, description, city, starts_at, status) values (${q('forum-' + tag)}, ${q(title)}, 'fair', 'Rencontres entre étudiants et cabinets recruteurs.', 'Rabat', now() + interval '20 days', 'published') returning id`).split('\n')[0];
     await page.goto(ADMIN + '/career', { waitUntil: 'domcontentloaded' });
     await pageTab('Événements Campus');
-    await (await page.waitForSelector(`[data-testid="event-trash-${eid}"]`, { visible: true })).click();
+    await clickSel(`[data-testid="event-trash-${eid}"]`);
     await confirmModal('Mettre à la corbeille');
     await until(() => psql(`select status from campus_events where id = ${q(eid)}`) === 'archived', 'événement à la corbeille');
     if (psql(`select count(*) from content_trash where target_id = ${q(eid)}`) !== '1') throw new Error('campus : pas dans la corbeille');
     ok('campus : événement à la corbeille (plus de suppression définitive)');
-    await (await page.waitForSelector(`[data-testid="event-restore-${eid}"]`, { visible: true })).click();
+    await clickSel(`[data-testid="event-restore-${eid}"]`);
     await until(() => psql(`select status from campus_events where id = ${q(eid)}`) === 'published', 'événement restauré');
     await shot('campus-restaure');
     ok('campus : restauré');
