@@ -77,6 +77,8 @@ export const users = pgTable(
     termsAcceptedAt: timestamp('terms_accepted_at', { withTimezone: true }),
     /** Versions acceptées, ex. « conditions:v3;confidentialite:v2 » (« brouillon » tant que le texte n'est pas publié). */
     termsVersion: text('terms_version'),
+    /** Donnée d'exemple (démo client) : badge « Exemple », supprimée par `seed:demo -- --supprimer` ou depuis l'admin. */
+    isExample: boolean('is_example').notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -189,6 +191,8 @@ export const organizations = pgTable(
     verifiedAt: timestamp('verified_at', { withTimezone: true }),
     verifiedById: uuid('verified_by_id'),
     rejectionReason: text('rejection_reason'),
+    /** Donnée d'exemple (démo client) : badge « Exemple », supprimée par `seed:demo -- --supprimer` ou depuis l'admin. */
+    isExample: boolean('is_example').notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -399,6 +403,8 @@ export const leads = pgTable(
     escalatedAt: timestamp('escalated_at', { withTimezone: true }),
     closedAt: timestamp('closed_at', { withTimezone: true }),
     invoicedAt: timestamp('invoiced_at', { withTimezone: true }),
+    /** Donnée d'exemple (démo client) : badge « Exemple », supprimée par `seed:demo -- --supprimer` ou depuis l'admin. */
+    isExample: boolean('is_example').notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -530,6 +536,8 @@ export const listings = pgTable(
     moderatedById: uuid('moderated_by_id'),
     viewsCount: integer('views_count').notNull().default(0),
     contactsCount: integer('contacts_count').notNull().default(0),
+    /** Donnée d'exemple (démo client) : badge « Exemple », supprimée par `seed:demo -- --supprimer` ou depuis l'admin. */
+    isExample: boolean('is_example').notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -721,6 +729,8 @@ export const products = pgTable(
     source: productSource('source').notNull().default('wisal'),
     externalId: text('external_id'),
     featured: boolean('featured').notNull().default(false),
+    /** Donnée d'exemple (démo client) : badge « Exemple », supprimée par `seed:demo -- --supprimer` ou depuis l'admin. */
+    isExample: boolean('is_example').notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -778,6 +788,8 @@ export const cmsPages = pgTable(
     version: integer('version').notNull().default(1),
     authorId: uuid('author_id'),
     updatedById: uuid('updated_by_id'),
+    /** Donnée d'exemple (démo client) : badge « Exemple », supprimée par `seed:demo -- --supprimer` ou depuis l'admin. */
+    isExample: boolean('is_example').notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

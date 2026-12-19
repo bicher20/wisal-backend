@@ -23,7 +23,7 @@ import {
   assistSchema,
   BENEFITS,
   CAMPUS_EVENT_KINDS,
-  campusEventBase,
+  campusEventPatch,
   campusEventSchema,
   CONTRACT_TYPES,
   createJobSchema,
@@ -334,7 +334,7 @@ adminCampusRouter.post('/events', validate({ body: campusEventSchema }), async (
   res.status(201).json(e);
 });
 
-adminCampusRouter.patch('/events/:id', validate({ params: idParams, body: campusEventBase.partial() }), async (req, res) => {
+adminCampusRouter.patch('/events/:id', validate({ params: idParams, body: campusEventPatch }), async (req, res) => {
   const [e] = await db.update(campusEvents).set(req.body).where(eq(campusEvents.id, String(req.params.id))).returning();
   if (!e) throw AppError.notFound('Événement introuvable.');
   if (e.endsAt && e.endsAt < e.startsAt) throw AppError.badRequest('INVALID_DATES', 'La fin doit suivre le début.');

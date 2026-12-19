@@ -139,6 +139,7 @@ function card(p: Product, ctx: CardCtx) {
   const img = ctx.images.get(p.id)?.[0];
   return {
     id: p.id,
+    isExample: p.isExample,
     slug: p.slug,
     name: p.name,
     brand: p.brand,

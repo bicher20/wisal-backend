@@ -228,6 +228,11 @@ export const campusEventBase = z.strictObject({
     externalUrl: z.url({ protocol: /^https?$/ }).max(500).optional(),
     status: z.enum(['draft', 'published', 'archived']).default('draft'),
   });
+/**
+ * Modification partielle : aucun champ par défaut réappliqué. Avec `campusEventBase.partial()`, le statut par défaut
+ * (« draft ») était réécrit à chaque modification : changer le titre dépubliait l'événement (trouvé par l'e2e CRUD).
+ */
+export const campusEventPatch = campusEventBase.extend({ status: z.enum(['draft', 'published', 'archived']) }).partial();
 export const campusEventSchema = campusEventBase.superRefine((v, ctx) => {
     if (v.endsAt && v.endsAt < v.startsAt) ctx.addIssue({ code: 'custom', path: ['endsAt'], message: 'La fin doit suivre le début.' });
   });

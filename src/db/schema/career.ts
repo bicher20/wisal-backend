@@ -142,6 +142,8 @@ export const campusEvents = pgTable(
     externalUrl: text('external_url'),
     status: campusEventStatus('status').notNull().default('draft'),
     createdById: uuid('created_by_id'),
+    /** Donnée d'exemple (démo client) : badge « Exemple », supprimée par `seed:demo -- --supprimer` ou depuis l'admin. */
+    isExample: boolean('is_example').notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

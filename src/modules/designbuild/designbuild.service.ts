@@ -63,6 +63,7 @@ function publicProfile(p: Profile, org: { name: string; verificationStatus: stri
     slug: p.slug,
     name: org.name,
     verified: org.verificationStatus === 'approved',
+    isExample: p.isExample,
     rubrics: p.rubrics,
     headline: p.headline,
     services: p.services,
@@ -707,6 +708,7 @@ export async function moderateProfile(db: Db, staffId: string, profileId: string
 function publicInspiration(i: typeof inspirations.$inferSelect) {
   return {
     id: i.id,
+    isExample: i.isExample,
     slug: i.slug,
     rubric: i.rubric,
     title: i.title,

@@ -142,6 +142,13 @@ transferRouter.post('/my-listings/:id/renew', requireAuth, validate({ params: id
   res.json(await listingsSvc.renewListing(db, l, req.auth!.userId));
 });
 
+/** Retrait de l'annonce par le cédant (comme Immo et Emploi) : elle disparaît du site, de la recherche et du plan du site. */
+transferRouter.post('/my-listings/:id/archive', requireAuth, validate({ params: idParams }), async (req, res) => {
+  const l = await loadEditable(String(req.params.id), req.auth!.userId);
+  const u = await listingsSvc.archiveListing(db, l, req.auth!.userId);
+  res.json({ id: u.id, status: u.status });
+});
+
 transferRouter.get('/my-listings/:id/access-requests', requireAuth, validate({ params: idParams }), async (req, res) => {
   const l = await loadEditable(String(req.params.id), req.auth!.userId);
   // Le cédant ne voit que les repreneurs déjà pré-qualifiés par l'équipe Wisal

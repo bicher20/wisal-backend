@@ -50,6 +50,8 @@ import { adminCrmLabelsRouter, adminTagsRouter, tagsRouter } from './modules/tag
 import { adminTaxonomyRouter, taxonomyRouter } from './modules/taxonomy/taxonomy.routes.js';
 import { adminContentRouter } from './modules/admin-content/admin-content.routes.js';
 import { adminEmailsRouter, emailAssetsRouter, resendWebhookRouter, unsubscribeRouter } from './modules/emails/emails.routes.js';
+import { adminDemoRouter } from './modules/demo/demo.routes.js';
+import { revalidateOnWrite, RUBRIC_WRITE_TAGS } from './shared/revalidate.js';
 
 export function createApp() {
   const app = express();
@@ -127,8 +129,8 @@ export function createApp() {
   api.use('/admin/transfer', adminTransferRouter);
   api.use('/files', filesRouter);
   api.use('/finance', financeRouter);
-  api.use('/equip', equipRouter);
-  api.use('/admin/equip', adminEquipRouter);
+  api.use('/equip', revalidateOnWrite(RUBRIC_WRITE_TAGS.equip), equipRouter);
+  api.use('/admin/equip', revalidateOnWrite(RUBRIC_WRITE_TAGS.equip), adminEquipRouter);
   api.use('/account', accountRouter);
   api.use('/admin/verifications', adminVerificationsRouter);
   api.use('/cms', cmsRouter);
@@ -148,11 +150,12 @@ export function createApp() {
   api.use('/promotions', promotionsRouter);
   api.use('/career', careerRouter);
   api.use('/campus', campusRouter);
-  api.use('/admin/campus', adminCampusRouter);
+  api.use('/admin/campus', revalidateOnWrite(RUBRIC_WRITE_TAGS.campus), adminCampusRouter);
   api.use('/admin/career', adminCareerRouter);
-  api.use('/academy', academyRouter);
-  api.use('/admin/academy', adminAcademyRouter);
-  api.use('/lab', labRouter);
+  api.use('/admin/demo-data', adminDemoRouter);
+  api.use('/academy', revalidateOnWrite(RUBRIC_WRITE_TAGS.academy), academyRouter);
+  api.use('/admin/academy', revalidateOnWrite(RUBRIC_WRITE_TAGS.academy), adminAcademyRouter);
+  api.use('/lab', revalidateOnWrite(RUBRIC_WRITE_TAGS.lab), labRouter);
   api.use('/admin/lab', adminLabRouter);
   // Géo : quartiers (PostGIS) puis adresses et cartes (Google d'abord, bascule vers la carte Wisal) sur le même préfixe.
   // Admin : les réglages cartes (droit can_access_admin) passent avant les contours de quartiers (droit can_edit_content).
@@ -160,12 +163,12 @@ export function createApp() {
   api.use('/geo', geocodingRouter);
   api.use('/admin/geo', adminGeocodingRouter);
   api.use('/admin/geo', adminGeoRouter);
-  api.use('/pros', prosRouter);
+  api.use('/pros', revalidateOnWrite(RUBRIC_WRITE_TAGS.designbuild), prosRouter);
   api.use('/projects', projectsRouter);
   api.use('/inspirations', inspirationsRouter);
-  api.use('/admin/designbuild', adminDesignBuildRouter);
+  api.use('/admin/designbuild', revalidateOnWrite(RUBRIC_WRITE_TAGS.designbuild), adminDesignBuildRouter);
   api.use('/supply', supplyRouter);
-  api.use('/admin/supply', adminSupplyRouter);
+  api.use('/admin/supply', revalidateOnWrite(RUBRIC_WRITE_TAGS.supply), adminSupplyRouter);
   api.use('/payments', paymentsRouter);
   api.use('/admin/payments', adminPaymentsRouter);
   api.use('/seo', seoRouter);

@@ -22,7 +22,7 @@
     "authz:bootstrap": "tsx scripts/authz-bootstrap.ts",
     "authz:transform": "fga model transform --file authz/model.fga > authz/model.json",
     "admin:create": "tsx scripts/create-super-admin.ts",
-    "seed:demo": "tsx scripts/seed-demo.ts",
+    "seed:demo": "tsx scripts/seed-demo-client.ts",
     "seed:legal": "tsx scripts/seed-legal.ts",
     "seed:media": "tsx scripts/seed-media.ts",
     "seed:fictif-dev": "tsx scripts/seed-fictif.ts"

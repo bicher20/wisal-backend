@@ -503,6 +503,14 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Aperçu avant enregistrement** (ordinateur et mobile 390 px) : page `/apercu` du site, blocs validés et nettoyés par l'API avec la session du rédacteur (un visiteur n'y voit rien). Droit `can_edit_content` (rôle rédacteur) ; journal d'audit.
 - Reprise à l'identique (migration `contenu_seed`) : captures avant/après identiques à 390 et 1440 px ; LCP/CLS sans régression.
 
+## 18/12/2026 — Données d'exemple « démo client » (Marouane)
+
+- **3 à 5 exemples par catégorie dans chaque rubrique** (tests et démonstration au client) : `npm run seed:demo` (`scripts/seed-demo-client.ts`, contenus dans `scripts/demo-client/`), relançable sans doublon ; inventaire et contrôle dans `docs/demo-donnees-exemple.md` et `e2e/check-demo-seed.mjs`. Remplace l’ancien `seed-demo.ts` (mot de passe connu).
+- **Marquage `is_example`** sur les tables affichées (annonces, produits, formations, événements, pages CMS, laboratoires, pros, inspirations, Supply, leads, mises en avant, comptes, structures) : badge **« Exemple »** sur le site et dans l’admin ; jamais mélangé aux vraies données.
+- **Comptes** `@exemple.wisal.ma` : **aucun email n’y est jamais envoyé** (réputation d’envoi du domaine). Pas de mot de passe connu, sauf **un compte de démonstration par profil** : mot de passe aléatoire + application d’authentification (les codes de connexion par email ne peuvent pas arriver), écrits seulement dans un fichier local non versionné (`DEMO_ACCOUNTS_FILE`, droits 600).
+- **Garde-fous** : hors production, base locale uniquement ; en production, refus sauf instance de démonstration explicitement autorisée (`DEMO_DATA_ALLOWED=true`) dont les adresses ne sont pas celles du site public (wisal.ma, www, api, admin).
+- **Suppression en un clic** : `npm run seed:demo -- --supprimer` ou bouton admin « Supprimer les exemples » (super-admin, confirmation saisie « SUPPRIMER LES EXEMPLES », journal d’audit `demo.examples_purged`) ; supprime aussi photos et documents, puis revalide le site.
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.

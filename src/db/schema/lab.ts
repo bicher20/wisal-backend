@@ -30,6 +30,8 @@ export const labProfiles = pgTable(
     phone: text('phone'),
     website: text('website'),
     published: boolean('published').notNull().default(false),
+    /** Donnée d'exemple (démo client) : badge « Exemple », supprimée par `seed:demo -- --supprimer` ou depuis l'admin. */
+    isExample: boolean('is_example').notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

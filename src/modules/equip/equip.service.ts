@@ -90,6 +90,7 @@ async function categoriesFor(db: DbOrTx, ids: string[]): Promise<Map<string, Cat
 function card(p: Product, ctx: PricingCtx, photos: { small: string }[] = [], categories?: Map<string, CategoryRef>) {
   return {
     id: p.id,
+    isExample: p.isExample,
     slug: p.slug,
     name: p.name,
     brand: p.brand,
