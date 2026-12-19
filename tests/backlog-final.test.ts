@@ -264,12 +264,14 @@ async function makeListing(ownerId: string, expiresInDays = 60) {
 }
 
 describe('À la une acheté en ligne', () => {
-  it('formules non vendues tant que l’équipe n’a pas fixé de prix ; achat réservé à qui peut modifier l’annonce', async () => {
+  it('formules à prix 0 non vendues en ligne ; achat réservé à qui peut modifier l’annonce', async () => {
     const o = await owner();
     const l = await makeListing(o.id);
+    const boss = await staffAgent('sara@wisal.ma', 'super_admin');
+    // Prix 0 = non vendue en ligne (les défauts portent des prix provisoires).
+    await setSetting(db, 'promotions.offers', [{ key: 'semaine', label: '7 jours', days: 7, priceMad: 0, priority: 5 }], boss.id);
     expect((await o.get('/api/promotions/offers')).body).toMatchObject({ cardPayment: false, offers: [] });
     expect((await o.post(`/api/promotions/listings/${l.id}/buy`, { offerKey: 'semaine' })).body.code).toBe('OFFER_NOT_FOR_SALE');
-    const boss = await staffAgent('sara@wisal.ma', 'super_admin');
     await setSetting(db, 'promotions.offers', [{ key: 'semaine', label: '7 jours', days: 7, priceMad: 250, priority: 6 }], boss.id);
     expect((await o.get('/api/promotions/offers')).body).toMatchObject({ cardPayment: true, offers: [{ key: 'semaine', priceMad: 250 }] });
     const stranger = await owner();
