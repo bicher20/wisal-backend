@@ -41,6 +41,7 @@ export const MORE_DEFS: ContentDef[] = [
   text('ariane.ceder', N, 'Fil d’Ariane : page Céder mon cabinet', 'Céder mon cabinet', { max: 60, path: '/transfer/ceder' }),
   text('ariane.comparer', N, 'Fil d’Ariane : comparateur d’équipement', 'Comparer', { max: 60, path: '/equip/comparer' }),
   text('ariane.occasion', N, 'Fil d’Ariane : équipement d’occasion', 'Occasion vérifiée', { max: 60, path: '/equip/occasion' }),
+  text('ariane.demande', N, 'Fil d’Ariane : demande de financement', 'Demande', { max: 60, path: '/finance/demande' }),
   text('ariane.guides', N, 'Fil d’Ariane : guides des actualités', 'Guides', { max: 60, path: '/media/guides' }),
 
   // ------------------------------------------------------------ Listes d'options : villes, budgets
@@ -48,6 +49,7 @@ export const MORE_DEFS: ContentDef[] = [
     maxItems: 80,
     help: 'Une seule liste pour tout le site. Le code (ex. « beni-mellal ») sert d’adresse aux pages ville (/immo/ville/beni-mellal) : ne le changez pas. Renommer une ville ne renomme pas les annonces déjà publiées.',
   }),
+  list('budget.immo', O, 'Immobilier : budgets du filtre « Budget max »', 'free', money([['10000', '10 000 MAD'], ['20000', '20 000 MAD'], ['30000', '30 000 MAD'], ['1000000', '1 000 000 MAD'], ['3000000', '3 000 000 MAD']]), { valuePattern: DIGITS, path: '/immo', maxItems: 12 }),
   list('budget.equip', O, 'Équipement : budgets du filtre « Budget max »', 'free', money([['10000', '10 000 MAD'], ['50000', '50 000 MAD'], ['100000', '100 000 MAD'], ['200000', '200 000 MAD']]), { valuePattern: DIGITS, path: '/equip', maxItems: 12 }),
   list('budget.fournitures', O, 'Fournitures : budgets du filtre « Prix max »', 'free', money([['100', '100 MAD'], ['250', '250 MAD'], ['500', '500 MAD'], ['1000', '1 000 MAD'], ['2500', '2 500 MAD']]), { valuePattern: DIGITS, path: '/supply', maxItems: 12 }),
   list('budget.formation', O, 'Formation : choix du filtre « Prix »', 'free', money([['gratuit', 'Gratuites'], ['1000', 'Jusqu’à 1 000 MAD'], ['3000', 'Jusqu’à 3 000 MAD'], ['6000', 'Jusqu’à 6 000 MAD']]), {
@@ -192,6 +194,13 @@ export const MORE_DEFS: ContentDef[] = [
   text('vide.media.recherche', E, 'Actualités, recherche sans résultat', 'Aucun contenu ne correspond à votre recherche.', { max: 120, path: '/media' }),
   text('vide.media.titre', E, 'Actualités, aucun article publié', 'Les premiers articles arrivent bientôt.', { max: 120, path: '/media' }),
   text('vide.media.lien', E, 'Actualités, recherche sans résultat : lien', 'Voir tous les articles', { max: 60, path: '/media' }),
+
+  // ------------------------------------------------------------ Aménagement et Travaux (annuaire)
+  text('designbuild.total_1', S, 'Aménagement et Travaux : nombre de professionnels (un)', '{n} professionnel', { max: 40, vars: ['n'], path: '/design' }),
+  text('designbuild.total_n', S, 'Aménagement et Travaux : nombre de professionnels (plusieurs)', '{n} professionnels', { max: 40, vars: ['n'], path: '/design' }),
+  text('designbuild.inspirations', S, 'Aménagement et Travaux : titre de la galerie d’inspirations', 'Inspirations', { max: 60, path: '/design' }),
+  text('vide.designbuild.titre', E, 'Aménagement et Travaux, annuaire vide : titre', 'Aucun professionnel ne correspond encore à ces critères.', { max: 120, path: '/design' }),
+  text('vide.designbuild.texte', E, 'Aménagement et Travaux, annuaire vide : texte', 'Envoyez quand même votre demande : l’équipe Wisal cherche pour vous parmi son réseau.', { max: 300, path: '/design' }),
 
   // ------------------------------------------------------------ Documents PDF (servis par l'API)
   ...pdfDefs(),
