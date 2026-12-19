@@ -170,6 +170,10 @@ export const SETTINGS = {
       map_quota: teamCategorySchema.optional(),
       /** E-mails : seuil d'alerte du plafond Resend (jour ou mois) atteint. Absent : reprend « Résumé quotidien ». */
       email_quota: teamCategorySchema.optional(),
+      /** Automatisations (#55) : rapport hebdomadaire, échec de sauvegarde, file de modération. Absent : reprend « Résumé quotidien ». */
+      weekly_report: teamCategorySchema.optional(),
+      backup_alert: teamCategorySchema.optional(),
+      moderation_queue: teamCategorySchema.optional(),
     }),
     default: {
       new_lead: { enabled: true, recipients: [] },
@@ -178,7 +182,10 @@ export const SETTINGS = {
       daily_summary: { enabled: true, recipients: [] },
       map_quota: { enabled: true, recipients: [] },
       email_quota: { enabled: true, recipients: [] },
-    } as Record<'new_lead' | 'overdue_callback' | 'chat_message' | 'daily_summary' | 'map_quota' | 'email_quota', { enabled: boolean; recipients: string[] }>,
+      weekly_report: { enabled: true, recipients: [] },
+      backup_alert: { enabled: true, recipients: [] },
+      moderation_queue: { enabled: true, recipients: [] },
+    } as Record<'new_lead' | 'overdue_callback' | 'chat_message' | 'daily_summary' | 'map_quota' | 'email_quota' | 'weekly_report' | 'backup_alert' | 'moderation_queue', { enabled: boolean; recipients: string[] }>,
   },
   /** Nombre d'annonces « À la une » affichées au-dessus des résultats (0 = encart masqué). */
   /** Titre et description SEO par rubrique (pages d'accueil des rubriques), modifiables par la rédaction. */

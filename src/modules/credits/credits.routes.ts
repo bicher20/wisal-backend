@@ -83,7 +83,7 @@ adminCreditsRouter.post(
     }
     if (amount < 0 && (await getBalance(db, userId)) + amount < 0) throw AppError.badRequest('NEGATIVE_BALANCE', 'Le solde ne peut pas devenir négatif.');
     await addCredits(db, { userId, amount, reason: packKey ? 'purchase' : 'admin_adjustment', referenceId: `admin:${randomUUID()}`, note, channel, createdById: req.auth!.userId });
-    await notify(db, { userId, type: 'credits.updated', title: amount > 0 ? `${amount} crédit${amount > 1 ? 's' : ''} ajouté${amount > 1 ? 's' : ''} à votre compte` : 'Votre solde de crédits a été ajusté', link: '/mon-espace/credits' });
+    await notify(db, { userId, type: 'credits.updated', title: amount > 0 ? `${amount} crédit${amount > 1 ? 's' : ''} ajouté${amount > 1 ? 's' : ''} à votre compte` : 'Votre solde de crédits a été ajusté', link: '/espace/credits' });
     await audit(db, { actorId: req.auth!.userId, action: 'credits.adjusted', targetType: 'user', targetId: userId, meta: { amount, channel, packKey: packKey ?? null }, ip: req.ip });
     res.status(201).json({ balance: await getBalance(db, userId) });
   },

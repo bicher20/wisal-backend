@@ -1,8 +1,8 @@
 import { Router } from 'express';
-import { and, desc, eq, ilike, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, ilike, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../../db/client.js';
-import { listings, reports } from '../../db/schema.js';
+import { listingPrescreens, listings, reports } from '../../db/schema.js';
 import { requireAuth } from '../../shared/middlewares/auth.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
@@ -34,14 +34,16 @@ moderationRouter.get('/listings', validate({ query: listQuery }), async (req, re
     const isUuid = z.uuid().safeParse(q.q).success;
     search = or(ilike(listings.title, like), ilike(listings.city, like), ilike(listings.district, like), ilike(listings.slug, like), isUuid ? sql`${listings.id} = ${q.q}::uuid` : undefined);
   }
-  const items = await db
-    .select()
+  // File priorisée : en attente de modération, les annonces au score de pré-tri le plus élevé d'abord (automatisation #55)
+  const rows = await db
+    .select({ l: listings, prescreen: { score: listingPrescreens.score, flags: listingPrescreens.flags, checkedAt: listingPrescreens.checkedAt } })
     .from(listings)
+    .leftJoin(listingPrescreens, eq(listingPrescreens.listingId, listings.id))
     .where(and(eq(listings.status, q.status), q.rubric ? eq(listings.rubric, q.rubric) : undefined, search))
-    .orderBy(desc(listings.updatedAt))
+    .orderBy(...(q.status === 'pending_review' ? [sql`coalesce(${listingPrescreens.score}, 0) desc`, asc(listings.updatedAt)] : [desc(listings.updatedAt)]))
     .limit(q.limit)
     .offset(q.offset);
-  res.json({ items });
+  res.json({ items: rows.map((r) => ({ ...r.l, prescreen: r.prescreen?.checkedAt ? r.prescreen : null })) });
 });
 
 moderationRouter.post(

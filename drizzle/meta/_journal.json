@@ -288,6 +288,13 @@
       "when": 1797670851940,
       "tag": "0040_donnees_exemple",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797674547735,
+      "tag": "0041_automatisations",
+      "breakpoints": true
     }
   ]
 }

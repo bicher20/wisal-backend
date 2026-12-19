@@ -49,6 +49,7 @@ import { adminSupplyRouter, supplyRouter } from './modules/supply/supply.routes.
 import { adminCrmLabelsRouter, adminTagsRouter, tagsRouter } from './modules/tags/tags.routes.js';
 import { adminTaxonomyRouter, taxonomyRouter } from './modules/taxonomy/taxonomy.routes.js';
 import { adminContentRouter } from './modules/admin-content/admin-content.routes.js';
+import { adminAutomationsRouter, listingRenewRouter, notificationPreferencesRouter } from './modules/automations/automations.routes.js';
 import { adminEmailsRouter, emailAssetsRouter, resendWebhookRouter, unsubscribeRouter } from './modules/emails/emails.routes.js';
 import { adminDemoRouter } from './modules/demo/demo.routes.js';
 import { revalidateOnWrite, RUBRIC_WRITE_TAGS } from './shared/revalidate.js';
@@ -131,6 +132,8 @@ export function createApp() {
   api.use('/finance', financeRouter);
   api.use('/equip', revalidateOnWrite(RUBRIC_WRITE_TAGS.equip), equipRouter);
   api.use('/admin/equip', revalidateOnWrite(RUBRIC_WRITE_TAGS.equip), adminEquipRouter);
+  api.use('/account/notification-preferences', notificationPreferencesRouter);
+  api.use('/account/listings', listingRenewRouter);
   api.use('/account', accountRouter);
   api.use('/admin/verifications', adminVerificationsRouter);
   api.use('/cms', cmsRouter);
@@ -184,6 +187,7 @@ export function createApp() {
   // Libellés et listes du site (dictionnaire) ; /admin/content = contenus des rubriques (autre module)
   api.use('/admin/dictionary', adminDictionaryRouter);
   api.use('/admin/mediatheque', adminMediathequeRouter);
+  api.use('/admin/automations', adminAutomationsRouter);
   api.use('/admin', adminRouter);
   app.use('/api', api);
 

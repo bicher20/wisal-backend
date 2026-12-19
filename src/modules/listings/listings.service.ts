@@ -1,14 +1,11 @@
 import { tagFilterConditions } from '../tags/tags.service.js';
 import { randomUUID } from 'node:crypto';
-import { and, asc, count, desc, eq, gt, gte, ilike, inArray, lt, lte, isNull, notInArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, gte, ilike, inArray, lt, lte, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { favorites, listingPhotos, listings, memberships, organizations, reports, users, type Listing } from '../../db/schema.js';
-import { sendMail } from '../../shared/email/mailer.js';
-import { layout, escape } from '../../shared/email/templates.js';
 import { storage } from '../../shared/storage/storage.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { uniqueSlug } from '../../shared/utils/slug.js';
-import { env } from '../../config/env.js';
 import { audit } from '../audit/audit.service.js';
 import { check, enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
 import { distanceOrder, geoConditions } from '../geo/geo.service.js';
@@ -20,7 +17,6 @@ import { getSetting } from '../settings/settings.service.js';
 import { processImage } from '../uploads/images.js';
 import { revalidateListings } from './listings.revalidate.js';
 import { defaultSeed, pickFeatured, type PromotionKind } from '../promotions/promotions.service.js';
-import { renderEmailTemplate } from '../cms/cms.service.js';
 
 export const LISTING_TTL_DAYS = 60;
 export const MAX_PHOTOS = 20;
@@ -193,7 +189,7 @@ function moderateListingTx(db: Db, input: { listingId: string; decision: 'approv
       type: input.decision === 'approve' ? 'listing.published' : 'listing.rejected',
       title: input.decision === 'approve' ? 'Votre annonce est en ligne' : 'Votre annonce doit être corrigée',
       body: input.decision === 'approve' ? l.title : input.reason,
-      link: `/mon-espace/annonces/${l.id}`,
+      link: `/espace/annonces?annonce=${l.id}`,
     });
     await audit(tx, { actorId: input.actorId, action: `listing.${input.decision === 'approve' ? 'approved' : 'rejected'}`, targetType: 'listing', targetId: l.id, meta: input.reason ? { reason: input.reason } : undefined, ip: input.ip });
     return updated!;
@@ -480,7 +476,7 @@ export async function contactListing(
     partnerConsent: input.partnerConsent,
   }, { ownerId: l.ownerId });
   await db.update(listings).set({ contactsCount: sql`${listings.contactsCount} + 1` }).where(eq(listings.id, l.id));
-  await notify(db, { userId: l.ownerId, type: 'listing.contact', title: 'Nouvelle demande sur votre annonce', body: l.title, link: `/mon-espace/annonces/${l.id}` });
+  await notify(db, { userId: l.ownerId, type: 'listing.contact', title: 'Nouvelle demande sur votre annonce', body: l.title, link: `/espace/annonces?annonce=${l.id}` });
   return lead;
 }
 
@@ -542,35 +538,18 @@ export async function priceBarometer(db: Db, rubric: Rubric, minCount = 5) {
   return { minListings: minCount, items: rows };
 }
 
-/** Tâche quotidienne : rappel 7 jours avant expiration, puis expiration. */
+/**
+ * Tâche quotidienne : rappel avant expiration (automatisation « Annonce bientôt expirée », délai, canal et texte
+ * réglables dans Admin → Automatisations, renouvellement en un clic), puis expiration.
+ */
 export async function runListingLifecycle(db: Db): Promise<{ reminded: number; expired: number }> {
-  const soon = new Date(Date.now() + 7 * 24 * 3600_000);
-  const toRemind = await db
-    .select({ l: listings, email: users.email, firstName: users.firstName })
-    .from(listings)
-    .innerJoin(users, eq(users.id, listings.ownerId))
-    .where(and(eq(listings.status, 'published'), lt(listings.expiresAt, soon), isNull(listings.expiryReminderAt)))
-    .limit(500);
-  for (const r of toRemind) {
-    const subject = 'Votre annonce Wisal expire dans 7 jours';
-    const link = `${env.WEB_URL}/espace/annonces`;
-    const custom = await renderEmailTemplate(db, 'listing_expiry', { firstName: r.firstName, title: r.l.title, link });
-    await sendMail({
-      to: r.email,
-      ...(custom ?? {
-        subject,
-        html: layout(subject, `<p>Bonjour ${escape(r.firstName)},</p><p>Votre annonce « ${escape(r.l.title)} » expire bientôt. Prolongez-la en un clic pour rester visible.</p><p><a href="${link}" style="color:#1a1a1a">Prolonger mon annonce</a></p>`),
-        text: `Bonjour ${r.firstName},\nVotre annonce « ${r.l.title} » expire dans 7 jours. Prolongez-la : ${link}`,
-      }),
-      tag: 'listing_expiry',
-    });
-    await db.update(listings).set({ expiryReminderAt: new Date() }).where(eq(listings.id, r.l.id));
-  }
+  const { runRule } = await import('../automations/automations.service.js');
+  const reminded = (await runRule(db, 'listing_expiring'))?.sent ?? 0;
   const expired = await db
     .update(listings)
     .set({ status: 'expired' })
     .where(and(eq(listings.status, 'published'), lt(listings.expiresAt, new Date())))
     .returning({ id: listings.id, rubric: listings.rubric, slug: listings.slug });
   await revalidateListings(expired);
-  return { reminded: toRemind.length, expired: expired.length };
+  return { reminded, expired: expired.length };
 }

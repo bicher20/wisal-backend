@@ -234,7 +234,7 @@ Règles : chaque **secret** se génère sur votre ordinateur avec `openssl rand 
 | `COMPOSE_PROFILES` | démarre Photon (adresses de secours) | `secours`, une fois l'index importé (section 15) ; absente sinon | (absente) |
 | `GEOCODER_PROVIDER`, `GEOCODER_LANGUAGES`, `PHOTON_VERSION`, `PHOTON_JAVA_OPTS`, `PHOTON_MEMORY_LIMIT` | réglages Photon | valeurs de `env.exemple` | |
 
-Imposées par le compose (ne pas saisir) : `NODE_ENV=production`, `DATABASE_URL`, `REDIS_URL`, `OPENFGA_API_URL`, `OPENFGA_MODEL_ID` (calculé au démarrage), `WEB_URL`, `ADMIN_URL`, `API_PUBLIC_URL`, `MEDIA_PUBLIC_URL`, `CLAMAV_HOST`, `STORAGE_*`, `TRUST_PROXY_HOPS=1`, `SITE_REVALIDATE_URL=http://wisal-front:3000/api/revalidate`.
+Imposées par le compose (ne pas saisir) : `NODE_ENV=production`, `DATABASE_URL`, `REDIS_URL`, `OPENFGA_API_URL`, `OPENFGA_MODEL_ID` (calculé au démarrage), `WEB_URL`, `ADMIN_URL`, `API_PUBLIC_URL`, `MEDIA_PUBLIC_URL`, `CLAMAV_HOST`, `STORAGE_*`, `TRUST_PROXY_HOPS=1`, `SITE_REVALIDATE_URL=http://wisal-front:3000/api/revalidate`, `BACKUP_STATUS_FILE=/sauvegardes/.derniere-reussite` (worker seulement : fichier témoin de la dernière sauvegarde réussie, volume `sauvegardes` monté en lecture seule, lu par l'automatisation « Contrôle des sauvegardes »).
 
 ### 8.2 Application « wisal-front »
 
@@ -334,7 +334,8 @@ Le service **`sauvegarde`** du Compose fait chaque nuit (`BACKUP_TIME_UTC`, 03:3
 3. **chiffrement age** vers la clé publique `BACKUP_AGE_RECIPIENTS`, suppression immédiate de la version en clair ; empreintes `SHA256SUMS` ;
 4. copie **hors du serveur** (S3 compatible et/ou netcup Storage Space), puis contrôle de la copie ;
 5. rotation : 14 jours sur le serveur, 60 jours à l'extérieur (réglables) ;
-6. en cas d'échec : e-mail à `BACKUP_ALERT_EMAIL`, et service « unhealthy » dans Dokploy si aucune sauvegarde complète depuis 26 h (y compris quand **aucune** copie externe n'est configurée).
+6. en cas d'échec : e-mail à `BACKUP_ALERT_EMAIL`, et service « unhealthy » dans Dokploy si aucune sauvegarde complète depuis 26 h (y compris quand **aucune** copie externe n'est configurée) ;
+7. double contrôle par l'application : chaque jour à 9 h 10, le worker lit le fichier témoin `/sauvegardes/.derniere-reussite` (variable `BACKUP_STATUS_FILE`, imposée par le compose) et alerte l'équipe (centre de notifications + e-mail, catégorie « Alertes de sauvegarde » de Paramètres → Notifications) si la dernière réussite a plus de 26 h (réglable dans Admin → Automatisations → « Contrôle des sauvegardes »). Ce contrôle ne dépend pas de `BACKUP_ALERT_EMAIL` et prévient aussi si le service de sauvegarde s'est arrêté.
 
 Sauvegarde et restauration sont testées automatiquement (vraie base PostgreSQL, vrai age, restauration complète des bases et des fichiers) : `deploy/dokploy/tests/tester-sauvegarde.sh`.
 

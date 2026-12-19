@@ -25,6 +25,8 @@ import { callSiteRevalidate, SITE_QUEUE } from './shared/revalidate.js';
 import { logger } from './shared/utils/logger.js';
 import { CONTENT_TRASH_PURGE_JOB, registerContentJobs } from './modules/admin-content/admin-content.jobs.js';
 import { purgeExpiredTrash } from './modules/admin-content/admin-content.service.js';
+import { AUTOMATION_JOBS, registerAutomationJobs } from './modules/automations/automations.jobs.js';
+import { runCadence } from './modules/automations/automations.service.js';
 
 /**
  * Processus séparé du serveur web : emails, outbox (droits OpenFGA), et plus tard
@@ -64,6 +66,7 @@ const leadsWorker = new Worker<{ leadId?: string }>(
     if (job.name === 'geo-reassign') return reassignNeighborhoods(db);
     if (job.name === CONTENT_TRASH_PURGE_JOB) return purgeExpiredTrash(db);
     if (job.name === EMAILS_MAINTENANCE_JOB) return purgeOldPayloads(db);
+    if (job.name in AUTOMATION_JOBS) return runCadence(db, AUTOMATION_JOBS[job.name as keyof typeof AUTOMATION_JOBS]);
     if (job.name === 'payments-expire') {
       // Paiements abandonnés d'abord, puis inscriptions Academy restées sans paiement après leur délai
       const expired = await expireAbandonedPayments(db);
@@ -80,6 +83,7 @@ void registerRecurringJobs().catch((err) => logger.error({ err }, 'Planification
 void registerContentJobs().catch((err) => logger.error({ err }, 'Planification de la purge de la corbeille'));
 void registerAcademyJobs().catch((err) => logger.error({ err }, 'Planification des rappels Academy'));
 void registerEmailJobs().catch((err) => logger.error({ err }, 'Planification de la maintenance des e-mails'));
+void registerAutomationJobs().catch((err) => logger.error({ err }, 'Planification des automatisations'));
 
 let stopping = false;
 async function outboxLoop() {

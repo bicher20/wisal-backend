@@ -80,8 +80,8 @@ export function sessionCancelledEmail(p: { firstName: string; course: AcademyCou
   return { subject, html, text };
 }
 
-export function reminderEmail(p: { firstName: string; course: AcademyCourse; session: AcademySession; daysBefore: 7 | 1 }) {
-  const when = p.daysBefore === 1 ? 'demain' : 'dans une semaine';
+export function reminderEmail(p: { firstName: string; course: AcademyCourse; session: AcademySession; daysBefore: number }) {
+  const when = p.daysBefore === 1 ? 'demain' : p.daysBefore === 7 ? 'dans une semaine' : `dans ${p.daysBefore} jours`;
   const subject = `Rappel : ${p.course.title} ${when}`;
   const access = p.session.onlineUrl ? `<p>Lien de connexion : <a href="${escape(p.session.onlineUrl)}" style="color:#1a1a1a">${escape(p.session.onlineUrl)}</a></p>` : '';
   const html = layout(

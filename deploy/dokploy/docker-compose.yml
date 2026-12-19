@@ -262,9 +262,13 @@ services:
       - /tmp:size=64m
     # Démarre après l'API (qui a déjà publié le modèle) : retrouve la même version, sans rien écrire
     command: ["sh", "-c", "ids=$$(node dist/scripts/authz-sync.js) && eval \"$$ids\" && exec node dist/src/worker.js"]
-    environment: *backend-env
+    environment:
+      <<: *backend-env
+      # Automatisation « Contrôle des sauvegardes » : fichier témoin écrit par le service « sauvegarde » (lecture seule)
+      BACKUP_STATUS_FILE: /sauvegardes/.derniere-reussite
     volumes:
       - storage:/app/storage
+      - sauvegardes:/sauvegardes:ro
     # dokploy-network : pour joindre la route de revalidation du site (wisal-front)
     networks: [default, backend, dokploy-network]
     healthcheck:

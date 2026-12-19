@@ -28,7 +28,7 @@ describe('notifications de l’équipe', () => {
     expect(n).toMatchObject({ category: 'new_lead', emailOutcome: 'skipped_no_recipients', link: expect.stringMatching(/^\/crm\/leads\//) });
 
     const overview = await admin.get('/api/admin/overview');
-    expect(overview.body.notificationWarnings.map((w: { category: string }) => w.category)).toEqual(['new_lead', 'overdue_callback', 'chat_message', 'daily_summary', 'map_quota', 'email_quota']);
+    expect(overview.body.notificationWarnings.map((w: { category: string }) => w.category)).toEqual(['new_lead', 'overdue_callback', 'chat_message', 'daily_summary', 'map_quota', 'email_quota', 'weekly_report', 'backup_alert', 'moderation_queue']);
 
     const feed = await admin.get('/api/admin/team-notifications/feed');
     expect(feed.body.unread).toBe(1);

@@ -125,7 +125,7 @@ export async function createLead(db: Db, who: string | GuestContact, input: Omit
         type: 'lead.received',
         title: 'Demande bien reçue',
         body: `Référence ${l.reference}. Un conseiller Wisal vous contacte rapidement.`,
-        link: `/mon-espace/demandes`,
+        link: `/espace/demandes`,
       });
     }
     await enqueueTuples(tx, {
@@ -242,6 +242,24 @@ export async function assignLead(db: Db, input: { leadId: string; assigneeId: st
       await notify(tx, { userId: input.assigneeId, type: 'lead.assigned', title: `Lead ${lead.reference} attribué`, link: `/crm/leads/${lead.id}` });
     }
     return updated!;
+  });
+}
+
+/**
+ * Rattrapage de l'attribution (automatisation « Répartition automatique des leads ») : un lead resté sans commercial
+ * (aucune règle à sa création, règle ajoutée depuis) est attribué en tour de rôle. Renvoie le commercial, ou null.
+ */
+export async function autoAssignLead(db: Db, leadId: string): Promise<string | null> {
+  return db.transaction(async (tx) => {
+    const [lead] = await tx.select().from(leads).where(eq(leads.id, leadId)).for('update');
+    if (!lead || lead.assigneeId || lead.closedAt) return null;
+    const assigneeId = await routeAssignee(tx, lead.rubric, lead.city ?? undefined);
+    if (!assigneeId) return null;
+    await tx.update(leads).set({ assigneeId }).where(eq(leads.id, lead.id));
+    await tx.insert(leadEvents).values({ leadId: lead.id, type: 'assigned', actorId: null, meta: { from: null, to: assigneeId, auto: true } });
+    await enqueueTuples(tx, { writes: [{ user: userRef(assigneeId), relation: 'assignee', object: leadRef(lead.id) }] });
+    await notify(tx, { userId: assigneeId, type: 'lead.assigned', title: `Lead ${lead.reference} attribué`, link: `/crm/leads/${lead.id}` });
+    return assigneeId;
   });
 }
 
