@@ -197,6 +197,22 @@ async function tab(name) {
   );
 }
 
+/** Onglet de page (hors tiroir) : clic DOM répété jusqu'à ce qu'il soit actif (robuste aux rendus successifs). */
+async function pageTab(name) {
+  await page.waitForFunction(
+    (name) => {
+      const t = [...document.querySelectorAll('.ant-tabs-tab')].filter((x) => x.offsetParent !== null && !x.closest('.ant-drawer') && x.textContent.trim().startsWith(name)).at(0);
+      if (!t) return false;
+      if (t.classList.contains('ant-tabs-tab-active')) return true;
+      (t.querySelector('[role=tab]') ?? t).click();
+      return false;
+    },
+    { timeout: 60000, polling: 500 },
+    name,
+  );
+  await sleep(300);
+}
+
 // ------------------------------------------------------------------ Connexion équipe (mot de passe + code email + TOTP)
 async function login() {
   await page.goto(ADMIN + '/corbeille', { waitUntil: 'domcontentloaded' });
@@ -228,7 +244,7 @@ const historyHas = async (actions) => {
 /** Parcours d'une rubrique à annonces. */
 async function listingFlow({ rubric, adminPath, tabName, title, fill, publicPath, needsPhoto }) {
   await page.goto(ADMIN + adminPath, { waitUntil: 'domcontentloaded' });
-  if (tabName) await clickText('.ant-tabs-tab', tabName);
+  if (tabName) await pageTab(tabName);
   await clickText('button', 'Nouvelle annonce');
   await waitText('Compte de l’annonceur');
   await choose('Compte de l’annonceur', practitioner.email, practitioner.email);
@@ -288,7 +304,7 @@ async function listingFlow({ rubric, adminPath, tabName, title, fill, publicPath
 
   // Historique visible dans la fiche
   await page.goto(ADMIN + adminPath, { waitUntil: 'domcontentloaded' });
-  if (tabName) await clickText('.ant-tabs-tab', tabName);
+  if (tabName) await pageTab(tabName);
   await clickText('a', newTitle);
   await historyHas(['Créé par l’équipe', 'Modifié par l’équipe', 'Publié par l’équipe', 'Retiré du site', 'Mis à la corbeille', 'Restauré']);
   await shot(`${rubric}-4-historique`);
@@ -444,7 +460,7 @@ try {
     // Fiche d'un laboratoire modifiée et publiée par l'équipe (présentation, travaux, photo), visible sur le site
     const labName = `Laboratoire Rif E2E ${tag}`;
     await page.goto(ADMIN + '/lab', { waitUntil: 'domcontentloaded' });
-    await clickText('.ant-tabs-tab', 'Fiches (modifier)');
+    await pageTab('Fiches (modifier)');
     const search = (await page.waitForFunction(() => [...document.querySelectorAll('input[placeholder="Nom du laboratoire"]')].find((x) => x.offsetParent !== null) ?? null)).asElement();
     await search.type(`Rif E2E ${tag}`);
     await page.keyboard.press('Enter');
@@ -543,7 +559,7 @@ try {
     const meta = await (await fetch(`${process.env.API}/api/pros/meta`)).json();
     const serviceLabel = Object.values(meta.designServices)[0];
     await page.goto(ADMIN + '/design-build', { waitUntil: 'domcontentloaded' });
-    await clickText('.ant-tabs-tab', 'Fiches (gérer)');
+    await pageTab('Fiches (gérer)');
     await clickText('button', 'Nouvelle fiche');
     await waitText('Compte du professionnel');
     await choose('Compte du professionnel', proOwner.email, proOwner.email);
@@ -695,7 +711,7 @@ try {
     const title = `Forum des métiers dentaires E2E ${tag}`;
     const eid = psql(`insert into campus_events (slug, title, kind, description, city, starts_at, status) values (${q('forum-' + tag)}, ${q(title)}, 'fair', 'Rencontres entre étudiants et cabinets recruteurs.', 'Rabat', now() + interval '20 days', 'published') returning id`).split('\n')[0];
     await page.goto(ADMIN + '/career', { waitUntil: 'domcontentloaded' });
-    await clickText('.ant-tabs-tab', 'Événements Campus');
+    await pageTab('Événements Campus');
     await (await page.waitForSelector(`[data-testid="event-trash-${eid}"]`, { visible: true })).click();
     await confirmModal('Mettre à la corbeille');
     await until(() => psql(`select status from campus_events where id = ${q(eid)}`) === 'archived', 'événement à la corbeille');
@@ -744,7 +760,7 @@ try {
       ['/paiements', null, '[data-testid="export-payments"]', 'Référence'],
     ]) {
       await page.goto(ADMIN + url, { waitUntil: 'domcontentloaded' });
-      if (tabName) await clickText('.ant-tabs-tab', tabName);
+      if (tabName) await pageTab(tabName);
       const csv = await exportCsv(sel2);
       if (!csv.split('\n')[0].includes(header)) throw new Error(`export ${url} : en-tête inattendu`);
       ok(`exports : ${url}${tabName ? ` › ${tabName}` : ''}`);
