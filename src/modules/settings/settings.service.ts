@@ -47,9 +47,10 @@ export const SETTINGS = {
   'credits.packs': {
     schema: z.array(z.object({ key: z.string().regex(/^[a-z0-9_]{2,30}$/), label: z.string().min(2).max(60), credits: z.number().int().min(1).max(10_000), priceMad: z.number().int().min(0) })).max(10),
     default: [
-      { key: 'starter', label: 'Découverte', credits: 10, priceMad: 0 },
-      { key: 'pro', label: 'Pro', credits: 50, priceMad: 0 },
-      { key: 'cabinet', label: 'Cabinet', credits: 150, priceMad: 0 },
+      // Prix provisoires TTC (décision 19/12) : l'équipe Wisal les ajuste dans Admin → Paramètres.
+      { key: 'starter', label: 'Découverte', credits: 10, priceMad: 290 },
+      { key: 'pro', label: 'Pro', credits: 50, priceMad: 1190 },
+      { key: 'cabinet', label: 'Cabinet', credits: 150, priceMad: 2990 },
     ] as { key: string; label: string; credits: number; priceMad: number }[],
   },
   /** Wisal Design / Build : nombre maximum de professionnels à qui une demande peut être transmise. */
@@ -203,8 +204,9 @@ export const SETTINGS = {
       .array(z.object({ key: z.string().regex(/^[a-z0-9_]{2,30}$/), label: z.string().min(2).max(60), days: z.number().int().min(1).max(90), priceMad: z.number().int().min(0).max(100_000), priority: z.number().int().min(1).max(10) }))
       .max(6),
     default: [
-      { key: 'semaine', label: '7 jours', days: 7, priceMad: 0, priority: 5 },
-      { key: 'mois', label: '30 jours', days: 30, priceMad: 0, priority: 5 },
+      // Prix provisoires TTC (décision 19/12) : l'équipe Wisal les ajuste dans Admin → Paramètres.
+      { key: 'semaine', label: '7 jours', days: 7, priceMad: 149, priority: 5 },
+      { key: 'mois', label: '30 jours', days: 30, priceMad: 449, priority: 5 },
     ] as { key: string; label: string; days: number; priceMad: number; priority: number }[],
   },
   /** Academy : paiement par carte des formations payantes (sinon règlement direct à l'organisateur) et délais. */
