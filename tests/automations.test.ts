@@ -479,6 +479,7 @@ describe('inactive_accounts — comptes inactifs (loi 09-08)', () => {
     const sleeping = await mkUser({ lastLoginAt: ago(800 * D), createdAt: ago(900 * D) });
     const back = await mkUser({ lastLoginAt: ago(800 * D), createdAt: ago(900 * D) });
     await mkUser({ lastLoginAt: ago(10 * D) });
+    await mkUser({ lastLoginAt: ago(800 * D), createdAt: ago(900 * D), isExample: true }); // compte de démonstration : jamais touché
     expect((await runRule(db, 'inactive_accounts'))!.sent).toBe(0);
     await setRule('inactive_accounts', { channel: 'email' });
     expect((await runRule(db, 'inactive_accounts'))!.sent).toBe(2);

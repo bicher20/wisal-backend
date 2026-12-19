@@ -154,7 +154,7 @@ const inactiveAccounts: RuleRunner = {
     const rows = await db
       .select({ id: users.id, email: users.email, firstName: users.firstName, lastSeen })
       .from(users)
-      .where(and(eq(users.kind, 'customer'), eq(users.status, 'active'), sql`${lastSeen} < ${limitDate}`))
+      .where(and(eq(users.kind, 'customer'), eq(users.status, 'active'), eq(users.isExample, false), sql`${lastSeen} < ${limitDate}`))
       .limit(max);
     let sent = 0;
     for (const u of rows) {
@@ -203,9 +203,9 @@ const inactiveAccounts: RuleRunner = {
 async function weekFigures(db: Db, from: Date, to: Date) {
   const between = <T extends { getSQL: () => unknown }>(col: T) => and(gte(col as never, from), lt(col as never, to));
   const [[signups], [leadCount], [won], [orders], [paid], [emails], [conv]] = await Promise.all([
-    db.select({ n: count() }).from(users).where(and(eq(users.kind, 'customer'), between(users.createdAt))),
-    db.select({ n: count() }).from(leads).where(between(leads.createdAt)),
-    db.select({ n: count() }).from(leads).innerJoin(leadStages, eq(leadStages.id, leads.stageId)).where(and(eq(leadStages.kind, 'won'), between(leads.closedAt))),
+    db.select({ n: count() }).from(users).where(and(eq(users.kind, 'customer'), eq(users.isExample, false), between(users.createdAt))),
+    db.select({ n: count() }).from(leads).where(and(eq(leads.isExample, false), between(leads.createdAt))),
+    db.select({ n: count() }).from(leads).innerJoin(leadStages, eq(leadStages.id, leads.stageId)).where(and(eq(leadStages.kind, 'won'), eq(leads.isExample, false), between(leads.closedAt))),
     db.select({ n: count(), total: sql<number>`coalesce(sum(${supplyOrders.totalCents}), 0)::int` }).from(supplyOrders).where(and(ne(supplyOrders.status, 'cancelled'), between(supplyOrders.createdAt))),
     db.select({ n: count(), total: sql<number>`coalesce(sum(${payments.amountCents}), 0)::int` }).from(payments).where(and(eq(payments.status, 'paid'), between(payments.paidAt))),
     db.select({ n: count() }).from(emailDeliveries).where(and(inArray(emailDeliveries.status, ['sent', 'delivered', 'bounced', 'complained', 'delivery_failed']), between(emailDeliveries.createdAt))),
