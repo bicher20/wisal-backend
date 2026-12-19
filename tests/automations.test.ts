@@ -751,7 +751,7 @@ describe('API admin : e-mails supplémentaires d’une règle', () => {
     expect(p.body.email.subject).toBe('On vous attend, Salma');
     expect(p.body.email.html).toContain('offres d’emploi correspondent');
     expect(p.body.bell.body).toContain('Immobilier à Rabat');
-    expect(EMAIL_TEMPLATE_KEYS).toHaveProperty('auto_reactivation_relance');
-    expect(EMAIL_TEMPLATE_KEYS).toHaveProperty('auto_inactive_accounts_rappel');
+    expect(EMAIL_INDEX.has('auto_reactivation_relance')).toBe(true);
+    expect(EMAIL_INDEX.has('auto_inactive_accounts_rappel')).toBe(true);
   });
 });
