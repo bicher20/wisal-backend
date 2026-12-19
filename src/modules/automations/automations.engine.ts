@@ -17,7 +17,7 @@ import { cleanHtml } from '../cms/cms.schema.js';
 import { notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { getTeamConfig } from '../team-notifications/team-notifications.service.js';
-import { defaultParams, GUARDS_DEFAULT, guardsSchema, paramsSchema, PREF_KEYS, RULES_BY_KEY, tagOf, templateKeyOf, WELCOME_TIPS_DEFAULT, welcomeTipsSchema, type Channel, type PrefCategory, type RuleDef } from './automations.catalog.js';
+import { defaultParams, GUARDS_DEFAULT, guardsSchema, paramsSchema, PREF_KEYS, extraTemplateKey, RULES_BY_KEY, tagOf, templateKeyOf, WELCOME_TIPS_DEFAULT, welcomeTipsSchema, type Channel, type PrefCategory, type RuleDef } from './automations.catalog.js';
 
 export type RuleConfig = { key: string; enabled: boolean; channel: Channel; params: Record<string, unknown>; bellTitle: string; bellBody: string; customized: boolean };
 
@@ -58,10 +58,14 @@ const fill = (s: string, vars: Record<string, string>, escapeValues: boolean) =>
     return escapeValues && !k.endsWith('Html') ? escape(vars[k]!) : vars[k]!;
   });
 
-/** Modèle effectif (texte modifié dans l'admin, sinon texte par défaut du catalogue). */
-export async function effectiveTemplate(db: DbOrTx, def: RuleDef): Promise<{ subject: string; body: string; customized: boolean } | null> {
-  const [t] = await db.select().from(emailTemplates).where(eq(emailTemplates.key, templateKeyOf(def)));
+/** Modèle effectif (texte modifié dans l'admin, sinon texte par défaut du catalogue) ; `variant` = e-mail supplémentaire. */
+export async function effectiveTemplate(db: DbOrTx, def: RuleDef, variant?: string): Promise<{ subject: string; body: string; customized: boolean } | null> {
+  const extra = variant ? def.extraEmails?.find((e) => e.key === variant) : undefined;
+  if (variant && !extra) return null;
+  const key = extra ? extraTemplateKey(def, extra.key) : templateKeyOf(def);
+  const [t] = await db.select().from(emailTemplates).where(eq(emailTemplates.key, key));
   if (t) return { subject: t.subject, body: t.body, customized: true };
+  if (extra) return { subject: extra.subject, body: extra.body, customized: false };
   return def.email ? { subject: def.email.subject, body: def.email.body, customized: false } : null;
 }
 
@@ -98,6 +102,10 @@ export type Target = {
   vars: Record<string, string>;
   /** Chemin relatif : site (utilisateur) ou admin (équipe). */
   path: string;
+  /** Lien de la cloche s'il diffère de celui de l'e-mail (ex. espace connecté au lieu de la page de connexion). */
+  bellPath?: string;
+  /** E-mail supplémentaire de la règle (seconde tentative, dernier rappel). */
+  emailVariant?: string;
   /** Équipe : adresses précises (ex. commercial attribué) à la place des destinataires de la catégorie. */
   teamRecipients?: string[];
   meta?: Record<string, unknown>;
@@ -191,11 +199,11 @@ export async function dispatch(db: Db, key: string, t: Target, ctx: RunContext):
   let deliveryId: string | null = null;
   let emailed = false;
   let belled = false;
-  const tpl = email ? await effectiveTemplate(db, def) : null;
+  const tpl = email ? await effectiveTemplate(db, def, t.emailVariant) : null;
   if (def.audience === 'user') {
     const link = `${env.WEB_URL}${t.path}`;
     if (bell && t.userId) {
-      await notify(db, { userId: t.userId, type: `auto.${def.key}`, ...renderBell(ctx.cfg, { ...t.vars, link }), link: t.path });
+      await notify(db, { userId: t.userId, type: `auto.${def.key}`, ...renderBell(ctx.cfg, { ...t.vars, link: `${env.WEB_URL}${t.bellPath ?? t.path}` }), link: t.bellPath ?? t.path });
       belled = true;
     }
     if (tpl && t.email) {

@@ -23,6 +23,7 @@ import {
   PREF_KEYS,
   RULES,
   RULES_BY_KEY,
+  extraTemplateKey,
   tagOf,
   templateKeyOf,
   WELCOME_TIPS_DEFAULT,
@@ -34,10 +35,11 @@ import {
 } from './automations.catalog.js';
 import { channelsFor, effectiveTemplate, getAutomationSetting, renderBell, renderEmail, ruleConfig, ruleStats, runContext, sweepConversions, userPrefs } from './automations.engine.js';
 import { OPS_RUNNERS, sendNewsletterDraft } from './automations.ops.js';
+import { reactivation } from './automations.reactivation.js';
 import { BUSINESS_RUNNERS, type RuleResult, type RuleRunner } from './automations.rules.js';
 import { fmt } from '../../shared/utils/message.js';
 
-export const RUNNERS: Record<string, RuleRunner> = { ...BUSINESS_RUNNERS, ...OPS_RUNNERS };
+export const RUNNERS: Record<string, RuleRunner> = { ...BUSINESS_RUNNERS, ...OPS_RUNNERS, reactivation };
 
 /** Exécute une règle si elle est activée, puis met à jour ses conversions. */
 export async function runRule(db: Db, key: string, now = new Date()): Promise<(RuleResult & { enabled: boolean }) | null> {
@@ -103,6 +105,12 @@ const SAMPLE: Record<string, string> = {
   resume: '42 inscriptions, 31 leads, 6 commandes, 280 e-mails',
   size: '84 Mo',
   action: 'aucune (rapport seulement)',
+  nouveautesHtml: '<ul><li>12 nouvelles annonces Immobilier à Rabat</li><li>3 offres d’emploi correspondent à vos compétences</li><li>5 sessions de formation dans les deux prochains mois</li></ul>',
+};
+
+/** Exemples propres à une règle quand une variable porte un autre sens ailleurs (ex. « resume »). */
+const SAMPLE_BY_RULE: Record<string, Record<string, string>> = {
+  reactivation: { resume: '12 nouvelles annonces Immobilier à Rabat · 3 offres d’emploi correspondent à vos compétences' },
 };
 
 function summary(def: RuleDef) {
@@ -171,7 +179,10 @@ export async function getRule(db: Db, key: string) {
   const item = all.items.find((i) => i.key === key)!;
   const tpl = await effectiveTemplate(db, def);
   const recent = await db.select().from(automationSends).where(eq(automationSends.ruleKey, key)).orderBy(desc(automationSends.createdAt)).limit(30);
-  return { ...item, proMode: all.proMode, template: tpl, defaultTemplate: def.email ?? null, defaultBell: def.bell ?? null, recent };
+  // E-mails supplémentaires (seconde tentative, dernier rappel) : texte effectif de chacun
+  const extraTemplates = [];
+  for (const e of def.extraEmails ?? []) extraTemplates.push({ key: e.key, label: e.label, vars: e.vars, template: (await effectiveTemplate(db, def, e.key))! });
+  return { ...item, proMode: all.proMode, template: tpl, defaultTemplate: def.email ?? null, defaultBell: def.bell ?? null, extraTemplates, recent };
 }
 
 export type RulePatch = { enabled?: boolean | undefined; channel?: Channel | undefined; params?: Record<string, unknown> | undefined; bellTitle?: string | null | undefined; bellBody?: string | null | undefined };
@@ -209,26 +220,33 @@ export async function resetRule(db: Db, key: string, actorId: string, ip?: strin
   return ruleConfig(db, key);
 }
 
-export async function saveTemplate(db: Db, key: string, subject: string, body: string, actorId: string) {
+/** Clé du modèle d'une règle (ou de l'un de ses e-mails supplémentaires). */
+function templateKeyFor(key: string, variant?: string) {
   const def = RULES_BY_KEY[key];
   if (!def?.email && !def?.templateKey) throw AppError.notFound('Cette automatisation n’a pas de modèle d’e-mail.');
-  await setEmailTemplate(db, templateKeyOf(def), subject, body, actorId);
+  if (!variant) return templateKeyOf(def);
+  const extra = def.extraEmails?.find((e) => e.key === variant);
+  if (!extra) throw AppError.notFound('Cette automatisation n’a pas de modèle d’e-mail.');
+  return extraTemplateKey(def, extra.key);
 }
 
-export async function resetTemplate(db: Db, key: string, actorId: string) {
-  const def = RULES_BY_KEY[key];
-  if (!def?.email && !def?.templateKey) throw AppError.notFound('Cette automatisation n’a pas de modèle d’e-mail.');
-  await resetEmailTemplate(db, templateKeyOf(def), actorId);
+export async function saveTemplate(db: Db, key: string, subject: string, body: string, actorId: string, variant?: string) {
+  await setEmailTemplate(db, templateKeyFor(key, variant), subject, body, actorId);
+}
+
+export async function resetTemplate(db: Db, key: string, actorId: string, variant?: string) {
+  await resetEmailTemplate(db, templateKeyFor(key, variant), actorId);
 }
 
 /** Aperçu : e-mail dans l'enveloppe et le pied de page réels, et texte de la cloche, avec des données d'exemple. */
-export async function previewRule(db: Db, key: string, draft?: { subject?: string | undefined; body?: string | undefined; bellTitle?: string | undefined; bellBody?: string | undefined }) {
+export async function previewRule(db: Db, key: string, draft?: { subject?: string | undefined; body?: string | undefined; bellTitle?: string | undefined; bellBody?: string | undefined; variant?: string | undefined }) {
   const def = RULES_BY_KEY[key];
   if (!def) throw AppError.notFound('Automatisation introuvable.');
   const cfg = await ruleConfig(db, key);
   const base = def.audience === 'team' ? env.ADMIN_URL : env.WEB_URL;
-  const vars = { ...SAMPLE, link: `${base}/exemple` };
-  const tpl = await effectiveTemplate(db, def);
+  const vars = { ...SAMPLE, ...(SAMPLE_BY_RULE[key] ?? {}), link: `${base}/exemple` };
+  if (draft?.variant) templateKeyFor(key, draft.variant);
+  const tpl = await effectiveTemplate(db, def, draft?.variant);
   let email = null;
   if (tpl) {
     const m = renderEmail({ subject: draft?.subject ?? tpl.subject, body: draft?.body !== undefined ? cleanHtml(draft.body) : tpl.body }, vars);

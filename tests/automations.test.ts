@@ -658,3 +658,100 @@ describe('règles gérées par d’autres modules', () => {
     expect(app.managedBy).toBe('Emploi');
   });
 });
+
+describe('reactivation — campagne de réactivation des comptes inactifs', () => {
+  it('6 mois : cloche seule en offre gratuite, personnalisée ; rien avant 6 mois ; idempotente ; réactivé à la reconnexion', async () => {
+    const [tag] = await db.insert(tags).values({ slug: 'endo', facet: 'skill', labelFr: 'Endodontie', norm: 'endodontie' }).returning();
+    const cand = await mkUser({ accountType: 'candidate', lastLoginAt: ago(200 * D), createdAt: ago(400 * D) });
+    await db.insert(candidateProfiles).values({ userId: cand.id, headline: 'H', profession: 'Assistant(e) dentaire', experienceLevel: 'x', city: 'Rabat' });
+    await db.insert(tagLinks).values({ tagId: tag!.id, target: 'candidate', candidateId: cand.id });
+    const recruiter = await mkUser({ lastLoginAt: new Date() });
+    const job = await mkListing(recruiter.id, { rubric: 'career', status: 'published', publishedAt: ago(10 * D), city: 'Rabat' });
+    await db.insert(tagLinks).values({ tagId: tag!.id, target: 'listing', listingId: job.id });
+    const recent = await mkUser({ lastLoginAt: ago(60 * D) });
+    const demo = await mkUser({ lastLoginAt: ago(200 * D), isExample: true });
+
+    expect((await runRule(db, 'reactivation'))!.sent).toBe(1);
+    const [b] = await bells(cand.id);
+    expect(b!.body).toContain('1 offre d’emploi correspond à vos compétences');
+    expect(b!.body).toContain('1 nouvelle offre à Rabat');
+    expect(b!.link).toBe('/espace');
+    expect(mailsTo(cand.email)).toHaveLength(0); // engagement : e-mail réservé au mode Pro
+    expect(await bells(recent.id)).toHaveLength(0);
+    expect(await bells(demo.id)).toHaveLength(0);
+    expect((await runRule(db, 'reactivation'))!.sent).toBe(0); // idempotente
+
+    await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, cand.id));
+    expect((await runRule(db, 'reactivation'))!.converted).toBe(1);
+  });
+
+  it('mode Pro : e-mail avec connexion par code en un clic ; 12 mois : seconde tentative ; nouvelle période après reconnexion', async () => {
+    await proMode(true);
+    const u = await mkUser({ lastLoginAt: ago(200 * D), createdAt: ago(500 * D) });
+    await runRule(db, 'reactivation');
+    const m = mailsTo(u.email)[0]!;
+    expect(m.subject).toContain('du nouveau sur Wisal.ma');
+    expect(m.text).toContain(`/connexion?methode=code&email=${encodeURIComponent(u.email)}`);
+    expect(m.text).toContain('De nouvelles annonces'); // texte de repli réglable
+    expect(m.priority).toBe('engagement');
+    // 13 mois sans connexion : seconde tentative (modèle « relance »)
+    await db.update(users).set({ lastLoginAt: ago(400 * D) }).where(eq(users.id, u.id));
+    await runRule(db, 'reactivation');
+    expect(mailsTo(u.email).at(-1)!.subject).toContain('vous attend');
+    expect((await sends('reactivation')).map((s) => s.meta.step).sort()).toEqual([1, 2]);
+    // Reconnexion puis nouvelle inactivité de 7 mois : un nouveau cycle commence
+    await db.update(users).set({ lastLoginAt: ago(210 * D) }).where(eq(users.id, u.id));
+    expect((await runRule(db, 'reactivation'))!.sent).toBe(1);
+  });
+
+  it('respecte les préférences et le plafond hebdomadaire', async () => {
+    const off = await mkUser({ lastLoginAt: ago(200 * D) });
+    await setPreferences(db, off.id, { conseils: { email: false, inApp: false } });
+    const capped = await mkUser({ lastLoginAt: ago(200 * D) });
+    for (let i = 0; i < 3; i++) await db.insert(automationSends).values({ ruleKey: 'welcome_d3', subjectKey: `c${i}`, userId: capped.id, status: 'sent', capped: true });
+    await runRule(db, 'reactivation');
+    const st = Object.fromEntries((await sends('reactivation')).map((s) => [s.userId, s.status]));
+    expect(st[off.id]).toBe('skipped_pref');
+    expect(st[capped.id]).toBe('skipped_cap');
+  });
+});
+
+describe('inactive_accounts — cycle loi 09-08 après la campagne', () => {
+  it('avertissement à 23 mois, dernier rappel à J-7, anonymisation à J+30 ; une reconnexion fait sortir du cycle', async () => {
+    await setRule('inactive_accounts', { channel: 'email' });
+    const a = await mkUser({ lastLoginAt: ago(23 * 31 * D) });
+    const b = await mkUser({ lastLoginAt: ago(23 * 31 * D) });
+    await mkUser({ lastLoginAt: ago(22 * 30 * D) });
+    expect((await runRule(db, 'inactive_accounts'))!.sent).toBe(2);
+    expect(mailsTo(a.email)[0]!.text).toContain('/connexion?methode=code');
+    // 24 jours plus tard : dernier rappel (anonymisation dans 6 jours) ; b s'est reconnecté
+    await db.update(automationSends).set({ createdAt: ago(24 * D) }).where(eq(automationSends.ruleKey, 'inactive_accounts'));
+    await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, b.id));
+    await runRule(db, 'inactive_accounts');
+    expect(mailsTo(a.email).at(-1)!.subject).toMatch(/^Dernier rappel/);
+    expect(mailsTo(b.email)).toHaveLength(1);
+    await runRule(db, 'inactive_accounts'); // idempotent : un seul dernier rappel
+    expect(mailsTo(a.email)).toHaveLength(2);
+    // Délai écoulé : a anonymisé, b intact
+    await db.update(automationSends).set({ createdAt: ago(31 * D) }).where(and(eq(automationSends.ruleKey, 'inactive_accounts'), sql`subject_key not like '%:rappel'`));
+    await runRule(db, 'inactive_accounts');
+    expect((await db.select().from(users).where(eq(users.id, a.id)))[0]!.status).toBe('disabled');
+    expect((await db.select().from(users).where(eq(users.id, b.id)))[0]!.status).toBe('active');
+  });
+});
+
+describe('API admin : e-mails supplémentaires d’une règle', () => {
+  it('texte de la seconde tentative modifiable et prévisualisable', async () => {
+    const notif = await staffAgent('resp2@wisal.ma', 'notifications_manager');
+    const d = await notif.get('/api/admin/automations/reactivation');
+    expect(d.body.extraTemplates.map((e: { key: string }) => e.key)).toEqual(['relance']);
+    expect((await notif.a.put('/api/admin/automations/reactivation/template/relance').set('X-CSRF-Token', notif.csrf).send({ subject: 'On vous attend, {{firstName}}', body: '<p>{{nouveautesHtml}}</p>' })).status).toBe(204);
+    expect((await notif.a.put('/api/admin/automations/reactivation/template/inconnu').set('X-CSRF-Token', notif.csrf).send({ subject: 'Essai', body: '<p>x</p>' })).status).toBe(404);
+    const p = await notif.post('/api/admin/automations/reactivation/preview', { variant: 'relance' });
+    expect(p.body.email.subject).toBe('On vous attend, Salma');
+    expect(p.body.email.html).toContain('offres d’emploi correspondent');
+    expect(p.body.bell.body).toContain('Immobilier à Rabat');
+    expect(EMAIL_TEMPLATE_KEYS).toHaveProperty('auto_reactivation_relance');
+    expect(EMAIL_TEMPLATE_KEYS).toHaveProperty('auto_inactive_accounts_rappel');
+  });
+});

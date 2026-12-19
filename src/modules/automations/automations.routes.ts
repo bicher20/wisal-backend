@@ -76,8 +76,18 @@ adminAutomationsRouter.delete('/:key/template', manage, validate({ params: keyPa
   await svc.resetTemplate(db, String(req.params.key), req.auth!.userId);
   res.status(204).end();
 });
+// E-mails supplémentaires d'une règle (seconde tentative, dernier rappel)
+const variantParams = keyParams.extend({ variant: z.string().regex(/^[a-z_]{2,30}$/) });
+adminAutomationsRouter.put('/:key/template/:variant', manage, validate({ params: variantParams, body: emailTemplateSchema }), async (req, res) => {
+  await svc.saveTemplate(db, String(req.params.key), req.body.subject, req.body.body, req.auth!.userId, String(req.params.variant));
+  res.status(204).end();
+});
+adminAutomationsRouter.delete('/:key/template/:variant', manage, validate({ params: variantParams }), async (req, res) => {
+  await svc.resetTemplate(db, String(req.params.key), req.auth!.userId, String(req.params.variant));
+  res.status(204).end();
+});
 
-const previewBody = z.strictObject({ subject: text(150).optional(), body: z.string().max(10_000).optional(), bellTitle: text(200).optional(), bellBody: text(500).optional() });
+const previewBody = z.strictObject({ subject: text(150).optional(), body: z.string().max(10_000).optional(), bellTitle: text(200).optional(), bellBody: text(500).optional(), variant: z.string().regex(/^[a-z_]{2,30}$/).optional() });
 adminAutomationsRouter.post('/:key/preview', validate({ params: keyParams, body: previewBody }), async (req, res) => {
   res.json(await svc.previewRule(db, String(req.params.key), req.body));
 });
