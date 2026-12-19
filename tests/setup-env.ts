@@ -9,6 +9,8 @@ process.env.TOKEN_PEPPER = 'test-pepper-test-pepper-test-pepper-test-pepper';
 process.env.RESEND_API_KEY = '';
 process.env.MEDIA_PUBLIC_URL ??= 'http://localhost:4000/media';
 process.env.STORAGE_LOCAL_ROOT = './storage-test';
+// Contrôle des sauvegardes : désactivé par défaut en test (le test de la règle fournit son propre fichier témoin)
+process.env.BACKUP_STATUS_FILE = '';
 process.env.GOOGLE_CLIENT_ID = 'wisal-test.apps.googleusercontent.com';
 // Paiement CMI : identifiants factices de test (le faux rappel bancaire est signé avec la même clé)
 process.env.CMI_CLIENT_ID = '600000000';
