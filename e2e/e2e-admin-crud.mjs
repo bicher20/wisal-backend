@@ -511,8 +511,13 @@ try {
     ok('actions groupées : 2 offres publiées');
     rmSync(DL, { recursive: true, force: true });
     mkdirSync(DL, { recursive: true });
-    await clickText('button', 'Exporter (CSV)');
-    await until(() => readdirSync(DL).some((f) => f.endsWith('.csv')), 'fichier CSV téléchargé', 60);
+    // Machine chargée : le clic peut tomber pendant la fermeture de la confirmation → jusqu'à 3 essais
+    for (let i = 0; i < 3 && !readdirSync(DL).some((f) => f.endsWith('.csv')); i++) {
+      await sleep(1000);
+      await clickText('button', 'Exporter (CSV)');
+      await until(() => readdirSync(DL).some((f) => f.endsWith('.csv')), 'fichier CSV téléchargé', 40).catch(() => undefined);
+    }
+    await until(() => readdirSync(DL).some((f) => f.endsWith('.csv')), 'fichier CSV téléchargé', 10);
     const csv = readFileSync(path.join(DL, readdirSync(DL).find((f) => f.endsWith('.csv'))), 'utf8');
     if (!csv.includes(titles[0]) || !csv.includes('Email annonceur')) throw new Error('CSV incomplet');
     ok('export CSV téléchargé (filtres appliqués)');
