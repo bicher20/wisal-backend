@@ -4,6 +4,7 @@ import multer from 'multer';
 import { isExistenceProbe } from '../../shared/middlewares/probe.js';
 import { z } from 'zod';
 import { db } from '../../db/client.js';
+import { listLabels, refreshContentCache } from '../content/content.service.js';
 import { optionalAuth, requireAuth } from '../../shared/middlewares/auth.js';
 import { valuationLimiter } from '../../shared/middlewares/rateLimit.js';
 import { validate } from '../../shared/middlewares/validate.js';
@@ -41,8 +42,9 @@ async function loadEditable(id: string, userId: string) {
 }
 
 // ------------------------------------------------------------ Public
-transferRouter.get('/meta', (_req, res) => {
-  res.json({ transactions: termLabels('transfer.transaction', TRANSFER_TRANSACTIONS), practiceTypes: termLabels('transfer.practice', PRACTICE_TYPES), revenueRanges: REVENUE_RANGES });
+transferRouter.get('/meta', async (_req, res) => {
+  await refreshContentCache(db);
+  res.json({ transactions: termLabels('transfer.transaction', TRANSFER_TRANSACTIONS), practiceTypes: termLabels('transfer.practice', PRACTICE_TYPES), revenueRanges: listLabels('option.tranche_ca', REVENUE_RANGES) });
 });
 
 transferRouter.get('/nda', (_req, res) => {

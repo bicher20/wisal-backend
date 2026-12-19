@@ -1,3 +1,4 @@
+import { inflateRawSync } from 'node:zlib';
 import { Router } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
@@ -8,8 +9,9 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { check, PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { RUBRICS } from '../leads/leads.schema.js';
 import { MAX_IMAGE_BYTES } from '../uploads/images.js';
-import { createPageSchema, EMAIL_TEMPLATE_KEYS, LOCALES, type Locale, emailTemplateSchema, menuSchema, publishSchema, updatePageSchema } from './cms.schema.js';
+import { blockSchema, createPageSchema, EMAIL_TEMPLATE_KEYS, LOCALES, MENU_KEYS, type Locale, emailTemplateSchema, menuSchema, publishSchema, updatePageSchema } from './cms.schema.js';
 import * as svc from './cms.service.js';
+import { mediaFor } from '../mediatheque/mediatheque.service.js';
 
 const types = ['page', 'article', 'guide', 'faq', 'city', 'legal'] as const;
 const slugParam = z.string().regex(/^[a-z0-9-]+(\/[a-z0-9-]+)?$/).max(120);
@@ -35,8 +37,8 @@ cmsRouter.get('/pages/:type/*slug', optionalAuth, async (req, res) => {
   res.json(await svc.getPublishedPage(db, type, slug, preview, locale, fallback === '1'));
 });
 
-cmsRouter.get('/menus/:key', validate({ params: z.object({ key: z.enum(['header', 'footer']) }) }), async (req, res) => {
-  res.set('Cache-Control', 'public, max-age=300');
+cmsRouter.get('/menus/:key', validate({ params: z.object({ key: z.enum(MENU_KEYS) }) }), async (req, res) => {
+  res.set('Cache-Control', 'public, max-age=60');
   res.json(await svc.getMenu(db, String(req.params.key)));
 });
 
@@ -78,13 +80,37 @@ adminCmsRouter.post('/pages/:id/versions/:version/restore', validate({ params: z
   res.json(await svc.restoreVersion(db, String(req.params.id), Number(req.params.version), req.auth!.userId));
 });
 
-adminCmsRouter.put('/menus/:key', validate({ params: z.object({ key: z.enum(['header', 'footer']) }), body: menuSchema }), async (req, res) => {
+/**
+ * Aperçu de blocs non enregistrés (page « /apercu » du site, appelée avec le cookie de session du rédacteur) :
+ * blocs compressés (deflate-raw, base64url) dans l'adresse, validés et nettoyés comme à l'enregistrement. Lecture seule.
+ */
+adminCmsRouter.get('/preview', validate({ query: z.object({ d: z.string().regex(/^[A-Za-z0-9_-]+$/).max(16_000) }) }), async (req, res) => {
+  const { d } = req.validatedQuery as { d: string };
+  let raw: unknown;
+  try {
+    raw = JSON.parse(inflateRawSync(Buffer.from(d, 'base64url'), { maxOutputLength: 400_000 }).toString('utf8'));
+  } catch {
+    throw AppError.badRequest('VALIDATION_ERROR', 'Aperçu illisible : relancez-le depuis l’éditeur.');
+  }
+  const r = z.array(blockSchema).max(40).safeParse(raw);
+  if (!r.success) throw AppError.badRequest('VALIDATION_ERROR', 'Un bloc est incomplet : corrigez-le avant l’aperçu.');
+  res.set('Cache-Control', 'private, no-store');
+  res.json({ blocks: r.data, media: await mediaFor(db, r.data) });
+});
+
+adminCmsRouter.put('/menus/:key', validate({ params: z.object({ key: z.enum(MENU_KEYS) }), body: menuSchema }), async (req, res) => {
   res.json(await svc.setMenu(db, String(req.params.key), req.body.items, req.auth!.userId));
+});
+adminCmsRouter.get('/menus/:key/versions', validate({ params: z.object({ key: z.enum(MENU_KEYS) }) }), async (req, res) => {
+  res.json({ items: await svc.listMenuVersions(db, String(req.params.key)) });
+});
+adminCmsRouter.post('/menus/:key/versions/:version/restore', validate({ params: z.object({ key: z.enum(MENU_KEYS), version: z.coerce.number().int().min(1) }) }), async (req, res) => {
+  res.json(await svc.restoreMenuVersion(db, String(req.params.key), Number(req.params.version), req.auth!.userId, (v) => menuSchema.parse(v).items));
 });
 
 adminCmsRouter.post('/media', mediaUpload.single('file'), async (req, res) => {
   if (!req.file) throw AppError.badRequest('NO_FILE', 'Aucune image reçue.');
-  res.status(201).json(await svc.uploadMedia(req.file.buffer));
+  res.status(201).json(await svc.uploadMedia(db, req.file.buffer, req.auth!.userId));
 });
 
 const templateKey = z.object({ key: z.enum(Object.keys(EMAIL_TEMPLATE_KEYS) as [keyof typeof EMAIL_TEMPLATE_KEYS]) });

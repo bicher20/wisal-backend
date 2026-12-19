@@ -42,6 +42,12 @@ Le routage public (quel nom va vers quel service, en-têtes de sécurité, liste
 
 **Adresse IP des visiteurs** : Traefik est le seul proxy devant l'API (`TRUST_PROXY_HOPS=1`, imposé par le compose). Les rendus serveur du site s'identifient par le jeton `API_INTERNAL_TOKEN` et ne comptent pas dans la limite globale de l'API.
 
+### Vidéos de la médiathèque (ffmpeg)
+L'image de l'API (Dockerfile) installe **ffmpeg** : les vidéos courtes envoyées dans Contenus > Médiathèque y sont compressées
+(MP4 H.264, 30 s et 20 Mo au plus, sans son, affiche WebP). Rien à installer sur le serveur. Le dossier temporaire de l'API
+(`tmpfs /tmp`) est porté à 256 Mo pour contenir le fichier reçu et sa version compressée ; la mémoire n'est prise que pendant un envoi.
+Vérification après déploiement : `docker compose exec api ffmpeg -version`.
+
 ## 2. Commander le serveur netcup
 
 > Décision du 17/12/2026 : **netcup GmbH** (Allemagne), serveur **dédié à Wisal** (séparé d'allmedicaldental). Le domaine wisal.ma reste chez Capconnect ; son DNS est chez Cloudflare (décision du 18/12 11:55).

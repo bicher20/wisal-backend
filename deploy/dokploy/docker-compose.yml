@@ -220,7 +220,8 @@ services:
     # Système de fichiers en lecture seule : seuls le volume de stockage et /tmp (mémoire) sont inscriptibles
     read_only: true
     tmpfs:
-      - /tmp:size=64m
+      # 256 Mo : vidéos de la médiathèque (80 Mo reçus au plus + MP4 compressé par ffmpeg), mémoire prise seulement pendant l'envoi
+      - /tmp:size=256m
     environment: *backend-env
     volumes:
       - storage:/app/storage

@@ -21,6 +21,7 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
 import { check, enqueueTuples, orgRef, userRef } from '../authz/authz.service.js';
 import { renderEmailTemplate } from '../cms/cms.service.js';
+import { listLabels, refreshContentCache } from '../content/content.service.js';
 import { getBalance, spendCredits } from '../credits/credits.service.js';
 import { deleteDocument, getDocument, signedLink, storeDocument } from '../documents/documents.service.js';
 import { getListingOr404 } from '../listings/listings.service.js';
@@ -276,26 +277,29 @@ export async function setApplicationStatus(db: Db, applicationId: string, userId
   const { a, listing } = await loadApplicationForRecruiter(db, applicationId, userId);
   if (a.status === 'withdrawn') throw AppError.conflict('WITHDRAWN', 'Le candidat a retiré sa candidature.');
   if (a.status === to && note === undefined) return { id: a.id, status: a.status };
+  // Libellé du statut modifiable dans l'admin (Libellés et listes > Statuts)
+  await refreshContentCache(db);
+  const statusLabel = listLabels('statut.candidature', APPLICATION_STATUSES)[to];
   await db.transaction(async (tx) => {
     await changeStatus(tx, a, to, userId, note);
     await audit(tx, { actorId: userId, action: 'career.application_status', targetType: 'job_application', targetId: a.id, meta: { from: a.status, to } });
     if (to !== a.status && to !== 'viewed') {
-      await notify(tx, { userId: a.candidateId, type: 'career.application_status', title: `Candidature : ${APPLICATION_STATUSES[to]}`, body: listing.title, link: '/espace/career/candidatures' });
+      await notify(tx, { userId: a.candidateId, type: 'career.application_status', title: `Candidature : ${statusLabel}`, body: listing.title, link: '/espace/career/candidatures' });
     }
   });
   // Le candidat est prévenu des étapes importantes (pas de la simple lecture)
   if (to !== a.status && ['shortlisted', 'interview', 'offer', 'hired', 'rejected'].includes(to)) {
     const candidate = await getUser(db, a.candidateId);
     const link = `${env.WEB_URL}/espace/career/candidatures`;
-    const vars = { firstName: candidate.firstName, jobTitle: listing.title, status: APPLICATION_STATUSES[to], link };
+    const vars = { firstName: candidate.firstName, jobTitle: listing.title, status: statusLabel, link };
     const custom = await renderEmailTemplate(db, 'career_application_status', vars);
-    const subject = `Votre candidature « ${listing.title} » : ${APPLICATION_STATUSES[to].toLowerCase()}`;
+    const subject = `Votre candidature « ${listing.title} » : ${statusLabel.toLowerCase()}`;
     await sendMail({
       to: candidate.email,
       ...(custom ?? {
         subject,
-        html: layout(subject, `<p>Bonjour ${escape(candidate.firstName)},</p><p>Le statut de votre candidature « ${escape(listing.title)} » est passé à : <strong>${escape(APPLICATION_STATUSES[to])}</strong>.</p><p><a href="${link}" style="color:#0b5fa5">Suivre mes candidatures</a></p>`),
-        text: `Bonjour ${candidate.firstName},\nVotre candidature « ${listing.title} » : ${APPLICATION_STATUSES[to]}.\nSuivre mes candidatures : ${link}`,
+        html: layout(subject, `<p>Bonjour ${escape(candidate.firstName)},</p><p>Le statut de votre candidature « ${escape(listing.title)} » est passé à : <strong>${escape(statusLabel)}</strong>.</p><p><a href="${link}" style="color:#0b5fa5">Suivre mes candidatures</a></p>`),
+        text: `Bonjour ${candidate.firstName},\nVotre candidature « ${listing.title} » : ${statusLabel}.\nSuivre mes candidatures : ${link}`,
       }),
       tag: 'career_application_status',
     });

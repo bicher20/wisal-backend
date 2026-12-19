@@ -13,6 +13,10 @@ import { check, enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.
 import { notify } from '../notifications/notifications.service.js';
 import { processImage } from '../uploads/images.js';
 import { DENTIST_CANCELLABLE, LAB_TRANSITIONS, MATERIALS, ORDER_STATUSES, WORK_TYPES, type OrderStatus } from './lab.constants.js';
+import { listLabels } from '../content/content.service.js';
+
+/** Libellés des étapes d'un bon de travail, modifiables dans l'admin (Libellés et listes > Statuts) ; cache rafraîchi à chaque requête de l'API. */
+const statusLabels = () => listLabels('statut.bon_labo', ORDER_STATUSES);
 
 export const PAGE_SIZE = 20;
 export const MAX_LAB_PHOTOS = 8;
@@ -323,7 +327,7 @@ function publicOrder(o: typeof labOrders.$inferSelect) {
     notes: o.notes,
     details: o.details,
     status: o.status,
-    statusLabel: ORDER_STATUSES[o.status],
+    statusLabel: statusLabels()[o.status],
     cancelReason: o.cancelReason,
     createdAt: o.createdAt,
     updatedAt: o.updatedAt,
@@ -368,7 +372,7 @@ export async function changeStatus(db: Db, userId: string, orderId: string, next
   const { order, role } = await loadOrderFor(db, userId, orderId);
   if (!role.isLab) throw AppError.forbidden('Seul le laboratoire fait avancer le bon de travail.');
   if (!LAB_TRANSITIONS[order.status].includes(next)) {
-    throw AppError.conflict('INVALID_TRANSITION', `Passage impossible de « ${ORDER_STATUSES[order.status]} » à « ${ORDER_STATUSES[next]} ».`);
+    throw AppError.conflict('INVALID_TRANSITION', `Passage impossible de « ${statusLabels()[order.status]} » à « ${statusLabels()[next]} ».`);
   }
   if (next === 'cancelled' && !note) throw AppError.badRequest('REASON_REQUIRED', 'Indiquez la raison de l’annulation.');
   const updated = await db.transaction(async (tx) => {
@@ -379,7 +383,7 @@ export async function changeStatus(db: Db, userId: string, orderId: string, next
       .returning();
     if (!row) throw AppError.conflict('CONCURRENT_UPDATE', 'Le bon de travail vient d’être modifié. Rechargez la page.');
     await tx.insert(labOrderEvents).values({ orderId: order.id, status: next, actorId: userId, note: note ?? null });
-    await notify(tx, { userId: order.dentistId, type: 'lab.order_status', title: `${order.reference} : ${ORDER_STATUSES[next]}`, body: note, link: `/espace/lab/commandes/${order.id}` });
+    await notify(tx, { userId: order.dentistId, type: 'lab.order_status', title: `${order.reference} : ${statusLabels()[next]}`, body: note, link: `/espace/lab/commandes/${order.id}` });
     await audit(tx, { actorId: userId, action: 'lab.order_status', targetType: 'lab_order', targetId: order.id, meta: { from: order.status, to: next } });
     return row;
   });
@@ -387,7 +391,7 @@ export async function changeStatus(db: Db, userId: string, orderId: string, next
   if (dentist) {
     await sendMail({
       to: dentist.email,
-      ...orderEmail({ title: ORDER_STATUSES[next], intro: `Bonjour Dr ${dentist.firstName}, votre bon de travail est passé à l’étape « ${ORDER_STATUSES[next]} ».`, reference: order.reference, workType: WORK_TYPES[order.workType]?.label ?? order.workType, link: orderLink(order.id) }),
+      ...orderEmail({ title: statusLabels()[next], intro: `Bonjour Dr ${dentist.firstName}, votre bon de travail est passé à l’étape « ${statusLabels()[next]} ».`, reference: order.reference, workType: WORK_TYPES[order.workType]?.label ?? order.workType, link: orderLink(order.id) }),
       tag: 'lab_order_status',
     }).catch(() => undefined);
   }
@@ -507,7 +511,7 @@ export async function staffListOrders(db: Db, q: StaffOrdersQuery) {
       workType: r.workType,
       workTypeLabel: WORK_TYPES[r.workType]?.label ?? r.workType,
       status: r.status,
-      statusLabel: ORDER_STATUSES[r.status],
+      statusLabel: statusLabels()[r.status],
       dueDate: r.dueDate,
       createdAt: r.createdAt,
       updatedAt: r.updatedAt,

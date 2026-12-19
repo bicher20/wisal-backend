@@ -267,6 +267,20 @@
       "when": 1797615444088,
       "tag": "0037_emails",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1797616997871,
+      "tag": "0038_contenu_editable",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1797616998643,
+      "tag": "0039_contenu_seed",
+      "breakpoints": true
     }
   ]
 }
