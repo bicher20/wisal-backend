@@ -145,7 +145,7 @@ try {
   // ------------------------------------------------------------ 4. Brouillon puis publication (Espace candidats)
   const pages = await call('/api/admin/cms/pages?type=page');
   const cand = pages.items.find((p) => p.slug === 'rubrique-candidats');
-  if (!cand) throw new Error('page rubrique-candidats absente (migration 0042)');
+  if (!cand) throw new Error('page rubrique-candidats absente (migration 0043)');
   const startVersion = cand.version;
   await page.goto(`${ADMIN}/cms/pages/${cand.id}`, { waitUntil: 'domcontentloaded' });
   await waitText('Enregistrer le brouillon');

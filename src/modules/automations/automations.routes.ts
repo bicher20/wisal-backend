@@ -34,6 +34,7 @@ adminAutomationsRouter.put('/settings/:key', manage, validate({ params: z.object
   try {
     res.json(await svc.setGlobalSetting(db, req.params.key as 'guards' | 'welcomeTips', req.body, req.auth!.userId, req.ip));
   } catch (err) {
+    // erreur-dynamique : message de validation technique (Zod) de l'écran Automatisations
     if (err instanceof z.ZodError) throw AppError.badRequest('INVALID_SETTINGS', err.issues.map((i) => `${i.path.join('.')} : ${i.message}`).join(' ; '));
     throw err;
   }
