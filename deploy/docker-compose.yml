@@ -163,7 +163,8 @@ services:
     # Système de fichiers en lecture seule : seul le volume de stockage et /tmp (mémoire) sont inscriptibles
     read_only: true
     tmpfs:
-      - /tmp:size=64m
+      # vidéos de la médiathèque : fichier reçu + MP4 compressé par ffmpeg
+      - /tmp:size=256m
     networks: [default, backend]
     image: ghcr.io/bicher20/wisal-backend:${WISAL_VERSION:-latest}
     restart: unless-stopped
