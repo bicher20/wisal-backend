@@ -2,12 +2,20 @@ name: CI
 
 on:
   push:
-    branches: [main, 'feat/**']
+    branches: [main]
+    paths-ignore: ['docs/rubriques/**', 'README.md', 'AGENTS.md']
   pull_request:
+    paths-ignore: ['docs/rubriques/**', 'README.md', 'AGENTS.md']
+  workflow_dispatch:
 
 env:
   OPENFGA_VERSION: 1.18.1
   FGA_CLI_VERSION: 0.7.13
+
+concurrency:
+  # Économie de minutes GitHub Actions : un nouveau push annule l'exécution en cours sur la même branche/PR (jamais sur main).
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   qualite:
@@ -82,6 +90,8 @@ jobs:
 
   image:
     needs: qualite
+    # Image Docker construite seulement sur main (ou à la demande) : les PR ne la construisent plus.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read
