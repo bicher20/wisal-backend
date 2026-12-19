@@ -22,6 +22,8 @@ import { MORE_DEFS } from './content.registry.more.js';
 import { ESPACE_ANNONCES_DEFS } from './content.registry.espace.js';
 import { EMAIL_FRAGMENT_DEFS, NOTIFICATION_DEFS } from './content.registry.notifications.js';
 import { FORM_DEFS } from './content.registry.forms.js';
+import { CATEGORY_PAGE_DEFS } from './content.registry.categories.js';
+import { MATCHING_DEFS } from './content.registry.matching.js';
 
 /** Les 12 rubriques : mêmes libellés que le site (src/lib/rubrics.ts), adresses et clés techniques inchangées. */
 const RUBRICS_DEFAULT = withHints({
@@ -121,6 +123,23 @@ export const CONTENT_DEFS: ContentDef[] = [
   }),
   text('inscription.lien_conditions', 'account', 'Texte du lien vers les conditions', 'conditions générales', { max: 60, path: '/inscription' }),
   text('inscription.lien_confidentialite', 'account', 'Texte du lien vers la confidentialité', 'politique de confidentialité', { max: 60, path: '/inscription' }),
+  // #59 : écran d'acceptation des conditions (compte créé par l'équipe, ou nouvelle version réglée dans Paramètres)
+  text('cgu.titre', 'account', 'Acceptation des conditions : titre', 'Conditions d’utilisation', { max: 80, path: '/conditions/accepter' }),
+  text('cgu.intro_premiere', 'account', 'Acceptation des conditions : texte (compte créé par l’équipe Wisal)', 'Votre compte Wisal a été créé par notre équipe. Avant de l’utiliser, prenez connaissance des {conditions} et de la {confidentialite}.', {
+    max: 300,
+    vars: ['conditions', 'confidentialite'],
+    help: '{conditions} et {confidentialite} deviennent les liens vers les textes légaux (à garder).',
+    path: '/conditions/accepter',
+  }),
+  text('cgu.intro_maj', 'account', 'Acceptation des conditions : texte (nouvelle version)', 'Nos {conditions} et notre {confidentialite} ont été mises à jour. Pour continuer à utiliser votre compte, merci de les accepter.', {
+    max: 300,
+    vars: ['conditions', 'confidentialite'],
+    help: '{conditions} et {confidentialite} deviennent les liens vers les textes légaux (à garder).',
+    path: '/conditions/accepter',
+  }),
+  text('cgu.mention', 'account', 'Acceptation des conditions : mention au-dessus du bouton', 'En cliquant sur « Accepter et continuer », vous acceptez ces textes. La date et la version acceptées sont enregistrées.', { max: 300, path: '/conditions/accepter' }),
+  text('cgu.bouton', 'account', 'Acceptation des conditions : bouton', 'Accepter et continuer', { max: 60, path: '/conditions/accepter' }),
+  text('cgu.deconnexion', 'account', 'Acceptation des conditions : lien de déconnexion', 'Se déconnecter', { max: 60, path: '/conditions/accepter' }),
 
   // ------------------------------------------------------------ Paiement
   text('paiement.titre', 'payment', 'Retour de paiement : titre de la page', 'Résultat du paiement', { max: 80, path: '/paiement/ok' }),
@@ -189,6 +208,10 @@ export const ERROR_DEFS: TextDef[] = ERROR_MESSAGES.map((e) =>
   }),
 );
 CONTENT_DEFS.push(...MORE_DEFS, ...ESPACE_ANNONCES_DEFS, ...ERROR_DEFS, ...NOTIFICATION_DEFS, ...EMAIL_FRAGMENT_DEFS, ...FORM_DEFS);
+// Pages catégories (#51)
+CONTENT_DEFS.push(...CATEGORY_PAGE_DEFS);
+// Correspondance CV ↔ offres (#52)
+CONTENT_DEFS.push(...MATCHING_DEFS);
 
 export const CONTENT_INDEX = new Map(CONTENT_DEFS.map((d) => [d.key, d]));
 /** Message par défaut (gabarit) → clé du dictionnaire. */

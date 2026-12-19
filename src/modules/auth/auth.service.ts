@@ -19,7 +19,7 @@ import { hashPassword, verifyPassword } from './password.js';
 import { createSession, revokeAllSessions, type LoginStep, type Tokens } from './session.service.js';
 import { forgetDevices, isTrustedDevice, trustDevice } from './devices.service.js';
 import { verifySecondFactor } from '../mfa/mfa.service.js';
-import { currentTermsVersion } from './terms.js';
+import { currentTermsVersion, termsRequired } from './terms.js';
 
 type Ctx = { ip?: string | undefined; userAgent?: string | undefined };
 
@@ -347,7 +347,22 @@ export async function getProfile(db: Db, userId: string) {
     .from(memberships)
     .innerJoin(organizations, eq(organizations.id, memberships.organizationId))
     .where(eq(memberships.userId, userId));
-  return { ...publicUser(user), credits: await getBalance(db, userId), organizations: orgs };
+  return { ...publicUser(user), credits: await getBalance(db, userId), organizations: orgs, termsAcceptedAt: user.termsAcceptedAt, termsRequired: termsRequired(user, await getSetting(db, 'legal.termsVersion')) };
+}
+
+/**
+ * Acceptation des conditions d'utilisation et de la politique de confidentialité depuis l'espace (#59) : comptes créés
+ * par l'équipe (première connexion) ou nouvelle version réglée. Date et version enregistrées comme à l'inscription.
+ */
+export async function acceptTerms(db: Db, userId: string, ip?: string) {
+  await db.transaction(async (tx) => {
+    const [u] = await tx.select().from(users).where(eq(users.id, userId)).for('update');
+    if (!u) throw AppError.unauthorized();
+    const version = await currentTermsVersion(tx);
+    await tx.update(users).set({ termsAcceptedAt: new Date(), termsVersion: version }).where(eq(users.id, userId));
+    await audit(tx, { actorId: userId, action: 'auth.terms_accepted', targetType: 'user', targetId: userId, ip, meta: { version, previous: u.termsVersion ?? null, firstAcceptance: !u.termsAcceptedAt } });
+  });
+  return getProfile(db, userId);
 }
 
 /** Champs exposés au client : jamais l'empreinte du mot de passe. */

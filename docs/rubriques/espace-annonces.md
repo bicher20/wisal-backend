@@ -15,7 +15,11 @@ Décisions de l'orchestrateur (benchmark Leboncoin, Avito, Indeed, Doctolib), mi
 - Suppression **définitive** possible pour toute annonce de l'espace (Immo, Cession, Emploi), revente d'équipement,
   formation d'un organisme, **si rien n'y est lié** :
   - annonce : ni candidature (`job_applications`), ni demande d'accès au dossier (`access_requests`), ni commande de mise
-    en avant (`promotion_orders`), ni paiement (mise en avant sponsorisée ou paiement CMI d'une commande) ;
+    en avant **payée** (`promotion_orders.status = 'paid'`), ni paiement réel (mise en avant sponsorisée, paiement CMI
+    `paid` ou `refunded` d'une commande). Depuis #56 (19/12, RELIQUATS-4), une commande non payée (en attente,
+    abandonnée, refusée) ne bloque plus : elle est annulée à la suppression avec ses paiements en attente (un rappel
+    tardif de la banque reçoit `FAILURE`, la pré-autorisation n'est pas capturée) ; nombre consigné dans l'audit
+    (`cancelledOrders`). Ordre des verrous identique au rappel CMI (paiement → commande → annonce) ;
   - formation : ni inscription (`academy_registrations`), ni paiement d'inscription ;
   - revente d'équipement : aucun lien bloquant possible (contact par devis, sans commande ni paiement sur Wisal).
 - Sinon **409** `LISTING_LINKED` / `COURSE_LINKED`, message en clair (« … a reçu des demandes d'accès au dossier : elle ne
@@ -83,6 +87,6 @@ Décisions de l'orchestrateur (benchmark Leboncoin, Avito, Indeed, Doctolib), mi
   `/espace/cessions` pour une cession) : idem + choix de formule « À la une » ouvert.
 
 ## Questions
-- Le seuil « commande de mise en avant » bloque la suppression même si la commande n'a jamais été payée (option
-  prudente : la commande est une trace commerciale). À confirmer.
+- ~~Le seuil « commande de mise en avant » bloque la suppression même si la commande n'a jamais été payée~~ : tranché
+  (#56) — seule une commande payée bloque.
 - Les leads « contact » d'une annonce ne bloquent pas la suppression (comme Leboncoin : la messagerie garde l'échange).

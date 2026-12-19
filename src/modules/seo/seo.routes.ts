@@ -6,6 +6,7 @@ import { validate } from '../../shared/middlewares/validate.js';
 import { audit } from '../audit/audit.service.js';
 import { PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { setSetting } from '../settings/settings.service.js';
+import { CATEGORY_RUBRICS, categoryPages, type CategoryRubric } from './seo.categories.js';
 import * as svc from './seo.service.js';
 
 // ------------------------------------------------------------ Public (consommé par le site : sitemap.xml, pages villes, métadonnées)
@@ -27,6 +28,12 @@ seoRouter.get('/sitemap/:section', validate({ params: z.object({ section: z.enum
 seoRouter.get('/cities', validate({ query: z.object({ rubric: z.enum(svc.CITY_RUBRICS).optional() }) }), async (req, res) => {
   cache(res);
   res.json({ items: await svc.cities(db, req.query.rubric as svc.CityRubric | undefined), minListings: svc.CITY_MIN_LISTINGS });
+});
+
+// Pages catégories (#51) : décompte, indexabilité, textes SEO des termes de la taxonomie
+seoRouter.get('/categories', validate({ query: z.object({ rubric: z.enum(CATEGORY_RUBRICS).optional() }) }), async (req, res) => {
+  cache(res);
+  res.json(await categoryPages(db, req.query.rubric as CategoryRubric | undefined));
 });
 
 seoRouter.get('/rubrics', async (_req, res) => {

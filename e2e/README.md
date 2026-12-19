@@ -50,6 +50,7 @@ node e2e-register.mjs    # un parcours ; jeton E2E_<NOM>_OK en fin de sortie, co
 | `e2e-career`, `e2e-academy`, `e2e-media`, `e2e-lab`, `e2e-design-build`, `e2e-supply`, `e2e-legal` | rubriques de la phase 2 et 3, pages légales |
 | `e2e-admin`, `e2e-admin-rubriques` | back-office (connexion équipe TOTP) |
 | `e2e-backlog`, `e2e-backlog-final`, `e2e-ux-simple`, `e2e-ux-2` | lots de corrections (paiements CMI, simplifications UX, connexion par code, libellés français) |
+| `e2e-reliquats-4`, `e2e-reliquats-4-admin` | reliquats 4 : pages catégories, correspondance CV ↔ offres, suppression d'annonce et de formation, `?promouvoir=`, acceptation des CGU, épingle non confirmée (admin) |
 | `fake-cmi.mjs` | faux CMI de test (`FAKE_CMI_PORT`, `FAKE_CMI_STORE_KEY` de test) |
 | `staff-session.mjs`, `make-staff-at.mts`, `totp.mjs` | comptes et sessions équipe de test |
 | `shot.mjs`, `audit-*.mjs`, `lib-audit.mjs` | captures et audits (axe, clavier, SEO, performances) |

@@ -30,6 +30,7 @@ import {
 import { escape } from '../../shared/email/templates.js';
 import { RUBRIC_LABELS } from '../leads/leads.schema.js';
 import { autoAssignLead } from '../leads/leads.service.js';
+import { ownerPromotePath } from '../listings/listings.service.js';
 import { RULES_BY_KEY, WELCOME_TIPS_DEFAULT } from './automations.catalog.js';
 import { alreadyHandled, dispatch, getAutomationSetting, recordAction, type ConversionCheck, type RunContext, type Target } from './automations.engine.js';
 
@@ -261,9 +262,14 @@ const paymentFailed: RuleRunner = {
       } else if (p.payableType === 'credit_pack') path = '/espace/credits';
       else if (p.payableType === 'academy_registration') path = '/espace/academy';
       else if (p.payableType === 'promotion') {
-        const [po] = await db.select({ status: promotionOrders.status }).from(promotionOrders).where(eq(promotionOrders.id, p.payableId));
-        if (po?.status === 'cancelled') continue;
-        path = '/espace/annonces';
+        const [po] = await db
+          .select({ status: promotionOrders.status, listingId: promotionOrders.listingId, rubric: listings.rubric })
+          .from(promotionOrders)
+          .innerJoin(listings, eq(listings.id, promotionOrders.listingId))
+          .where(eq(promotionOrders.id, p.payableId));
+        // Commande annulée ou annonce supprimée (#56) : plus rien à payer
+        if (!po || po.status === 'cancelled') continue;
+        path = ownerPromotePath({ id: po.listingId, rubric: po.rubric });
       }
       targets.push({
         // Un seul rappel par objet payable, même après plusieurs échecs
@@ -334,7 +340,7 @@ const promotionEnding: RuleRunner = {
       email: r.email,
       vars: { firstName: r.firstName, title: r.title, endsOn: frDate(r.p.endsAt) },
       // Liste de l'espace où l'annonce se trouve, avec le choix de formule « À la une » déjà ouvert
-      path: `${r.rubric === 'transfer' ? '/espace/cessions' : '/espace/annonces'}?promouvoir=${r.p.listingId}`,
+      path: ownerPromotePath({ id: r.p.listingId, rubric: r.rubric }),
       meta: { listingId: r.p.listingId },
     }));
     return { ...(await sendAll(db, 'promotion_ending', targets, ctx)), converted: 0 };

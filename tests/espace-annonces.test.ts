@@ -7,10 +7,18 @@ import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { env } from '../src/config/env.js';
 import { db } from '../src/db/client.js';
-import { academyRegistrations, auditLogs, equipCategories, jobApplications, listingPhotos, listings, products, promotionOrders, users } from '../src/db/schema.js';
+import request from 'supertest';
+import { academyRegistrations, auditLogs, equipCategories, jobApplications, leads, listingPhotos, listingPromotions, listings, payments, products, promotionOrders, users } from '../src/db/schema.js';
+import { computeHash } from '../src/modules/payments/cmi.js';
+import { setSetting } from '../src/modules/settings/settings.service.js';
 import { NDA_VERSION } from '../src/modules/transfer/transfer.nda.js';
 import { revalidationRequests } from '../src/shared/revalidate.js';
-import { flushOutbox, registeredAgent, resetDb, staffAgent } from './helpers.js';
+import { app, flushOutbox, registeredAgent, resetDb, staffAgent } from './helpers.js';
+
+const signedApproved = (oid: string, amount: string) => {
+  const f = { oid, amount, currency: '504', ProcReturnCode: '00', Response: 'Approved', TransId: `T${oid.slice(-6)}`, clientid: '600000000' };
+  return { ...f, HASH: computeHash(f, 'CLE_MAGASIN_TEST') };
+};
 
 /**
  * Espace annonceur (19/12/2026) : suppression définitive si rien n'est lié (sinon seulement « Retirer »),
@@ -118,7 +126,56 @@ describe('suppression définitive d’une annonce par l’annonceur', () => {
     expect((await seller.post(`/api/transfer/my-listings/${c.body.id}/archive`)).body.status).toBe('archived');
   });
 
-  it('refuse la suppression d’une offre avec candidature, et d’une annonce avec commande de mise en avant', async () => {
+  it('#56 : une commande de mise en avant non payée ne bloque pas (annulée, rappel tardif refusé) ; une commande payée bloque', async () => {
+    const owner = await registeredAgent({ email: 'proprio@example.ma', accountType: 'owner', organizationName: undefined });
+    const mod = await staffAgent('nadia@wisal.ma', 'moderator');
+    const boss = await staffAgent('boss@wisal.ma', 'super_admin');
+    const [bossUser] = await db.select().from(users).where(eq(users.email, 'boss@wisal.ma'));
+    await setSetting(db, 'promotions.offers', [{ key: 'semaine', label: '7 jours', days: 7, priceMad: 250, priority: 6 }], bossUser!.id);
+    void boss;
+
+    // 1. Commande en attente (client parti chez la banque) + commande déjà abandonnée : supprimable
+    const l = await publishedImmo(owner, mod);
+    const buy = await owner.post(`/api/promotions/listings/${l.id}/buy`, { offerKey: 'semaine' });
+    expect(buy.status).toBe(201);
+    const [ownerUser] = await db.select().from(users).where(eq(users.email, 'proprio@example.ma'));
+    await db.insert(promotionOrders).values({ listingId: l.id, userId: ownerUser!.id, offerKey: 'semaine', label: '7 jours', days: 7, priority: 6, priceCents: 25000, status: 'cancelled' });
+    expect((await owner.get('/api/immo/my-listings')).body.items[0]).toMatchObject({ id: l.id, deletable: true, blockers: [] });
+    expect((await del(owner, `/api/immo/my-listings/${l.id}`)).status).toBe(204);
+    const [pay] = await db.select().from(payments).where(eq(payments.reference, buy.body.reference));
+    expect(pay).toMatchObject({ status: 'cancelled' });
+    expect(await db.select().from(promotionOrders).where(eq(promotionOrders.listingId, l.id))).toHaveLength(0);
+    const [log] = await db.select().from(auditLogs).where(and(eq(auditLogs.action, 'listing.deleted'), eq(auditLogs.targetId, l.id)));
+    expect(log?.meta).toMatchObject({ cancelledOrders: 1 });
+    // La banque valide après coup : rien n'est capturé (pré-autorisation libérée), aucune mise en avant créée
+    const cb = await request(app).post('/api/payments/cmi/callback').type('form').send(signedApproved(buy.body.reference, '250.00'));
+    expect(cb.text).toBe('FAILURE');
+    expect((await db.select().from(payments).where(eq(payments.reference, buy.body.reference)))[0]?.status).toBe('cancelled');
+    expect(await db.select().from(listingPromotions)).toHaveLength(0);
+
+    // 2. Commande payée : la suppression est refusée (commande et paiement réels), la commande reste intacte
+    const l2 = await publishedImmo(owner, mod);
+    const buy2 = await owner.post(`/api/promotions/listings/${l2.id}/buy`, { offerKey: 'semaine' });
+    const cb2 = await request(app).post('/api/payments/cmi/callback').type('form').send(signedApproved(buy2.body.reference, '250.00'));
+    expect(cb2.text).toBe('ACTION=POSTAUTH');
+    const r = await del(owner, `/api/immo/my-listings/${l2.id}`);
+    expect(r.status).toBe(409);
+    expect(r.body.details).toEqual({ blockers: ['orders', 'payments'] });
+    expect((await db.select().from(promotionOrders).where(eq(promotionOrders.listingId, l2.id)))[0]?.status).toBe('paid');
+  });
+
+  it('les contacts « Contacter » (leads) ne bloquent pas la suppression ; le lead reste dans le CRM', async () => {
+    const owner = await registeredAgent({ email: 'proprio@example.ma', accountType: 'owner', organizationName: undefined });
+    const mod = await staffAgent('nadia@wisal.ma', 'moderator');
+    const l = await publishedImmo(owner, mod);
+    const dr = await registeredAgent({ email: 'dr.contact@example.ma' });
+    expect((await dr.post(`/api/immo/listings/${l.id}/contact`, { message: 'Bonjour, est-il possible de visiter samedi ?' })).status).toBe(201);
+    expect((await owner.get('/api/immo/my-listings')).body.items[0]).toMatchObject({ deletable: true, blockers: [] });
+    expect((await del(owner, `/api/immo/my-listings/${l.id}`)).status).toBe(204);
+    expect((await db.select().from(leads)).length).toBe(1);
+  });
+
+  it('refuse la suppression d’une offre avec candidature, et d’une annonce avec commande de mise en avant payée', async () => {
     const dr = await registeredAgent({ email: 'dr.hind@example.ma' });
     const job = await dr.post('/api/career/my-jobs', {
       transaction: 'cdi',
@@ -143,7 +200,7 @@ describe('suppression définitive d’une annonce par l’annonceur', () => {
     const owner = await registeredAgent({ email: 'proprio@example.ma', accountType: 'owner', organizationName: undefined });
     const l = await owner.post('/api/immo/my-listings', immo);
     const [ownerUser] = await db.select().from(users).where(eq(users.email, 'proprio@example.ma'));
-    await db.insert(promotionOrders).values({ listingId: l.body.id, userId: ownerUser!.id, offerKey: 'week', label: 'Semaine', days: 7, priority: 5, priceCents: 9900 });
+    await db.insert(promotionOrders).values({ listingId: l.body.id, userId: ownerUser!.id, offerKey: 'week', label: 'Semaine', days: 7, priority: 5, priceCents: 9900, status: 'paid' });
     await flushOutbox();
     const r2 = await del(owner, `/api/immo/my-listings/${l.body.id}`);
     expect(r2.status).toBe(409);

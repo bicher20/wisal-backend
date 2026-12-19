@@ -31,6 +31,16 @@ export function ownerSpacePath(l: { id: string; rubric: string }): string {
   return `/espace/annonces?annonce=${l.id}`;
 }
 
+/**
+ * Liste de l'espace où l'annonceur choisit une formule « À la une » pour cette annonce (`?promouvoir=` : annonce mise en
+ * évidence, choix de formule ouvert) : rappels de fin de mise en avant, paiement échoué (#57).
+ */
+export function ownerPromotePath(l: { id: string; rubric: string }): string {
+  if (l.rubric === 'transfer') return `/espace/cessions?promouvoir=${l.id}`;
+  if (l.rubric === 'career') return `/espace/career/offres?promouvoir=${l.id}`;
+  return `/espace/annonces?promouvoir=${l.id}`;
+}
+
 /** Position publique arrondie (~500 m) : l'emplacement exact n'est jamais exposé. */
 const roundCoord = (v: number | null) => (v === null ? null : Math.round(v * 200) / 200);
 
@@ -251,7 +261,7 @@ export async function reorderPhotos(db: Db, listing: Listing, ids: string[]) {
   });
 }
 
-async function photosFor(db: DbOrTx, ids: string[]) {
+export async function photosFor(db: DbOrTx, ids: string[]) {
   if (ids.length === 0) return new Map<string, { id: string; large: string; small: string; width: number; height: number }[]>();
   const rows = await db.select().from(listingPhotos).where(inArray(listingPhotos.listingId, ids)).orderBy(asc(listingPhotos.position));
   const map = new Map<string, { id: string; large: string; small: string; width: number; height: number }[]>();
@@ -267,7 +277,7 @@ async function photosFor(db: DbOrTx, ids: string[]) {
 
 const isLive = () => and(eq(listings.status, 'published'), sql`${listings.expiresAt} > now()`);
 
-function publicCard(l: Listing & { orgName?: string | null; orgVerified?: string | null }, photos: { small: string }[] = []) {
+export function publicCard(l: Listing & { orgName?: string | null; orgVerified?: string | null }, photos: { small: string }[] = []) {
   // Cession : annonce anonyme (jamais le nom de la structure), prix affiché seulement si le cédant l'a choisi
   const anonymous = l.rubric === 'transfer';
   const d = l.details as { priceVisible?: boolean; salaryVisible?: boolean; salaryMax?: number; salaryPeriod?: string; experienceLevel?: string; schedule?: string; startDate?: string };

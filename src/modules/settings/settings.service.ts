@@ -194,6 +194,11 @@ export const SETTINGS = {
     schema: z.partialRecord(z.enum(['immo', 'transfer', 'finance', 'equip', 'career', 'campus', 'academy', 'design', 'build', 'supply', 'lab', 'media']), z.object({ title: z.string().trim().max(70).optional(), description: z.string().trim().max(170).optional(), ogImage: z.string().max(300).optional(), noindex: z.boolean().optional() })),
     default: {} as Partial<Record<string, { title?: string; description?: string; ogImage?: string; noindex?: boolean }>>,
   },
+  /**
+   * Pages catégories (#51 : /immo/type/…, /career/metier/…, /equip/categorie/…, /academy/theme/…) : sous ce nombre de
+   * contenus publiés, la page existe mais n'est pas indexée (noindex) ni dans le plan du site (pas de page mince).
+   */
+  'seo.categoryMinItems': { schema: z.number().int().min(1).max(50), default: 3 },
   'promotions.maxFeatured': { schema: z.number().int().min(0).max(3), default: 3 },
   /**
    * « À la une » vendu en ligne aux annonceurs (paiement CMI) : formules durée / prix / priorité dans la rotation.
@@ -237,6 +242,12 @@ export const SETTINGS = {
     schema: z.object({ cod: z.boolean(), cmi: z.boolean(), quoteValidityDays: z.number().int().min(1).max(90) }),
     default: { cod: true, cmi: true, quoteValidityDays: 15 },
   },
+  /**
+   * Version des conditions d'utilisation à faire accepter (#59) : changer la valeur (ex. « 2 ») fait réaccepter les CGU et
+   * la politique de confidentialité à chaque client à sa prochaine visite de l'espace. À ne changer que pour une
+   * modification importante des textes (une correction de forme ne demande pas de nouvelle acceptation).
+   */
+  'legal.termsVersion': { schema: z.string().trim().regex(/^[A-Za-z0-9._-]{1,20}$/, 'Lettres, chiffres, point, tiret (20 caractères au plus).'), default: '1' },
   /** Paiements en ligne : délai avant qu'un paiement non abouti soit considéré abandonné (stock rendu). */
   'payments.expiryMinutes': { schema: z.number().int().min(10).max(24 * 60), default: 60 },
   /**
