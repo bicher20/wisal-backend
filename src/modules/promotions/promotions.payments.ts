@@ -11,7 +11,7 @@ import type { Db, DbOrTx } from '../../db/client.js';
 import { listingPromotions, listings, promotionOrders, users } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
-import { assertCanEdit, getListingOr404 } from '../listings/listings.service.js';
+import { assertCanEdit, getListingOr404, ownerSpacePath } from '../listings/listings.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { createPayment, hasLivePayment, isCardPaymentAvailable, registerPayable } from '../payments/payments.service.js';
 import { getSetting } from '../settings/settings.service.js';
@@ -104,7 +104,9 @@ registerPayable('promotion', {
     await tx.update(promotionOrders).set({ status: 'paid', promotionId: promo!.id }).where(eq(promotionOrders.id, orderId));
     await audit(tx, { actorId: o.userId, action: 'promotion.purchased', targetType: 'listing_promotion', targetId: promo!.id, meta: { listingId: o.listingId, offer: o.offerKey, days: o.days, amountCents: o.priceCents, payment: payment.reference } });
     await revalidateListingIds(tx, [o.listingId]);
-    await notify(tx, { userId: o.userId, type: 'promotion.purchased', ...(await notifText(tx, 'mise_en_avant_payee', { formule: o.label })), link: '/espace/annonces' });
+    const [l] = await tx.select({ id: listings.id, rubric: listings.rubric }).from(listings).where(eq(listings.id, o.listingId));
+    // Lien vers la liste de l'espace qui contient l'annonce (Emploi : offres du recruteur, Cession : mes cessions)
+    await notify(tx, { userId: o.userId, type: 'promotion.purchased', ...(await notifText(tx, 'mise_en_avant_payee', { formule: o.label })), link: l ? ownerSpacePath(l) : '/espace/annonces' });
   },
   async onFailed(tx, orderId, payment) {
     // Abandon ou refus : la commande est close s'il ne reste aucun autre paiement en cours

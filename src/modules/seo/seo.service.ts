@@ -6,6 +6,7 @@
  * Données d'exemple (`is_example`, démo client) : jamais dans le plan du site ni dans le décompte des pages villes / tags.
  */
 import { sitemap as tagSitemap } from '../tags/tags.service.js';
+import { categorySitemap } from './seo.categories.js';
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { cmsPages, listings, products } from '../../db/schema.js';
@@ -13,7 +14,7 @@ import { getSetting } from '../settings/settings.service.js';
 
 export type SitemapEntry = { path: string; lastmod: string | null };
 
-export const SITEMAP_SECTIONS = ['pages', 'immo', 'transfer', 'career', 'equip', 'academy', 'campus', 'media', 'lab', 'design', 'build', 'supply', 'villes', 'tags'] as const;
+export const SITEMAP_SECTIONS = ['pages', 'immo', 'transfer', 'career', 'equip', 'academy', 'campus', 'media', 'lab', 'design', 'build', 'supply', 'villes', 'categories', 'tags'] as const;
 export type SitemapSection = (typeof SITEMAP_SECTIONS)[number];
 
 /** Rubriques qui ont des pages villes côté site (annonces géolocalisées par ville). */
@@ -141,6 +142,9 @@ export async function sitemapSection(db: Db, section: SitemapSection): Promise<S
     }
     case 'villes':
       return (await cities(db)).filter((c) => c.indexable).map((c) => ({ path: `/${c.rubric}/ville/${c.slug}`, lastmod: c.lastmod }));
+    case 'categories':
+      // Pages catégories (#51) au-dessus du seuil réglable `seo.categoryMinItems`
+      return categorySitemap(db);
     case 'tags':
       // Pages tag indexables seulement (au moins 3 contenus publiés)
       return (await tagSitemap(db)).map((t) => ({ path: `/tags/${t.slug}`, lastmod: t.updatedAt ? new Date(t.updatedAt).toISOString() : null }));

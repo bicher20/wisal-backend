@@ -42,6 +42,7 @@ import {
   updateJobSchema,
 } from './career.schema.js';
 import * as svc from './career.service.js';
+import { jobsForCandidate, matchingCandidates } from './career.matching.js';
 import { listLabels, refreshContentCache } from '../content/content.service.js';
 import * as careerAdmin from './career.admin.js';
 import * as tagsSvc from '../tags/tags.service.js';
@@ -244,6 +245,17 @@ careerRouter.get(
     res.json(await svc.jobApplicationsFor(db, l, req.auth!.userId, q.status));
   },
 );
+
+// #52 : profils de la CVthèque correspondant à l'offre (tags communs, ville, expérience, métier), version anonyme
+careerRouter.get('/my-jobs/:id/matches', requireAuth, validate({ params: idParams }), async (req, res) => {
+  const l = await listingsSvc.getListingOr404(db, String(req.params.id));
+  res.json(await matchingCandidates(db, l, req.auth!.userId));
+});
+
+// #52 : « Offres pour vous » du candidat, d'après son profil
+careerRouter.get('/recommended-jobs', requireAuth, async (req, res) => {
+  res.json(await jobsForCandidate(db, req.auth!.userId));
+});
 
 careerRouter.get('/received/:id', requireAuth, validate({ params: idParams }), async (req, res) => {
   res.json(await svc.applicationForRecruiter(db, String(req.params.id), req.auth!.userId));

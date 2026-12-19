@@ -8,7 +8,7 @@
  * Droit : relation OpenFGA `can_delete` (propriétaire uniquement ; ni l'agence, ni l'équipe Wisal).
  * Effets : fichiers effacés du stockage, droits retirés (outbox), revalidation immédiate du site, entrée d'audit.
  */
-import { and, count, eq, inArray, sql } from 'drizzle-orm';
+import { and, count, eq, inArray, ne, sql } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import {
   academyCourses,
@@ -32,6 +32,7 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { fmt } from '../../shared/utils/message.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
+import { cancelPendingPayments } from '../payments/payments.service.js';
 import { check, enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
 import { revalidateListings } from './listings.revalidate.js';
 
@@ -65,7 +66,13 @@ export async function listingDeletability(db: DbOrTx, ids: string[]): Promise<Ma
   const [apps, access, orders, paid] = await Promise.all([
     db.select({ id: jobApplications.listingId, n: count() }).from(jobApplications).where(inArray(jobApplications.listingId, ids)).groupBy(jobApplications.listingId),
     db.select({ id: accessRequests.listingId, n: count() }).from(accessRequests).where(inArray(accessRequests.listingId, ids)).groupBy(accessRequests.listingId),
-    db.select({ id: promotionOrders.listingId, n: count() }).from(promotionOrders).where(inArray(promotionOrders.listingId, ids)).groupBy(promotionOrders.listingId),
+    // Seule une commande réellement payée bloque (#56) : une commande en attente, abandonnée ou échouée est annulée à la
+    // suppression (ses paiements en attente aussi : un rappel tardif de la banque ne sera pas capturé).
+    db
+      .select({ id: promotionOrders.listingId, n: count() })
+      .from(promotionOrders)
+      .where(and(inArray(promotionOrders.listingId, ids), eq(promotionOrders.status, 'paid')))
+      .groupBy(promotionOrders.listingId),
     // Mise en avant payante (sponsorisée) ou paiement lié à une commande de mise en avant
     db
       .select({ id: listingPromotions.listingId, n: count() })
@@ -77,7 +84,7 @@ export async function listingDeletability(db: DbOrTx, ids: string[]): Promise<Ma
     .select({ id: promotionOrders.listingId, n: count() })
     .from(payments)
     .innerJoin(promotionOrders, sql`${payments.payableId} = ${promotionOrders.id}::text`)
-    .where(and(eq(payments.payableType, 'promotion'), inArray(promotionOrders.listingId, ids)))
+    .where(and(eq(payments.payableType, 'promotion'), inArray(promotionOrders.listingId, ids), inArray(payments.status, ['paid', 'refunded'])))
     .groupBy(promotionOrders.listingId);
   const [a, r, o, p, po] = [toMap(apps), toMap(access), toMap(orders), toMap(paid), toMap(paidOrders)];
   for (const id of ids) {
@@ -119,6 +126,21 @@ export async function courseDeletability(db: DbOrTx, ids: string[]): Promise<Map
   return out;
 }
 
+/**
+ * Annule les commandes de mise en avant non payées d'une annonce (en attente, ou déjà closes) et leurs paiements encore
+ * en attente. Renvoie le nombre de commandes en attente annulées. Les commandes payées ne sont jamais touchées.
+ */
+async function cancelUnpaidPromotionOrders(tx: DbOrTx, listingId: string): Promise<number> {
+  const unpaid = await tx
+    .select({ id: promotionOrders.id, status: promotionOrders.status })
+    .from(promotionOrders)
+    .where(and(eq(promotionOrders.listingId, listingId), ne(promotionOrders.status, 'paid')));
+  for (const o of unpaid) await cancelPendingPayments(tx, 'promotion', o.id, 'annonce supprimée par l’annonceur');
+  const pending = unpaid.filter((o) => o.status === 'pending').map((o) => o.id);
+  if (pending.length) await tx.update(promotionOrders).set({ status: 'cancelled' }).where(and(inArray(promotionOrders.id, pending), eq(promotionOrders.status, 'pending')));
+  return pending.length;
+}
+
 async function removeFiles(keys: { bucket: 'public' | 'private'; key: string }[]) {
   for (const f of keys) {
     try {
@@ -138,10 +160,16 @@ async function assertCanDelete(userId: string, object: string) {
 export async function deleteListing(db: Db, listingId: string, actorId: string, ip?: string): Promise<void> {
   await assertCanDelete(actorId, listingRef(listingId));
   const { removed, files } = await db.transaction(async (tx) => {
+    // #56 : paiements en attente des commandes de mise en avant non payées annulés AVANT le verrou de l'annonce, dans
+    // le même ordre de verrouillage que le rappel de la banque (paiement → commande → annonce) : pas d'interblocage ;
+    // un rappel arrivé avant a déjà payé la commande (elle bloque alors la suppression ci-dessous, et tout est annulé).
+    let cancelled = await cancelUnpaidPromotionOrders(tx, listingId);
     // Verrou de la ligne : une candidature ou une demande créée en même temps attend la fin de la transaction
     // (clé étrangère), puis échoue ; aucune n'est effacée en cascade à l'insu de son auteur.
     const [l] = await tx.select().from(listings).where(eq(listings.id, listingId)).for('update');
     if (!l) throw AppError.notFound('Annonce introuvable.');
+    // Commande passée entre-temps (l'achat verrouille aussi l'annonce : plus aucune ne peut arriver maintenant)
+    cancelled += await cancelUnpaidPromotionOrders(tx, l.id);
     const d = (await listingDeletability(tx, [l.id])).get(l.id)!;
     if (!d.deletable) throw new AppError(
         409,
@@ -163,7 +191,7 @@ export async function deleteListing(db: Db, listingId: string, actorId: string, 
         ...(l.rubric === 'transfer' ? [{ user: listingRef(l.id), relation: 'deal', object: `data_room:${l.id}` }] : []),
       ],
     });
-    await audit(tx, { actorId, action: 'listing.deleted', targetType: 'listing', targetId: l.id, meta: { rubric: l.rubric, title: l.title, status: l.status, photos: photos.length, documents: docs.length }, ip });
+    await audit(tx, { actorId, action: 'listing.deleted', targetType: 'listing', targetId: l.id, meta: { rubric: l.rubric, title: l.title, status: l.status, photos: photos.length, documents: docs.length, cancelledOrders: cancelled }, ip });
     return {
       removed: l,
       files: [

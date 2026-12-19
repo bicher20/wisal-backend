@@ -131,3 +131,9 @@ DEMO_ACCOUNTS_FILE=/chemin/local/comptes-demo.txt npm run seed:demo   # crée ce
 DB=<base> node e2e/check-demo-seed.mjs                                  # ≥ 3 exemples par catégorie → DEMO_SEED_OK
 npm run seed:demo -- --supprimer                                        # ou admin : Paramètres > Données d'exemple
 ```
+
+Purge (#60, 19/12, RELIQUATS-4) : dans la même transaction, la suppression retire aussi les références polymorphes devenues
+orphelines (sans clé étrangère possible) : lignes de la **corbeille** (`content_trash`, sinon restauration cassée) et
+**signalements** (`reports`) qui visent un contenu qui n'existe plus (`purgeOrphanReferences`). Le **journal d'audit**
+(append-only) et les **paiements** (pièces comptables) ne sont jamais touchés ; le nombre d'orphelins retirés est consigné
+dans l'entrée `demo.examples_purged` (`meta.orphans`).

@@ -29,3 +29,5 @@ authRouter.post('/logout-all', requireAuth, c.logoutAll);
 authRouter.post('/forgot-password', authLimiter, validate({ body: forgotSchema }), c.forgotPassword);
 authRouter.post('/reset-password', authLimiter, validate({ body: resetSchema }), c.resetPassword);
 authRouter.get('/me', requireAuth, c.me);
+// #59 : acceptation des conditions (compte créé par l'équipe, ou nouvelle version réglée par l'équipe)
+authRouter.post('/accept-terms', requireAuth, c.acceptTerms);

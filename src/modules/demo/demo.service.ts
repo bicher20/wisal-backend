@@ -91,6 +91,37 @@ export function totalOf(c: ExampleCounts): number {
   return Object.values(c).reduce<number>((s, v) => s + (typeof v === 'number' ? v : Object.values(v).reduce((a, b) => a + b, 0)), 0);
 }
 
+/** Table de chaque type de contenu de la corbeille commune (`content_trash.target_type`). */
+const TRASH_TABLES: Record<string, string> = {
+  listing: 'listings',
+  academy_course: 'academy_courses',
+  cms_page: 'cms_pages',
+  campus_event: 'campus_events',
+  pro_profile: 'pro_profiles',
+  product: 'products',
+  supply_product: 'supply_products',
+};
+/** Signalements : types de cible connus (les autres ne sont jamais touchés). */
+const REPORT_TABLES: Record<string, string> = { listing: 'listings' };
+
+/**
+ * Supprime les lignes de corbeille et les signalements qui pointent vers un contenu qui n'existe plus.
+ * Noms de tables tirés de constantes du code (jamais d'une saisie). Renvoie le nombre de lignes retirées.
+ */
+export async function purgeOrphanReferences(tx: DbOrTx): Promise<{ trash: number; reports: number }> {
+  let trash = 0;
+  let reports = 0;
+  for (const [type, table] of Object.entries(TRASH_TABLES)) {
+    const r = await tx.execute(sql`delete from content_trash t where t.target_type = ${type} and not exists (select 1 from ${sql.identifier(table)} x where x.id = t.target_id)`);
+    trash += r.rowCount ?? 0;
+  }
+  for (const [type, table] of Object.entries(REPORT_TABLES)) {
+    const r = await tx.execute(sql`delete from reports t where t.target_type = ${type} and not exists (select 1 from ${sql.identifier(table)} x where x.id = t.target_id)`);
+    reports += r.rowCount ?? 0;
+  }
+  return { trash, reports };
+}
+
 /**
  * Supprime toutes les données d'exemple. Retourne le décompte d'avant suppression.
  * Ordre imposé par les clés étrangères sans cascade (voir le schéma) ; les tables filles en cascade suivent seules.
@@ -154,7 +185,11 @@ export async function purgeExamples(db: Db, opts: { actorId?: string | null; ip?
     // Structures puis comptes (adhésions, profils, sessions, favoris… en cascade)
     await tx.delete(organizations).where(eq(organizations.isExample, true));
     await tx.delete(users).where(eq(users.isExample, true));
-    await audit(tx, { actorId: opts.actorId ?? null, action: 'demo.examples_purged', targetType: 'demo', meta: { counts: before }, ip: opts.ip });
+    // #60 : références orphelines laissées par la suppression (pas de clé étrangère possible : tables polymorphes).
+    // Corbeille : une ligne vers un contenu effacé casserait la restauration ; signalements : file de modération.
+    // Le journal d'audit (append-only) et les paiements (pièces comptables) ne sont jamais touchés.
+    const orphans = await purgeOrphanReferences(tx);
+    await audit(tx, { actorId: opts.actorId ?? null, action: 'demo.examples_purged', targetType: 'demo', meta: { counts: before, orphans }, ip: opts.ip });
   });
 
   for (const f of files) await storage.delete(f.visibility, f.key).catch(() => undefined);

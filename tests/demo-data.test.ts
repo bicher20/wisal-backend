@@ -1,7 +1,8 @@
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/db/client.js';
-import { auditLogs, campusEvents, listings, memberships, organizations, users } from '../src/db/schema.js';
+import { auditLogs, campusEvents, contentTrash, listings, memberships, organizations, reports, users } from '../src/db/schema.js';
+import { trashCampusEvent } from '../src/modules/admin-content/admin-content.catalog.js';
 import { createListing } from '../src/modules/listings/listings.service.js';
 import { devOutbox, sendMail } from '../src/shared/email/mailer.js';
 import { demoDataRefusal, isExampleEmail } from '../src/shared/example-data.js';
@@ -80,6 +81,36 @@ describe('données d’exemple (démo client)', () => {
     const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'demo.examples_purged'));
     expect(log?.actorId).toBeTruthy();
     expect((await admin.get('/api/admin/demo-data')).body.total).toBe(0);
+  });
+
+  it('#60 : la corbeille et les signalements ne gardent aucune ligne vers un contenu d’exemple supprimé ; vraies données et journal intacts', async () => {
+    const { exListing, realListing } = await seedMixed();
+    const admin = await staffAgent('sara@wisal.ma', 'super_admin');
+    const [ev] = await db.select().from(campusEvents).where(eq(campusEvents.slug, 'exemple-forum'));
+    // Contenus d'exemple ET vrai contenu mis à la corbeille par l'équipe, signalements sur les deux
+    expect((await admin.a.delete(`/api/admin/content/listings/${exListing.id}`).set('X-CSRF-Token', admin.csrf).send({ reason: 'test' })).status).toBe(200);
+    expect((await admin.a.delete(`/api/admin/content/listings/${realListing.id}`).set('X-CSRF-Token', admin.csrf).send({ reason: 'test' })).status).toBe(200);
+    await trashCampusEvent(db, ev!.id, 'test', (await db.select().from(users).where(eq(users.email, 'sara@wisal.ma')))[0]!.id);
+    await db.insert(reports).values([
+      { targetType: 'listing', targetId: exListing.id, reason: 'fraud' },
+      { targetType: 'listing', targetId: realListing.id, reason: 'fraud' },
+    ]);
+    expect(await db.select().from(contentTrash)).toHaveLength(3);
+    const auditBefore = (await db.select().from(auditLogs)).length;
+
+    expect((await admin.post('/api/admin/demo-data/purge', { confirm: 'SUPPRIMER LES EXEMPLES' })).status).toBe(200);
+    const left = await db.select().from(contentTrash);
+    expect(left.map((t) => t.targetId)).toEqual([realListing.id]);
+    expect((await db.select().from(reports)).map((r) => r.targetId)).toEqual([realListing.id]);
+    // La corbeille de l'admin s'affiche et la restauration du vrai contenu fonctionne
+    const trash = await admin.get('/api/admin/content/trash');
+    expect(trash.status).toBe(200);
+    expect(trash.body.items).toHaveLength(1);
+    expect((await admin.post(`/api/admin/content/trash/${left[0]!.id}/restore`)).status).toBe(200);
+    // Journal d'audit : rien d'effacé (append-only), la suppression y est consignée avec les orphelins retirés
+    const logs = await db.select().from(auditLogs);
+    expect(logs.length).toBeGreaterThan(auditBefore);
+    expect(logs.find((l) => l.action === 'demo.examples_purged')?.meta).toMatchObject({ orphans: { trash: 2, reports: 1 } });
   });
 
   it('aucun email n’est envoyé aux adresses d’exemple', async () => {

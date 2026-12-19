@@ -303,7 +303,7 @@ export async function applicationCvLink(db: Db, applicationId: string, userId: s
 
 // ------------------------------------------------------------------ CVthèque (crédits)
 
-function anonymousProfile(p: Profile) {
+export function anonymousProfile(p: Profile) {
   return {
     id: p.userId,
     headline: p.headline,

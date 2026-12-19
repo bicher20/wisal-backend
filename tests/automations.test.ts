@@ -22,6 +22,7 @@ import {
   notifications,
   organizations,
   payments,
+  promotionOrders,
   projectForwards,
   projectQuotes,
   projectRequests,
@@ -293,6 +294,19 @@ describe('payment_failed — paiement échoué', () => {
     await db.insert(payments).values({ ...base, reference: 'R4', payableId: 'pack-1', userId: u.id, payerEmail: u.email, status: 'paid', paidAt: new Date(Date.now() + 1000) });
     expect((await runRule(db, 'payment_failed'))!.converted).toBe(1);
   });
+
+  it('#57 : mise en avant d’une offre d’emploi échouée → écran des offres avec le choix de formule ; commande annulée → rien', async () => {
+    const u = await mkUser();
+    const job = await mkListing(u.id, { rubric: 'career', status: 'published' });
+    const [o] = await db.insert(promotionOrders).values({ listingId: job.id, userId: u.id, offerKey: 'semaine', label: '7 jours', days: 7, priority: 5, priceCents: 25000 }).returning();
+    const [gone] = await db.insert(promotionOrders).values({ listingId: job.id, userId: u.id, offerKey: 'semaine', label: '7 jours', days: 7, priority: 5, priceCents: 25000, status: 'cancelled' }).returning();
+    const base = { provider: 'cmi' as const, payableType: 'promotion' as const, amountCents: 25000, expiresAt: new Date(), createdAt: ago(2 * H), updatedAt: ago(H), userId: u.id, payerEmail: u.email, status: 'failed' as const };
+    await db.insert(payments).values({ ...base, reference: 'P1', payableId: o!.id });
+    await db.insert(payments).values({ ...base, reference: 'P2', payableId: gone!.id });
+    await db.insert(payments).values({ ...base, reference: 'P3', payableId: randomUUID() }); // commande effacée avec son annonce
+    expect((await runRule(db, 'payment_failed'))!.sent).toBe(1);
+    expect(mailsTo(u.email)[0]!.text).toContain(`/espace/career/offres?promouvoir=${job.id}`);
+  });
 });
 
 // ------------------------------------------------------------------ Annonces, mises en avant, recrutement
@@ -325,6 +339,18 @@ describe('promotion_ending — mise en avant qui se termine', () => {
     await db.insert(listingPromotions).values({ listingId: l.id, kind: 'editorial', startsAt: ago(5 * D), endsAt: new Date(Date.now() + 2 * D) });
     expect((await runRule(db, 'promotion_ending'))!.sent).toBe(1);
     expect(mailsTo(u.email)[0]!.text).toContain(`/espace/annonces?promouvoir=${l.id}`);
+  });
+
+  it('#57 : une offre d’emploi mène à l’écran des offres du recruteur, une cession à « Mes cessions »', async () => {
+    const u = await mkUser();
+    const job = await mkListing(u.id, { rubric: 'career', status: 'published', publishedAt: ago(D), expiresAt: new Date(Date.now() + 50 * D) });
+    const cession = await mkListing(u.id, { rubric: 'transfer', status: 'published', publishedAt: ago(D), expiresAt: new Date(Date.now() + 50 * D) });
+    for (const l of [job, cession]) await db.insert(listingPromotions).values({ listingId: l.id, kind: 'sponsored', startsAt: ago(5 * D), endsAt: new Date(Date.now() + 2 * D) });
+    expect((await runRule(db, 'promotion_ending'))!.sent).toBe(2);
+    const texts = mailsTo(u.email).map((m) => m.text).join('\n');
+    expect(texts).toContain(`/espace/career/offres?promouvoir=${job.id}`);
+    expect(texts).toContain(`/espace/cessions?promouvoir=${cession.id}`);
+    expect(texts).not.toContain('/espace/annonces?promouvoir=');
   });
 });
 

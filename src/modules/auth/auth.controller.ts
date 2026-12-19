@@ -144,6 +144,10 @@ export async function me(req: Request, res: Response) {
   res.json(await service.getProfile(db, req.auth!.userId));
 }
 
+export async function acceptTerms(req: Request, res: Response) {
+  res.json(await service.acceptTerms(db, req.auth!.userId, req.ip));
+}
+
 export async function google(req: Request, res: Response) {
   const profile = await verifyGoogleCredential(req.body.credential);
   const result = await service.loginWithGoogle(db, profile, ctx(req));
