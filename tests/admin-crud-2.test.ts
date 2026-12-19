@@ -28,7 +28,7 @@ import { agent, flushOutbox, lastOtpFor, login, registeredAgent, resetDb, staffA
 
 beforeEach(async () => {
   await resetDb();
-  await db.execute(sql`truncate table content_trash, academy_registrations, academy_sessions, academy_courses, job_applications, supply_products, supply_categories restart identity cascade`);
+  await db.execute(sql`truncate table content_trash, academy_registrations, academy_sessions, academy_courses, job_applications, supply_products restart identity cascade`);
 });
 afterAll(() => rm('./storage-test', { recursive: true, force: true }));
 

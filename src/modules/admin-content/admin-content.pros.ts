@@ -12,6 +12,7 @@ import type { Db, DbOrTx } from '../../db/client.js';
 import { contentTrash, memberships, organizations, proPhotos, proProfiles, projectForwards, users } from '../../db/schema.js';
 import { storage } from '../../shared/storage/storage.js';
 import { AppError } from '../../shared/utils/AppError.js';
+import { fmt } from '../../shared/utils/message.js';
 import { uniqueSlug } from '../../shared/utils/slug.js';
 import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
 import { createProfileSchema, updateProfileSchema } from '../designbuild/designbuild.schema.js';
@@ -202,7 +203,7 @@ export async function setProStatus(db: Db, id: string, action: ProAction, reason
 export async function addProPhotosByStaff(db: Db, id: string, files: { buffer: Buffer; caption?: string | undefined }[], actorId: string, ip?: string) {
   const p = await proOr404(db, id);
   const [{ n }] = (await db.select({ n: count() }).from(proPhotos).where(eq(proPhotos.profileId, id))) as [{ n: number }];
-  if (n + files.length > MAX_PORTFOLIO_PHOTOS) throw AppError.badRequest('TOO_MANY_PHOTOS', `${MAX_PORTFOLIO_PHOTOS} photos maximum.`);
+  if (n + files.length > MAX_PORTFOLIO_PHOTOS) throw AppError.badRequest('TOO_MANY_PHOTOS', fmt('{max} photos maximum.', { max: MAX_PORTFOLIO_PHOTOS }));
   const processed = await Promise.all(files.map((f) => processImage(f.buffer)));
   const rows = [];
   for (const [i, img] of processed.entries()) {

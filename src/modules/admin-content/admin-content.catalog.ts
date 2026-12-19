@@ -34,9 +34,9 @@ async function deleteImageFiles(keys: string[]) {
   }
 }
 
-async function leaveTrash(tx: DbOrTx, targetType: string, id: string, label: string) {
+async function leaveTrash(tx: DbOrTx, targetType: string, id: string) {
   const t = await trashOf(tx, targetType, id);
-  if (!t) throw AppError.conflict('NOT_IN_TRASH', `${label} n’est pas dans la corbeille.`);
+  if (!t) throw AppError.conflict('NOT_IN_TRASH', 'Ce contenu n’est pas dans la corbeille.');
   await tx.delete(contentTrash).where(eq(contentTrash.id, t.id));
   return t;
 }
@@ -62,7 +62,7 @@ export async function trashEquipProduct(db: Db, id: string, reason: string | und
 export async function restoreEquipProduct(db: Db, id: string, actorId: string, ip?: string) {
   const before = await equipOr404(db, id);
   return then('equip', db.transaction(async (tx) => {
-    const t = await leaveTrash(tx, 'product', id, 'Ce produit');
+    const t = await leaveTrash(tx, 'product', id);
     const [u] = await tx.update(products).set({ status: t.previousStatus as typeof before.status }).where(eq(products.id, id)).returning();
     await auditChange(tx, { actorId, action: 'equip.product_restored', targetType: 'product', targetId: id, before: { status: before.status }, after: { status: u!.status }, ip });
     return u!;
@@ -135,7 +135,7 @@ export async function trashSupplyProduct(db: Db, id: string, reason: string | un
 export async function restoreSupplyProduct(db: Db, id: string, actorId: string, ip?: string) {
   const before = await supplyOr404(db, id);
   return then('supply', db.transaction(async (tx) => {
-    const t = await leaveTrash(tx, 'supply_product', id, 'Ce produit');
+    const t = await leaveTrash(tx, 'supply_product', id);
     const [u] = await tx.update(supplyProducts).set({ status: t.previousStatus as typeof before.status }).where(eq(supplyProducts.id, id)).returning();
     await auditChange(tx, { actorId, action: 'supply.product_restored', targetType: 'supply_product', targetId: id, before: { status: before.status }, after: { status: u!.status }, ip });
     return u!;
@@ -176,7 +176,7 @@ export async function trashCampusEvent(db: Db, id: string, reason: string | unde
 export async function restoreCampusEvent(db: Db, id: string, actorId: string, ip?: string) {
   const before = await eventOr404(db, id);
   return then('campus', db.transaction(async (tx) => {
-    const t = await leaveTrash(tx, 'campus_event', id, 'Cet événement');
+    const t = await leaveTrash(tx, 'campus_event', id);
     const [u] = await tx.update(campusEvents).set({ status: t.previousStatus as typeof before.status }).where(eq(campusEvents.id, id)).returning();
     await auditChange(tx, { actorId, action: 'campus.event_restored', targetType: 'campus_event', targetId: id, before: { status: before.status }, after: { status: u!.status }, ip });
     return u!;
