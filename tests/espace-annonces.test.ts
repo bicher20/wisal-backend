@@ -166,6 +166,33 @@ describe('suppression définitive d’une annonce par l’annonceur', () => {
   });
 });
 
+describe('demandes d’accès au dossier (écran du cédant)', () => {
+  it('liste les demandes pré-qualifiées de toutes ses cessions ; notification vers l’écran ; décision', async () => {
+    const seller = await registeredAgent({ email: 'cedant@example.ma' });
+    const mod = await staffAgent('nadia@wisal.ma', 'moderator');
+    const sales = await staffAgent('karim@wisal.ma', 'sales');
+    const c = await seller.post('/api/transfer/my-listings', sale);
+    await photo(seller, `/api/transfer/my-listings/${c.body.id}/photos`);
+    await seller.post(`/api/transfer/my-listings/${c.body.id}/submit`).expect(200);
+    await mod.post(`/api/admin/moderation/listings/${c.body.id}/decision`, { decision: 'approve' }).expect(200);
+    const buyer = await registeredAgent({ email: 'repreneur@example.ma', accountType: 'buyer', organizationName: undefined, firstName: 'Omar' });
+    const r = await buyer.post(`/api/transfer/listings/${c.body.id}/access`, { message: 'Chirurgien-dentiste, 8 ans d’expérience, projet d’installation à Rabat.', acceptNda: true, ndaVersion: NDA_VERSION });
+    await flushOutbox();
+    // Pas encore pré-qualifiée : invisible pour le cédant
+    expect((await seller.get('/api/transfer/my-access-requests')).body.items).toHaveLength(0);
+    await sales.post(`/api/admin/transfer/access-requests/${r.body.id}`, { decision: 'prequalify' }).expect(200);
+    const list = await seller.get('/api/transfer/my-access-requests');
+    expect(list.body.items).toHaveLength(1);
+    expect(list.body.items[0]).toMatchObject({ id: r.body.id, listingId: c.body.id, listingSlug: c.body.slug, status: 'prequalified', buyer: { firstName: 'Omar' } });
+    const notifs = await seller.get('/api/notifications');
+    expect(notifs.body.items.find((n: { type: string }) => n.type === 'transfer.access_request').link).toBe(`/espace/cessions/demandes?annonce=${c.body.id}`);
+    // Un autre utilisateur ne voit rien
+    expect((await buyer.get('/api/transfer/my-access-requests')).body.items).toHaveLength(0);
+    await seller.post(`/api/transfer/my-listings/${c.body.id}/access-requests/${r.body.id}`, { decision: 'approve' }).expect(200);
+    expect((await seller.get('/api/transfer/my-access-requests')).body.items[0].status).toBe('approved');
+  });
+});
+
 describe('reventes de matériel (espace praticien)', () => {
   const body = async () => ({
     categoryId: (await db.select().from(equipCategories).where(eq(equipCategories.slug, 'sterilisation-autoclaves')))[0]!.id,

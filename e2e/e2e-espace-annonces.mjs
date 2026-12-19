@@ -94,6 +94,17 @@ async function main() {
         return null;
       }, `bouton « ${text} » dans ${scope}`);
       await h.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+      // Un message (toast) peut recouvrir un instant la barre d'actions collante : on attend qu'il libère le bouton
+      await until(
+        () =>
+          h.evaluate((e) => {
+            const r = e.getBoundingClientRect();
+            const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            return !!top && (top === e || e.contains(top));
+          }),
+        `bouton « ${text} » non recouvert`,
+        15000,
+      );
       await h.click();
     };
     const statusOf = (table, id) => psql(`select status from ${table} where id = '${id}'`);
@@ -139,6 +150,28 @@ async function main() {
     await shot('03-cessions-liste-390');
     ok('liste des cessions : statuts, motif de refus, prix masqué');
 
+    // Demandes d'accès au dossier : la demande pré-qualifiée par l'équipe Wisal apparaît, le cédant ouvre le dossier
+    psql(`update access_requests set status = 'prequalified' where listing_id = '${B.id}'`);
+    await gotoReady(page, `${SITE}/espace/cessions?annonce=${A.id}`);
+    await until(() => page.$(`li[data-ad="${A.id}"][data-highlight]`), 'annonce visée par ?annonce= mise en évidence');
+    await until(() => page.$('a[href="/espace/cessions/demandes"]'), 'lien vers les demandes d’accès');
+    assert((await page.$eval('a[href="/espace/cessions/demandes"]', (e) => e.textContent)).includes('1 à traiter'), 'compteur « à traiter » absent');
+    await shot('03b-cessions-annonce-visee-390');
+    const reqId = psql(`select id from access_requests where listing_id = '${B.id}'`);
+    // Lien de la notification « Un repreneur qualifié demande votre dossier »
+    await gotoReady(page, `${SITE}/espace/cessions/demandes?annonce=${B.id}`);
+    await until(() => page.$(`li[data-request="${reqId}"]`), 'demande d’accès affichée');
+    assert((await page.$eval(`li[data-request="${reqId}"]`, (e) => e.textContent)).includes('projet d’installation à Rabat'), 'message du repreneur absent');
+    await noOverflow('demandes d’accès');
+    await shot('03c-demandes-acces-390');
+    await click(`li[data-request="${reqId}"]`, 'Ouvrir le dossier');
+    await until(() => psql(`select status from access_requests where id = '${reqId}'`) === 'approved', 'dossier ouvert au repreneur');
+    await until(async () => (await page.$eval(`li[data-request="${reqId}"]`, (e) => e.dataset.status)) === 'approved', 'statut « Dossier ouvert » affiché');
+    await shot('03d-demande-acceptee-390');
+    ok('demandes d’accès au dossier : lien depuis la liste, filtre par annonce, ouverture du dossier');
+
+    await gotoReady(page, `${SITE}/espace/cessions`);
+    await until(() => card(B.id), 'carte B');
     // Suppression refusée (demande de dossier) : explication + retrait proposé
     await click(`li[data-ad="${B.id}"]`, 'Supprimer');
     const why = await until(() => page.$eval(`li[data-ad="${B.id}"] [data-testid="suppression-impossible"]`, (e) => e.textContent), 'explication de la suppression impossible');
@@ -229,6 +262,20 @@ async function main() {
     await noOverflow('nouvelle revente');
     await shot('10-revente-nouvelle-390');
     ok('formulaire « Vendre du matériel » accessible sur mobile');
+
+    // ------------------------------------------------------------ ?promouvoir= (rappel de fin de mise en avant)
+    // Formules payantes (les prix par défaut sont à 0 : vente en ligne désactivée) — base de test uniquement
+    if (psql(`select count(*) from settings where key = 'promotions.offers'`) === '0') {
+      psql(`insert into settings (key, value) values ('promotions.offers', '[{"key":"semaine","label":"7 jours","days":7,"priceMad":149,"priority":5},{"key":"mois","label":"30 jours","days":30,"priceMad":449,"priority":5}]'::jsonb)`);
+    }
+    const I = await dr('/api/immo/my-listings', { body: { transaction: 'rent', category: 'medical_floor', title: 'Plateau médical de 120 m² à louer', description: 'Plateau lumineux au 2e étage avec ascenseur, arrivées d’eau prévues pour trois fauteuils, proche tramway.', city: 'Casablanca', price: 18000, priceUnit: 'month', surfaceM2: 120, details: {} } });
+    psql(`update listings set status = 'published', published_at = now(), expires_at = now() + interval '60 days' where id = '${I.id}'`);
+    await gotoReady(page, `${SITE}/espace/annonces?promouvoir=${I.id}`);
+    await until(() => page.$(`li[data-ad="${I.id}"][data-highlight]`), 'annonce visée par ?promouvoir= mise en évidence');
+    await until(() => page.$(`li[data-ad="${I.id}"] [role="radiogroup"]`), 'choix de formule « À la une » ouvert');
+    await noOverflow('promouvoir');
+    await shot('12-promouvoir-390');
+    ok('?promouvoir= : annonce mise en évidence, choix de formule ouvert');
 
     // ------------------------------------------------------------ Exemples : noindex et plan du site
     const ex = psql(`select slug from listings where rubric = 'immo' and is_example and status = 'published' and expires_at > now() limit 1`);

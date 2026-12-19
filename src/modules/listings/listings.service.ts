@@ -24,6 +24,13 @@ export const LISTING_TTL_DAYS = 60;
 export const MAX_PHOTOS = 20;
 const listingRef = (id: string) => `listing:${id}`;
 
+/** Page de l'espace où l'annonceur retrouve l'annonce (liens des notifications). */
+export function ownerSpacePath(l: { id: string; rubric: string }): string {
+  if (l.rubric === 'transfer') return `/espace/cessions?annonce=${l.id}`;
+  if (l.rubric === 'career') return `/espace/career/offres/${l.id}`;
+  return `/espace/annonces?annonce=${l.id}`;
+}
+
 /** Position publique arrondie (~500 m) : l'emplacement exact n'est jamais exposé. */
 const roundCoord = (v: number | null) => (v === null ? null : Math.round(v * 200) / 200);
 
@@ -191,7 +198,7 @@ function moderateListingTx(db: Db, input: { listingId: string; decision: 'approv
       type: input.decision === 'approve' ? 'listing.published' : 'listing.rejected',
       title: input.decision === 'approve' ? 'Votre annonce est en ligne' : 'Votre annonce doit être corrigée',
       body: input.decision === 'approve' ? l.title : input.reason,
-      link: `/espace/annonces?annonce=${l.id}`,
+      link: ownerSpacePath(l),
     });
     await audit(tx, { actorId: input.actorId, action: `listing.${input.decision === 'approve' ? 'approved' : 'rejected'}`, targetType: 'listing', targetId: l.id, meta: input.reason ? { reason: input.reason } : undefined, ip: input.ip });
     return updated!;
@@ -489,7 +496,7 @@ export async function contactListing(
     partnerConsent: input.partnerConsent,
   }, { ownerId: l.ownerId });
   await db.update(listings).set({ contactsCount: sql`${listings.contactsCount} + 1` }).where(eq(listings.id, l.id));
-  await notify(db, { userId: l.ownerId, type: 'listing.contact', title: 'Nouvelle demande sur votre annonce', body: l.title, link: `/espace/annonces?annonce=${l.id}` });
+  await notify(db, { userId: l.ownerId, type: 'listing.contact', title: 'Nouvelle demande sur votre annonce', body: l.title, link: ownerSpacePath(l) });
   return lead;
 }
 

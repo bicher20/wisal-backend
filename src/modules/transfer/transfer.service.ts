@@ -67,7 +67,7 @@ export async function staffReview(db: Db, requestId: string, decision: 'prequali
   const [u] = await db.update(accessRequests).set({ status, decidedById: actorId, decidedAt: new Date() }).where(eq(accessRequests.id, req.id)).returning();
   const l = await getListingOr404(db, req.listingId);
   if (status === 'prequalified') {
-    await notify(db, { userId: l.ownerId, type: 'transfer.access_request', title: 'Un repreneur qualifié demande votre dossier', body: l.title, link: `/espace/annonces?annonce=${l.id}` });
+    await notify(db, { userId: l.ownerId, type: 'transfer.access_request', title: 'Un repreneur qualifié demande votre dossier', body: l.title, link: `/espace/cessions/demandes?annonce=${l.id}` });
   } else {
     await notify(db, { userId: req.buyerId, type: 'transfer.declined', title: 'Demande de dossier non retenue', body: 'L’équipe Wisal vous recontacte pour d’autres opportunités.' });
   }
@@ -129,12 +129,13 @@ export async function myRequests(db: Db, buyerId: string) {
     .limit(200);
 }
 
-export async function listRequests(db: Db, where: { listingId?: string; status?: 'requested' | 'prequalified' | 'approved' | 'declined' }) {
+export async function listRequests(db: Db, where: { listingId?: string; ownerId?: string; status?: 'requested' | 'prequalified' | 'approved' | 'declined' }) {
   return db
     .select({
       id: accessRequests.id,
       listingId: accessRequests.listingId,
       listingTitle: listings.title,
+      listingSlug: listings.slug,
       status: accessRequests.status,
       message: accessRequests.message,
       ndaVersion: accessRequests.ndaVersion,
@@ -145,7 +146,13 @@ export async function listRequests(db: Db, where: { listingId?: string; status?:
     .from(accessRequests)
     .innerJoin(users, eq(users.id, accessRequests.buyerId))
     .innerJoin(listings, eq(listings.id, accessRequests.listingId))
-    .where(and(where.listingId ? eq(accessRequests.listingId, where.listingId) : undefined, where.status ? eq(accessRequests.status, where.status) : undefined))
+    .where(
+      and(
+        where.listingId ? eq(accessRequests.listingId, where.listingId) : undefined,
+        where.ownerId ? eq(listings.ownerId, where.ownerId) : undefined,
+        where.status ? eq(accessRequests.status, where.status) : undefined,
+      ),
+    )
     .orderBy(desc(accessRequests.createdAt));
 }
 

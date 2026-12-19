@@ -8,6 +8,7 @@ import type { ContentDef, ListItemDefault } from './content.defs.js';
 const ANNONCES = '/espace/annonces';
 const CESSIONS = '/espace/cessions';
 const REVENTES = '/espace/reventes';
+const DEMANDES = '/espace/cessions/demandes';
 
 const t = (key: string, label: string, def: string, path: string, opts: { max?: number; multiline?: boolean; vars?: string[] } = {}): ContentDef => ({
   kind: 'text',
@@ -103,6 +104,48 @@ export const ESPACE_ANNONCES_DEFS: ContentDef[] = [
   t('espace.cessions.champ_annees', 'Champ : années d’activité', 'Années d’activité', CESSIONS, { max: 60 }),
   t('espace.cessions.non_precise', 'Choix vide des listes', 'Non précisé', CESSIONS, { max: 40 }),
   t('espace.cessions.photos', 'Bloc photos : titre', 'Photos (sans plaque ni visage : l’annonce reste anonyme)', CESSIONS, { max: 120 }),
+
+  // ------------------------------------------------------------ Demandes d'accès au dossier (cédant)
+  t('espace.demandes.titre', 'Titre de la page', 'Demandes d’accès au dossier', DEMANDES, { max: 60 }),
+  t(
+    'espace.demandes.sous_titre',
+    'Sous-titre de la page',
+    'Repreneurs vérifiés par l’équipe Wisal, engagés par un accord de confidentialité. Ouvrez votre dossier ou déclinez.',
+    DEMANDES,
+    { max: 300 },
+  ),
+  t('espace.demandes.lien', 'Lien depuis « Mes annonces de cession »', 'Demandes d’accès au dossier', CESSIONS, { max: 60 }),
+  t('espace.demandes.a_traiter', 'Pastille du nombre de demandes à traiter ({n})', '{n} à traiter', CESSIONS, { max: 30, vars: ['n'] }),
+  t('espace.demandes.vide_titre', 'Liste vide : titre', 'Aucune demande pour l’instant', DEMANDES, { max: 60 }),
+  t(
+    'espace.demandes.vide_texte',
+    'Liste vide : texte',
+    'Les repreneurs intéressés par vos annonces apparaissent ici, après vérification de leur profil par l’équipe Wisal.',
+    DEMANDES,
+    { max: 300, multiline: true },
+  ),
+  t('espace.demandes.filtre', 'Filtre actif sur une annonce', 'Demandes pour : {titre}', DEMANDES, { vars: ['titre'] }),
+  t('espace.demandes.toutes', 'Lien pour retirer le filtre', 'Voir toutes les demandes', DEMANDES, { max: 40 }),
+  t('espace.demandes.recue', 'Date de la demande ({date})', 'Reçue le {date}', DEMANDES, { max: 60, vars: ['date'] }),
+  t('espace.demandes.nda', 'Accord de confidentialité accepté ({date})', 'Confidentialité acceptée le {date}', DEMANDES, { max: 80, vars: ['date'] }),
+  t('espace.demandes.accepter', 'Bouton « Ouvrir le dossier »', 'Ouvrir le dossier', DEMANDES, { max: 40 }),
+  t('espace.demandes.refuser', 'Bouton « Refuser »', 'Refuser', DEMANDES, { max: 30 }),
+  t('espace.demandes.accepter_ok', 'Message après acceptation', 'Dossier ouvert : le repreneur est prévenu.', DEMANDES),
+  t('espace.demandes.refuser_ok', 'Message après refus', 'Demande refusée : le repreneur est prévenu.', DEMANDES),
+  t('espace.demandes.dossier', 'Lien vers les documents du dossier', 'Gérer les documents du dossier', DEMANDES, { max: 60 }),
+  {
+    kind: 'list',
+    key: 'espace.demandes.statuts',
+    group: 'espace',
+    label: 'Statut d’une demande vue par le cédant',
+    mode: 'labels',
+    default: [
+      { value: 'prequalified', label: 'À traiter' },
+      { value: 'approved', label: 'Dossier ouvert' },
+      { value: 'declined', label: 'Refusée' },
+    ],
+    path: DEMANDES,
+  },
 
   // ------------------------------------------------------------ Mes reventes d'équipement
   t('espace.reventes.menu', 'Menu de l’espace : entrée « Mes reventes »', 'Mes reventes', REVENTES, { max: 30 }),

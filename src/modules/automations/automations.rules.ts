@@ -322,7 +322,7 @@ const promotionEnding: RuleRunner = {
   async run(db, ctx) {
     const soon = new Date(ctx.now.getTime() + num(ctx.cfg.params.daysBefore) * D);
     const rows = await db
-      .select({ p: listingPromotions, title: listings.title, ownerId: listings.ownerId, email: users.email, firstName: users.firstName })
+      .select({ p: listingPromotions, title: listings.title, rubric: listings.rubric, ownerId: listings.ownerId, email: users.email, firstName: users.firstName })
       .from(listingPromotions)
       .innerJoin(listings, eq(listings.id, listingPromotions.listingId))
       .innerJoin(users, eq(users.id, listings.ownerId))
@@ -333,7 +333,8 @@ const promotionEnding: RuleRunner = {
       userId: r.ownerId,
       email: r.email,
       vars: { firstName: r.firstName, title: r.title, endsOn: frDate(r.p.endsAt) },
-      path: `/espace/annonces?promouvoir=${r.p.listingId}`,
+      // Liste de l'espace où l'annonce se trouve, avec le choix de formule « À la une » déjà ouvert
+      path: `${r.rubric === 'transfer' ? '/espace/cessions' : '/espace/annonces'}?promouvoir=${r.p.listingId}`,
       meta: { listingId: r.p.listingId },
     }));
     return { ...(await sendAll(db, 'promotion_ending', targets, ctx)), converted: 0 };
@@ -419,7 +420,8 @@ const draftAbandoned: RuleRunner = {
       userId: r.l.ownerId,
       email: r.email,
       vars: { firstName: r.firstName, title: r.l.title },
-      path: RUBRIC_PATH[r.l.rubric] ? (r.l.rubric === 'career' ? RUBRIC_PATH.career! : `${RUBRIC_PATH[r.l.rubric]}?annonce=${r.l.slug}`) : '/espace/annonces',
+      // Cession : pas de formulaire public de publication, le brouillon se termine dans l'espace (/espace/cessions/:id)
+      path: r.l.rubric === 'transfer' ? `/espace/cessions/${r.l.id}` : RUBRIC_PATH[r.l.rubric] ? (r.l.rubric === 'career' ? RUBRIC_PATH.career! : `${RUBRIC_PATH[r.l.rubric]}?annonce=${r.l.slug}`) : '/espace/annonces',
       meta: { listingId: r.l.id },
     }));
     return { ...(await sendAll(db, 'draft_abandoned', targets, ctx)), converted: 0 };

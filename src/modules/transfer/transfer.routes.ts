@@ -177,6 +177,12 @@ transferRouter.delete('/my-listings/:id', requireAuth, validate({ params: idPara
   res.status(204).end();
 });
 
+/** Toutes les demandes d'accès au dossier reçues sur les annonces du cédant (déjà pré-qualifiées par l'équipe Wisal). */
+transferRouter.get('/my-access-requests', requireAuth, async (req, res) => {
+  const all = await svc.listRequests(db, { ownerId: req.auth!.userId });
+  res.json({ items: all.filter((r) => r.status !== 'requested') });
+});
+
 transferRouter.get('/my-listings/:id/access-requests', requireAuth, validate({ params: idParams }), async (req, res) => {
   const l = await loadEditable(String(req.params.id), req.auth!.userId);
   // Le cédant ne voit que les repreneurs déjà pré-qualifiés par l'équipe Wisal

@@ -29,7 +29,7 @@ Décisions de l'orchestrateur (benchmark Leboncoin, Avito, Indeed, Doctolib), mi
   retirées par l'outbox, revalidation immédiate du site (fiche, recherche, plan du site ; `equip-products` /
   `academy-courses`), audit `listing.deleted` / `equip.resale_deleted` / `academy.course_deleted` (rubrique, titre,
   statut, nombre de fichiers). Les leads du CRM qui citaient l'annonce sont conservés (titre copié dans le lead).
-- Migration `00xx_espace_annonces_droits` : relations OpenFGA des reventes et formations existantes (un message d'outbox
+- Migration `0042_espace_annonces_droits` : relations OpenFGA des reventes et formations existantes (un message d'outbox
   par objet ; écriture idempotente).
 
 ## Contrat d'API (ajouts)

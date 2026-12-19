@@ -379,6 +379,7 @@ export async function verifyResale(db: Db, productId: string, decision: 'approve
     type: decision === 'approve' ? 'equip.resale_published' : 'equip.resale_rejected',
     title: decision === 'approve' ? 'Votre matériel est en ligne, vérifié par Wisal' : 'Votre matériel doit être complété',
     body: decision === 'approve' ? p.name : reason,
+    link: `/espace/reventes?annonce=${p.id}`,
   });
   await audit(db, { actorId, action: `equip.resale_${decision === 'approve' ? 'verified' : 'rejected'}`, targetType: 'product', targetId: p.id });
   return u!;
