@@ -12,7 +12,7 @@ import { campusEvents, contentTrash, productPhotos, products, supplyOrderItems, 
 import { storage } from '../../shared/storage/storage.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { createProduct } from '../equip/equip.service.js';
-import { notify } from '../notifications/notifications.service.js';
+import { notifText, notify } from '../notifications/notifications.service.js';
 import { requestSiteRevalidation, RUBRIC_WRITE_TAGS } from '../../shared/revalidate.js';
 import { auditChange } from './admin-content.audit.js';
 import { putInTrash, TRASH_DAYS, trashOf } from './admin-content.trash.js';
@@ -96,7 +96,7 @@ export async function createResaleForPractitioner(db: Db, input: { ownerId: stri
     actorId,
   );
   await auditChange(db, { actorId, action: 'equip.resale_created_by_staff', targetType: 'product', targetId: p.id, after: p as unknown as Record<string, unknown>, ip, extra: { onBehalfOf: owner.id } });
-  await notify(db, { userId: owner.id, type: 'equip.resale_created_by_staff', title: 'L’équipe Wisal a préparé votre annonce de revente', body: p.name, link: '/espace' });
+  await notify(db, { userId: owner.id, type: 'equip.resale_created_by_staff', title: (await notifText(db, 'revente_preparee')).title, body: p.name, link: '/espace' });
   return p;
 }
 

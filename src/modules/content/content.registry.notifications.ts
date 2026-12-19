@@ -92,6 +92,7 @@ export const NOTIFICATION_DEFS: ContentDef[] = [
   text('notif.compte_modifie.titre', G, 'Compte : modifié par l’équipe — titre', 'L’équipe Wisal a mis à jour votre compte', { max: 200 }),
   text('notif.compte_modifie_email.titre', G, 'Compte : adresse de connexion changée par l’équipe — titre', 'L’équipe Wisal a mis à jour votre compte', { max: 200 }),
   text('notif.compte_modifie_email.texte', G, 'Compte : adresse de connexion changée par l’équipe — texte', 'Nouvelle adresse de connexion : {email}', { max: 500, multiline: true, vars: ['email'] }),
+  text('notif.revente_preparee.titre', G, 'Équipement : annonce de revente préparée par l’équipe (texte = nom du matériel) — titre', 'L’équipe Wisal a préparé votre annonce de revente', { max: 200 }),
   text('notif.fiche_pro_preparee.titre', G, 'Aménagement et travaux : fiche professionnelle préparée par l’équipe (texte = accroche) — titre', 'L’équipe Wisal a préparé votre fiche professionnelle', { max: 200 }),
   text('notif.fiche_pro_publish.titre', G, 'Aménagement et travaux : fiche publiée par l’équipe (texte = motif ou accroche) — titre', 'Votre fiche est publiée', { max: 200 }),
   text('notif.fiche_pro_unpublish.titre', G, 'Aménagement et travaux : fiche retirée par l’équipe (texte = motif ou accroche) — titre', 'Votre fiche a été retirée de l’annuaire par l’équipe Wisal', { max: 200 }),
