@@ -29,6 +29,7 @@ import {
 import { requestSiteRevalidation, RUBRIC_WRITE_TAGS } from '../../shared/revalidate.js';
 import { storage } from '../../shared/storage/storage.js';
 import { AppError } from '../../shared/utils/AppError.js';
+import { fmt } from '../../shared/utils/message.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
 import { check, enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
@@ -46,10 +47,9 @@ const BLOCKER_TEXT: Record<DeletionBlocker, string> = {
   payments: 'des paiements',
   registrations: 'des inscriptions',
 };
-export function blockedMessage(blockers: DeletionBlocker[], what = 'Cette annonce'): string {
+function joinBlockers(blockers: DeletionBlocker[]): string {
   const list = blockers.map((b) => BLOCKER_TEXT[b]);
-  const joined = list.length > 1 ? `${list.slice(0, -1).join(', ')} et ${list.at(-1)}` : list[0];
-  return `${what} a reçu ${joined} : elle ne peut pas être supprimée, pour garder l’historique des personnes concernées. Vous pouvez la retirer : elle disparaît du site.`;
+  return list.length > 1 ? `${list.slice(0, -1).join(', ')} et ${list.at(-1)}` : (list[0] ?? '');
 }
 
 const listingRef = (id: string) => `listing:${id}`;
@@ -143,7 +143,12 @@ export async function deleteListing(db: Db, listingId: string, actorId: string, 
     const [l] = await tx.select().from(listings).where(eq(listings.id, listingId)).for('update');
     if (!l) throw AppError.notFound('Annonce introuvable.');
     const d = (await listingDeletability(tx, [l.id])).get(l.id)!;
-    if (!d.deletable) throw new AppError(409, 'LISTING_LINKED', blockedMessage(d.blockers), { blockers: d.blockers });
+    if (!d.deletable) throw new AppError(
+        409,
+        'LISTING_LINKED',
+        fmt('Cette annonce a reçu {liens} : elle ne peut pas être supprimée, pour garder l’historique des personnes concernées. Vous pouvez la retirer : elle disparaît du site.', { liens: joinBlockers(d.blockers) }),
+        { blockers: d.blockers },
+      );
     const photos = await tx.select({ key: listingPhotos.storageKey }).from(listingPhotos).where(eq(listingPhotos.listingId, l.id));
     const docs = await tx
       .delete(documents)
@@ -196,7 +201,12 @@ export async function deleteCourse(db: Db, courseId: string, actorId: string, ip
     const [c] = await tx.select().from(academyCourses).where(eq(academyCourses.id, courseId)).for('update');
     if (!c) throw AppError.notFound('Formation introuvable.');
     const d = (await courseDeletability(tx, [c.id])).get(c.id)!;
-    if (!d.deletable) throw new AppError(409, 'COURSE_LINKED', blockedMessage(d.blockers, 'Cette formation'), { blockers: d.blockers });
+    if (!d.deletable) throw new AppError(
+        409,
+        'COURSE_LINKED',
+        fmt('Cette formation a reçu {liens} : elle ne peut pas être supprimée, pour garder l’historique des personnes concernées. Vous pouvez l’archiver : elle disparaît du site.', { liens: joinBlockers(d.blockers) }),
+        { blockers: d.blockers },
+      );
     await tx.delete(academyCourses).where(eq(academyCourses.id, c.id));
     if (c.organizationId) await enqueueTuples(tx, { deletes: [{ user: orgRef(c.organizationId), relation: 'organization', object: courseRef(c.id) }] });
     await audit(tx, { actorId, action: 'academy.course_deleted', targetType: 'academy_course', targetId: c.id, meta: { title: c.title, status: c.status }, ip });
