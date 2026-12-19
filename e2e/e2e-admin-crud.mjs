@@ -197,6 +197,22 @@ async function tab(name) {
   );
 }
 
+/** Choix d'un segment (Produits / Corbeille…) : clic répété jusqu'à la sélection effective. */
+async function segment(name) {
+  await page.waitForFunction(
+    (name) => {
+      const it = [...document.querySelectorAll('.ant-segmented-item')].find((x) => x.offsetParent !== null && x.textContent.trim() === name);
+      if (!it) return false;
+      if (it.classList.contains('ant-segmented-item-selected')) return true;
+      (it.querySelector('input') ?? it).click();
+      return false;
+    },
+    { timeout: 60000, polling: 700 },
+    name,
+  );
+  await sleep(500);
+}
+
 /** Onglet de page (hors tiroir) : clic DOM répété jusqu'à ce qu'il soit actif (robuste aux rendus successifs). */
 async function pageTab(name) {
   await page.waitForFunction(
@@ -693,7 +709,7 @@ try {
     await (await page.waitForSelector(`[data-testid="trash-${pid}"]`, { visible: true })).click();
     await confirmModal('Mettre à la corbeille');
     await until(() => psql(`select status from products where id = ${q(pid)}`) === 'archived', 'produit à la corbeille');
-    await clickText('.ant-segmented-item', 'Corbeille');
+    await segment('Corbeille');
     await (await page.waitForSelector(`[data-testid="restore-${pid}"]`, { visible: true })).click();
     await until(() => psql(`select status from products where id = ${q(pid)}`) === 'pending_review', 'produit restauré');
     ok('catalogue : Équipement — corbeille puis restauration au statut d’origine');
@@ -704,7 +720,7 @@ try {
     await (await page.waitForSelector('[data-testid="supply-trash"]', { visible: true })).click();
     await confirmModal('Mettre à la corbeille');
     await until(() => psql(`select count(*) from content_trash where target_id = ${q(sid)}`) === '1', 'produit Fournitures à la corbeille');
-    await clickText('.ant-segmented-item', 'Corbeille');
+    await segment('Corbeille');
     await (await page.waitForSelector(`[data-testid="supply-restore-${sid}"]`, { visible: true })).click();
     await until(() => psql(`select status from supply_products where id = ${q(sid)}`) === 'active', 'produit Fournitures restauré');
     await shot('catalogue-2-fournitures');
