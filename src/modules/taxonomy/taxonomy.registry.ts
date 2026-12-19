@@ -16,7 +16,12 @@ export type Usage =
   | { kind: 'text_array'; table: string; column: string; where?: string; label: string }
   | { kind: 'jsonb_array'; table: string; column: string; where?: string; label: string }
   | { kind: 'jsonb_key'; table: string; column: string; key: string; where?: string; label: string }
-  | { kind: 'jsonb_key_array'; table: string; column: string; key: string; where?: string; label: string };
+  | { kind: 'jsonb_key_array'; table: string; column: string; key: string; where?: string; label: string }
+  /** La colonne porte l'identifiant (uuid) du terme, pas son code (catalogues Équipement, Fournitures, Actualités). */
+  | { kind: 'uuid'; table: string; column: string; where?: string; label: string };
+
+/** Champ propre à un schéma, enregistré dans `taxonomy_terms.extra` (ex. coefficient de prix). */
+export type ExtraField = { key: string; label: string; type: 'number'; min: number; max: number; step?: number; help?: string };
 
 export type SchemeDef = {
   rubric: string;
@@ -30,6 +35,10 @@ export type SchemeDef = {
   usages: Usage[];
   /** Valeurs historiques (graine de la migration et repli du cache). */
   legacy: { code: string; label: string; parent?: string }[];
+  /** Champs supplémentaires modifiables dans l'admin. */
+  fields?: ExtraField[];
+  /** Étiquettes de cache du site à revalider après une modification (en plus de `taxonomy`). */
+  siteTags?: string[];
 };
 
 const flat = (o: Record<string, string>) => Object.entries(o).map(([code, label]) => ({ code, label }));
@@ -162,16 +171,44 @@ export const SCHEMES: Record<string, SchemeDef> = {
     ],
     legacy: [...flat(WORK_CATEGORIES), ...Object.entries(WORK_TYPES).map(([code, w]) => ({ code, label: w.label, parent: w.category }))],
   },
+  // #50 (19/12/2026) : anciennes tables dédiées fusionnées dans la taxonomie, identifiants et adresses conservés
+  'equip.category': {
+    rubric: 'equip',
+    label: 'Équipement : catégories du catalogue',
+    depth: 2,
+    allowCreate: true,
+    locked: [],
+    usages: [{ kind: 'uuid', table: 'products', column: 'category_id', label: 'Produits' }],
+    legacy: [],
+    siteTags: ['equip-products', 'equip-meta'],
+    fields: [{ key: 'coefficient', label: 'Coefficient de prix', type: 'number', min: 0.1, max: 10, step: 0.01, help: 'Prix affiché = prix de base × coefficient (produit, sinon catégorie, sinon sous-catégorie parente, sinon réglage global). Vide = hérité.' }],
+  },
+  'supply.category': {
+    rubric: 'supply',
+    label: 'Fournitures : catégories du catalogue',
+    depth: 2,
+    allowCreate: true,
+    locked: [],
+    usages: [{ kind: 'uuid', table: 'supply_products', column: 'category_id', label: 'Produits' }],
+    legacy: [],
+    siteTags: ['supply-meta', 'supply-products'],
+  },
+  'media.category': {
+    rubric: 'media',
+    label: 'Actualités : rubriques éditoriales',
+    depth: 1,
+    allowCreate: true,
+    locked: [],
+    usages: [{ kind: 'uuid', table: 'media_article_meta', column: 'category_id', label: 'Articles et guides' }],
+    legacy: [],
+    siteTags: ['media-categories', 'media-articles'],
+  },
 };
 
 export const SCHEME_KEYS = Object.keys(SCHEMES) as [string, ...string[]];
 
-/** Rubriques dont les catégories vivent dans une table dédiée (éditeur existant de l'admin). */
-export const DEDICATED_CATEGORY_TABLES = [
-  { rubric: 'equip', label: 'Équipement : catégories du catalogue', adminPath: '/equip/categories' },
-  { rubric: 'supply', label: 'Fournitures : catégories du catalogue', adminPath: '/supply/categories' },
-  { rubric: 'media', label: 'Actualités : rubriques éditoriales', adminPath: '/media' },
-];
+/** Plus aucune table de catégories dédiée depuis #50 (19/12/2026) : tout est dans la taxonomie. */
+export const DEDICATED_CATEGORY_TABLES: { rubric: string; label: string; adminPath: string }[] = [];
 
 export const isLockedCode = (def: SchemeDef, code: string) => def.locked === '*' || def.locked.includes(code);
 

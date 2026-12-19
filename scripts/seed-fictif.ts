@@ -27,7 +27,7 @@ import {
   listings,
   memberships,
   organizations,
-  supplyCategories,
+  taxonomyTerms,
   supplyProductImages,
   supplyProducts,
   supplyShippingCities,
@@ -79,7 +79,7 @@ if (process.argv.includes('--supprimer')) {
     await tx.delete(campusEvents).where(like(campusEvents.slug, 'fictif-%'));
     const prods = await tx.select({ id: supplyProducts.id }).from(supplyProducts).where(like(supplyProducts.slug, 'fictif-%'));
     if (prods.length) await tx.delete(supplyProducts).where(inArray(supplyProducts.id, prods.map((p) => p.id)));
-    await tx.delete(supplyCategories).where(like(supplyCategories.slug, 'fictif-%'));
+    await tx.delete(taxonomyTerms).where(and(eq(taxonomyTerms.scheme, 'supply.category'), like(taxonomyTerms.slug, 'fictif-%')));
     if (orgIds.length) {
       await tx.delete(memberships).where(inArray(memberships.organizationId, orgIds));
       await tx.delete(organizations).where(inArray(organizations.id, orgIds));
@@ -259,7 +259,8 @@ ok(`Laboratoires : ${labsCreated} laboratoire(s) créé(s), ${LABS.length - labs
 const [{ n: supplyCount }] = (await db.select({ n: sql<number>`count(*)::int` }).from(supplyProducts)) as [{ n: number }];
 if (supplyCount > 0) ok('Fournitures : catalogue déjà présent, rien ajouté');
 else {
-  const cat = async (name: string, slug: string) => (await db.insert(supplyCategories).values({ name, slug }).returning())[0]!;
+  // Catégories Fournitures : termes de la taxonomie (schéma « supply.category », #50)
+  const cat = async (name: string, slug: string) => (await db.insert(taxonomyTerms).values({ scheme: 'supply.category', code: slug.replace(/-/g, '_'), slug, labelFr: name }).returning())[0]!;
   const hyg = await cat('Hygiène et protection', 'fictif-hygiene');
   const resto = await cat('Restauration', 'fictif-restauration');
   const ITEMS = [

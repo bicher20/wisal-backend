@@ -14,8 +14,11 @@ const STORE_KEY = 'CLE_MAGASIN_TEST';
 
 async function resetSupply() {
   await db.execute(
-    sql`truncate table payment_events, payments, credit_pack_orders, supply_promo_usages, supply_order_events, supply_order_items, supply_orders, supply_cart_items, supply_carts, supply_reviews, supply_wishlist, supply_quotes, supply_flash_sale_products, supply_flash_sales, supply_price_tiers, supply_variants, supply_product_images, supply_products, supply_categories, supply_promo_codes, supply_shipping_cities restart identity cascade`,
+    sql`truncate table payment_events, payments, credit_pack_orders, supply_promo_usages, supply_order_events, supply_order_items, supply_orders, supply_cart_items, supply_carts, supply_reviews, supply_wishlist, supply_quotes, supply_flash_sale_products, supply_flash_sales, supply_price_tiers, supply_variants, supply_product_images, supply_products, supply_promo_codes, supply_shipping_cities restart identity cascade`,
   );
+  // Catégories Fournitures : termes de la taxonomie (#50)
+  await db.execute(sql`delete from taxonomy_terms where scheme = 'supply.category' and parent_id is not null`);
+  await db.execute(sql`delete from taxonomy_terms where scheme = 'supply.category'`);
 }
 
 beforeEach(async () => {

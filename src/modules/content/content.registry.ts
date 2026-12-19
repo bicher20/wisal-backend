@@ -133,9 +133,8 @@ export const CONTENT_DEFS: ContentDef[] = [
   text('paiement.rembourse', 'payment', 'Paiement remboursé : titre', 'Paiement remboursé', { max: 80 }),
   // ------------------------------------------------------------ Textes des pages (mise en page propre à la page)
   text('finance.objets_titre', 'pages', 'Financement : titre de la liste « Ce que nous finançons »', 'Ce que nous finançons', { max: 80, path: '/finance' }),
-  text('candidats.etiquette', 'pages', 'Espace candidats : étiquette au-dessus du titre', 'Espace candidats', { max: 60, path: '/candidats' }),
-  text('candidats.titre', 'pages', 'Espace candidats : titre principal', 'Votre prochain poste dans le dentaire commence ici.', { max: 120, path: '/candidats' }),
-  text('candidats.texte', 'pages', 'Espace candidats : texte d’introduction', 'Un espace dédié pour chercher un emploi ou un stage, envoyer votre CV et suivre vos candidatures, avec un profil visible seulement par les recruteurs que vous choisissez.', { max: 400, multiline: true, path: '/candidats' }),
+  // Espace candidats : la page est composée de blocs (Contenus > Pages et blocs > Espace candidats) ; restent ici
+  // les textes du bloc « Contenu de la rubrique » (les deux encadrés d'entrée).
   list(
     'candidats.profils',
     'pages',
@@ -148,73 +147,19 @@ export const CONTENT_DEFS: ContentDef[] = [
     { withDescription: true, path: '/candidats' },
   ),
   list('candidats.liens', 'pages', 'Espace candidats : lien sous chaque encadré', 'labels', fromRecord({ candidate: 'Voir les offres d’emploi', student: 'Découvrir le Campus' }), { path: '/candidats' }),
-  text('candidats.etapes_titre', 'pages', 'Espace candidats : titre des étapes', 'Comment ça marche', { max: 80, path: '/candidats' }),
-  text('candidats.etape', 'pages', 'Espace candidats : numéro d’étape', 'Étape {n}', { max: 30, vars: ['n'], path: '/candidats' }),
-  list(
-    'candidats.etapes',
-    'pages',
-    'Espace candidats : les 4 étapes (l’icône suit la position)',
-    'labels',
-    withHints({
-      profil: ['Créez votre profil', 'Métier, expérience, villes souhaitées et CV. Deux minutes suffisent.'],
-      offres: ['Trouvez les offres', 'CDI, CDD, remplacements, vacations, stages : filtrez par ville et par métier.'],
-      postuler: ['Postulez en un clic', 'Votre profil et votre CV partent directement au recruteur.'],
-      suivi: ['Suivez vos candidatures', 'Reçue, vue, entretien… vous voyez où en est chaque candidature.'],
-    }),
-    { withDescription: true, path: '/candidats' },
-  ),
-  text('candidats.confidentialite', 'pages', 'Espace candidats : phrase sur la confidentialité du profil', 'Par défaut, seuls les recruteurs auxquels vous postulez voient votre profil. Vous pouvez choisir d’apparaître de façon anonyme dans la CVthèque des cabinets.', { max: 400, multiline: true, path: '/candidats' }),
-  text('candidats.recruteur', 'pages', 'Espace candidats : question aux recruteurs', 'Vous recrutez ?', { max: 60, path: '/candidats' }),
-  text('candidats.recruteur_lien', 'pages', 'Espace candidats : lien pour les recruteurs', 'Publiez une offre et consultez la CVthèque', { max: 100, path: '/candidats' }),
+  // Aménagement et Travaux : pages composées de blocs (Pages et blocs) ; restent ici les textes de l'annuaire et de la demande
   ...(['design', 'build'] as const).flatMap((r) => {
     const name = r === 'design' ? 'Aménagement' : 'Travaux';
     const path = `/${r}`;
-    const d =
-      r === 'design'
-        ? {
-            title: 'Concevez votre cabinet dentaire avec des architectes qui connaissent le métier',
-            text: 'Décrivez votre projet en deux minutes. L’équipe Wisal le lit, choisit les architectes ou designers vérifiés les plus adaptés et vous transmet leurs propositions.',
-            request: 'Décrire mon projet',
-            pros: 'architectes et designers de cabinets',
-            steps: withHints({
-              demande: ['Décrivez votre projet', 'Surface, fauteuils, budget, ville et délai. Sans compte si vous le souhaitez.'],
-              selection: ['Wisal sélectionne', 'Un conseiller vérifie la demande et la transmet aux professionnels adaptés, avec votre accord pour vos coordonnées.'],
-              propositions: ['Comparez les propositions', 'Devis et délais arrivent dans votre espace, au même endroit.'],
-            }),
-          }
-        : {
-            title: 'Vos travaux de cabinet dentaire, par des entreprises habituées aux contraintes du dentaire',
-            text: 'Plomberie dentaire, électricité, radioprotection, climatisation, menuiserie : une seule demande, et l’équipe Wisal la transmet aux entreprises vérifiées de votre ville.',
-            request: 'Demander des devis',
-            pros: 'entreprises de travaux',
-            steps: withHints({
-              demande: ['Demandez vos devis', 'Corps de métier, surface, délai. Avec un compte, joignez plans et photos.'],
-              selection: ['Wisal transmet', 'Un conseiller choisit les entreprises adaptées. Vos coordonnées ne partent qu’avec votre accord.'],
-              propositions: ['Recevez des devis PDF', 'Chaque entreprise répond dans votre espace ; vous comparez et décidez.'],
-            }),
-          };
     return [
-      text(`${r}.titre`, 'pages', `${name} : titre principal`, d.title, { max: 160, path }),
-      text(`${r}.texte`, 'pages', `${name} : texte d’introduction`, d.text, { max: 400, multiline: true, path }),
-      text(`${r}.bouton`, 'pages', `${name} : bouton de demande`, d.request, { max: 40, path }),
-      text(`${r}.pros`, 'pages', `${name} : nom des professionnels (titre de l’annuaire « Les … »)`, d.pros, { max: 80, path }),
-      list(`${r}.etapes`, 'pages', `${name} : les 3 étapes`, 'labels', d.steps, { withDescription: true, path }),
-      text(`${r}.pro_titre`, 'pages', `${name} : question aux professionnels (bas de page)`, r === 'design' ? 'Vous êtes architecte ou designer ?' : 'Vous êtes une entreprise de travaux ?', { max: 80, path }),
+      text(`${r}.bouton`, 'pages', `${name} : nom de la demande (fil d’Ariane de la demande, annuaire vide)`, r === 'design' ? 'Décrire mon projet' : 'Demander des devis', { max: 40, path }),
+      text(`${r}.pros`, 'pages', `${name} : nom des professionnels (titre de l’annuaire « Les … »)`, r === 'design' ? 'architectes et designers de cabinets' : 'entreprises de travaux', { max: 80, path }),
     ];
   }),
-  text('designbuild.voir_pros', 'pages', 'Aménagement et Travaux : bouton vers l’annuaire', 'Voir les professionnels', { max: 40, path: '/design' }),
-  list(
-    'designbuild.garanties',
-    'pages',
-    'Aménagement et Travaux : les 3 garanties à droite du titre',
-    'labels',
-    fromRecord({ verifies: 'Professionnels vérifiés par l’équipe Wisal', conseiller: 'Un conseiller suit votre demande', gratuit: 'Gratuit et sans engagement pour les dentistes' }),
-    { path: '/design' },
-  ),
-  text('designbuild.etapes_titre', 'pages', 'Aménagement et Travaux : titre des étapes', 'Comment ça marche', { max: 80, path: '/design' }),
   text('designbuild.annuaire_titre', 'pages', 'Aménagement et Travaux : titre de l’annuaire', 'Les {pros}', { max: 80, vars: ['pros'], path: '/design' }),
-  text('designbuild.pro_texte', 'pages', 'Aménagement et Travaux : texte pour les professionnels', 'Créez votre profil gratuitement, montrez vos réalisations de cabinets dentaires et recevez des demandes qualifiées, transmises par l’équipe Wisal.', { max: 300, multiline: true, path: '/design' }),
-  text('designbuild.pro_bouton', 'pages', 'Aménagement et Travaux : bouton pour les professionnels', 'Créer mon profil professionnel', { max: 40, path: '/design' }),
+  text('commun.etape', 'pages', 'Blocs « Étapes » : numéro d’étape (numérotation « Étape n »)', 'Étape {n}', { max: 30, vars: ['n'] }),
+  text('blocs.faq_titre', 'pages', 'Blocs « Questions fréquentes » : titre si le bloc n’en a pas', 'Questions fréquentes', { max: 80 }),
+  text('blocs.source', 'pages', 'Blocs « Chiffres » : mention de la source', 'Source : {source}', { max: 60, vars: ['source'] }),
 ];
 
 /** Noms lisibles des modules de l'API (libellé des messages d'erreur dans l'admin). */

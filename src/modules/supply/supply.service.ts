@@ -40,6 +40,7 @@ import { cityKey, totals, unitPrice, vatBreakdown, type PromoRule, type Tier } f
 import type { z } from 'zod';
 import type { catalogQuery, checkoutSchema } from './supply.schema.js';
 import { fmt } from '../../shared/utils/message.js';
+import { resolveCatalogSlug } from '../taxonomy/catalog.js';
 
 export type Product = typeof supplyProducts.$inferSelect;
 export type Variant = typeof supplyVariants.$inferSelect;
@@ -161,7 +162,9 @@ export async function searchCatalog(db: Db, q: z.infer<typeof catalogQuery>) {
     conds.push(or(ilike(supplyProducts.name, like), ilike(supplyProducts.brand, like), sql`exists (select 1 from ${supplyVariants} v where v.product_id = ${supplyProducts.id} and v.sku ilike ${like})`));
   }
   if (q.categorie) {
-    const [cat] = await db.select().from(supplyCategories).where(eq(supplyCategories.slug, q.categorie));
+    // Une ancienne adresse de catégorie fusionnée mène à la catégorie de destination (#50)
+    const term = await resolveCatalogSlug(db, 'supply.category', q.categorie);
+    const [cat] = term ? await db.select().from(supplyCategories).where(eq(supplyCategories.id, term.id)) : [];
     if (!cat) return { items: [], total: 0, page: q.page, pages: 0 };
     const children = await db.select({ id: supplyCategories.id }).from(supplyCategories).where(eq(supplyCategories.parentId, cat.id));
     conds.push(inArray(supplyProducts.categoryId, [cat.id, ...children.map((c) => c.id)]));

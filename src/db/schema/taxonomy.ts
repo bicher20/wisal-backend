@@ -4,7 +4,7 @@
  * Conception : docs/00-decisions.md (18/12/2026 — Catégories et sous-catégories gérées sans code).
  */
 import { sql } from 'drizzle-orm';
-import { boolean, check, index, integer, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
+import { boolean, check, index, integer, jsonb, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
 import { users } from '../schema.js';
 
 export const taxonomyStatus = pgEnum('taxonomy_status', ['active', 'archived']);
@@ -30,6 +30,10 @@ export const taxonomyTerms = pgTable(
     locked: boolean('locked').notNull().default(false),
     seoTitle: text('seo_title'),
     seoDescription: text('seo_description'),
+    /** Champs propres à un schéma (ex. coefficient de prix des catégories Équipement), déclarés dans le registre. */
+    extra: jsonb('extra').$type<Record<string, unknown>>().notNull().default({}),
+    /** Donnée d'exemple (démo client, catégories Fournitures d'exemple) : supprimée avec les exemples. */
+    isExample: boolean('is_example').notNull().default(false),
     mergedIntoId: uuid('merged_into_id').references((): AnyPgColumn => taxonomyTerms.id, { onDelete: 'set null' }),
     createdById: uuid('created_by_id').references(() => users.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

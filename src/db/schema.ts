@@ -10,6 +10,7 @@ import {
   jsonb,
   pgEnum,
   pgTable,
+  pgView,
   primaryKey,
   text,
   timestamp,
@@ -18,6 +19,7 @@ import {
 } from 'drizzle-orm/pg-core';
 
 import { geographyPoint } from './geo-types.js';
+import { taxonomyTerms } from './schema/taxonomy.js';
 import { neighborhoods } from './schema/geo.js';
 
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
@@ -675,23 +677,23 @@ export const documentAccessLogs = pgTable(
 // ---------------------------------------------------------------- Equip : catalogue
 
 /** Catégories et sous-catégories (arbre à deux niveaux), gérées par l'équipe Wisal. */
-export const equipCategories = pgTable(
-  'equip_categories',
-  {
-    id: uuid('id').primaryKey().defaultRandom(),
-    parentId: uuid('parent_id'),
-    slug: text('slug').notNull(),
-    name: text('name').notNull(),
-    description: text('description'),
-    position: integer('position').notNull().default(0),
-    /** Coefficient appliqué au prix de base des produits de la catégorie (null = coefficient global). */
-    coefficient: doublePrecision('coefficient'),
-    active: boolean('active').notNull().default(true),
-    createdAt: createdAt(),
-    updatedAt: updatedAt(),
-  },
-  (t) => [uniqueIndex('equip_categories_slug_uq').on(t.slug), index('equip_categories_parent_idx').on(t.parentId)],
-);
+/**
+ * Catégories du catalogue Équipement : depuis le 19/12/2026 (#50) des termes de la taxonomie commune
+ * (schéma `equip.category`, écran « Catégories »), mêmes identifiants. Vue en lecture seule aux noms de colonnes d'origine ;
+ * écritures : module taxonomy. Le coefficient de prix est dans `taxonomy_terms.extra`.
+ */
+export const equipCategories = pgView('equip_categories', {
+  id: uuid('id').notNull(),
+  parentId: uuid('parent_id'),
+  slug: text('slug').notNull(),
+  name: text('name').notNull(),
+  description: text('description'),
+  position: integer('position').notNull(),
+  coefficient: doublePrecision('coefficient'),
+  active: boolean('active').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+}).existing();
 
 export const productCondition = pgEnum('product_condition', ['new', 'demo', 'refurbished', 'used']);
 export const priceMode = pgEnum('price_mode', ['shown', 'from', 'quote']);
@@ -706,7 +708,7 @@ export const products = pgTable(
     sku: text('sku'),
     categoryId: uuid('category_id')
       .notNull()
-      .references(() => equipCategories.id),
+      .references(() => taxonomyTerms.id),
     slug: text('slug').notNull(),
     name: text('name').notNull(),
     brand: text('brand'),
@@ -786,6 +788,10 @@ export const cmsPages = pgTable(
     publishAt: timestamp('publish_at', { withTimezone: true }),
     publishedAt: timestamp('published_at', { withTimezone: true }),
     version: integer('version').notNull().default(1),
+    /** Brouillon enregistré sans toucher au site (« Enregistrer le brouillon ») ; appliqué par « Publier ». */
+    draft: jsonb('draft'),
+    draftUpdatedAt: timestamp('draft_updated_at', { withTimezone: true }),
+    draftUpdatedById: uuid('draft_updated_by_id'),
     authorId: uuid('author_id'),
     updatedById: uuid('updated_by_id'),
     /** Donnée d'exemple (démo client) : badge « Exemple », supprimée par `seed:demo -- --supprimer` ou depuis l'admin. */
@@ -806,6 +812,8 @@ export const cmsPageVersions = pgTable(
       .references(() => cmsPages.id, { onDelete: 'cascade' }),
     version: integer('version').notNull(),
     snapshot: jsonb('snapshot').notNull(),
+    /** `published` : version appliquée au site ; `draft` : brouillon enregistré (historique conservé). */
+    kind: text('kind').notNull().default('published'),
     createdById: uuid('created_by_id'),
     createdAt: createdAt(),
   },
@@ -816,6 +824,12 @@ export const cmsPageVersions = pgTable(
 export const cmsMenus = pgTable('cms_menus', {
   key: text('key').primaryKey(),
   items: jsonb('items').notNull().default([]),
+  /** Faux tant qu'un menu créé en brouillon n'a jamais été publié (le site garde alors son menu par défaut). */
+  isPublished: boolean('is_published').notNull().default(true),
+  /** Brouillon du menu (non visible sur le site) ; appliqué par « Publier ». */
+  draft: jsonb('draft'),
+  draftUpdatedAt: timestamp('draft_updated_at', { withTimezone: true }),
+  draftUpdatedById: uuid('draft_updated_by_id'),
   updatedById: uuid('updated_by_id'),
   updatedAt: updatedAt(),
 });

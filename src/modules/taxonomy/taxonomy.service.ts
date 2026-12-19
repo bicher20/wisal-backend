@@ -52,7 +52,7 @@ export async function refreshCache(db: DbOrTx, only?: string) {
 /** Après une modification dans l'admin : cache local rechargé et listes du site revalidées (étiquette `taxonomy`). */
 async function afterChange(db: DbOrTx, scheme: string) {
   await refreshCache(db, scheme);
-  await requestSiteRevalidation(['taxonomy']);
+  await requestSiteRevalidation(['taxonomy', ...(SCHEMES[scheme]?.siteTags ?? [])]);
 }
 
 let timer: NodeJS.Timeout | undefined;
@@ -97,6 +97,8 @@ function usageQuery(u: Usage): SQL {
       return sql`select ${c} ->> ${u.key} as code, count(*)::int as n from ${t} where ${c} ? ${u.key}${where} group by 1`;
     case 'jsonb_key_array':
       return sql`select v as code, count(*)::int as n from ${t}, jsonb_array_elements_text(case when jsonb_typeof(${c} -> ${u.key}) = 'array' then ${c} -> ${u.key} else '[]'::jsonb end) v where true${where} group by 1`;
+    case 'uuid':
+      return sql`select tt.code as code, count(*)::int as n from ${t} join taxonomy_terms tt on tt.id = ${t}.${c} where true${where} group by 1`;
   }
 }
 
@@ -115,7 +117,7 @@ export async function usageByCode(db: DbOrTx, scheme: string): Promise<Map<strin
 }
 
 export function listSchemes() {
-  return Object.entries(SCHEMES).map(([key, d]) => ({ key, rubric: d.rubric, label: d.label, depth: d.depth, allowCreate: d.allowCreate }));
+  return Object.entries(SCHEMES).map(([key, d]) => ({ key, rubric: d.rubric, label: d.label, depth: d.depth, allowCreate: d.allowCreate, fields: d.fields ?? [] }));
 }
 
 export async function adminTree(db: Db, scheme: string) {
@@ -124,7 +126,7 @@ export async function adminTree(db: Db, scheme: string) {
   const usage = await usageByCode(db, scheme);
   const known = new Set(rows.map((r) => r.code));
   return {
-    scheme: { key: scheme, rubric: def.rubric, label: def.label, depth: def.depth, allowCreate: def.allowCreate },
+    scheme: { key: scheme, rubric: def.rubric, label: def.label, depth: def.depth, allowCreate: def.allowCreate, fields: def.fields ?? [] },
     items: rows.map((r) => {
       const u = usage.get(r.code) ?? {};
       return { ...r, locked: r.locked || isLockedCode(def, r.code), usage: u, usageTotal: Object.values(u).reduce((a, b) => a + b, 0) };
@@ -167,7 +169,24 @@ async function checkParent(db: DbOrTx, def: SchemeDef, scheme: string, parentId:
   return p.id;
 }
 
-type TermInput = { labelFr: string; labelAr?: string | null | undefined; description?: string | null | undefined; icon?: string | null | undefined; seoTitle?: string | null | undefined; seoDescription?: string | null | undefined; slug?: string | undefined; code?: string | undefined; parentId?: string | null | undefined };
+/** Champs supplémentaires du schéma : seules les clés déclarées, valeurs dans les bornes ; null = champ vidé. */
+function checkExtra(def: SchemeDef, extra: Record<string, unknown> | undefined, current: Record<string, unknown> = {}): Record<string, unknown> | undefined {
+  if (extra === undefined) return undefined;
+  const out: Record<string, unknown> = { ...current };
+  for (const [k, v] of Object.entries(extra)) {
+    const f = def.fields?.find((x) => x.key === k);
+    if (!f) throw AppError.badRequest('UNKNOWN_FIELD', 'Champ inconnu pour cette liste.');
+    if (v === null || v === '') {
+      delete out[k];
+      continue;
+    }
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < f.min || v > f.max) throw AppError.badRequest('INVALID_FIELD', fmt('{champ} : valeur entre {min} et {max}.', { champ: f.label, min: f.min, max: f.max }));
+    out[k] = v;
+  }
+  return out;
+}
+
+type TermInput = { labelFr: string; extra?: Record<string, unknown> | undefined; labelAr?: string | null | undefined; description?: string | null | undefined; icon?: string | null | undefined; seoTitle?: string | null | undefined; seoDescription?: string | null | undefined; slug?: string | undefined; code?: string | undefined; parentId?: string | null | undefined };
 
 export async function createTerm(db: Db, scheme: string, input: TermInput, actorId: string) {
   const def = schemeOr404(scheme);
@@ -195,6 +214,7 @@ export async function createTerm(db: Db, scheme: string, input: TermInput, actor
         icon: input.icon ?? null,
         seoTitle: input.seoTitle ?? null,
         seoDescription: input.seoDescription ?? null,
+        extra: checkExtra(def, input.extra) ?? {},
         sortOrder: next,
         createdById: actorId,
       })
@@ -211,8 +231,9 @@ export async function updateTerm(db: Db, id: string, input: Partial<Omit<TermInp
   return db.transaction(async (tx) => {
     const t = await termOr404(tx, id);
     const slug = input.slug && input.slug !== t.slug ? await uniqueSlug(tx, t.scheme, input.slug, id) : t.slug;
-    const { slug: _s, ...rest } = input;
-    const [u] = await tx.update(taxonomyTerms).set({ ...rest, slug }).where(eq(taxonomyTerms.id, id)).returning();
+    const { slug: _s, extra, ...rest } = input;
+    const nextExtra = checkExtra(t.def, extra, t.extra);
+    const [u] = await tx.update(taxonomyTerms).set({ ...rest, slug, ...(nextExtra ? { extra: nextExtra } : {}) }).where(eq(taxonomyTerms.id, id)).returning();
     await audit(tx, { actorId, action: 'taxonomy.updated', targetType: 'taxonomy_term', targetId: id, meta: { fields: Object.keys(input) } });
     return u!;
   }).then(async (u) => {
@@ -280,7 +301,7 @@ export async function deleteTerm(db: Db, id: string, actorId: string) {
   await afterChange(db, t.scheme);
 }
 
-function reassignQuery(u: Usage, from: string, to: string): SQL {
+function reassignQuery(u: Usage, from: string, to: string, scheme: string): SQL {
   const where = u.where ? sql.raw(` and (${u.where})`) : sql``;
   const t = sql.raw(u.table);
   const c = sql.raw(u.column);
@@ -296,6 +317,8 @@ function reassignQuery(u: Usage, from: string, to: string): SQL {
       return sql`update ${t} set ${c} = jsonb_set(${c}, ${`{${u.key}}`}::text[], to_jsonb(${to}::text)) where ${c} ->> ${u.key} = ${from}${where}`;
     case 'jsonb_key_array':
       return sql`update ${t} set ${c} = jsonb_set(${c}, ${`{${u.key}}`}::text[], ${replaced(sql`${c} -> ${u.key}`)}) where jsonb_typeof(${c} -> ${u.key}) = 'array' and ${c} -> ${u.key} ? ${from}${where}`;
+    case 'uuid':
+      return sql`update ${t} set ${c} = (select id from taxonomy_terms where scheme = ${scheme} and code = ${to}) where ${c} = (select id from taxonomy_terms where scheme = ${scheme} and code = ${from})${where}`;
   }
 }
 
@@ -316,8 +339,9 @@ export async function merge(db: Db, sourceId: string, targetId: string, actorId:
   return db.transaction(async (tx) => {
     await tx.execute(sql`select id from taxonomy_terms where id in (${sourceId}::uuid, ${targetId}::uuid) for update`);
     const preview = await mergePreview(tx, sourceId, targetId);
-    const def = schemeOr404((await termOr404(tx, sourceId)).scheme);
-    for (const u of def.usages) await tx.execute(reassignQuery(u, preview.source.code, preview.target.code));
+    const src = await termOr404(tx, sourceId);
+    const def = schemeOr404(src.scheme);
+    for (const u of def.usages) await tx.execute(reassignQuery(u, preview.source.code, preview.target.code, src.scheme));
     if (def.rubric === 'academy') {
       // Les tags dérivés du thème suivent la formation
       await tx.execute(sql`delete from tag_links where origin = 'derived' and course_id in (select id from academy_courses where theme = ${preview.target.code})`);

@@ -76,8 +76,28 @@ adminCmsRouter.post('/pages/:id/publication', validate({ params: idParams, body:
 adminCmsRouter.get('/pages/:id/versions', validate({ params: idParams }), async (req, res) => {
   res.json({ items: await svc.listVersions(db, String(req.params.id)) });
 });
-adminCmsRouter.post('/pages/:id/versions/:version/restore', validate({ params: z.object({ id: z.uuid(), version: z.coerce.number().int().min(1) }) }), async (req, res) => {
-  res.json(await svc.restoreVersion(db, String(req.params.id), Number(req.params.version), req.auth!.userId));
+adminCmsRouter.post(
+  '/pages/:id/versions/:version/restore',
+  validate({ params: z.object({ id: z.uuid(), version: z.coerce.number().int().min(1) }), query: z.object({ to: z.enum(['live', 'draft']).default('live') }) }),
+  async (req, res) => {
+    const { to } = req.validatedQuery as { to: 'live' | 'draft' };
+    res.json(await svc.restoreVersion(db, String(req.params.id), Number(req.params.version), req.auth!.userId, to === 'draft'));
+  },
+);
+
+/** Brouillon : enregistré sans toucher au site, publié d'un clic, abandonnable ; aperçu avec la session du rédacteur. */
+adminCmsRouter.put('/pages/:id/draft', validate({ params: idParams, body: updatePageSchema }), async (req, res) => {
+  res.json(await svc.saveDraft(db, String(req.params.id), req.body, req.auth!.userId));
+});
+adminCmsRouter.post('/pages/:id/draft/publish', validate({ params: idParams }), async (req, res) => {
+  res.json(await svc.publishDraft(db, String(req.params.id), req.auth!.userId));
+});
+adminCmsRouter.delete('/pages/:id/draft', validate({ params: idParams }), async (req, res) => {
+  res.json(await svc.discardDraft(db, String(req.params.id), req.auth!.userId));
+});
+adminCmsRouter.get('/pages/:id/draft/preview', validate({ params: idParams }), async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  res.json(await svc.draftPreview(db, String(req.params.id)));
 });
 
 /**
@@ -98,6 +118,19 @@ adminCmsRouter.get('/preview', validate({ query: z.object({ d: z.string().regex(
   res.json({ blocks: r.data, media: await mediaFor(db, r.data) });
 });
 
+const menuKey = z.object({ key: z.enum(MENU_KEYS) });
+adminCmsRouter.get('/menus/:key', validate({ params: menuKey }), async (req, res) => {
+  res.json(await svc.getMenuForAdmin(db, String(req.params.key)));
+});
+adminCmsRouter.put('/menus/:key/draft', validate({ params: menuKey, body: menuSchema }), async (req, res) => {
+  res.json(await svc.saveMenuDraft(db, String(req.params.key), req.body.items, req.auth!.userId));
+});
+adminCmsRouter.post('/menus/:key/draft/publish', validate({ params: menuKey }), async (req, res) => {
+  res.json(await svc.publishMenuDraft(db, String(req.params.key), req.auth!.userId, (v) => menuSchema.parse(v).items));
+});
+adminCmsRouter.delete('/menus/:key/draft', validate({ params: menuKey }), async (req, res) => {
+  res.json(await svc.discardMenuDraft(db, String(req.params.key), req.auth!.userId));
+});
 adminCmsRouter.put('/menus/:key', validate({ params: z.object({ key: z.enum(MENU_KEYS) }), body: menuSchema }), async (req, res) => {
   res.json(await svc.setMenu(db, String(req.params.key), req.body.items, req.auth!.userId));
 });
