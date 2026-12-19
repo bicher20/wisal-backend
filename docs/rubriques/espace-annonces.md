@@ -69,6 +69,19 @@ Décisions de l'orchestrateur (benchmark Leboncoin, Avito, Indeed, Doctolib), mi
 - Libellés : dictionnaire éditable, groupe « Espace personnel : mes annonces » (`content.registry.espace.ts`, repli du
   site `wisal-front/src/lib/espace/my-ads-texts.ts`).
 
+## Demandes d'accès au dossier (cédant) et liens entrants
+- Écran `/espace/cessions/demandes` (filtre `?annonce=<id>`) : demandes déjà pré-qualifiées par l'équipe Wisal sur toutes
+  les cessions du cédant (`GET /api/transfer/my-access-requests`) ; « Ouvrir le dossier » / « Refuser » (route existante
+  `POST /api/transfer/my-listings/:id/access-requests/:requestId`) ; « À traiter » d'abord ; lien vers la data room
+  une fois le dossier ouvert. Accès depuis « Mes cessions » (bandeau « N à traiter » et lien par annonce).
+  Benchmark : BizBuySell / BizQuest (le vendeur approuve chaque acheteur signataire du NDA).
+- Notifications : demande pré-qualifiée → `/espace/cessions/demandes?annonce=<id>` ; modération et contacts →
+  `/espace/annonces?annonce=` (Immo), `/espace/cessions?annonce=` (Cession), `/espace/career/offres/<id>` (Emploi) ;
+  vérification d'une revente → `/espace/reventes?annonce=<id>`. Brouillon de cession abandonné → `/espace/cessions/<id>`
+  (l'ancien lien `/transfer/publier` n'existe pas).
+- `?annonce=<id>` : carte mise en évidence et amenée à l'écran ; `?promouvoir=<id>` (rappel de fin de mise en avant,
+  `/espace/cessions` pour une cession) : idem + choix de formule « À la une » ouvert.
+
 ## Questions
 - Le seuil « commande de mise en avant » bloque la suppression même si la commande n'a jamais été payée (option
   prudente : la commande est une trace commerciale). À confirmer.
