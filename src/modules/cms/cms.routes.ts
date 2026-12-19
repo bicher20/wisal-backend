@@ -9,7 +9,7 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { check, PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { RUBRICS } from '../leads/leads.schema.js';
 import { MAX_IMAGE_BYTES } from '../uploads/images.js';
-import { blockSchema, createPageSchema, EMAIL_TEMPLATE_KEYS, LOCALES, MENU_KEYS, type Locale, emailTemplateSchema, menuSchema, publishSchema, updatePageSchema } from './cms.schema.js';
+import { AUTOMATION_TEMPLATE_LABELS, blockSchema, createPageSchema, EMAIL_TEMPLATE_KEYS, LOCALES, MENU_KEYS, type Locale, emailTemplateSchema, menuSchema, publishSchema, updatePageSchema } from './cms.schema.js';
 import * as svc from './cms.service.js';
 import { mediaFor } from '../mediatheque/mediatheque.service.js';
 
@@ -115,7 +115,7 @@ adminCmsRouter.post('/media', mediaUpload.single('file'), async (req, res) => {
 
 const templateKey = z.object({ key: z.enum(Object.keys(EMAIL_TEMPLATE_KEYS) as [keyof typeof EMAIL_TEMPLATE_KEYS]) });
 adminCmsRouter.get('/email-templates', (_req, res) => {
-  res.json({ templates: EMAIL_TEMPLATE_KEYS });
+  res.json({ templates: EMAIL_TEMPLATE_KEYS, labels: AUTOMATION_TEMPLATE_LABELS });
 });
 adminCmsRouter.put('/email-templates/:key', validate({ params: templateKey, body: emailTemplateSchema }), async (req, res) => {
   await svc.setEmailTemplate(db, String(req.params.key), req.body.subject, req.body.body, req.auth!.userId);

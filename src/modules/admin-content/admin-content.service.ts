@@ -53,8 +53,8 @@ const isUuid = (v: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-
 const PHOTO_OPTIONAL = new Set<ListingRubric>(['career']);
 /** Lien de l'espace annonceur par rubrique (notifications). */
 const OWNER_LINK: Record<ListingRubric, (id: string) => string> = {
-  immo: (id) => `/mon-espace/annonces/${id}`,
-  transfer: (id) => `/mon-espace/annonces/${id}`,
+  immo: () => `/espace/annonces`,
+  transfer: () => `/espace/annonces`,
   career: (id) => `/espace/career/offres/${id}`,
 };
 

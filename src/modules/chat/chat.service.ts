@@ -72,7 +72,7 @@ export async function postMessage(db: Db, c: Conversation, authorId: string, fro
     return inserted;
   });
   if (fromStaff) {
-    await notify(db, { userId: c.userId, type: 'chat.reply', title: 'L’équipe Wisal vous a répondu', body: c.subject, link: `/mon-espace/messages/${c.id}` });
+    await notify(db, { userId: c.userId, type: 'chat.reply', title: 'L’équipe Wisal vous a répondu', body: c.subject, link: `/espace/messages/${c.id}` });
     const [u] = await db.select({ email: users.email, firstName: users.firstName }).from(users).where(eq(users.id, c.userId));
     if (u) {
       const subject = `Réponse de l’équipe Wisal — ${c.subject}`;

@@ -127,7 +127,7 @@ export async function addMember(db: Db, actorId: string, orgId: string, email: s
   await db.transaction(async (tx) => {
     await tx.insert(memberships).values({ userId: target.id, organizationId: orgId, role });
     await enqueueTuples(tx, { writes: [{ user: userRef(target.id), relation: role, object: orgRef(orgId) }] });
-    await notify(tx, { userId: target.id, type: 'organization.member_added', title: 'Vous avez été ajouté à une structure', link: '/mon-espace/structures' });
+    await notify(tx, { userId: target.id, type: 'organization.member_added', title: 'Vous avez été ajouté à une structure', link: '/espace/profil' });
     await audit(tx, { actorId, action: 'organization.member_added', targetType: 'organization', targetId: orgId, meta: { memberId: target.id, role } });
   });
 }
@@ -205,6 +205,15 @@ export async function deleteAccount(db: Db, userId: string, password: string) {
   const [u] = await db.select().from(users).where(eq(users.id, userId));
   if (!u || !(await verifyPassword(u.passwordHash, password))) throw AppError.badRequest('INVALID_PASSWORD', 'Mot de passe incorrect.');
   if (u.kind === 'staff') throw AppError.forbidden('Un compte de l’équipe Wisal est supprimé par un super admin.');
+  await anonymizeAccount(db, u, userId);
+}
+
+/**
+ * Anonymisation d'un compte (suppression en libre-service, ou automatisation « Comptes inactifs », loi 09-08).
+ * Refusée (TRANSFER_OWNERSHIP) si le compte possède une structure qui a d'autres membres.
+ */
+export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, actorId: string | null) {
+  const userId = u.id;
   const owned = await db.select({ orgId: memberships.organizationId }).from(memberships).where(and(eq(memberships.userId, userId), eq(memberships.role, 'owner')));
   if (owned.length) {
     const others = await db.select({ n: sql<number>`count(*)::int` }).from(memberships).where(and(inArray(memberships.organizationId, owned.map((o) => o.orgId)), ne(memberships.userId, userId)));
@@ -239,7 +248,7 @@ export async function deleteAccount(db: Db, userId: string, password: string) {
     await tx.delete(candidateProfiles).where(eq(candidateProfiles.userId, userId));
     await tx.delete(savedSearches).where(eq(savedSearches.userId, userId));
     await tx.delete(newsletterSubscribers).where(sql`lower(${newsletterSubscribers.email}) = ${u.email.toLowerCase()}`);
-    await audit(tx, { actorId: userId, action: 'account.deleted', targetType: 'user', targetId: userId });
+    await audit(tx, { actorId, action: actorId === userId ? 'account.deleted' : 'account.anonymized_inactive', targetType: 'user', targetId: userId });
     return live;
   });
   // Annonces retirées avec le compte : le site les retire tout de suite

@@ -220,7 +220,7 @@ describe('recherche, détail, contact', () => {
 });
 
 describe('cycle de vie', () => {
-  it('rappel 7 jours avant, puis expiration, puis prolongation', async () => {
+  it('rappel avant expiration (automatisation, J-3 par défaut), puis expiration, puis prolongation', async () => {
     const owner = await registeredAgent({ accountType: 'owner', organizationName: undefined, email: 'p@example.ma' });
     const mod = await staffAgent('nadia@wisal.ma', 'moderator');
     const l = await publishedListing(owner, mod);
@@ -228,7 +228,8 @@ describe('cycle de vie', () => {
     devOutbox.length = 0;
     expect(await runListingLifecycle(db)).toEqual({ reminded: 1, expired: 0 });
     expect(await runListingLifecycle(db)).toEqual({ reminded: 0, expired: 0 }); // un seul rappel
-    expect(devOutbox[0]?.subject).toBe('Votre annonce Wisal expire dans 7 jours');
+    expect(devOutbox[0]?.subject).toMatch(/^Votre annonce expire le /);
+    expect(devOutbox[0]?.text).toContain(`/espace/annonces?renouveler=${l.id}`);
 
     await db.update(listings).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(listings.id, l.id));
     expect((await runListingLifecycle(db)).expired).toBe(1);

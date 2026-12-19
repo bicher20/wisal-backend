@@ -756,15 +756,29 @@ export async function decide(db: Db, staffId: string, courseId: string, decision
  */
 export async function runReminders(db: Db, now = new Date()): Promise<{ d7: number; d1: number }> {
   const day = 24 * 3600_000;
+  // Réglages de l'automatisation « Rappel de formation » (Admin → Automatisations) et préférences des inscrits
+  const { ruleConfig, userPrefs } = await import('../automations/automations.engine.js');
+  const cfg = await ruleConfig(db, 'academy_reminder');
+  if (!cfg.enabled) return { d7: 0, d1: 0 };
+  const firstDays = Number(cfg.params.firstDays);
+  const lastDays = Number(cfg.params.lastDays);
   const d7Sessions = await db
     .update(academySessions)
     .set({ reminder7SentAt: now })
-    .where(and(eq(academySessions.status, 'scheduled'), isNull(academySessions.reminder7SentAt), lte(academySessions.startsAt, new Date(now.getTime() + 7 * day)), gt(academySessions.startsAt, new Date(now.getTime() + 2 * day))))
+    .where(
+      and(
+        sql`${cfg.params.firstEnabled === true}`,
+        eq(academySessions.status, 'scheduled'),
+        isNull(academySessions.reminder7SentAt),
+        lte(academySessions.startsAt, new Date(now.getTime() + firstDays * day)),
+        gt(academySessions.startsAt, new Date(now.getTime() + (lastDays + 1) * day)),
+      ),
+    )
     .returning();
   const d1Sessions = await db
     .update(academySessions)
     .set({ reminder1SentAt: now })
-    .where(and(eq(academySessions.status, 'scheduled'), isNull(academySessions.reminder1SentAt), lte(academySessions.startsAt, new Date(now.getTime() + day)), gt(academySessions.startsAt, now)))
+    .where(and(eq(academySessions.status, 'scheduled'), isNull(academySessions.reminder1SentAt), lte(academySessions.startsAt, new Date(now.getTime() + lastDays * day)), gt(academySessions.startsAt, now)))
     .returning();
   let d7 = 0;
   let d1 = 0;
@@ -773,12 +787,13 @@ export async function runReminders(db: Db, now = new Date()): Promise<{ d7: numb
       const [c] = await db.select().from(academyCourses).where(eq(academyCourses.id, s.courseId));
       if (!c || c.status !== 'published') continue;
       const regs = await db
-        .select({ email: users.email, firstName: users.firstName })
+        .select({ id: users.id, email: users.email, firstName: users.firstName })
         .from(academyRegistrations)
         .innerJoin(users, eq(users.id, academyRegistrations.userId))
         .where(and(eq(academyRegistrations.sessionId, s.id), eq(academyRegistrations.status, 'confirmed')));
       for (const r of regs) {
-        await sendMail({ to: r.email, ...mails.reminderEmail({ firstName: r.firstName, course: c, session: s, daysBefore: kind === 'd7' ? 7 : 1 }), tag: `academy_reminder_${kind}` });
+        if (!(await userPrefs(db, r.id)).formations.email) continue;
+        await sendMail({ to: r.email, ...mails.reminderEmail({ firstName: r.firstName, course: c, session: s, daysBefore: kind === 'd7' ? firstDays : lastDays }), tag: `academy_reminder_${kind}` });
         if (kind === 'd7') d7++;
         else d1++;
       }

@@ -1,0 +1,460 @@
+/**
+ * Règles « qualité/modération » et « exploitation » (#55) : pré-tri des annonces, vérifications en attente,
+ * comptes inactifs (loi 09-08), rapport hebdomadaire, contrôle des sauvegardes, fichiers orphelins, newsletter.
+ */
+import { mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
+import path from 'node:path';
+import { and, count, eq, gt, gte, inArray, isNull, lt, ne, sql } from 'drizzle-orm';
+import { env } from '../../config/env.js';
+import type { Db } from '../../db/client.js';
+import {
+  academyCourses,
+  academySessions,
+  automationSends,
+  cmsPages,
+  emailDeliveries,
+  leads,
+  leadStages,
+  listingPrescreens,
+  listings,
+  newsletterDrafts,
+  newsletterSubscribers,
+  organizations,
+  payments,
+  proProfiles,
+  staffNotifications,
+  supplyOrders,
+  users,
+} from '../../db/schema.js';
+import { sendMail } from '../../shared/email/mailer.js';
+import { escape } from '../../shared/email/templates.js';
+import { logger } from '../../shared/utils/logger.js';
+import { anonymizeAccount } from '../account/account.service.js';
+import { RUBRIC_LABELS } from '../leads/leads.schema.js';
+import { articlePath } from '../media/media.service.js';
+import { unsubscribeLink as newsletterUnsubscribeLink } from '../newsletter/newsletter.routes.js';
+import { RULES_BY_KEY } from './automations.catalog.js';
+import { dispatch, effectiveTemplate, renderEmail, type Target } from './automations.engine.js';
+import type { RuleResult, RuleRunner } from './automations.rules.js';
+
+const H = 3600_000;
+const D = 24 * H;
+const num = (v: unknown) => Number(v);
+const frDate = (d: Date) => new Intl.DateTimeFormat('fr-FR', { dateStyle: 'long', timeZone: 'Africa/Casablanca' }).format(d);
+const mad = (cents: number) => `${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 }).format(Math.round(cents / 100)).replace(/\u202f|\u00a0/g, ' ')} MAD`;
+const RUBRIC = RUBRIC_LABELS as Record<string, string>;
+const one = (r: RuleResult['sent']) => ({ candidates: r, sent: r, skipped: 0, converted: 0 });
+
+// ------------------------------------------------------------------ Pré-tri des annonces
+
+/** Minuscules, sans accents ni ponctuation (comparaison des textes). */
+export const normalize = (s: string) =>
+  s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9@+]+/g, ' ')
+    .trim();
+
+const PHONE_RE = /(?:\+|00)?212[\s.-]*[5-7](?:[\s.-]*\d){8}|\b0[5-7](?:[\s.-]*\d){8}\b/;
+const EMAIL_RE = /[A-Za-z0-9._%+-]+\s*(?:@|\(at\)|\[at\])\s*[A-Za-z0-9.-]+\.[A-Za-z]{2,}/i;
+const MESSAGING_RE = /\b(whats\s?app|wa\.me|telegram|viber)\b/i;
+
+/** Analyse une annonce : coordonnées dans le texte, mots interdits, doublons. Score : plus haut = à regarder d'abord. */
+export async function prescreenListing(db: Db, l: typeof listings.$inferSelect, bannedWords: string[], duplicateDays: number) {
+  const text = `${l.title}\n${l.description}`;
+  const flags: { code: string; detail: string }[] = [];
+  if (PHONE_RE.test(text)) flags.push({ code: 'contact_in_text', detail: 'Numéro de téléphone dans le texte' });
+  if (EMAIL_RE.test(text)) flags.push({ code: 'contact_in_text', detail: 'Adresse e-mail dans le texte' });
+  if (MESSAGING_RE.test(text)) flags.push({ code: 'contact_in_text', detail: 'Messagerie externe citée' });
+  const norm = ` ${normalize(text)} `;
+  for (const w of bannedWords) {
+    const nw = normalize(w);
+    if (nw && norm.includes(` ${nw} `)) flags.push({ code: 'banned_word', detail: `Mot interdit : « ${w} »` });
+  }
+  const since = new Date(Date.now() - duplicateDays * D);
+  const normTitle = normalize(l.title);
+  const normDesc = normalize(l.description).slice(0, 300);
+  const others = await db
+    .select({ id: listings.id, title: listings.title, description: listings.description, ownerId: listings.ownerId })
+    .from(listings)
+    .where(and(ne(listings.id, l.id), eq(listings.rubric, l.rubric), gt(listings.createdAt, since), ne(listings.status, 'draft')))
+    .limit(2000);
+  const dup = others.find((o) => (o.ownerId === l.ownerId && normalize(o.title) === normTitle) || (normDesc.length >= 60 && normalize(o.description).slice(0, 300) === normDesc));
+  if (dup) flags.push({ code: 'duplicate', detail: `Doublon probable de « ${dup.title} »` });
+  const weights: Record<string, number> = { duplicate: 50, banned_word: 40, contact_in_text: 30 };
+  const score = Math.min(200, flags.reduce((s, f) => s + (weights[f.code] ?? 10), 0));
+  await db
+    .insert(listingPrescreens)
+    .values({ listingId: l.id, score, flags, listingUpdatedAt: l.updatedAt })
+    .onConflictDoUpdate({ target: listingPrescreens.listingId, set: { score, flags, listingUpdatedAt: l.updatedAt, checkedAt: new Date() } });
+  return { score, flags };
+}
+
+const listingPrescreen: RuleRunner = {
+  async run(db, ctx) {
+    const rows = await db
+      .select({ l: listings })
+      .from(listings)
+      .leftJoin(listingPrescreens, eq(listingPrescreens.listingId, listings.id))
+      .where(and(eq(listings.status, 'pending_review'), sql`(${listingPrescreens.listingId} is null or ${listingPrescreens.listingUpdatedAt} < ${listings.updatedAt})`))
+      .limit(200);
+    let sent = 0;
+    for (const { l } of rows) {
+      const r = await prescreenListing(db, l, ctx.cfg.params.bannedWords as string[], num(ctx.cfg.params.duplicateDays));
+      if (r.score >= num(ctx.cfg.params.alertScore)) {
+        const t: Target = {
+          subjectKey: `pretri:${l.id}:${l.updatedAt.toISOString()}`,
+          vars: { title: l.title, rubric: RUBRIC[l.rubric] ?? l.rubric, score: String(r.score), motifs: r.flags.map((f) => f.detail).join(' ; ') },
+          path: '/moderation',
+          meta: { listingId: l.id },
+        };
+        if ((await dispatch(db, 'listing_prescreen', t, ctx)) === 'sent') sent++;
+      }
+    }
+    return { candidates: rows.length, sent, skipped: 0, converted: 0 };
+  },
+};
+
+// ------------------------------------------------------------------ Vérifications en attente
+
+const verificationReminder: RuleRunner = {
+  async run(db, ctx) {
+    const hours = num(ctx.cfg.params.hours);
+    const before = new Date(ctx.now.getTime() - hours * H);
+    const [[orgs], [pros], [profiles]] = await Promise.all([
+      db.select({ n: count() }).from(organizations).where(and(eq(organizations.verificationStatus, 'pending'), lt(organizations.createdAt, before))),
+      db.select({ n: count() }).from(users).where(and(eq(users.professionalVerification, 'pending'), lt(users.updatedAt, before))),
+      db.select({ n: count() }).from(proProfiles).where(and(eq(proProfiles.status, 'pending'), lt(sql`coalesce(${proProfiles.submittedAt}, ${proProfiles.createdAt})`, before))),
+    ]);
+    const parts = [
+      [orgs?.n ?? 0, 'structure(s) (laboratoires, fournisseurs, cabinets)'],
+      [pros?.n ?? 0, 'praticien(s)'],
+      [profiles?.n ?? 0, 'fiche(s) Aménagement et travaux'],
+    ].filter(([n]) => Number(n) > 0);
+    const total = parts.reduce((s, [n]) => s + Number(n), 0);
+    if (total === 0) return { candidates: 0, sent: 0, skipped: 0, converted: 0 };
+    const t: Target = { subjectKey: `verifications:${ctx.now.toISOString().slice(0, 10)}`, vars: { count: String(total), hours: String(hours), detail: parts.map(([n, l]) => `${n} ${l}`).join(', ') }, path: '/verifications' };
+    return one((await dispatch(db, 'verification_reminder', t, ctx)) === 'sent' ? 1 : 0);
+  },
+};
+
+// ------------------------------------------------------------------ Comptes inactifs (loi 09-08)
+
+const inactiveAccounts: RuleRunner = {
+  async run(db, ctx) {
+    const months = num(ctx.cfg.params.inactiveMonths);
+    const graceDays = num(ctx.cfg.params.graceDays);
+    const max = num(ctx.cfg.params.maxPerRun);
+    const limitDate = new Date(ctx.now);
+    limitDate.setUTCMonth(limitDate.getUTCMonth() - months);
+    const lastSeen = sql<Date>`coalesce(${users.lastLoginAt}, ${users.createdAt})`;
+    const warnDate = new Date(ctx.now.getTime() + graceDays * D);
+    // 1. Avertissement
+    const rows = await db
+      .select({ id: users.id, email: users.email, firstName: users.firstName, lastSeen })
+      .from(users)
+      .where(and(eq(users.kind, 'customer'), eq(users.status, 'active'), eq(users.isExample, false), sql`${lastSeen} < ${limitDate}`))
+      .limit(max);
+    let sent = 0;
+    for (const u of rows) {
+      const t: Target = {
+        subjectKey: `inactif:${u.id}:${new Date(u.lastSeen).toISOString().slice(0, 10)}`,
+        userId: u.id,
+        email: u.email,
+        vars: { firstName: u.firstName, months: String(months), date: frDate(warnDate) },
+        path: '/connexion',
+        meta: { lastSeen: new Date(u.lastSeen).toISOString() },
+      };
+      if ((await dispatch(db, 'inactive_accounts', t, ctx)) === 'sent') sent++;
+    }
+    // 2. Anonymisation après le délai, sans reconnexion depuis l'avertissement
+    const due = await db
+      .select({ id: automationSends.id, userId: automationSends.userId, meta: automationSends.meta, createdAt: automationSends.createdAt })
+      .from(automationSends)
+      .where(and(eq(automationSends.ruleKey, 'inactive_accounts'), eq(automationSends.status, 'sent'), isNull(automationSends.convertedAt), lt(automationSends.createdAt, new Date(ctx.now.getTime() - graceDays * D)), sql`not (${automationSends.meta} ? 'anonymizedAt')`))
+      .limit(max);
+    let anonymized = 0;
+    for (const s of due) {
+      if (!s.userId) continue;
+      const [u] = await db.select().from(users).where(eq(users.id, s.userId));
+      if (!u || u.status !== 'active' || (u.lastLoginAt && u.lastLoginAt > s.createdAt)) continue;
+      try {
+        await anonymizeAccount(db, u, null);
+        await db.update(automationSends).set({ meta: { ...s.meta, anonymizedAt: ctx.now.toISOString() } }).where(eq(automationSends.id, s.id));
+        anonymized++;
+      } catch (err) {
+        // Structure avec d'autres membres : laissée à l'équipe (inscrit dans le journal de la règle)
+        await db.update(automationSends).set({ meta: { ...s.meta, anonymizedAt: null, blocked: err instanceof Error ? err.message : 'refus' } }).where(eq(automationSends.id, s.id));
+        logger.warn({ err, userId: s.userId }, 'Compte inactif non anonymisé');
+      }
+    }
+    return { candidates: rows.length + due.length, sent: sent + anonymized, skipped: 0, converted: 0 };
+  },
+  converted: async (db, s) => {
+    if (!s.userId) return false;
+    const [u] = await db.select({ l: users.lastLoginAt }).from(users).where(eq(users.id, s.userId));
+    return Boolean(u?.l && u.l > s.createdAt);
+  },
+};
+
+// ------------------------------------------------------------------ Rapport hebdomadaire
+
+async function weekFigures(db: Db, from: Date, to: Date) {
+  const between = <T extends { getSQL: () => unknown }>(col: T) => and(gte(col as never, from), lt(col as never, to));
+  const [[signups], [leadCount], [won], [orders], [paid], [emails], [conv]] = await Promise.all([
+    db.select({ n: count() }).from(users).where(and(eq(users.kind, 'customer'), eq(users.isExample, false), between(users.createdAt))),
+    db.select({ n: count() }).from(leads).where(and(eq(leads.isExample, false), between(leads.createdAt))),
+    db.select({ n: count() }).from(leads).innerJoin(leadStages, eq(leadStages.id, leads.stageId)).where(and(eq(leadStages.kind, 'won'), eq(leads.isExample, false), between(leads.closedAt))),
+    db.select({ n: count(), total: sql<number>`coalesce(sum(${supplyOrders.totalCents}), 0)::int` }).from(supplyOrders).where(and(ne(supplyOrders.status, 'cancelled'), between(supplyOrders.createdAt))),
+    db.select({ n: count(), total: sql<number>`coalesce(sum(${payments.amountCents}), 0)::int` }).from(payments).where(and(eq(payments.status, 'paid'), between(payments.paidAt))),
+    db.select({ n: count() }).from(emailDeliveries).where(and(inArray(emailDeliveries.status, ['sent', 'delivered', 'bounced', 'complained', 'delivery_failed']), between(emailDeliveries.createdAt))),
+    db.select({ n: count() }).from(automationSends).where(between(automationSends.convertedAt)),
+  ]);
+  return {
+    signups: signups?.n ?? 0,
+    leads: leadCount?.n ?? 0,
+    won: won?.n ?? 0,
+    orders: orders?.n ?? 0,
+    ordersTotal: orders?.total ?? 0,
+    paid: paid?.total ?? 0,
+    emails: emails?.n ?? 0,
+    conversions: conv?.n ?? 0,
+  };
+}
+
+export async function weeklyReportData(db: Db, now = new Date()) {
+  const end = new Date(now);
+  end.setUTCHours(0, 0, 0, 0);
+  const start = new Date(end.getTime() - 7 * D);
+  const prevStart = new Date(start.getTime() - 7 * D);
+  const [cur, prev] = await Promise.all([weekFigures(db, start, end), weekFigures(db, prevStart, start)]);
+  return { start, end, cur, prev };
+}
+
+const weeklyReport: RuleRunner = {
+  async run(db, ctx) {
+    const { start, cur, prev } = await weeklyReportData(db, ctx.now);
+    const diff = (a: number, b: number) => (b === 0 ? (a === 0 ? '=' : 'nouveau') : `${a >= b ? '+' : ''}${Math.round(((a - b) / b) * 100)} %`);
+    const rate = (w: number, l: number) => (l ? `${Math.round((w / l) * 100)} %` : '—');
+    const lines: [string, string, string][] = [
+      ['Inscriptions', String(cur.signups), diff(cur.signups, prev.signups)],
+      ['Leads reçus', String(cur.leads), diff(cur.leads, prev.leads)],
+      ['Leads gagnés', `${cur.won} (${rate(cur.won, cur.leads)})`, diff(cur.won, prev.won)],
+      ['Commandes Fournitures', `${cur.orders} — ${mad(cur.ordersTotal)}`, diff(cur.ordersTotal, prev.ordersTotal)],
+      ['Paiements en ligne encaissés', mad(cur.paid), diff(cur.paid, prev.paid)],
+      ['Relances automatiques converties', String(cur.conversions), diff(cur.conversions, prev.conversions)],
+      ['E-mails envoyés', String(cur.emails), diff(cur.emails, prev.emails)],
+    ];
+    const table = `<table role="presentation" cellpadding="6" style="border-collapse:collapse;width:100%">${lines.map(([a, b, c]) => `<tr><td>${escape(a)}</td><td style="text-align:right"><strong>${escape(b)}</strong></td><td style="text-align:right;color:#666">${escape(c)}</td></tr>`).join('')}</table>`;
+    const t: Target = {
+      subjectKey: `semaine:${start.toISOString().slice(0, 10)}`,
+      vars: { periode: frDate(start), tableauHtml: table, resume: `${cur.signups} inscriptions, ${cur.leads} leads, ${cur.orders} commandes, ${cur.emails} e-mails` },
+      path: '/',
+      meta: { cur, prev },
+    };
+    return one((await dispatch(db, 'weekly_report', t, ctx)) === 'sent' ? 1 : 0);
+  },
+};
+
+// ------------------------------------------------------------------ Sauvegardes
+
+/** État de la dernière sauvegarde réussie (fichier témoin écrit par le service « sauvegarde » : secondes Unix). */
+export async function backupStatus(file = env.BACKUP_STATUS_FILE, now = new Date()) {
+  if (!file) return { configured: false as const };
+  try {
+    const raw = (await readFile(file, 'utf8')).trim();
+    const at = new Date(Number(raw) * 1000);
+    if (!Number.isFinite(at.getTime()) || Number(raw) <= 0) return { configured: true as const, lastSuccessAt: null, ageHours: null, error: 'Fichier témoin illisible' };
+    return { configured: true as const, lastSuccessAt: at, ageHours: Math.round(((now.getTime() - at.getTime()) / H) * 10) / 10 };
+  } catch {
+    return { configured: true as const, lastSuccessAt: null, ageHours: null, error: 'Aucune sauvegarde réussie enregistrée (fichier témoin absent)' };
+  }
+}
+
+const backupCheck: RuleRunner = {
+  async run(db, ctx) {
+    const st = await backupStatus(env.BACKUP_STATUS_FILE, ctx.now);
+    if (!st.configured) return { candidates: 0, sent: 0, skipped: 0, converted: 0 };
+    const max = num(ctx.cfg.params.maxAgeHours);
+    let detail: string | null = null;
+    if (st.lastSuccessAt === null) detail = st.error ?? 'Sauvegarde introuvable';
+    else if ((st.ageHours ?? 0) > max) detail = `Dernière sauvegarde réussie le ${frDate(st.lastSuccessAt)} (il y a ${st.ageHours} h, maximum ${max} h).`;
+    if (!detail) return { candidates: 1, sent: 0, skipped: 0, converted: 0 };
+    const t: Target = { subjectKey: `sauvegarde:${ctx.now.toISOString().slice(0, 10)}`, vars: { detail }, path: '/' };
+    return one((await dispatch(db, 'backup_check', t, ctx)) === 'sent' ? 1 : 0);
+  },
+};
+
+// ------------------------------------------------------------------ Fichiers orphelins
+
+const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
+const QUARANTINE = 'quarantaine';
+/** Journaux (trace d'événements passés) : une mention dans un journal ne garde pas un fichier en vie. */
+const JOURNAL_TABLES = ['automation_sends', 'staff_notifications', 'email_deliveries', 'audit_logs', 'outbox', 'payment_events'];
+
+async function walk(dir: string, base: string, out: { rel: string; full: string; size: number; mtime: Date }[]) {
+  let entries;
+  try {
+    entries = await readdir(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const e of entries) {
+    const full = path.join(dir, e.name);
+    if (e.isDirectory()) await walk(full, base, out);
+    else if (e.isFile()) {
+      const s = await stat(full);
+      out.push({ rel: path.relative(base, full), full, size: s.size, mtime: s.mtime });
+    }
+  }
+}
+
+/** Identifiants (UUID) cités n'importe où dans la base, parmi ceux donnés : un fichier dont un UUID est cité est gardé. */
+async function referencedUuids(db: Db, candidates: string[]): Promise<Set<string>> {
+  const found = new Set<string>();
+  if (candidates.length === 0) return found;
+  const cols = await db.execute<{ table_name: string; column_name: string }>(sql`
+    select c.table_name, c.column_name from information_schema.columns c
+    join information_schema.tables t on t.table_name = c.table_name and t.table_schema = c.table_schema and t.table_type = 'BASE TABLE'
+    where c.table_schema = 'public' and c.data_type in ('text', 'character varying', 'jsonb', 'json', 'uuid', 'ARRAY')
+      and c.table_name not in (${sql.join(JOURNAL_TABLES.map((t) => sql`${t}`), sql`, `)})`);
+  for (const c of cols.rows) {
+    const res = await db.execute<{ u: string }>(
+      sql`select distinct m[1] as u from ${sql.identifier(c.table_name)} t, lateral regexp_matches(t.${sql.identifier(c.column_name)}::text, '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', 'g') m where m[1] = any(string_to_array(${candidates.join(',')}, ','))`,
+    );
+    for (const r of res.rows) found.add(r.u);
+  }
+  return found;
+}
+
+export async function scanOrphans(db: Db, opts: { graceDays: number; root?: string; now?: Date }) {
+  const root = path.resolve(opts.root ?? env.STORAGE_LOCAL_ROOT);
+  const now = opts.now ?? new Date();
+  const files: { rel: string; full: string; size: number; mtime: Date }[] = [];
+  for (const vis of ['public', 'private']) await walk(path.join(root, vis), root, files);
+  const old = files.filter((f) => now.getTime() - f.mtime.getTime() > opts.graceDays * D);
+  const uuidsOf = (f: { rel: string }) => f.rel.toLowerCase().match(UUID_RE) ?? [];
+  // Prudence : un fichier sans identifiant dans son chemin n'est jamais considéré orphelin
+  const withIds = old.filter((f) => uuidsOf(f).length > 0);
+  const refs = await referencedUuids(db, [...new Set(withIds.flatMap(uuidsOf))]);
+  const orphans = withIds.filter((f) => !uuidsOf(f).some((u) => refs.has(u)));
+  return { root, scanned: files.length, orphans };
+}
+
+const fmtSize = (b: number) => (b > 1e9 ? `${(b / 1e9).toFixed(1)} Go` : b > 1e6 ? `${(b / 1e6).toFixed(1)} Mo` : `${Math.ceil(b / 1e3)} Ko`);
+
+const orphanFiles: RuleRunner = {
+  async run(db, ctx) {
+    if (env.STORAGE_DRIVER !== 'local') return { candidates: 0, sent: 0, skipped: 0, converted: 0 };
+    const { root, orphans } = await scanOrphans(db, { graceDays: num(ctx.cfg.params.graceDays), now: ctx.now });
+    const quarantine = ctx.cfg.params.mode === 'quarantine';
+    const day = ctx.now.toISOString().slice(0, 10);
+    if (quarantine) {
+      for (const f of orphans) {
+        const dest = path.join(root, QUARANTINE, day, f.rel);
+        await mkdir(path.dirname(dest), { recursive: true });
+        await rename(f.full, dest);
+      }
+      // Purge de la quarantaine au-delà du délai (dossiers datés AAAA-MM-JJ)
+      const purgeBefore = new Date(ctx.now.getTime() - num(ctx.cfg.params.purgeDays) * D).toISOString().slice(0, 10);
+      for (const d of await readdir(path.join(root, QUARANTINE)).catch(() => [] as string[])) {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(d) && d < purgeBefore) await rm(path.join(root, QUARANTINE, d), { recursive: true, force: true });
+      }
+    }
+    if (orphans.length === 0) return { candidates: 0, sent: 0, skipped: 0, converted: 0 };
+    const size = orphans.reduce((s, f) => s + f.size, 0);
+    const t: Target = {
+      subjectKey: `orphelins:${day}`,
+      vars: { count: String(orphans.length), size: fmtSize(size), action: quarantine ? `déplacés en quarantaine (${QUARANTINE}/${day}), supprimés dans ${num(ctx.cfg.params.purgeDays)} jours` : 'aucune (rapport seulement)' },
+      path: '/automatisations',
+      meta: { files: orphans.slice(0, 50).map((f) => f.rel), size },
+    };
+    const r = await dispatch(db, 'orphan_files', t, ctx);
+    return { candidates: orphans.length, sent: r === 'sent' ? 1 : 0, skipped: 0, converted: 0 };
+  },
+};
+
+// ------------------------------------------------------------------ Newsletter mensuelle
+
+const period = (d: Date) => d.toISOString().slice(0, 7);
+const MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+
+/** Prépare le brouillon du mois (articles, annonces, formations) : jamais envoyé sans validation de l'équipe. */
+export async function buildNewsletterDraft(db: Db, now = new Date(), maxItems = 5) {
+  const from = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
+  const to = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const articles = await db
+    .select({ type: cmsPages.type, slug: cmsPages.slug, title: cmsPages.title, excerpt: cmsPages.excerpt })
+    .from(cmsPages)
+    .where(and(inArray(cmsPages.type, ['article', 'guide']), eq(cmsPages.status, 'published'), gte(cmsPages.publishedAt, from), lt(cmsPages.publishedAt, to), eq(cmsPages.locale, 'fr')))
+    .limit(maxItems);
+  const byRubric = await db
+    .select({ rubric: listings.rubric, n: sql<number>`count(*)::int` })
+    .from(listings)
+    .where(and(eq(listings.status, 'published'), gte(listings.publishedAt, from), lt(listings.publishedAt, to)))
+    .groupBy(listings.rubric);
+  const sessions = await db
+    .select({ title: academyCourses.title, slug: academyCourses.slug, startsAt: academySessions.startsAt, city: academySessions.city })
+    .from(academySessions)
+    .innerJoin(academyCourses, eq(academyCourses.id, academySessions.courseId))
+    .where(and(eq(academySessions.status, 'scheduled'), eq(academyCourses.status, 'published'), gte(academySessions.startsAt, to), lt(academySessions.startsAt, new Date(to.getTime() + 45 * D))))
+    .orderBy(academySessions.startsAt)
+    .limit(maxItems);
+  const u = (p: string) => escape(`${env.WEB_URL}${p}`);
+  const sections: string[] = [];
+  if (articles.length) sections.push(`<h2>À lire</h2><ul>${articles.map((a) => `<li><a href="${u(articlePath(a.type, a.slug))}">${escape(a.title)}</a>${a.excerpt ? ` — ${escape(a.excerpt)}` : ''}</li>`).join('')}</ul>`);
+  if (byRubric.length) sections.push(`<h2>Nouvelles annonces</h2><ul>${byRubric.map((r) => `<li><a href="${u(`/${r.rubric}`)}">${escape(RUBRIC[r.rubric] ?? r.rubric)}</a> : ${r.n} nouvelle(s) annonce(s)</li>`).join('')}</ul>`);
+  if (sessions.length) sections.push(`<h2>Formations à venir</h2><ul>${sessions.map((s) => `<li><a href="${u(`/academy/${s.slug}`)}">${escape(s.title)}</a> — ${escape(frDate(s.startsAt))}${s.city ? `, ${escape(s.city)}` : ''}</li>`).join('')}</ul>`);
+  const def = RULES_BY_KEY.newsletter_monthly!;
+  const tpl = (await effectiveTemplate(db, def))!;
+  const mois = `${MONTHS[from.getUTCMonth()]} ${from.getUTCFullYear()}`;
+  const vars = { mois, sommaireHtml: sections.join('') || '<p>(Aucun contenu publié ce mois-ci : complétez ce brouillon avant validation.)</p>', link: env.WEB_URL };
+  const fillVars = (s: string) => s.replace(/\{\{\s*(\w+)\s*\}\}/g, (_m, k: string) => (k in vars ? (k.endsWith('Html') ? vars[k as keyof typeof vars] : escape(vars[k as keyof typeof vars])) : ''));
+  return { period: period(from), subject: fillVars(tpl.subject).replace(/&#39;/g, '’'), body: fillVars(tpl.body), empty: sections.length === 0 };
+}
+
+/** Envoi d'une newsletter validée aux abonnés confirmés (priorité marketing : uniquement en mode Pro). */
+export async function sendNewsletterDraft(db: Db, id: string) {
+  const [d] = await db.select().from(newsletterDrafts).where(eq(newsletterDrafts.id, id));
+  if (!d || d.status !== 'approved') return 0;
+  // Verrou : un seul envoi même si deux tâches tournent en même temps
+  const [locked] = await db.update(newsletterDrafts).set({ status: 'sent', sentAt: new Date() }).where(and(eq(newsletterDrafts.id, id), eq(newsletterDrafts.status, 'approved'))).returning({ id: newsletterDrafts.id });
+  if (!locked) return 0;
+  const subs = await db.select({ email: newsletterSubscribers.email }).from(newsletterSubscribers).where(eq(newsletterSubscribers.status, 'confirmed'));
+  for (const s of subs) {
+    const body = `${d.body}<p style="font-size:13px;color:#666"><a href="${escape(newsletterUnsubscribeLink(s.email))}">Se désinscrire de la newsletter</a></p>`;
+    const mail = renderEmail({ subject: d.subject, body }, {});
+    await sendMail({ to: s.email, ...mail, tag: 'newsletter_issue', priority: 'marketing', audience: 'user' }).catch((err) => logger.error({ err }, 'Newsletter : envoi en échec'));
+  }
+  await db.update(newsletterDrafts).set({ recipients: subs.length }).where(eq(newsletterDrafts.id, id));
+  return subs.length;
+}
+
+const newsletterMonthly: RuleRunner = {
+  async run(db, ctx) {
+    let sent = 0;
+    // Brouillons validés : partent dès que le mode Pro est actif
+    if (ctx.proMode) {
+      for (const d of await db.select({ id: newsletterDrafts.id }).from(newsletterDrafts).where(eq(newsletterDrafts.status, 'approved'))) sent += await sendNewsletterDraft(db, d.id);
+    }
+    if (ctx.now.getUTCDate() < num(ctx.cfg.params.dayOfMonth)) return { candidates: 0, sent, skipped: 0, converted: 0 };
+    const draft = await buildNewsletterDraft(db, ctx.now, num(ctx.cfg.params.maxItems));
+    const [created] = await db.insert(newsletterDrafts).values({ period: draft.period, subject: draft.subject, body: draft.body }).onConflictDoNothing().returning({ id: newsletterDrafts.id });
+    if (created) {
+      await db.insert(staffNotifications).values({ category: 'weekly_report', title: `Newsletter de ${draft.period} prête à relire`, summary: ctx.proMode ? 'Validez-la pour l’envoyer.' : 'Validez-la : elle partira au passage en mode Pro.', link: '/automatisations?onglet=newsletter', payload: { automation: 'newsletter_monthly', draftId: created.id }, emailOutcome: 'skipped_disabled' });
+    }
+    return { candidates: created ? 1 : 0, sent, skipped: 0, converted: 0 };
+  },
+};
+
+export const OPS_RUNNERS: Record<string, RuleRunner> = {
+  listing_prescreen: listingPrescreen,
+  verification_reminder: verificationReminder,
+  inactive_accounts: inactiveAccounts,
+  weekly_report: weeklyReport,
+  backup_check: backupCheck,
+  orphan_files: orphanFiles,
+  newsletter_monthly: newsletterMonthly,
+};
+

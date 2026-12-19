@@ -67,7 +67,7 @@ export async function staffReview(db: Db, requestId: string, decision: 'prequali
   const [u] = await db.update(accessRequests).set({ status, decidedById: actorId, decidedAt: new Date() }).where(eq(accessRequests.id, req.id)).returning();
   const l = await getListingOr404(db, req.listingId);
   if (status === 'prequalified') {
-    await notify(db, { userId: l.ownerId, type: 'transfer.access_request', title: 'Un repreneur qualifié demande votre dossier', body: l.title, link: `/mon-espace/cessions/${l.id}` });
+    await notify(db, { userId: l.ownerId, type: 'transfer.access_request', title: 'Un repreneur qualifié demande votre dossier', body: l.title, link: `/espace/annonces?annonce=${l.id}` });
   } else {
     await notify(db, { userId: req.buyerId, type: 'transfer.declined', title: 'Demande de dossier non retenue', body: 'L’équipe Wisal vous recontacte pour d’autres opportunités.' });
   }

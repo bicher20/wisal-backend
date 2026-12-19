@@ -61,6 +61,8 @@ const schema = z
     GOOGLE_JWKS_URL: z.url().default('https://www.googleapis.com/oauth2/v3/certs'),
     STORAGE_DRIVER: z.enum(['local']).default('local'),
     STORAGE_LOCAL_ROOT: z.string().default('./storage'),
+    /** Fichier témoin de la dernière sauvegarde réussie (secondes Unix), écrit par le service « sauvegarde » ; vide = contrôle désactivé. */
+    BACKUP_STATUS_FILE: z.string().optional().transform((v) => (v ? v : undefined)),
     MEDIA_PUBLIC_URL: z.url(),
     /** Géocodage (recherche d'adresse) : Photon auto-hébergé ; « maptiler » reste désactivé sans accord ; « none » coupe le service. */
     GEOCODER_PROVIDER: z.enum(['photon', 'maptiler', 'none']).default('photon'),

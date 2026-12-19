@@ -1,6 +1,7 @@
 import sanitizeHtml from 'sanitize-html';
 import { z } from 'zod';
 import { RUBRICS } from '../leads/leads.schema.js';
+import { AUTOMATION_TEMPLATE_KEYS, RULES } from '../automations/automations.catalog.js';
 
 /** Texte riche saisi dans l'admin : nettoyé à l'enregistrement (liste blanche de balises, aucun script ni style). */
 export function cleanHtml(html: string): string {
@@ -159,15 +160,19 @@ export const menuSchema = z.strictObject({
     .max(12),
 });
 
+/** Libellés des modèles des automatisations (écran Contenus → E-mails automatiques). */
+export const AUTOMATION_TEMPLATE_LABELS: Record<string, string> = Object.fromEntries(RULES.filter((r) => r.email && !r.templateKey).map((r) => [`auto_${r.key}`, `Automatisation : ${r.label}`]));
+
 /** Emails automatiques modifiables : clés connues et variables disponibles. */
 export const EMAIL_TEMPLATE_KEYS = {
   lead_ack: ['firstName', 'reference', 'rubric', 'link'],
   guest_lead_ack: ['name', 'reference', 'rubric', 'link'],
-  listing_expiry: ['firstName', 'title', 'link'],
   verify_email: ['firstName', 'code'],
   login_otp: ['firstName', 'code'],
   login_code: ['firstName', 'code'],
   career_application_new: ['firstName', 'jobTitle', 'candidateName', 'link'],
   career_application_status: ['firstName', 'jobTitle', 'status', 'link'],
+  // Automatisations (#55) : relances, rappels, rapports (auto_<règle>)
+  ...AUTOMATION_TEMPLATE_KEYS,
 } as const;
 export const emailTemplateSchema = z.strictObject({ subject: text(150).min(3), body: z.string().max(10_000).transform(cleanHtml) });

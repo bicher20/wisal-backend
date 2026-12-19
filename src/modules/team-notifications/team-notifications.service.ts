@@ -9,7 +9,7 @@ import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
 import { getSetting, isSettingStored, setSetting } from '../settings/settings.service.js';
 
-export const TEAM_CATEGORIES = ['new_lead', 'overdue_callback', 'chat_message', 'daily_summary', 'map_quota', 'email_quota'] as const;
+export const TEAM_CATEGORIES = ['new_lead', 'overdue_callback', 'chat_message', 'daily_summary', 'map_quota', 'email_quota', 'weekly_report', 'backup_alert', 'moderation_queue'] as const;
 export type TeamCategory = (typeof TEAM_CATEGORIES)[number];
 export type CategoryConfig = { enabled: boolean; recipients: string[] };
 export type TeamConfig = Record<TeamCategory, CategoryConfig>;
@@ -21,6 +21,9 @@ export const CATEGORY_LABELS: Record<TeamCategory, string> = {
   daily_summary: 'Résumé quotidien',
   map_quota: 'Quota des cartes Google',
   email_quota: 'Plafond d’envoi des e-mails',
+  weekly_report: 'Rapport hebdomadaire',
+  backup_alert: 'Alertes de sauvegarde',
+  moderation_queue: 'Modération et vérifications',
 };
 
 /**
@@ -31,7 +34,15 @@ export async function getTeamConfig(db: DbOrTx): Promise<TeamConfig> {
   if (await isSettingStored(db, 'notifications.team')) {
     const stored = await getSetting(db, 'notifications.team');
     // Catégorie ajoutée après coup : mêmes destinataires que le résumé quotidien tant qu'elle n'est pas réglée
-    return { ...stored, map_quota: stored.map_quota ?? stored.daily_summary, email_quota: stored.email_quota ?? stored.daily_summary };
+    return {
+      ...stored,
+      map_quota: stored.map_quota ?? stored.daily_summary,
+      email_quota: stored.email_quota ?? stored.daily_summary,
+      // Catégories des automatisations (#55) : mêmes destinataires que le résumé quotidien tant qu'elles ne sont pas réglées
+      weekly_report: stored.weekly_report ?? stored.daily_summary,
+      backup_alert: stored.backup_alert ?? stored.daily_summary,
+      moderation_queue: stored.moderation_queue ?? stored.daily_summary,
+    };
   }
   const legacy = await getSetting(db, 'leads.teamEmails');
   const recipients = [...new Set(legacy.map((e) => e.trim().toLowerCase()))];
