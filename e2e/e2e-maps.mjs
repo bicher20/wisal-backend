@@ -131,7 +131,7 @@ ok('compte créé, formulaire de dépôt ouvert');
 
 async function choose(label, option) {
   await p.evaluate((label) => {
-    const lab = [...document.querySelectorAll('label, span')].find((l) => l.textContent?.trim().replace(/\s*\*$/, '') === label);
+    const lab = [...document.querySelectorAll('label, span')].find((l) => ((t) => t === label || t.replace(/\s*\*$/, '') === label || t.replace(/\s*\(facultatif\)$/, '') === label)((l.textContent ?? '').trim()));
     const all = [...document.querySelectorAll('button[aria-haspopup="listbox"]')];
     const trigger = all.find((t) => lab && lab.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING);
     trigger?.click();
@@ -142,7 +142,7 @@ async function choose(label, option) {
 }
 async function typeIn(label, value) {
   const h = await p.evaluateHandle((label) => {
-    const lab = [...document.querySelectorAll('label')].find((l) => l.textContent?.trim().replace(/\s*\*$/, '') === label);
+    const lab = [...document.querySelectorAll('label')].find((l) => ((t) => t === label || t.replace(/\s*\*$/, '') === label || t.replace(/\s*\(facultatif\)$/, '') === label)((l.textContent ?? '').trim()));
     if (!lab) return null;
     const id = lab.getAttribute('for');
     return (id && document.getElementById(id)) || lab.parentElement?.querySelector('input,textarea');

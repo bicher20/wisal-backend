@@ -78,7 +78,7 @@ const clickText = (p, t, sel = 'button,a') =>
   }, t, sel);
 async function check(p, label) {
   const done = await p.evaluate((label) => {
-    const el = [...document.querySelectorAll('input[type=checkbox]')].find((i) => i.closest('label')?.textContent?.trim() === label);
+    const el = [...document.querySelectorAll('input[type=checkbox]')].find((i) => ((t) => t === label || t.replace(/\s*\*$/, '') === label || t.replace(/\s*\(facultatif\)$/, '') === label)((i.closest('label')?.textContent ?? '').trim()));
     el?.click();
     return !!el && el.checked;
   }, label);
@@ -86,7 +86,7 @@ async function check(p, label) {
 }
 async function pick(p, label, option) {
   const opened = await p.evaluate((label) => {
-    const l = [...document.querySelectorAll('label, span')].find((x) => x.textContent?.trim() === label);
+    const l = [...document.querySelectorAll('label, span')].find((x) => ((t) => t === label || t.replace(/\s*\*$/, '') === label || t.replace(/\s*\(facultatif\)$/, '') === label)((x.textContent ?? '').trim()));
     const root = l?.closest('[data-slot="select"], .w-full') ?? l?.parentElement;
     const btn = root?.querySelector('button');
     btn?.click();

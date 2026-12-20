@@ -82,7 +82,7 @@ const modalInput = async (label) => {
   const h = await page.waitForFunction(
     (label) => {
       const items = [...document.querySelectorAll('.ant-modal .ant-form-item')].filter((x) => x.offsetParent !== null);
-      return items.find((x) => x.querySelector('label')?.textContent?.trim() === label)?.querySelector('input, textarea') ?? null;
+      return items.find((x) => ((t) => t === label || t.replace(/\s*\*$/, '') === label || t.replace(/\s*\(facultatif\)$/, '') === label)((x.querySelector('label')?.textContent ?? '').trim()))?.querySelector('input, textarea') ?? null;
     },
     { timeout: 30000 },
     label,

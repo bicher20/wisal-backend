@@ -69,6 +69,8 @@ async function addToCart(p, slug, variant) {
 async function fillCheckout(p, { email, method, promo }) {
   await go(p, `${BASE}/supply/panier`);
   await waitText(p, 'Récapitulatif');
+  // Panier relu depuis le navigateur puis formulaire hydraté : laisse la mise en page se stabiliser avant de cliquer
+  await sleep(800);
   const type = async (name, v) => {
     await p.click(`input[name="${name}"]`, { clickCount: 3 });
     await p.type(`input[name="${name}"]`, v);

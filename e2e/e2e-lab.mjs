@@ -67,7 +67,7 @@ const clickText = (p, t, sel = 'button,a') =>
 /** Choisit une option dans une liste déroulante HeroUI repérée par son libellé. */
 async function pick(p, label, option) {
   const opened = await p.evaluate((label) => {
-    const l = [...document.querySelectorAll('label, span')].find((x) => x.textContent?.trim() === label);
+    const l = [...document.querySelectorAll('label, span')].find((x) => ((t) => t === label || t.replace(/\s*\*$/, '') === label || t.replace(/\s*\(facultatif\)$/, '') === label)((x.textContent ?? '').trim()));
     const root = l?.closest('[data-slot="select"], .w-full') ?? l?.parentElement;
     const btn = root?.querySelector('button');
     btn?.click();

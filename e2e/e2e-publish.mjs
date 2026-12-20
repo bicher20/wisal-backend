@@ -42,7 +42,7 @@ const click = (t, sel = 'button,a') => p.evaluate((t, sel) => { const el = [...d
 const shot = (n) => p.screenshot({ path: `/tmp/shots/publish-${n}-${W}.png`, fullPage: true });
 async function choose(label, option) {
   await p.evaluate((label) => {
-    const lab = [...document.querySelectorAll('label, span')].find((l) => l.textContent?.trim().replace(/\s*\*$/, '') === label);
+    const lab = [...document.querySelectorAll('label, span')].find((l) => ((t) => t === label || t.replace(/\s*\*$/, '') === label || t.replace(/\s*\(facultatif\)$/, '') === label)((l.textContent ?? '').trim()));
     const root = lab?.closest('[data-slot="select"], .select, div');
     let trigger = root?.querySelector('button[aria-haspopup="listbox"]');
     if (!trigger) {
@@ -58,7 +58,7 @@ async function choose(label, option) {
 }
 async function typeIn(label, value) {
   const handle = await p.evaluateHandle((label) => {
-    const lab = [...document.querySelectorAll('label')].find((l) => l.textContent?.trim().replace(/\s*\*$/, '') === label);
+    const lab = [...document.querySelectorAll('label')].find((l) => ((t) => t === label || t.replace(/\s*\*$/, '') === label || t.replace(/\s*\(facultatif\)$/, '') === label)((l.textContent ?? '').trim()));
     if (!lab) return null;
     const id = lab.getAttribute('for');
     return (id && document.getElementById(id)) || lab.parentElement?.querySelector('input,textarea');
