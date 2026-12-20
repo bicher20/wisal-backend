@@ -222,7 +222,8 @@ export async function overview(db: Db) {
       today: await n(db.select({ n: c }).from(leads).where(gte(leads.createdAt, dayStart))),
       last7Days: await n(db.select({ n: c }).from(leads).where(gte(leads.createdAt, weekAgo))),
       open: await n(db.select({ n: c }).from(leads).innerJoin(leadStages, eq(leadStages.id, leads.stageId)).where(eq(leadStages.kind, 'open'))),
-      unassigned: await n(db.select({ n: c }).from(leads).where(and(isNull(leads.assigneeId), isNull(leads.closedAt)))),
+      // admin-21 : « Non attribuées » est un sous-ensemble des demandes ouvertes (même définition : étape de type « open »)
+      unassigned: await n(db.select({ n: c }).from(leads).innerJoin(leadStages, eq(leadStages.id, leads.stageId)).where(and(eq(leadStages.kind, 'open'), isNull(leads.assigneeId)))),
       overdue: await n(db.select({ n: c }).from(leads).where(and(isNull(leads.firstContactAt), isNull(leads.closedAt), lt(leads.slaDueAt, new Date())))),
     },
     toReview: {

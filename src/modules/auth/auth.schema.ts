@@ -42,6 +42,7 @@ export const PUBLIC_ACCOUNT_TYPES = [
   'advertiser',
   'candidate',
   'student',
+  'designbuild_pro',
 ] as const;
 
 /** Types qui créent une organisation (cabinet, agence…) dont l'utilisateur est propriétaire. */

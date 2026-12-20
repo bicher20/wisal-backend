@@ -31,6 +31,7 @@ export const ACCOUNT_TYPES_DEFAULT = withHints({
   training_org: ['Organisme de formation', 'Je propose des formations'],
   candidate: ['Candidat à un emploi', 'Assistant(e), secrétaire, prothésiste, hygiéniste… je cherche un poste'],
   buyer: ['Repreneur', 'Je veux reprendre un cabinet'],
+  designbuild_pro: ['Architecte / entreprise de travaux', 'Je conçois ou réalise des cabinets dentaires'],
   advertiser: ['Annonceur', 'Je veux communiquer auprès des dentistes'],
 }).map((i) => (i.value === 'advertiser' ? { ...i, hidden: true } : i));
 

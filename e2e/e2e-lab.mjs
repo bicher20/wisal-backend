@@ -159,7 +159,7 @@ try {
   ok('annuaire : laboratoire visible avec le badge « Vérifié »');
   await clickText(dentist, `Labo Atlas ${stamp}`, 'a, a *');
   await dentist.waitForFunction(() => /^\/lab\/.+/.test(location.pathname), { timeout: 20000 });
-  await waitText(dentist, '0522112233');
+  await waitText(dentist, '05 22 11 22 33'); // format d'affichage des téléphones (CORRECTIFS-B)
   if (!(await dentist.$('script[type="application/ld+json"]'))) throw new Error('JSON-LD absent de la fiche');
   await dentist.screenshot({ path: `${SHOTS}/fiche-publique-390.png`, fullPage: true });
   ok('fiche publique (téléphone visible après vérification, JSON-LD)');

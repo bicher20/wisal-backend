@@ -3,7 +3,7 @@
  * Règles clés : prix recalculés côté serveur, stock réservé atomiquement à la commande (jamais négatif), accès d'un invité
  * à sa commande par code + email uniquement.
  */
-import { historyText, textOf } from '../content/content.service.js';
+import { historyText, listLabels, textOf } from '../content/content.service.js';
 import { tagFilterConditions } from '../tags/tags.service.js';
 import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { and, asc, avg, count, desc, eq, gte, ilike, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
@@ -745,13 +745,16 @@ export async function adminGetOrder(db: Db, code: string) {
   return { ...(await orderView(db, o)), id: o.id, userId: o.userId, note: o.note };
 }
 
+/** Libellé affiché d'un statut de commande (liste « statut.commande » du dictionnaire ; code en dernier recours). */
+const statusLabel = (s: Order['status']) => listLabels('statut.commande', { [s]: s } as Record<string, string>)[s] ?? s;
+
 const NEXT: Record<Order['status'], Order['status'][]> = { pending: ['confirmed', 'cancelled'], confirmed: ['shipped', 'cancelled'], shipped: ['delivered'], delivered: [], cancelled: [] };
 
 export async function adminSetStatus(db: Db, code: string, input: { status: Order['status']; note?: string; trackingNumber?: string }, actorId: string) {
   const order = await db.transaction(async (tx) => {
     const [o] = await tx.select().from(supplyOrders).where(eq(supplyOrders.code, code)).for('update');
     if (!o) throw AppError.notFound('Commande introuvable.');
-    if (!NEXT[o.status].includes(input.status)) throw AppError.conflict('INVALID_TRANSITION', fmt('Passage de « {de} » à « {vers} » impossible.', { de: o.status, vers: input.status }));
+    if (!NEXT[o.status].includes(input.status)) throw AppError.conflict('INVALID_TRANSITION', fmt('Passage de « {de} » à « {vers} » impossible.', { de: statusLabel(o.status), vers: statusLabel(input.status) }));
     if (input.status === 'confirmed' && o.paymentMethod === 'cmi' && o.paymentState !== 'paid') throw AppError.conflict('NOT_PAID', 'Cette commande par carte n’est pas encore payée.');
     if (input.status === 'cancelled') await releaseStock(tx, o);
     const patch: Partial<Order> = { status: input.status };

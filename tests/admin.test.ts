@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/db/client.js';
-import { users } from '../src/db/schema.js';
+import { leads, leadStages, users } from '../src/db/schema.js';
 import { check, PLATFORM } from '../src/modules/authz/authz.service.js';
 import { devOutbox } from '../src/shared/email/mailer.js';
 import { agent, flushOutbox, lastOtpFor, registeredAgent, resetDb, staffAgent, totpCode } from './helpers.js';
@@ -84,6 +84,13 @@ describe('utilisateurs, audit, tableau de bord', () => {
     await dr.post('/api/account/verification', { professionalNumber: 'ORD-1' });
     const res = await mod.get('/api/admin/overview');
     expect(res.body.leads).toMatchObject({ today: 1, open: 1, unassigned: 1 });
+    // admin-21 : une demande close (étape gagnée/perdue) sans responsable ni date de clôture ne compte plus en « Non attribuées »
+    const [won] = await db.select().from(leadStages).where(eq(leadStages.kind, 'won')).limit(1);
+    const [l] = await db.select().from(leads).limit(1);
+    await db.update(leads).set({ stageId: won!.id, closedAt: null }).where(eq(leads.id, l!.id));
+    const after = (await mod.get('/api/admin/overview')).body.leads;
+    expect(after).toMatchObject({ open: 0, unassigned: 0 });
+    expect(after.unassigned).toBeLessThanOrEqual(after.open);
     expect(res.body.toReview).toMatchObject({ practitioners: 1, organizations: 1 });
     expect(res.body.users.total).toBe(1);
     expect((await dr.get('/api/admin/overview')).status).toBe(403);

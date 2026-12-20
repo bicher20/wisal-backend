@@ -553,6 +553,27 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - Type de compte « Annonceur » masqué par défaut à l'inscription (#64) ; pied de page des e-mails au dictionnaire
   (`email.pied.*`, admin-14) ; un seul e-mail par commande Fournitures ou inscription Academy (admin-13).
 
+## 20/12/2026 — Qualité finale (fonction, design, simplicité ; agent QUALITE-FINALE)
+- **Demande de financement** (parcours-17, compte obligatoire confirmé par Marouane) : l'inscription se fait **dans la page
+  de demande** (formulaire + code e-mail sur place, sans changer de page), puis le formulaire s'affiche avec la simulation
+  conservée. Benchmark : création de compte dans le tunnel (Pretto, Younited, Booking).
+- **Nouveau type de compte « Architecte / entreprise de travaux »** (`designbuild_pro`, parcours-24, demandé par
+  l'orchestrateur) : libellé modifiable (liste `option.type_compte`), pas de champ « structure » à l'inscription ; arrivée
+  directe sur la création du profil professionnel (`/espace/pro`), actions rapides et conseil d'accueil dédiés.
+  Migration 0051 (`ALTER TYPE account_type ADD VALUE`, sans retour arrière nécessaire : valeur inutilisée si abandonnée).
+- **Tableau de bord admin** (admin-21) : « Non attribuées » = demandes ouvertes (étape de type ouvert) sans responsable,
+  donc toujours ≤ « Demandes ouvertes » ; liens vers le pipeline et la liste à attribuer.
+- **Journal de l'équipe** (admin-16) : cible lisible (`targetLabel`) pour les textes du dictionnaire (message d'erreur ou
+  libellé de la clé) ; types de cible en français.
+- **Transition de commande refusée** (admin-07) : libellés de la liste `statut.commande` dans le message, jamais les codes.
+- **Cartes** (parcours-18) : la bibliothèque de carte n'est chargée qu'à l'approche de la carte (IntersectionObserver).
+- **Images de cartes de résultats** (parcours-20) : emplacement neutre si la photo a disparu (page en cache).
+- Design : badge « Exemple » dans la ligne d'étiquettes des cartes, galerie vide compacte, pied de page sur 2 colonnes de
+  rubriques (ordinateur), Prénom / Nom côte à côte sur mobile, admin utilisable à 390 px (tableaux et barres d'outils
+  contenus, tableau de bord en grille, groupes du dictionnaire en liste déroulante).
+- `e2e/seed-supply.mts` idempotent et **non destructif** (l'ancienne version vidait la vue `supply_categories`, donc des
+  termes de taxonomie).
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.

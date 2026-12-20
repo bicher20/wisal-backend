@@ -8,13 +8,19 @@ const s = await import(`${B}/src/db/schema.ts`);
 const { processImage } = await import(`${B}/src/modules/uploads/images.ts`);
 const { storage } = await import(`${B}/src/shared/storage/storage.ts`);
 
-await db.delete(s.supplyProducts);
-await db.delete(s.supplyCategories);
-await db.delete(s.supplyShippingCities);
-await db.delete(s.supplyPromoCodes);
-await db.delete(s.supplyFlashSales);
+const { eq, and } = await import('drizzle-orm');
 
-const cat = async (name: string, slug: string, parentId?: string) => (await db.insert(s.supplyCategories).values({ name, slug, parentId }).returning())[0];
+/*
+ * Idempotent et NON destructif (20/12, QUALITE-FINALE) : l'ancienne version vidait le catalogue et la vue
+ * `supply_categories` (devenue une vue sur la taxonomie, #50) — un DELETE sur la vue effaçait les termes de taxonomie.
+ * Désormais : catégories = termes `supply.category` créés s'ils manquent ; produits, villes, code promo et vente flash
+ * créés seulement s'ils n'existent pas. Relançable sans perte (catalogue d'exemple et fictif conservés).
+ */
+const cat = async (name: string, slug: string, parentId?: string) => {
+  const [found] = await db.select().from(s.taxonomyTerms).where(and(eq(s.taxonomyTerms.scheme, 'supply.category'), eq(s.taxonomyTerms.slug, slug)));
+  if (found) return found;
+  return (await db.insert(s.taxonomyTerms).values({ scheme: 'supply.category', code: slug.replace(/-/g, '_'), slug, labelFr: name, parentId }).returning())[0];
+};
 const hyg = await cat('Hygiène et protection', 'hygiene');
 const gants = await cat('Gants', 'gants', hyg.id);
 const resto = await cat('Restauration', 'restauration');
@@ -34,6 +40,8 @@ async function image(productId: string, i: number) {
 
 type V = { sku: string; label: string; price: number; stock: number; tiers?: [number, number][] };
 async function product(n: number, name: string, slug: string, brand: string, categoryId: string, desc: string, variants: V[]) {
+  const [existing] = await db.select().from(s.supplyProducts).where(eq(s.supplyProducts.slug, slug));
+  if (existing) return existing;
   const [p] = await db.insert(s.supplyProducts).values({ name, slug, brand, categoryId, description: desc, status: 'active', featured: n < 2 }).returning();
   for (const [i, v] of variants.entries()) {
     const [row] = await db.insert(s.supplyVariants).values({ productId: p.id, sku: v.sku, label: v.label, priceCents: v.price, stock: v.stock, position: i }).returning();
@@ -60,15 +68,19 @@ await product(4, 'Limes endodontiques K (boîte de 6)', 'limes-k-boite-6', 'Demo
 ]);
 await product(5, 'Pointes papier stériles (boîte de 200)', 'pointes-papier-200', 'Demo Endo', endo.id, '<p>Pointes papier absorbantes calibrées.</p>', [{ sku: 'PP-25', label: 'ISO 25', price: 3000, stock: 80 }]);
 
-await db.insert(s.supplyShippingCities).values([
-  { city: 'Casablanca', feeCents: 3000 },
-  { city: 'Rabat', feeCents: 4000 },
-  { city: 'Marrakech', feeCents: 5000 },
-]);
-await db.insert(s.supplyPromoCodes).values({ code: 'BIENVENUE10', kind: 'percent', value: 10, oncePerCustomer: true });
-const [fs] = await db.insert(s.supplyFlashSales).values({ name: 'Semaine endodontie', discountPercent: 15, startsAt: new Date(Date.now() - 3600e3), endsAt: new Date(Date.now() + 7 * 86400e3) }).returning();
-const endoProducts = await db.select().from(s.supplyProducts);
-for (const p of endoProducts.filter((x: { categoryId: string }) => x.categoryId === endo.id)) await db.insert(s.supplyFlashSaleProducts).values({ flashSaleId: fs.id, productId: p.id });
+for (const [city, feeCents] of [['Casablanca', 3000], ['Rabat', 4000], ['Marrakech', 5000]] as const) {
+  const [c] = await db.select().from(s.supplyShippingCities).where(eq(s.supplyShippingCities.city, city));
+  if (!c) await db.insert(s.supplyShippingCities).values({ city, feeCents });
+}
+const [promo] = await db.select().from(s.supplyPromoCodes).where(eq(s.supplyPromoCodes.code, 'BIENVENUE10'));
+if (!promo) await db.insert(s.supplyPromoCodes).values({ code: 'BIENVENUE10', kind: 'percent', value: 10, oncePerCustomer: true });
+const [oldFs] = await db.select().from(s.supplyFlashSales).where(eq(s.supplyFlashSales.name, 'Semaine endodontie'));
+if (oldFs) await db.update(s.supplyFlashSales).set({ startsAt: new Date(Date.now() - 3600e3), endsAt: new Date(Date.now() + 7 * 86400e3) }).where(eq(s.supplyFlashSales.id, oldFs.id));
+else {
+  const [fs] = await db.insert(s.supplyFlashSales).values({ name: 'Semaine endodontie', discountPercent: 15, startsAt: new Date(Date.now() - 3600e3), endsAt: new Date(Date.now() + 7 * 86400e3) }).returning();
+  const endoProducts = await db.select().from(s.supplyProducts).where(eq(s.supplyProducts.categoryId, endo.id));
+  for (const p of endoProducts) await db.insert(s.supplyFlashSaleProducts).values({ flashSaleId: fs.id, productId: p.id });
+}
 void g; void c;
 console.log('seed supply ok');
 process.exit(0);

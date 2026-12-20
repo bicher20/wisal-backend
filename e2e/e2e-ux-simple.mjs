@@ -104,7 +104,8 @@ try {
   const suite = new URL(v.url()).searchParams.get('suite');
   if (suite !== `/supply/${slug}`) fail(`suite attendue /supply/${slug}, reçue ${suite}`);
   ok('« Se connecter » de l’en-tête : retour prévu à la fiche consultée');
-  // email repris sur « Mot de passe oublié »
+  // email repris sur « Mot de passe oublié » (formulaire rendu dans le navigateur : on attend le champ)
+  await v.waitForSelector('input[name=email]', { timeout: 15000 });
   await v.type('input[name=email]', 'karim@wisal.test');
   await clickText(v, 'Mot de passe oublié', 'a');
   await v.waitForFunction(() => location.pathname === '/mot-de-passe-oublie', { timeout: 15000 });

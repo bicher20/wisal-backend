@@ -131,7 +131,7 @@ describe('rien en dur, lot 4 : listes d’options servies par l’API', () => {
     const { a } = await agent();
     const types = (await a.get('/api/content/dictionary')).body.lists['option.type_compte'] as { value: string }[];
     expect(types.map((t) => t.value)).not.toContain('advertiser');
-    expect(types).toHaveLength(9);
+    expect(types).toHaveLength(10); // 11 types dont « Architecte / entreprise de travaux » (parcours-24, 20/12), « Annonceur » masqué
     // L'inscription d'un annonceur reste acceptée par l'API (comptes existants, liens d'invitation)
     await registeredAgent({ email: 'annonceur@example.ma', accountType: 'advertiser', organizationName: 'Pub Dentaire' });
   });

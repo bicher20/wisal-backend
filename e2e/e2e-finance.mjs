@@ -40,9 +40,8 @@ try {
   if (!p.url().includes('montant=800000')) throw new Error('simulation non transmise : ' + p.url());
   await waitText('Votre simulation est conservée');
   ok('demande : simulation conservée, compte demandé');
-  // 2. Inscription avec retour vers la demande
-  await click('Créer un compte gratuit');
-  await p.waitForSelector('input[name=firstName]');
+  // 2. Inscription sur place (parcours-17, 20/12) : formulaire et code e-mail dans la page de demande, sans la quitter
+  await p.waitForSelector('[data-testid=finance-inline-register] input[name=firstName]');
   for (const [n, v] of [['firstName', 'Imane'], ['lastName', 'Tahiri'], ['organizationName', 'Cabinet Tahiri'], ['email', email], ['phone', '0662223344'], ['password', 'MotDePasse2026']]) await p.type(`input[name=${n}]`, v);
   if (await p.$('input[name=acceptTerms]')) await p.$eval('input[name=acceptTerms]', (el) => el.click()); // case CGU remplacée le 18/12 par une mention sous le bouton
   const mark = logMark();
@@ -50,7 +49,7 @@ try {
   await waitText('Dernière étape');
   const code = await otpFor(email, { after: mark });
   await p.keyboard.type(code);
-  await p.waitForFunction(() => location.pathname === '/finance/demande', { timeout: 20000 });
+  await p.waitForFunction(() => location.pathname === '/finance/demande' && location.search.includes('montant=800000'), { timeout: 20000 });
   await waitText('Que voulez-vous financer');
   ok('inscrit et revenu sur la demande');
   // 3. Étape projet
