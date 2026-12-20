@@ -8,6 +8,7 @@ import { resolveLogo, type InlineAttachment } from './design/assets.js';
 import { FOOTER_SLOT, renderFooter } from './design/shell.js';
 import { EMAIL_FOOTER_DEFAULTS, type EmailFooterTexts } from './design/footer.constants.js';
 import { frameText } from './design/text.js';
+import { redirectMail } from './redirect.js';
 import { audienceFor, isBulk, isCodeTag, journalSubject, normalizePriority, priorityFor, type EmailAudience, type EmailPriority } from './policy.js';
 
 export { EMAIL_PRIORITIES, type EmailPriority } from './policy.js';
@@ -180,7 +181,8 @@ export async function deliverMail(input: Mail, attempt = { attempt: 1, maxAttemp
 
   try {
     const { html, attachments } = await resolveLogo(mail.html);
-    const { id } = await transport({ ...mail, html, attachments: [...(mail.attachments ?? []), ...attachments] });
+    // Recette : redirection de tous les envois vers EMAIL_REDIRECT_TO (src/shared/email/redirect.ts)
+    const { id } = await transport(redirectMail({ ...mail, html, attachments: [...(mail.attachments ?? []), ...attachments] }));
     await quota.recordSent(db);
     if (mail.deliveryId) await recordAttempt(mail.deliveryId, { ok: true, providerId: id });
     return { status: 'sent', providerId: id };

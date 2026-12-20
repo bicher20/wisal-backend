@@ -19,7 +19,9 @@ concurrency:
 
 jobs:
   qualite:
-    runs-on: ubuntu-latest
+    # Runner auto-hébergé (deploy/installer-runner-github.sh) si la variable de dépôt RUNNER vaut « self-hosted » ;
+    # sinon machines GitHub. Une PR venant d'un fork ne tourne jamais sur le serveur.
+    runs-on: ${{ vars.RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","wisal"]') || 'ubuntu-latest' }}
     services:
       postgres:
         # PostGIS : même PostgreSQL 16 et même base Alpine que l'ancienne image (voir docs/rubriques/postgis.md)
@@ -66,6 +68,8 @@ jobs:
         env:
           DATABASE_URL: postgresql://postgres@127.0.0.1:5432/wisal_test
       - name: ffmpeg et qpdf (vidéos de la médiathèque, PDF ; présents aussi dans l'image Docker) + pdftotext (tests de lisibilité)
+        # Sur le runner auto-hébergé (sans sudo), ces outils sont préinstallés par installer-runner-github.sh
+        if: runner.environment == 'github-hosted'
         run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg qpdf poppler-utils
       - name: Tests
         run: npm test
@@ -77,7 +81,9 @@ jobs:
 
   # Configuration de déploiement Dokploy : compose, routage Traefik simulé, doc des variables, scripts shell
   deploiement:
-    runs-on: ubuntu-latest
+    # Runner auto-hébergé (deploy/installer-runner-github.sh) si la variable de dépôt RUNNER vaut « self-hosted » ;
+    # sinon machines GitHub. Une PR venant d'un fork ne tourne jamais sur le serveur.
+    runs-on: ${{ vars.RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","wisal"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v5
       - name: Compose et routage Traefik
@@ -87,12 +93,19 @@ jobs:
           python3 deploy/dokploy/tests/verifier-config.py
       - name: Scripts shell (shellcheck)
         run: shellcheck -x deploy/*.sh deploy/dokploy/sauvegarde/*.sh deploy/dokploy/tests/*.sh
+      - name: Kit de déploiement (wisal-doctor, secrets, runner)
+        run: |
+          bash deploy/dokploy/tests/tester-doctor.sh
+          bash deploy/dokploy/tests/tester-secrets.sh
+          bash deploy/dokploy/tests/tester-runner.sh
 
   image:
     needs: qualite
     # Image Docker construite seulement sur main (ou à la demande) : les PR ne la construisent plus.
     if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
+    # Runner auto-hébergé (deploy/installer-runner-github.sh) si la variable de dépôt RUNNER vaut « self-hosted » ;
+    # sinon machines GitHub. Une PR venant d'un fork ne tourne jamais sur le serveur.
+    runs-on: ${{ vars.RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","wisal"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
       packages: write

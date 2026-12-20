@@ -36,6 +36,8 @@ const schema = z
     EMAIL_FROM: z.string().default('Wisal <noreply@mail.wisal.ma>'),
     /** Adresse publique des images des e-mails (logo). Défaut : <API_PUBLIC_URL>/email-assets. Injoignable = logo joint en ligne (CID). */
     EMAIL_ASSETS_URL: z.url().optional().or(z.literal('').transform(() => undefined)),
+    /** Recette uniquement : tous les e-mails partent vers cette adresse (destinataire d'origine rappelé dans l'objet). Vide en production. */
+    EMAIL_REDIRECT_TO: z.email().optional().or(z.literal('').transform(() => undefined)),
     /** Secret de signature des webhooks Resend (whsec_…). Vide = webhook refusé. */
     RESEND_WEBHOOK_SECRET: z.string().optional().transform((v) => (v ? v : undefined)),
 

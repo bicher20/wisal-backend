@@ -165,17 +165,17 @@ def evaluer(regle, hote, chemin, methode):
     return eval(expr)  # noqa: S307 — expression réduite à True/False/and/or/parenthèses (contrôlé ci-dessus)
 
 
-def router(entree, hote, chemin, methode="GET"):
+def router(entree, hote, chemin, methode="GET", rts=None):
     candidats = []
-    for nom, r in routeurs.items():
+    for nom, r in (rts or routeurs).items():
         if entree in r["entryPoints"] and evaluer(r["rule"], hote, chemin, methode):
             # Priorité Traefik : explicite, sinon longueur de la règle
             candidats.append((r.get("priority", len(r["rule"])), nom))
     return max(candidats)[1] if candidats else None
 
 
-def chaine(nom):
-    return routeurs[nom].get("middlewares", []) if nom else []
+def chaine(nom, rts=None):
+    return (rts or routeurs)[nom].get("middlewares", []) if nom else []
 
 
 cas = [
@@ -210,6 +210,104 @@ verifier("wisal-corps-api" in chaine("wisal-api-envois") and "wisal-corps-api" n
 verifier(all("wisal-compression" not in chaine(n) for n in ("wisal-media", "wisal-tuiles")), "pas de compression sur media/tuiles (Range)")
 verifier(all("wisal-securite" in chaine(n) for n, r in routeurs.items() if "websecure" in r["entryPoints"]), "en-têtes de sécurité sur tous les routeurs HTTPS")
 verifier(chaine("wisal-http") == ["wisal-vers-https"], "HTTP redirigé vers HTTPS")
+
+# ------------------------------------------------------------------ 3. Recette (test.wisal.ma) : même compose, autre instance
+print("Recette (recette/env.exemple + traefik/wisal-recette.yml)")
+
+
+def rendre(env_file):
+    r = subprocess.run(["docker", "compose", "-f", os.path.join(DOK, "docker-compose.yml"), "--env-file", env_file, "config", "--format", "json"],
+                       capture_output=True, text=True)
+    verifier(r.returncode == 0, f"docker compose config ({os.path.relpath(env_file, DOK)})" + ("" if r.returncode == 0 else " : " + r.stderr[:300]))
+    return json.loads(r.stdout) if r.returncode == 0 else None
+
+
+rec = rendre(os.path.join(DOK, "recette", "env.exemple"))
+prod = c
+if rec:
+    rs, ps = rec["services"], prod["services"]
+    for n in ("postgres", "api", "worker", "statique", "sauvegarde"):
+        verifier(rs[n]["image"].endswith("-test") and not ps[n]["image"].endswith("-test"), f"{n} : image distincte en recette ({rs[n]['image']}), inchangée en production ({ps[n]['image']})")
+    al = lambda cfg, n: (cfg[n]["networks"].get("dokploy-network") or {}).get("aliases") or []
+    verifier(al(rs, "api") == ["wisal-api-test"] and al(rs, "statique") == ["wisal-statique-test"], "recette : alias wisal-api-test et wisal-statique-test")
+    verifier(not (set(al(rs, "api") + al(rs, "statique")) & set(al(ps, "api") + al(ps, "statique"))), "aucun alias réseau partagé entre production et recette")
+    er, ep = rs["api"]["environment"], ps["api"]["environment"]
+    verifier((er["WEB_URL"], er["ADMIN_URL"], er["API_PUBLIC_URL"], er["MEDIA_PUBLIC_URL"]) ==
+             ("https://test.wisal.ma", "https://admin-test.wisal.ma", "https://api-test.wisal.ma", "https://media-test.wisal.ma"), "recette : adresses à un seul niveau (certificat Cloudflare *.wisal.ma)")
+    verifier((ep["WEB_URL"], ep["ADMIN_URL"], ep["API_PUBLIC_URL"], ep["MEDIA_PUBLIC_URL"]) ==
+             ("https://wisal.ma", "https://admin.wisal.ma", "https://api.wisal.ma", "https://media.wisal.ma"), "production : adresses inchangées (déduites de WISAL_DOMAIN)")
+    verifier(bool(er.get("EMAIL_REDIRECT_TO")) and ep.get("EMAIL_REDIRECT_TO") == "", "e-mails redirigés en recette, jamais en production")
+    verifier(er.get("DEMO_DATA_ALLOWED") == "true" and ep.get("DEMO_DATA_ALLOWED") == "false", "données d'exemple : autorisées en recette, interdites en production")
+    verifier(er["DEMO_ACCOUNTS_FILE"].startswith("/tmp/"), "comptes de démonstration écrits en mémoire (/tmp, système en lecture seule)")
+    verifier(er["CMI_TEST_MODE"] == "true" and "testpayment" in er["CMI_GATEWAY_URL"], "recette : CMI en mode test")
+    verifier(not er.get("GOOGLE_CLIENT_ID"), "recette : connexion Google désactivée")
+    verifier(er["SITE_REVALIDATE_URL"] == "http://wisal-front-test:3000/api/revalidate", "recette : revalidation du site de recette")
+    src = [v.get("source") for v in rs["sauvegarde"]["volumes"] if v.get("target") == "/externe"]
+    verifier(src == ["/srv/wisal/externe/recette"], "recette : dépôt de sauvegardes séparé (/srv/wisal/externe/recette)")
+    brut_rec = open(os.path.join(DOK, "recette", "env.exemple"), encoding="utf-8").read()
+    vars_rec = set(re.findall(r"^#?\s*([A-Z0-9_]+)=", brut_rec, re.M))
+    manq = sorted(vars_compose - vars_rec - {"PHOTON_URL", "TILES_HOST_DIR"})
+    verifier(not manq, "recette/env.exemple couvre les variables du compose" + (f" (manquantes : {manq})" if manq else ""))
+    verifier(not re.search(r"re_[A-Za-z0-9]{20}|AIza[0-9A-Za-z_-]{30}", brut_rec), "recette/env.exemple sans secret réel")
+
+tr = yaml.safe_load(open(os.path.join(DOK, "traefik", "wisal-recette.yml"), encoding="utf-8"))["http"]
+fusion = dict(routeurs); fusion.update(tr["routers"])
+verifier(not (set(tr["routers"]) & set(routeurs)) and not (set(tr["services"]) & set(services)), "recette : noms de routeurs et services distincts de la production")
+for nom, r in tr["routers"].items():
+    for m in r.get("middlewares", []):
+        verifier(m in mws, f"{nom} : middleware {m} défini (wisal.yml)")
+    verifier(r["service"] in tr["services"] or r["service"] == "noop@internal", f"{nom} : service {r['service']} défini")
+    if "websecure" in r["entryPoints"]:
+        verifier(r.get("tls", {}).get("certResolver") == "letsencrypt", f"{nom} : certificat Let's Encrypt")
+        verifier("wisal-securite" in r["middlewares"], f"{nom} : en-têtes de sécurité")
+        verifier("wisal-noindex" in r["middlewares"] or "wisal-interdit" in r["middlewares"], f"{nom} : jamais indexé")
+hotes_rec = set(re.findall(r"Host\(`([^`]+)`\)", " ".join(r["rule"] for r in tr["routers"].values())))
+verifier(hotes_rec == {"test.wisal.ma", "admin-test.wisal.ma", "api-test.wisal.ma", "media-test.wisal.ma"} and not (hotes_rec & hotes), "4 noms de recette, aucun en commun avec la production")
+verifier(all(h.count(".") == 2 for h in hotes_rec), "noms de recette à un seul niveau sous wisal.ma")
+verifier({n: s["loadBalancer"]["servers"][0]["url"] for n, s in tr["services"].items()} ==
+         {"wisal-test-site": "http://wisal-front-test:3000", "wisal-test-admin": "http://wisal-admin-test:3200",
+          "wisal-test-api": "http://wisal-api-test:4000", "wisal-test-media": "http://wisal-statique-test:8080"}, "recette : services vers les instances -test")
+cas_rec = [
+    ("websecure", "test.wisal.ma", "/", "GET", "wisal-test-site"),
+    ("websecure", "test.wisal.ma", "/api/revalidate", "POST", "wisal-test-site-revalidation"),
+    ("websecure", "admin-test.wisal.ma", "/connexion", "GET", "wisal-test-admin"),
+    ("websecure", "api-test.wisal.ma", "/health", "GET", "wisal-test-api"),
+    ("websecure", "api-test.wisal.ma", "/api/immo/listings", "POST", "wisal-test-api-envois"),
+    ("websecure", "media-test.wisal.ma", "/immo/a.webp", "GET", "wisal-test-media"),
+    ("web", "test.wisal.ma", "/", "GET", "wisal-test-http"),
+    ("websecure", "wisal.ma", "/", "GET", "wisal-site"),
+    ("websecure", "api.wisal.ma", "/api/admin/users", "GET", "wisal-api-admin"),
+    ("web", "wisal.ma", "/", "GET", "wisal-http"),
+]
+for entree, hote, chemin, methode, attendu in cas_rec:
+    obtenu = router(entree, hote, chemin, methode, fusion)
+    verifier(obtenu == attendu, f"(fusion prod + recette) {entree} {methode} {hote}{chemin} → {attendu} (obtenu {obtenu})")
+verifier("wisal-panneau-cloudflare" in chaine("wisal-test-site", fusion) and "wisal-panneau-cloudflare" in chaine("wisal-test-admin", fusion),
+         "site et admin de recette : uniquement via Cloudflare (Access non contournable)")
+verifier("wisal-interdit" in chaine("wisal-test-site-revalidation", fusion), "recette : revalidation refusée depuis Internet")
+
+# ------------------------------------------------------------------ 4. Kit de déploiement et guide J0
+print("Kit de déploiement et guide J0")
+racine = os.path.join(DOK, "..", "..")
+for f in ("deploy/wisal-doctor.sh", "deploy/generer-secrets.sh", "deploy/installer-runner-github.sh"):
+    chemin = os.path.join(racine, f)
+    verifier(os.path.exists(chemin) and os.access(chemin, os.X_OK), f"{f} présent et exécutable")
+    verifier(f in doc, f"{f} expliqué dans docs/09-deploiement.md")
+partie = doc.split("## Mise en ligne en 10 étapes", 1)
+verifier(len(partie) == 2, "docs/09 : page « Mise en ligne en 10 étapes »")
+if len(partie) == 2:
+    guide = partie[1].split("\n## ", 1)[0]
+    etapes = re.split(r"\n### Étape (\d+) — ", guide)[1:]
+    numeros = [int(n) for n in etapes[0::2]]
+    completes = 0
+    for n, corps in zip(numeros, etapes[1::2]):
+        manque = [m for m in ("**Qui**", "**Temps**", "**Vérification**", "wisal-doctor") if m not in corps]
+        verifier(not manque, f"étape {n} : qui, temps, vérification par wisal-doctor" + (f" (manque {manque})" if manque else ""))
+        completes += not manque
+    verifier(numeros == list(range(1, 11)) and completes == 10, "guide J0 : 10 étapes complètes")
+    for mot in ("ssh-keygen -t ed25519", "Storage Space", "NFS", "2FA", "Cloudflare Access", "seed-legal", "stockage-reprise",
+                "wisal-sauvegarde --verifier", "generer-secrets", "WISAL PRÊT", "PowerShell"):
+        verifier(mot in partie[1], f"guide J0 : {mot}")
 
 if erreurs:
     print(f"{len(erreurs)} échec(s)")
