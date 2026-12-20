@@ -651,12 +651,19 @@ export const documents = pgTable(
     filename: text('filename').notNull(),
     mime: text('mime').notNull(),
     sizeBytes: integer('size_bytes').notNull(),
+    /** Empreinte SHA-256 du fichier ENVOYÉ (avant optimisation) : sert au dédoublonnage d'un même fichier renvoyé. */
     sha256: text('sha256').notNull(),
+    /** Poids sur disque (après optimisation ou compression) ; null pour les documents d'avant le stockage léger (= sizeBytes). */
+    storedBytes: integer('stored_bytes'),
+    /** Poids du fichier envoyé, avant optimisation (statistiques de gain). */
+    originalBytes: integer('original_bytes'),
+    /** Encodage sur disque : identity, ou br (empreintes 3D compressées sans perte, décompressées au téléchargement). */
+    encoding: text('encoding').notNull().default('identity'),
     scanStatus: scanStatus('scan_status').notNull().default('pending'),
     uploadedById: uuid('uploaded_by_id').notNull(),
     createdAt: createdAt(),
   },
-  (t) => [index('documents_context_idx').on(t.contextType, t.contextId)],
+  (t) => [index('documents_context_idx').on(t.contextType, t.contextId), index('documents_sha256_idx').on(t.sha256), index('documents_storage_key_idx').on(t.storageKey)],
 );
 
 /** Journal des consultations de documents (qui a téléchargé quoi, quand). */

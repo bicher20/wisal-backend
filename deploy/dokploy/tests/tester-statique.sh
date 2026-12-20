@@ -18,6 +18,8 @@ echo "secret" > "$T/storage/private/cv.pdf"
 head -c 4096 /dev/urandom > "$T/maps/morocco-20261201.pmtiles"
 ln -s morocco-20261201.pmtiles "$T/maps/current.pmtiles"
 echo '{}' > "$T/maps/style.json"; echo x > "$T/maps/travail.tmp"
+echo "partiel" > "$T/storage/public/immo/a.webp.tmp-12-1700000000000"
+python3 -c "import json; print(json.dumps({'version': 8, 'layers': [{'id': f'couche-{i}', 'type': 'line'} for i in range(200)]}))" > "$T/maps/style-20261201.json"
 sed -e "s#/srv/storage/public#$T/storage/public#" -e "s#/srv/maps#$T/maps#" \
     -e 's#^:8080 {#:18080 {#' -e 's#^:8081 {#:18081 {#' -e 's#^:8082 {#:18082 {#' \
     "$ICI/../statique/Caddyfile" > "$T/Caddyfile"
@@ -37,6 +39,7 @@ grep -qi '^server:' <<<"$H" && ko "en-tête Server présent" || ok "pas d'en-tê
 [ "$(code --path-as-is http://127.0.0.1:18080/../private/cv.pdf)" = 404 ] && ok "zone privée inaccessible (../)" || ko "zone privée exposée"
 [ "$(code http://127.0.0.1:18080/private/cv.pdf)" = 404 ] && ok "zone privée inaccessible (chemin direct)" || ko "zone privée exposée"
 [ "$(code -X POST http://127.0.0.1:18080/immo/a.webp)" = 405 ] && ok "POST refusé (405)" || ko "POST accepté"
+[ "$(code http://127.0.0.1:18080/immo/a.webp.tmp-12-1700000000000)" = 404 ] && ok "écriture interrompue jamais servie" || ko "fichier .tmp- servi"
 
 echo "Tuiles"
 [ "$(code -H 'Range: bytes=0-99' http://127.0.0.1:18081/current.pmtiles)" = 206 ] && ok "Range → 206 via current.pmtiles" || ko "Range"
@@ -52,6 +55,11 @@ grep -qi '^cache-control: public, max-age=300' <<<"$H" && ok "style.json cache c
 [ "$(code http://127.0.0.1:18081/travail.tmp)" = 404 ] && ok "fichier de travail 404" || ko "fichier .tmp servi"
 [ "$(code -X DELETE http://127.0.0.1:18081/style.json)" = 405 ] && ok "DELETE refusé (405)" || ko "DELETE"
 [ "$(code http://127.0.0.1:18081/)" = 404 ] && ok "pas de listage de répertoire" || ko "listage"
+
+H="$(entete -H 'Accept-Encoding: gzip' http://127.0.0.1:18081/style-20261201.json)"
+grep -qi '^content-encoding: gzip' <<<"$H" && grep -qi 'immutable' <<<"$H" && ok "style versionné : gzip + immutable" || ko "style JSON non compressé"
+grep -qi '^content-encoding: zstd' <<<"$(entete -H 'Accept-Encoding: zstd, gzip' http://127.0.0.1:18081/style-20261201.json)" && ok "zstd si le navigateur l'accepte" || ko "zstd"
+grep -qi '^content-encoding' <<<"$(entete -H 'Accept-Encoding: gzip, zstd' http://127.0.0.1:18080/immo/a.webp)" && ko "photo recompressée" || ok "photos jamais recompressées"
 
 echo "Santé"
 [ "$(curl -s http://127.0.0.1:18082/sante)" = ok ] && ok "sonde /sante" || ko "sonde"

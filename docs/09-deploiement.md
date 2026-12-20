@@ -48,6 +48,20 @@ L'image de l'API (Dockerfile) installe **ffmpeg** : les vidéos courtes envoyée
 (`tmpfs /tmp`) est porté à 256 Mo pour contenir le fichier reçu et sa version compressée ; la mémoire n'est prise que pendant un envoi.
 Vérification après déploiement : `docker compose exec api ffmpeg -version`.
 
+### PDF (qpdf) et stockage léger
+L'image de l'API installe aussi **qpdf** (paquet Debian officiel, Apache 2.0) : les PDF envoyés (CV, data room, devis,
+pièces de financement) sont optimisés sans perte de lisibilité (photos internes réduites, flux recompressés, linéarisés) ;
+un PDF signé ou chiffré n'est jamais modifié. Ghostscript n'est **pas** installé (failles fréquentes sur des fichiers
+hostiles, licence AGPL) : voir `docs/rubriques/stockage.md`. Vérification : `docker compose exec api qpdf --version`.
+Réglages (qualité, tailles maximales, durées de conservation) : admin → Paramètres → **Stockage**, qui affiche aussi l'espace occupé par rubrique.
+Après la première mise en production de cette version, reprendre une fois les fichiers existants (idempotent, simulation sans `--appliquer`) :
+`docker compose exec api node dist/scripts/stockage-reprise.js --appliquer`.
+
+### Cache des images du site
+Le site (`wisal-front`) calcule les tailles d'écran des photos à la demande et les garde dans son cache disque
+(`.next/cache/images`), plafonné à **2 Go** (`images.maximumDiskCacheSize`, `next.config.ts`) ; sans ce plafond, Next.js
+s'autorise jusqu'à 50 % de l'espace libre du serveur. Les images les moins demandées sont effacées d'abord ; rien à faire.
+
 ## 2. Commander le serveur netcup
 
 > Décision du 17/12/2026 : **netcup GmbH** (Allemagne), serveur **dédié à Wisal** (séparé d'allmedicaldental). Le domaine wisal.ma reste chez Capconnect ; son DNS est chez Cloudflare (décision du 18/12 11:55).
@@ -357,7 +371,7 @@ Option : activer **Autodeploy** sur wisal-front / wisal-admin pour qu'un push su
 ## 13. Sauvegardes et restauration
 
 Le service **`sauvegarde`** du Compose fait chaque nuit (`BACKUP_TIME_UTC`, 03:30 UTC par défaut) :
-1. `pg_dump` des bases `wisal` et `openfga`, archive de tous les fichiers (photos et documents privés) ;
+1. `pg_dump` des bases `wisal` et `openfga`, archive des fichiers (photos et documents privés) **sans** ce qui se régénère ou ne sert plus : vignettes `*-sm.webp` (recréées après restauration, 13.4 étape 7), écritures interrompues `*.tmp-*`, dossier `quarantaine/` (fichiers orphelins en attente d'effacement) ; compression gzip rapide (`-1`) car photos, vidéos et PDF sont déjà compressés ;
 2. vérification de chaque archive (`pg_restore --list`, `gzip -t`) ;
 3. **chiffrement age** vers la clé publique `BACKUP_AGE_RECIPIENTS`, suppression immédiate de la version en clair ; empreintes `SHA256SUMS` ;
 4. copie **hors du serveur** (S3 compatible et/ou netcup Storage Space), puis contrôle de la copie ;
@@ -407,7 +421,7 @@ La clé privée **ne va jamais sur le serveur** : on déchiffre sur votre ordina
    ```bash
    age -d -i wisal-sauvegardes.key storage-AAAAMMJJ-HHMMSS.tar.gz.age | ssh wisal@IP_DU_SERVEUR "docker run --rm -i -v VOL_STORAGE:/donnees/storage alpine sh -c 'rm -rf /donnees/storage/* && tar -C /donnees -xzf - && chown -R 1000:1000 /donnees/storage'"
    ```
-7. Dokploy → Compose wisal → **Deploy** ; vérifications J0 n° 1, 2, 3 et 13.
+7. Dokploy → Compose wisal → **Deploy** ; puis recréer les vignettes des photos (non sauvegardées) : terminal du service `api` → `node dist/scripts/stockage-reprise.js --appliquer` (idempotent) ; vérifications J0 n° 1, 2, 3 et 13.
 8. Contrôle : nombre d'annonces et d'utilisateurs dans l'admin cohérent avec la date de la sauvegarde.
 
 **Test mensuel sans toucher à la production** : étape 5 vers une base temporaire (`docker exec PG createdb -U wisal verif`, puis `-d verif` au lieu de `-d wisal`), comparer `docker exec PG psql -U wisal -Atc "select count(*) from users" verif` avec la même commande sur `wisal`, puis `docker exec PG dropdb -U wisal verif`.

@@ -30,6 +30,7 @@ import { sendMail } from '../../shared/email/mailer.js';
 import { escape } from '../../shared/email/templates.js';
 import { logger } from '../../shared/utils/logger.js';
 import { anonymizeAccount } from '../account/account.service.js';
+import { housekeeping } from '../stockage/stockage.lifecycle.js';
 import { RUBRIC_LABELS } from '../leads/leads.schema.js';
 import { articlePath } from '../media/media.service.js';
 import { unsubscribeLink as newsletterUnsubscribeLink } from '../newsletter/newsletter.routes.js';
@@ -336,15 +337,18 @@ async function walk(dir: string, base: string, out: { rel: string; full: string;
   }
 }
 
-/** Identifiants (UUID) cités n'importe où dans la base, parmi ceux donnés : un fichier dont un UUID est cité est gardé. */
-async function referencedUuids(db: Db, candidates: string[]): Promise<Set<string>> {
+/**
+ * Identifiants (UUID) cités n'importe où dans la base, parmi ceux donnés : un fichier dont un UUID est cité est gardé.
+ * `exclude` : tables supplémentaires à ignorer (ex. la table des documents elle-même pour savoir si un document est utilisé).
+ */
+export async function referencedUuids(db: Db, candidates: string[], exclude: string[] = []): Promise<Set<string>> {
   const found = new Set<string>();
   if (candidates.length === 0) return found;
   const cols = await db.execute<{ table_name: string; column_name: string }>(sql`
     select c.table_name, c.column_name from information_schema.columns c
     join information_schema.tables t on t.table_name = c.table_name and t.table_schema = c.table_schema and t.table_type = 'BASE TABLE'
     where c.table_schema = 'public' and c.data_type in ('text', 'character varying', 'jsonb', 'json', 'uuid', 'ARRAY')
-      and c.table_name not in (${sql.join(JOURNAL_TABLES.map((t) => sql`${t}`), sql`, `)})`);
+      and c.table_name not in (${sql.join([...JOURNAL_TABLES, ...exclude].map((t) => sql`${t}`), sql`, `)})`);
   for (const c of cols.rows) {
     const res = await db.execute<{ u: string }>(
       sql`select distinct m[1] as u from ${sql.identifier(c.table_name)} t, lateral regexp_matches(t.${sql.identifier(c.column_name)}::text, '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', 'g') m where m[1] = any(string_to_array(${candidates.join(',')}, ','))`,
@@ -373,8 +377,10 @@ const fmtSize = (b: number) => (b > 1e9 ? `${(b / 1e9).toFixed(1)} Go` : b > 1e6
 const orphanFiles: RuleRunner = {
   async run(db, ctx) {
     if (env.STORAGE_DRIVER !== 'local') return { candidates: 0, sent: 0, skipped: 0, converted: 0 };
-    const { root, orphans } = await scanOrphans(db, { graceDays: num(ctx.cfg.params.graceDays), now: ctx.now });
     const quarantine = ctx.cfg.params.mode === 'quarantine';
+    // Stockage léger : candidatures expirées, documents orphelins, médias inutilisés, fichiers temporaires (même passage)
+    const house = await housekeeping(db, { root: path.resolve(env.STORAGE_LOCAL_ROOT), graceDays: num(ctx.cfg.params.graceDays), quarantine, now: ctx.now });
+    const { root, orphans } = await scanOrphans(db, { graceDays: num(ctx.cfg.params.graceDays), now: ctx.now });
     const day = ctx.now.toISOString().slice(0, 10);
     if (quarantine) {
       for (const f of orphans) {
@@ -388,16 +394,17 @@ const orphanFiles: RuleRunner = {
         if (/^\d{4}-\d{2}-\d{2}$/.test(d) && d < purgeBefore) await rm(path.join(root, QUARANTINE, d), { recursive: true, force: true });
       }
     }
-    if (orphans.length === 0) return { candidates: 0, sent: 0, skipped: 0, converted: 0 };
-    const size = orphans.reduce((s, f) => s + f.size, 0);
+    const total = orphans.length + house.orphanDocuments.count + house.media.count;
+    if (total === 0) return { candidates: 0, sent: 0, skipped: 0, converted: 0 };
+    const size = orphans.reduce((s, f) => s + f.size, 0) + house.orphanDocuments.bytes + house.media.bytes;
     const t: Target = {
       subjectKey: `orphelins:${day}`,
-      vars: { count: String(orphans.length), size: fmtSize(size), action: quarantine ? `déplacés en quarantaine (${QUARANTINE}/${day}), supprimés dans ${num(ctx.cfg.params.purgeDays)} jours` : 'aucune (rapport seulement)' },
+      vars: { count: String(total), size: fmtSize(size), action: quarantine ? `déplacés en quarantaine (${QUARANTINE}/${day}), supprimés dans ${num(ctx.cfg.params.purgeDays)} jours` : 'aucune (rapport seulement)' },
       path: '/automatisations',
-      meta: { files: orphans.slice(0, 50).map((f) => f.rel), size },
+      meta: { files: orphans.slice(0, 50).map((f) => f.rel), size, documents: house.orphanDocuments, media: house.media, temp: house.temp, applications: house.applications },
     };
     const r = await dispatch(db, 'orphan_files', t, ctx);
-    return { candidates: orphans.length, sent: r === 'sent' ? 1 : 0, skipped: 0, converted: 0 };
+    return { candidates: total, sent: r === 'sent' ? 1 : 0, skipped: 0, converted: 0 };
   },
 };
 

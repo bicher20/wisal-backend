@@ -81,7 +81,7 @@ export async function upsertProfile(db: Db, userId: string, input: ProfileInput)
 export async function setProfileCv(db: Db, userId: string, file: { buffer: Buffer; originalname: string }) {
   const profile = await getProfile(db, userId);
   if (!profile) throw AppError.badRequest('PROFILE_REQUIRED', 'Complétez d’abord votre profil candidat.');
-  const doc = await storeDocument(db, { contextType: 'career_cv', contextId: userId, buffer: file.buffer, originalName: file.originalname, uploadedById: userId });
+  const doc = await storeDocument(db, { contextType: 'career_cv', contextId: userId, buffer: file.buffer, originalName: file.originalname, uploadedById: userId }, { limit: 'cv' });
   await db.update(candidateProfiles).set({ cvDocumentId: doc.id }).where(eq(candidateProfiles.userId, userId));
   if (profile.cvDocumentId && !(await cvUsedByApplication(db, profile.cvDocumentId))) await deleteDocument(db, profile.cvDocumentId);
   return { id: doc.id, filename: doc.filename, sizeBytes: doc.sizeBytes };
@@ -121,7 +121,7 @@ export async function apply(db: Db, candidateId: string, listingId: string, inpu
   const profile = await getProfile(db, candidateId);
   let cvDocumentId: string;
   if (input.file) {
-    const doc = await storeDocument(db, { contextType: 'career_application', contextId: listingId, buffer: input.file.buffer, originalName: input.file.originalname, uploadedById: candidateId });
+    const doc = await storeDocument(db, { contextType: 'career_application', contextId: listingId, buffer: input.file.buffer, originalName: input.file.originalname, uploadedById: candidateId }, { limit: 'cv' });
     cvDocumentId = doc.id;
   } else if (profile?.cvDocumentId) {
     cvDocumentId = profile.cvDocumentId;

@@ -65,8 +65,8 @@ jobs:
           test -z "$(git status --porcelain drizzle/)"
         env:
           DATABASE_URL: postgresql://postgres@127.0.0.1:5432/wisal_test
-      - name: ffmpeg (compression des vidéos de la médiathèque, présent aussi dans l'image Docker)
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg
+      - name: ffmpeg et qpdf (vidéos de la médiathèque, PDF ; présents aussi dans l'image Docker) + pdftotext (tests de lisibilité)
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg qpdf poppler-utils
       - name: Tests
         run: npm test
         env:

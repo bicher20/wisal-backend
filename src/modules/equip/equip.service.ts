@@ -13,7 +13,7 @@ import { createLead, type GuestContact } from '../leads/leads.service.js';
 import { CONDITIONS, PRICE_MODES } from './equip.schema.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
-import { processImage } from '../uploads/images.js';
+import { imageOptions, processImage } from '../uploads/images.js';
 import { fmt } from '../../shared/utils/message.js';
 import { createCatalogCategory, resolveCatalogSlug, updateCatalogCategory } from '../taxonomy/catalog.js';
 
@@ -270,7 +270,8 @@ export async function getProductOr404(db: DbOrTx, id: string): Promise<Product> 
 export async function addProductPhotos(db: Db, product: Product, files: Buffer[]) {
   const [{ n }] = (await db.select({ n: count() }).from(productPhotos).where(eq(productPhotos.productId, product.id))) as [{ n: number }];
   if (n + files.length > MAX_PRODUCT_PHOTOS) throw AppError.badRequest('TOO_MANY_PHOTOS', fmt('{max} photos maximum par produit.', { max: MAX_PRODUCT_PHOTOS }));
-  const processed = await Promise.all(files.map(processImage));
+  const imgOpts = await imageOptions();
+  const processed = await Promise.all(files.map((f) => processImage(f, imgOpts)));
   const rows = [];
   for (const [i, img] of processed.entries()) {
     const key = `products/${product.id}/${randomUUID()}`;

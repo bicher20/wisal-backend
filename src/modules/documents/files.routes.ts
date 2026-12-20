@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { db } from '../../db/client.js';
 import { requireAuth } from '../../shared/middlewares/auth.js';
 import { storage } from '../../shared/storage/storage.js';
+import { createBrotliDecompress } from 'node:zlib';
 import { getDocument, logAccess, verifyLink } from './documents.service.js';
 
 /** Téléchargement d'un document privé par lien signé (5 min, lié à l'utilisateur connecté). */
@@ -19,5 +20,8 @@ filesRouter.get('/:token', requireAuth, async (req, res) => {
     'Cache-Control': 'private, no-store',
     'Content-Security-Policy': "default-src 'none'; sandbox",
   });
-  (await storage.get('private', doc.storageKey)).pipe(res);
+  const file = await storage.get('private', doc.storageKey);
+  // Empreinte 3D stockée compressée (Brotli) : décompressée à la volée, le client reçoit le fichier d'origine
+  if (doc.encoding === 'br') file.pipe(createBrotliDecompress()).pipe(res);
+  else file.pipe(res);
 });

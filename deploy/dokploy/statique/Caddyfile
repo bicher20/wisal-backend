@@ -27,8 +27,11 @@
 		Cross-Origin-Resource-Policy cross-origin
 		X-Content-Type-Options nosniff
 	}
-	# Fichiers cachés et méthodes d'écriture refusés
-	@caches path /.* */.*
+	# Pas de compression HTTP ici : photos WebP, vidéos MP4 et affiches sont déjà compressées (gzip/brotli n'y gagnent
+	# rien et coûteraient du processeur). Cache « immutable » : chaque fichier a une adresse unique (UUID) ; un média
+	# remplacé dans la médiathèque change d'adresse (?v=<version>), voir docs/rubriques/stockage.md.
+	# Fichiers cachés, écritures interrompues (*.tmp-*) et méthodes d'écriture refusés
+	@caches path /.* */.* *.tmp-*
 	respond @caches 404
 	@autres not method GET HEAD
 	respond @autres 405
@@ -40,7 +43,11 @@
 # Pas de serveur de tuiles : le navigateur lit l'archive par requêtes HTTP Range (206), gérées par file_server.
 :8081 {
 	root * /srv/maps
-	# Jamais de compression ici : elle casserait les requêtes Range (le contenu PMTiles est déjà compressé)
+	# Jamais de compression des PMTiles : elle casserait les requêtes Range (contenu déjà compressé).
+	# Seuls les fichiers JSON (style, provenance : texte) sont compressés, zstd ou gzip selon le navigateur
+	# (brotli n'existe pas dans le Caddy standard ; zstd fait aussi bien, lu par Chrome, Edge et Firefox).
+	@json path *.json
+	encode @json zstd gzip
 
 	# CORS : uniquement les origines Wisal (production + développement local)
 	@cors_origine {

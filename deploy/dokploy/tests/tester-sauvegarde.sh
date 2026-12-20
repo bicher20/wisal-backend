@@ -21,6 +21,11 @@ psql -q -d dokt_wisal -c "create table annonces(id int primary key, titre text);
 psql -q -d dokt_openfga -c "create table tuple(o text, r text, u text); insert into tuple select 'doc:'||g,'viewer','user:'||g from generate_series(1,50) g;"
 mkdir -p "$T/donnees/storage/public/immo" "$T/donnees/storage/private/finance" "$T/sauvegardes" "$T/externe" "$T/s3" "$T/bin"
 head -c 200000 /dev/urandom > "$T/donnees/storage/public/immo/photo.webp"
+# Stockage léger : vignette régénérable, écriture interrompue et quarantaine ne sont pas sauvegardées
+head -c 20000 /dev/urandom > "$T/donnees/storage/public/immo/photo-sm.webp"
+echo "partiel" > "$T/donnees/storage/public/immo/photo-lg.webp.tmp-12-1700000000000"
+mkdir -p "$T/donnees/storage/quarantaine/2026-12-01/private/finance"
+echo "orphelin" > "$T/donnees/storage/quarantaine/2026-12-01/private/finance/vieux.pdf"
 echo "bilan confidentiel" > "$T/donnees/storage/private/finance/bilan.pdf"
 chmod 640 "$T/donnees/storage/private/finance/bilan.pdf"
 touch "$T/externe/.wisal-externe"
@@ -65,7 +70,9 @@ age -d -i "$T/cle.txt" "$D/dokt_wisal-$S.dump.age" | pg_restore -d dokt_restaure
 [ "$(psql -Atd dokt_restaure -c 'select count(*) from annonces')" = 500 ] && ok "base restaurée : 500 annonces" || ko "restauration base"
 mkdir -p "$T/restaure"
 age -d -i "$T/cle.txt" "$D/storage-$S.tar.gz.age" | tar -C "$T/restaure" -xzf -
-diff -r "$T/donnees/storage" "$T/restaure/storage" && ok "fichiers restaurés à l'identique" || ko "restauration fichiers"
+diff -r -x '*-sm.webp' -x '*.tmp-*' -x quarantaine "$T/donnees/storage" "$T/restaure/storage" && ok "fichiers restaurés à l'identique" || ko "restauration fichiers"
+[ ! -e "$T/restaure/storage/public/immo/photo-sm.webp" ] && [ ! -e "$T/restaure/storage/quarantaine" ] \
+  && [ -z "$(find "$T/restaure" -name '*.tmp-*')" ] && ok "vignettes, temporaires et quarantaine exclus" || ko "fichiers régénérables sauvegardés"
 age -d -i "$T/cle.txt" "$D/dokt_openfga-$S.dump.age" | pg_restore --list >/dev/null && ok "archive OpenFGA lisible"
 
 echo "3. Refus et cas d'erreur"

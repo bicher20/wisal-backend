@@ -6,6 +6,7 @@
  * transaction, tout ce qui est marqué ou rattaché à ces comptes, puis les fichiers (photos, documents) et
  * demande la revalidation du site. Les vraies données ne sont jamais touchées : chaque requête filtre sur le marquage.
  */
+import { releaseDocumentFiles } from '../documents/documents.service.js';
 import { and, eq, inArray, isNotNull, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import {
@@ -130,6 +131,7 @@ export async function purgeOrphanReferences(tx: DbOrTx): Promise<{ trash: number
 export async function purgeExamples(db: Db, opts: { actorId?: string | null; ip?: string | undefined } = {}) {
   const before = await exampleCounts(db);
   const files: { visibility: 'public' | 'private'; key: string }[] = [];
+  const docKeys: string[] = [];
   const img = (keys: (string | null)[]) => keys.forEach((k) => k && files.push({ visibility: 'public', key: `${k}-lg.webp` }, { visibility: 'public', key: `${k}-sm.webp` }));
   const tags = new Set<string>(['sitemap', 'immo-listings', 'transfer-listings', 'career-jobs', 'equip-products', 'academy-courses', 'campus-events', 'lab-directory', 'designbuild-pros', 'designbuild-inspirations', 'supply-products', 'supply-meta', 'media-articles', 'media-categories', 'cms-guide', 'cms-article']);
 
@@ -155,7 +157,7 @@ export async function purgeExamples(db: Db, opts: { actorId?: string | null; ip?
     const covers = pages.map((p) => p.cover).filter((k): k is string => !!k);
     if (covers.length) await tx.delete(mediaAssets).where(inArray(mediaAssets.key, covers));
     const docs = await tx.delete(documents).where(sql`${documents.uploadedById} in ${exampleUsers}`).returning({ k: documents.storageKey });
-    docs.forEach((d) => files.push({ visibility: 'private', key: d.k }));
+    docKeys.push(...docs.map((d) => d.k));
 
     // Leads (CRM) : d'abord ce qui les référence sans cascade
     const leadIds = (await tx.select({ id: leads.id }).from(leads).where(leadCond())).map((l) => l.id);
@@ -196,6 +198,8 @@ export async function purgeExamples(db: Db, opts: { actorId?: string | null; ip?
   });
 
   for (const f of files) await storage.delete(f.visibility, f.key).catch(() => undefined);
+  // Documents : fichier effacé seulement s'il n'est plus partagé par un vrai document (dédoublonnage)
+  await releaseDocumentFiles(db, docKeys);
   try {
     await requestSiteRevalidation([...tags].filter((t) => /^[a-z0-9][a-z0-9-]{0,119}$/.test(t)));
   } catch (err) {

@@ -27,8 +27,10 @@ import {
   promotionOrders,
   users,
   auditLogs,
+  documents,
   type Listing,
 } from '../../db/schema.js';
+import { releaseDocumentFiles } from '../documents/documents.service.js';
 import { storage } from '../../shared/storage/storage.js';
 import { cmsTags, requestSiteRevalidation } from '../../shared/revalidate.js';
 import { AppError } from '../../shared/utils/AppError.js';
@@ -391,7 +393,12 @@ async function purgeListing(db: Db, t: typeof contentTrash.$inferSelect, actorId
   if (impact.paidOrders > 0) throw AppError.conflict('HAS_PAYMENTS', 'Annonce liée à un paiement « À la une » : elle reste archivée pour la comptabilité.');
   const photos = await db.select().from(listingPhotos).where(eq(listingPhotos.listingId, t.targetId));
   const [l] = await db.select().from(listings).where(eq(listings.id, t.targetId));
-  await db.transaction(async (tx) => {
+  const docKeys = await db.transaction(async (tx) => {
+    // Documents rattachés à l'annonce (data room de cession, CV joints aux candidatures) : effacés avec elle (stockage léger)
+    const docs = await tx
+      .delete(documents)
+      .where(and(inArray(documents.contextType, ['data_room', 'career_application']), eq(documents.contextId, t.targetId)))
+      .returning({ key: documents.storageKey });
     await tx.delete(listings).where(eq(listings.id, t.targetId)); // photos, favoris, candidatures, demandes d'accès, mises en avant : en cascade
     await tx.delete(contentTrash).where(eq(contentTrash.id, t.id));
     if (l) {
@@ -402,8 +409,10 @@ async function purgeListing(db: Db, t: typeof contentTrash.$inferSelect, actorId
         ],
       });
     }
-    await auditChange(tx, { actorId, action: 'listing.purged', targetType: 'listing', targetId: t.targetId, ip, extra: { title: t.title, rubric: t.rubric, automatic: actorId === null, impact } });
+    await auditChange(tx, { actorId, action: 'listing.purged', targetType: 'listing', targetId: t.targetId, ip, extra: { title: t.title, rubric: t.rubric, automatic: actorId === null, impact, documents: docs.length } });
+    return docs.map((d) => d.key);
   });
+  await releaseDocumentFiles(db, docKeys);
   for (const p of photos) {
     await storage.delete('public', `${p.storageKey}-lg.webp`).catch(() => undefined);
     await storage.delete('public', `${p.storageKey}-sm.webp`).catch(() => undefined);

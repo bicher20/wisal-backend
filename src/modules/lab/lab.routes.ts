@@ -11,7 +11,7 @@ import { requireAuth } from '../../shared/middlewares/auth.js';
 import { labOrderLimiter } from '../../shared/middlewares/rateLimit.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
-import { getDocument, listDocuments, signedLink, storeDocument } from '../documents/documents.service.js';
+import { documentMaxBytes, getDocument, listDocuments, signedLink, storeDocument } from '../documents/documents.service.js';
 import { MAX_IMAGE_BYTES } from '../uploads/images.js';
 import { LAB_MAX_FILE_BYTES, LAB_MAX_FILES_PER_ORDER, MATERIALS, ORDER_STATUSES, SHADE_SYSTEMS, WORK_CATEGORIES, WORK_TYPES, DECIDUOUS_TEETH, PERMANENT_TEETH } from './lab.constants.js';
 import { cancelSchema, createOrderSchema, directoryQuery, labProfileSchema, messageSchema, ordersQuery, statusSchema } from './lab.schema.js';
@@ -70,7 +70,7 @@ labRouter.get('/meta', async (_req, res) => {
     teeth: { permanent: PERMANENT_TEETH, deciduous: DECIDUOUS_TEETH },
     // Liste unique des villes (Libellés et listes > Villes proposées)
     cities: listItems('villes').map((c) => c.label),
-    files: { maxBytes: LAB_MAX_FILE_BYTES, maxPerOrder: LAB_MAX_FILES_PER_ORDER, accepted: ['stl', 'ply', 'pdf', 'jpg', 'png', 'webp'] },
+    files: { maxBytes: await documentMaxBytes(db, 'lab'), maxPerOrder: LAB_MAX_FILES_PER_ORDER, accepted: ['stl', 'ply', 'pdf', 'jpg', 'png', 'webp'] },
   });
 });
 
@@ -151,7 +151,7 @@ labRouter.post('/orders/:id/files', requireAuth, validate({ params: id }), fileU
   const doc = await storeDocument(
     db,
     { contextType: 'lab_order', contextId: order.id, buffer: req.file.buffer, originalName: req.file.originalname, uploadedById: req.auth!.userId },
-    { maxBytes: LAB_MAX_FILE_BYTES, allow3d: true, allowOffice: false },
+    { limit: 'lab', allow3d: true, allowOffice: false },
   );
   res.status(201).json({ id: doc.id, filename: doc.filename, mime: doc.mime, sizeBytes: doc.sizeBytes });
 });

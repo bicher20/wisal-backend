@@ -8,6 +8,7 @@
  * Droit : relation OpenFGA `can_delete` (propriétaire uniquement ; ni l'agence, ni l'équipe Wisal).
  * Effets : fichiers effacés du stockage, droits retirés (outbox), revalidation immédiate du site, entrée d'audit.
  */
+import { releaseDocumentFiles } from '../documents/documents.service.js';
 import { and, count, eq, inArray, ne, sql } from 'drizzle-orm';
 import { listLabels } from '../content/content.service.js';
 import type { Db, DbOrTx } from '../../db/client.js';
@@ -163,7 +164,7 @@ async function assertCanDelete(userId: string, object: string) {
 /** Supprime définitivement une annonce (Immo, Cession, Emploi) de son propriétaire. */
 export async function deleteListing(db: Db, listingId: string, actorId: string, ip?: string): Promise<void> {
   await assertCanDelete(actorId, listingRef(listingId));
-  const { removed, files } = await db.transaction(async (tx) => {
+  const { removed, files, docKeys } = await db.transaction(async (tx) => {
     // #56 : paiements en attente des commandes de mise en avant non payées annulés AVANT le verrou de l'annonce, dans
     // le même ordre de verrouillage que le rappel de la banque (paiement → commande → annonce) : pas d'interblocage ;
     // un rappel arrivé avant a déjà payé la commande (elle bloque alors la suppression ci-dessous, et tout est annulé).
@@ -200,11 +201,13 @@ export async function deleteListing(db: Db, listingId: string, actorId: string, 
       removed: l,
       files: [
         ...photos.flatMap((p) => [`${p.key}-lg.webp`, `${p.key}-sm.webp`].map((key) => ({ bucket: 'public' as const, key }))),
-        ...docs.map((x) => ({ bucket: 'private' as const, key: x.key })),
       ],
+      docKeys: docs.map((x) => x.key),
     };
   });
   await removeFiles(files);
+  // Documents de la data room : fichier effacé seulement s'il n'est plus partagé (dédoublonnage)
+  await releaseDocumentFiles(db, docKeys);
   // Fiche, recherche et plan du site : même une annonce non publiée a pu être en cache (aperçu, ancienne version)
   await revalidateListings([removed]);
 }

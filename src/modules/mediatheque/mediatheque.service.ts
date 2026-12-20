@@ -8,6 +8,8 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
 import { processImage } from '../uploads/images.js';
 import { processVideo } from './video.js';
+import { db } from '../../db/client.js';
+import { getSetting } from '../settings/settings.service.js';
 import { fmt } from '../../shared/utils/message.js';
 
 type Asset = typeof mediaAssets.$inferSelect;
@@ -31,7 +33,7 @@ export type PublicMedia = ReturnType<typeof publicView>;
 
 async function storeFiles(key: string, kind: 'image' | 'video', buffer: Buffer) {
   if (kind === 'video') {
-    const v = await processVideo(buffer);
+    const v = await processVideo(buffer, (await getSetting(db, 'storage.limits')).videoMb * 1024 * 1024);
     await storage.put('public', `${key}.mp4`, v.mp4, 'video/mp4');
     await storage.put('public', `${key}-poster.webp`, v.poster, 'image/webp');
     return { width: v.width, height: v.height, bytes: v.mp4.length, durationS: v.durationS };
@@ -143,9 +145,13 @@ export async function deleteAsset(db: Db, id: string, actorId: string) {
   await audit(db, { actorId, action: 'media.deleted', targetType: 'media', targetId: id, meta: { key: a.key } });
 }
 
-/** Ménage : médias inutilisés envoyés depuis plus de 24 h (un envoi en cours d'édition n'est jamais supprimé). */
-export async function cleanupUnused(db: Db, actorId: string, dryRun: boolean) {
-  const rows = await db.select().from(mediaAssets).where(lt(mediaAssets.createdAt, new Date(Date.now() - 24 * 3600_000)));
+/**
+ * Ménage : médias inutilisés envoyés depuis plus de 24 h (un envoi en cours d'édition n'est jamais supprimé).
+ * Même fonction pour le bouton de la médiathèque (équipe) et le ménage hebdomadaire du stockage (réglage
+ * storage.retention.unusedMediaDays, acteur null) : un seul mécanisme.
+ */
+export async function cleanupUnused(db: Db, actorId: string | null, dryRun: boolean, olderThanMs = 24 * 3600_000) {
+  const rows = await db.select().from(mediaAssets).where(lt(mediaAssets.createdAt, new Date(Date.now() - olderThanMs)));
   const counts = await usageCounts(db, rows.map((r) => r.key));
   const unused = rows.filter((r) => !counts.get(r.key));
   if (!dryRun && unused.length) {
