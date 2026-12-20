@@ -351,6 +351,13 @@
       "when": 1797752004326,
       "tag": "0049_stockage_leger",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1797756209744,
+      "tag": "0050_audit_append_only",
+      "breakpoints": true
     }
   ]
 }

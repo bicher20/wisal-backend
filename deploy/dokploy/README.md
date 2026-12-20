@@ -9,7 +9,7 @@ Guide pas à pas : **[docs/09-deploiement.md](../../docs/09-deploiement.md)**.
 | `env.exemple` | Variables à saisir dans Dokploy (valeurs factices). |
 | `postgres/` | Image PostGIS + création de la base `openfga` (aucun fichier du dépôt monté : Dokploy reclone à chaque déploiement). |
 | `statique/` | Caddy interne HTTP : media (:8080, zone publique seulement) et tuiles PMTiles (:8081, Range, CORS Wisal). |
-| `sauvegarde/` | Sauvegarde nocturne chiffrée (age) des bases et fichiers, copie S3 (rclone) et/ou netcup Storage Space (NFS), rotation, alerte e-mail, healthcheck. |
+| `sauvegarde/` | Sauvegarde nocturne incrémentale et dédupliquée (restic, binaire officiel épinglé par empreinte) des bases et fichiers, chiffrée, vers netcup Storage Space (NFS) et/ou S3 ; rotation GFS 7/4/6, vérification hebdomadaire avec restauration test, journal, alerte e-mail, healthcheck. |
 | `tests/` | `verifier-config.py` (compose + simulation du routage Traefik + doc), `tester-statique.sh` (vrai Caddy), `tester-sauvegarde.sh` (sauvegarde + restauration réelles). |
 
 Le site (`wisal-front`) et l'admin (`wisal-admin`) sont des **Applications** Dokploy construites depuis leurs propres dépôts (App Names exacts `wisal-front` et `wisal-admin`).
@@ -19,6 +19,6 @@ Contrôles locaux :
 ```bash
 python3 deploy/dokploy/tests/verifier-config.py            # CONFIG_DOKPLOY_OK
 CADDY=caddy deploy/dokploy/tests/tester-statique.sh        # STATIQUE_TEST_OK
-PGHOST=/tmp deploy/dokploy/tests/tester-sauvegarde.sh      # SAUVEGARDE_TEST_OK (PostgreSQL 16 + age)
+PGHOST=/tmp RESTIC_BIN=/chemin/restic deploy/dokploy/tests/tester-sauvegarde.sh   # SAUVEGARDE_TEST_OK (PostgreSQL 16 + restic ≥ 0.17)
 shellcheck -x deploy/*.sh deploy/dokploy/*/*.sh
 ```

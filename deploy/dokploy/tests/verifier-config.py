@@ -93,6 +93,25 @@ with tempfile.TemporaryDirectory() as faux:
         verifier(ok_run.returncode == 0 and attendu in ok_run.stdout, f"{n} : démarre avec l'identifiant de modèle publié")
         ko_run = subprocess.run(["sh", "-c", script], env={"PATH": faux + ":/usr/bin:/bin", "ECHEC": "1"}, capture_output=True, text=True)
         verifier(ko_run.returncode != 0 and "lance" not in ko_run.stdout, f"{n} : ne démarre pas si la publication échoue")
+env_sauv = svc["sauvegarde"]["environment"]
+verifier("BACKUP_RESTIC_PASSWORD" in env_sauv and "BACKUP_AGE_RECIPIENTS" not in env_sauv, "sauvegarde : dépôt restic chiffré (mot de passe obligatoire)")
+verifier((env_sauv.get("BACKUP_KEEP_DAILY"), env_sauv.get("BACKUP_KEEP_WEEKLY"), env_sauv.get("BACKUP_KEEP_MONTHLY")) == ("7", "4", "6"),
+         "sauvegarde : rotation GFS 7 quotidiennes / 4 hebdomadaires / 6 mensuelles par défaut")
+verifier(env_sauv.get("BACKUP_CHECK_WEEKDAY") == "7" and env_sauv.get("BACKUP_CHECK_SUBSET") == "5%", "sauvegarde : vérification d'intégrité hebdomadaire")
+for n in ("api", "worker"):
+    verifier(not any(k.startswith("BACKUP_") and k != "BACKUP_STATUS_FILE" for k in svc[n]["environment"]), f"{n} : pas d'accès au mot de passe des sauvegardes")
+verifier(svc["worker"]["environment"].get("BACKUP_STATUS_FILE") == "/sauvegardes/.derniere-reussite", "worker : fichier témoin des sauvegardes (alerte des automatisations)")
+cmd_pg = " ".join(svc["postgres"].get("command") or [])
+verifier("autovacuum_vacuum_scale_factor=0.05" in cmd_pg and "autovacuum_analyze_scale_factor=0.02" in cmd_pg, "postgres : autovacuum réglé")
+dockerfile = open(os.path.join(DOK, "sauvegarde", "Dockerfile"), encoding="utf-8").read()
+version = re.search(r"^ARG RESTIC_VERSION=(\d+\.\d+\.\d+)$", dockerfile, re.M)
+empreintes = re.findall(r"^ARG RESTIC_SHA256_(AMD64|ARM64)=([0-9a-f]{64})$", dockerfile, re.M)
+verifier(bool(version) and version and tuple(map(int, version.group(1).split("."))) >= (0, 17, 0), "restic : version épinglée (≥ 0.17)")
+verifier({a for a, _ in empreintes} == {"AMD64", "ARM64"}, "restic : empreintes SHA-256 épinglées (amd64, arm64)")
+verifier('sha256sum -c -' in dockerfile and "github.com/restic/restic/releases/download/" in dockerfile, "restic : binaire officiel vérifié par empreinte à la construction")
+script = open(os.path.join(DOK, "sauvegarde", "sauvegarde.sh"), encoding="utf-8").read()
+verifier("--exclude '*-sm.webp'" in script and "quarantaine" in script and "--exclude '*.tmp-*'" in script, "sauvegarde : vignettes, temporaires et quarantaine exclus")
+verifier("pg_dump -d \"$base\" -Fc" in script, "sauvegarde : pg_dump format personnalisé")
 dep = svc["sauvegarde"].get("depends_on", {})
 verifier("api" in dep and "api" in svc["statique"].get("depends_on", {}), "le volume storage est créé par l'API (propriétaire uid 1000)")
 brut = open(os.path.join(DOK, "docker-compose.yml"), encoding="utf-8").read()
@@ -105,6 +124,9 @@ verifier(not manquantes, "chaque variable du compose figure dans env.exemple" + 
 doc = open(os.path.join(DOK, "..", "..", "docs", "09-deploiement.md"), encoding="utf-8").read()
 non_doc = sorted(v for v in vars_compose - internes if v not in doc)
 verifier(not non_doc, "chaque variable du compose est expliquée dans docs/09-deploiement.md" + (f" (absentes : {non_doc})" if non_doc else ""))
+exemple_txt = open(os.path.join(DOK, "env.exemple"), encoding="utf-8").read()
+mdp = re.search(r"^BACKUP_RESTIC_PASSWORD=(.*)$", exemple_txt, re.M)
+verifier(bool(mdp) and "FACTICE" in mdp.group(1), "env.exemple : mot de passe des sauvegardes factice (refusé par le script)")
 for motif in ("AGE-SECRET-KEY-1", "re_[A-Za-z0-9]{20}", "AIza[0-9A-Za-z_-]{30}"):
     verifier(not re.search(motif, open(os.path.join(DOK, "env.exemple"), encoding="utf-8").read() + doc), f"aucun secret réel ({motif}) dans env.exemple ni la doc")
 

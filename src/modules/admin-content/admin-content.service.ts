@@ -42,9 +42,9 @@ import { uniqueSlug } from '../../shared/utils/slug.js';
 import { resolveUserTags, setContentTags, tagsOfOne } from '../tags/tags.service.js';
 import { auditChange } from './admin-content.audit.js';
 import { MORE_TRASH_TYPES } from './admin-content.trash-types.js';
-import { putInTrash, TRASH_DAYS, trashOf } from './admin-content.trash.js';
+import { putInTrash, trashDays, trashOf } from './admin-content.trash.js';
 
-export { TRASH_DAYS };
+export { trashDays };
 import { LISTING_RUBRICS, type ListingRubric, type ListingQuery, type CourseQuery, rubricSchemas } from './admin-content.schema.js';
 
 /** Tags dérivés des champs structurés (mêmes clés que les routes des rubriques). */
@@ -122,7 +122,7 @@ export async function listTrash(db: Db, q: { type?: string | undefined; rubric?:
       .offset(q.offset),
     db.select({ n: count() }).from(contentTrash).where(where),
   ]);
-  return { items: rows.map(({ t, deletedBy }) => ({ ...t, snapshot: undefined, deletedBy })), total: total?.n ?? 0 };
+  return { items: rows.map(({ t, deletedBy }) => ({ ...t, snapshot: undefined, deletedBy })), total: total?.n ?? 0, retentionDays: await trashDays(db) };
 }
 
 export async function restoreFromTrash(db: Db, trashId: string, actorId: string, ip?: string) {
@@ -147,7 +147,7 @@ export async function purgeFromTrash(db: Db, trashId: string, actorId: string | 
   return { purged: true };
 }
 
-/** Tâche quotidienne (worker) : suppression définitive des éléments restés 30 jours dans la corbeille. */
+/** Tâche quotidienne (worker) : suppression définitive des éléments dont la date d’effacement (réglage `trash.retentionDays` au moment de la suppression) est passée. */
 export async function purgeExpiredTrash(db: Db, now = new Date()) {
   const due = await db.select({ id: contentTrash.id }).from(contentTrash).where(lte(contentTrash.purgeAfter, now)).limit(500);
   let purged = 0;
@@ -364,7 +364,7 @@ export async function trashListing(db: Db, id: string, reason: string | undefine
   const after = await db.transaction(async (tx) => {
     await putInTrash(tx, { targetType: 'listing', targetId: id, rubric: before.rubric, title: before.title, previousStatus: before.status, reason, snapshot: before, actorId });
     const [u] = await tx.update(listings).set({ status: 'archived' }).where(eq(listings.id, id)).returning();
-    await auditChange(tx, { actorId, action: 'listing.trashed', targetType: 'listing', targetId: id, before: { status: before.status }, after: { status: 'archived' }, ip, extra: { reason: reason ?? null, purgeInDays: TRASH_DAYS } });
+    await auditChange(tx, { actorId, action: 'listing.trashed', targetType: 'listing', targetId: id, before: { status: before.status }, after: { status: 'archived' }, ip, extra: { reason: reason ?? null, purgeInDays: await trashDays(tx) } });
     return u!;
   });
   if (before.status === 'published') await revalidateListings([before]);

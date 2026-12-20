@@ -39,7 +39,7 @@ Le rapport détaillé (scénarios, preuves, commandes) est conservé par l'équi
 - Traefik (Dokploy, `deploy/dokploy/traefik/wisal.yml`) : HTTPS automatique, en-têtes de sécurité, taille des envois vers l'API limitée, **limite de débit par IP devant le site**, route interne de revalidation non exposée, **liste d'adresses IP autorisées pour l'admin** (facultative, admin.* et `/api/admin/*`). Panneau Dokploy sur sous-domaine dédié, 2FA, port 3000 fermé.
 - Modèle d'autorisation OpenFGA publié automatiquement à chaque démarrage (pas de version oubliée en production).
 - VPS : SSH par clé uniquement (utilisateur de déploiement seul, 3 essais), pare-feu ufw, fail2ban, mises à jour de sécurité automatiques.
-- Sauvegardes quotidiennes **chiffrées avec age** (clé privée hors du serveur) ; aucune copie distante en clair.
+- Sauvegardes quotidiennes **incrémentales chiffrées (restic, AES-256 authentifié)**, mot de passe du dépôt gardé hors ligne par Marouane ; aucune copie distante en clair. Différence avec l’ancien modèle age (le serveur peut relire l’historique) : docs/09-deploiement.md 13.0.
 
 ## Contrôles automatiques
 - `tests/securite.test.ts` : non-régression des attaques corrigées (force brute répartie, rejeu, pré-détournement de compte, journaux, suppression de compte, droits de l'équipe).
