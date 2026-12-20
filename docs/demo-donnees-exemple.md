@@ -137,3 +137,11 @@ orphelines (sans clé étrangère possible) : lignes de la **corbeille** (`conte
 **signalements** (`reports`) qui visent un contenu qui n'existe plus (`purgeOrphanReferences`). Le **journal d'audit**
 (append-only) et les **paiements** (pièces comptables) ne sont jamais touchés ; le nombre d'orphelins retirés est consigné
 dans l'entrée `demo.examples_purged` (`meta.orphans`).
+
+## Illustrations des exemples
+Générées localement par `scripts/demo-client/images.ts` (sharp, aplats aux couleurs de la charte : marine, sarcelle foncé,
+neutres ; aucune photo d'un autre site). **Sans tampon « EXEMPLE » dans l'image** depuis la refonte visuelle du 20/12/2026
+(choix de Marouane) : le badge « Exemple » en pastille du site et de l'admin suffit ; un tampon incrusté doublait ce
+marquage et gênait le favori des cartes. Pour régénérer les images d'une base locale : `npm run seed:demo -- --supprimer`
+puis `npm run seed:demo`.
+
