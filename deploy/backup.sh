@@ -28,7 +28,7 @@ for db in wisal openfga; do
 done
 
 # Fichiers (photos publiques et documents privés), lus depuis le conteneur API
-"${DC[@]}" exec -T api tar -C /app -czf - storage > "$DIR/storage-$STAMP.tar.gz"
+"${DC[@]}" exec -T api tar -C /app --exclude='*-sm.webp' --exclude='*.tmp-*' --exclude=storage/quarantaine -czf - storage > "$DIR/storage-$STAMP.tar.gz"  # vignettes régénérables, temporaires et quarantaine exclus (docs/rubriques/stockage.md)
 
 # Vérification minimale : archives non vides et lisibles
 for f in "$DIR/wisal-$STAMP.dump" "$DIR/openfga-$STAMP.dump" "$DIR/storage-$STAMP.tar.gz"; do

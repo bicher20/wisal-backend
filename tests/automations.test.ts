@@ -579,7 +579,7 @@ describe('orphan_files — fichiers orphelins', () => {
     (env as { STORAGE_LOCAL_ROOT: string }).STORAGE_LOCAL_ROOT = before;
     await rm(root, { recursive: true, force: true });
   });
-  it('rapport par défaut sans rien supprimer ; quarantaine en option ; fichiers référencés ou récents jamais touchés', async () => {
+  it('quarantaine par défaut (stockage léger) ; mode rapport sans rien supprimer ; fichiers référencés ou récents jamais touchés', async () => {
     const u = await mkUser();
     const keep = randomUUID();
     const orphan = randomUUID();
@@ -592,6 +592,7 @@ describe('orphan_files — fichiers orphelins', () => {
     const old = new Date(Date.now() - 20 * D);
     for (const id of [keep, orphan, recent]) await writeFile(path.join(dir, `${id}-lg.webp`), 'x');
     for (const id of [keep, orphan]) await utimes(path.join(dir, `${id}-lg.webp`), old, old);
+    await setRule('orphan_files', { channel: 'bell', params: { mode: 'report' } });
     expect((await runRule(db, 'orphan_files'))!.candidates).toBe(1);
     expect(await readdir(dir)).toContain(`${orphan}-lg.webp`);
     const [n] = await db.select().from(staffNotifications);

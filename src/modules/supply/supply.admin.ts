@@ -21,7 +21,7 @@ import { slugify, uniqueSlug } from '../../shared/utils/slug.js';
 import { getSetting } from '../settings/settings.service.js';
 import { audit } from '../audit/audit.service.js';
 import { cleanHtml } from '../cms/cms.schema.js';
-import { processImage } from '../uploads/images.js';
+import { imageOptions, processImage } from '../uploads/images.js';
 import type { categoryInput, flashInput, productInput, productUpdate, promoInput, shippingCityInput, variantInput } from './supply.schema.js';
 import { fmt } from '../../shared/utils/message.js';
 import { createCatalogCategory, deleteCatalogCategory, updateCatalogCategory } from '../taxonomy/catalog.js';
@@ -178,7 +178,8 @@ export async function addImages(db: Db, productId: string, files: Buffer[], acto
   if (!p) throw AppError.notFound('Produit introuvable.');
   const [{ n }] = (await db.select({ n: count() }).from(supplyProductImages).where(eq(supplyProductImages.productId, productId))) as [{ n: number }];
   if (Number(n) + files.length > MAX_IMAGES) throw AppError.badRequest('TOO_MANY_PHOTOS', fmt('{max} images maximum par produit.', { max: MAX_IMAGES }));
-  const processed = await Promise.all(files.map(processImage));
+  const imgOpts = await imageOptions();
+  const processed = await Promise.all(files.map((f) => processImage(f, imgOpts)));
   const rows = [];
   for (const [i, img] of processed.entries()) {
     const key = `supply/${productId}/${randomUUID()}`;

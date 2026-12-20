@@ -277,6 +277,56 @@ export const SETTINGS = {
       caps: { dynamic_maps: 10_000, autocomplete_requests: 10_000, place_details_essentials: 10_000, geocoding: 10_000 },
     },
   },
+  /**
+   * Stockage léger (docs/rubriques/stockage.md) — photos : qualité WebP (grande taille et vignette) et plus grand côté
+   * conservé. Les originaux ne sont jamais gardés ; les tailles servies à l'écran sont produites par le site (next/image).
+   */
+  'storage.images': {
+    schema: z.object({ quality: z.number().int().min(60).max(95), thumbQuality: z.number().int().min(50).max(90), maxPx: z.number().int().min(800).max(2560) }),
+    default: { quality: 80, thumbQuality: 75, maxPx: 1600 },
+  },
+  /**
+   * Tailles maximales des envois, en Mo (jamais au-dessus des plafonds techniques : photo 10, document 25, Lab 50, vidéo 80).
+   * cvMb : CV et lettres (Career), plus bas que les autres documents.
+   */
+  'storage.limits': {
+    schema: z.object({
+      imageMb: z.number().int().min(1).max(10),
+      documentMb: z.number().int().min(1).max(25),
+      cvMb: z.number().int().min(1).max(25),
+      labFileMb: z.number().int().min(1).max(50),
+      videoMb: z.number().int().min(5).max(80),
+    }),
+    default: { imageMb: 10, documentMb: 25, cvMb: 5, labFileMb: 50, videoMb: 80 },
+  },
+  /**
+   * Documents : optimisation à l'enregistrement (PDF via qpdf + photos internes réduites, scans JPEG sans métadonnées,
+   * PNG sans perte, empreintes 3D compressées sans perte) et dédoublonnage par empreinte SHA-256.
+   */
+  'storage.documents': {
+    schema: z.object({
+      compressPdf: z.boolean(),
+      pdfImageMaxPx: z.number().int().min(1200).max(4000),
+      pdfJpegQuality: z.number().int().min(60).max(95),
+      optimizeImages: z.boolean(),
+      compress3d: z.boolean(),
+      dedupe: z.boolean(),
+    }),
+    default: { compressPdf: true, pdfImageMaxPx: 2500, pdfJpegQuality: 80, optimizeImages: true, compress3d: true, dedupe: true },
+  },
+  /**
+   * Cycle de vie des fichiers (la corbeille garde sa durée fixe de 30 jours, affichée dans l'admin) : CV des candidatures
+   * sans nouvelle depuis N mois (loi 09-08 ; 0 = désactivé tant que le conseil juridique n'a pas validé la durée),
+   * fichiers temporaires abandonnés, médias inutilisés de la médiathèque (0 = jamais supprimés automatiquement).
+   */
+  'storage.retention': {
+    schema: z.object({
+      cvApplicationMonths: z.number().int().min(0).max(120),
+      tempHours: z.number().int().min(1).max(168),
+      unusedMediaDays: z.number().int().min(0).max(365),
+    }),
+    default: { cvApplicationMonths: 0, tempHours: 24, unusedMediaDays: 0 },
+  },
 } as const;
 
 export type SettingKey = keyof typeof SETTINGS;

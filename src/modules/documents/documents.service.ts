@@ -2,15 +2,18 @@ import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import { fileTypeFromBuffer } from 'file-type';
 import { env } from '../../config/env.js';
-import type { Db } from '../../db/client.js';
+import type { Db, DbOrTx } from '../../db/client.js';
 import { documentAccessLogs, documents } from '../../db/schema.js';
 import { storage } from '../../shared/storage/storage.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { safeEqual } from '../../shared/utils/crypto.js';
 import { logger } from '../../shared/utils/logger.js';
 import { scanBuffer } from './antivirus.js';
+import { decodeStored, optimizeDocument } from './optimize.js';
+import { getSetting } from '../settings/settings.service.js';
 import { fmt } from '../../shared/utils/message.js';
 
+/** Plafond technique (lecture en mémoire par multer) ; la limite appliquée est le réglage storage.limits. */
 export const MAX_DOCUMENT_BYTES = 25 * 1024 * 1024;
 export const LINK_TTL_SEC = 5 * 60;
 
@@ -46,13 +49,40 @@ function cleanFilename(name: string, ext: string): string {
   return base.toLowerCase().endsWith(`.${ext}`) ? base : `${base.replace(/\.[^.]*$/, '')}.${ext}`;
 }
 
+/** Catégorie de limite de taille (réglage storage.limits) : document courant, CV/lettre (Career), fichier Lab. */
+export type DocumentLimit = 'document' | 'cv' | 'lab';
+
+/** Limite de taille en octets d'une catégorie (réglage de l'admin, jamais au-dessus du plafond technique). */
+export async function documentMaxBytes(db: DbOrTx, kind: DocumentLimit): Promise<number> {
+  const l = await getSetting(db, 'storage.limits');
+  const mb = kind === 'cv' ? l.cvMb : kind === 'lab' ? l.labFileMb : l.documentMb;
+  return Math.min(mb * 1024 * 1024, kind === 'lab' ? LAB_CEILING_BYTES : MAX_DOCUMENT_BYTES);
+}
+const LAB_CEILING_BYTES = 50 * 1024 * 1024;
+
+/** Message clair d'un fichier trop lourd, avec la piste qui marche le plus souvent selon le type. */
+function tooLarge(kind: DocumentLimit, maxBytes: number): AppError {
+  const max = Math.round(maxBytes / 1024 / 1024);
+  if (kind === 'cv') return AppError.badRequest('FILE_TOO_LARGE', fmt('CV trop lourd ({max} Mo maximum). Exportez-le en PDF depuis votre traitement de texte (« Enregistrer sous » → PDF) ou réduisez la photo qu’il contient.', { max }));
+  if (kind === 'lab') return AppError.badRequest('FILE_TOO_LARGE', fmt('Fichier trop lourd ({max} Mo maximum). Pour une empreinte, exportez le STL en binaire (plus léger que le format texte).', { max }));
+  return AppError.badRequest('FILE_TOO_LARGE', fmt('Fichier trop lourd ({max} Mo maximum). Pour un scan, choisissez « PDF » ou une résolution de 200 à 300 ppp.', { max }));
+}
+
+/** Document identique déjà stocké (même empreinte du fichier envoyé, même type) dont le fichier est encore présent. */
+async function findDuplicate(db: DbOrTx, sha256: string, mime: string) {
+  const rows = await db.select().from(documents).where(and(eq(documents.sha256, sha256), eq(documents.mime, mime))).orderBy(desc(documents.createdAt)).limit(3);
+  for (const r of rows) if (await storage.exists('private', r.storageKey)) return r;
+  return null;
+}
+
 export async function storeDocument(
   db: Db,
   input: { contextType: string; contextId: string; buffer: Buffer; originalName: string; uploadedById: string },
-  opts: { maxBytes?: number; allow3d?: boolean; allowOffice?: boolean } = {},
+  opts: { limit?: DocumentLimit; allow3d?: boolean; allowOffice?: boolean } = {},
 ) {
-  const maxBytes = opts.maxBytes ?? MAX_DOCUMENT_BYTES;
-  if (input.buffer.length > maxBytes) throw AppError.badRequest('FILE_TOO_LARGE', fmt('Fichier trop lourd ({max} Mo maximum).', { max: Math.round(maxBytes / 1024 / 1024) }));
+  const kind = opts.limit ?? 'document';
+  const maxBytes = await documentMaxBytes(db, kind);
+  if (input.buffer.length > maxBytes) throw tooLarge(kind, maxBytes);
   const detected = await fileTypeFromBuffer(input.buffer);
   let type: { mime: string } | undefined = detected;
   let ext = detected ? ALLOWED[detected.mime] : undefined;
@@ -77,18 +107,34 @@ export async function storeDocument(
   });
   if (scan === 'infected') throw AppError.badRequest('INFECTED_FILE', 'Ce fichier a été bloqué par l’antivirus.');
 
-  const key = `${input.contextType}/${input.contextId}/${randomUUID()}.${ext}`;
-  await storage.put('private', key, input.buffer, type.mime);
+  const sha256 = createHash('sha256').update(input.buffer).digest('hex');
+  const settingsDoc = await getSetting(db, 'storage.documents');
+  // Dédoublonnage : un fichier identique déjà stocké (même CV renvoyé, même pièce jointe) n'est pas réécrit sur le disque ;
+  // la nouvelle ligne (son propre contexte et ses propres droits) pointe vers le même fichier.
+  const dup = settingsDoc.dedupe ? await findDuplicate(db, sha256, type.mime) : null;
+  let stored: { key: string; sizeBytes: number; storedBytes: number; encoding: string };
+  if (dup) {
+    stored = { key: dup.storageKey, sizeBytes: dup.sizeBytes, storedBytes: dup.storedBytes ?? dup.sizeBytes, encoding: dup.encoding };
+  } else {
+    const opt = await optimizeDocument(input.buffer, ext, settingsDoc);
+    const key = `${input.contextType}/${input.contextId}/${randomUUID()}.${ext}${opt.encoding === 'br' ? '.br' : ''}`;
+    await storage.put('private', key, opt.data, opt.encoding === 'br' ? 'application/octet-stream' : type.mime);
+    // Taille servie au téléchargement : fichier optimisé, ou original pour un fichier compressé (décompressé à la volée)
+    stored = { key, sizeBytes: opt.encoding === 'br' ? input.buffer.length : opt.data.length, storedBytes: opt.data.length, encoding: opt.encoding };
+  }
   const [doc] = await db
     .insert(documents)
     .values({
       contextType: input.contextType,
       contextId: input.contextId,
-      storageKey: key,
+      storageKey: stored.key,
       filename: cleanFilename(input.originalName, ext),
       mime: type.mime,
-      sizeBytes: input.buffer.length,
-      sha256: createHash('sha256').update(input.buffer).digest('hex'),
+      sizeBytes: stored.sizeBytes,
+      storedBytes: stored.storedBytes,
+      originalBytes: input.buffer.length,
+      encoding: stored.encoding,
+      sha256,
       scanStatus: scan,
       uploadedById: input.uploadedById,
     })
@@ -112,7 +158,31 @@ export async function getDocument(db: Db, id: string) {
 
 export async function deleteDocument(db: Db, id: string) {
   const [doc] = await db.delete(documents).where(eq(documents.id, id)).returning();
-  if (doc) await storage.delete('private', doc.storageKey);
+  if (doc) await releaseDocumentFiles(db, [doc.storageKey]);
+}
+
+/**
+ * Efface du disque les fichiers de documents supprimés, sauf ceux encore utilisés par une autre ligne (dédoublonnage :
+ * plusieurs documents peuvent partager un même fichier). À appeler APRÈS la suppression des lignes (transaction validée).
+ */
+export async function releaseDocumentFiles(db: DbOrTx, keys: string[]): Promise<number> {
+  const unique = [...new Set(keys)];
+  if (!unique.length) return 0;
+  const still = new Set((await db.select({ k: documents.storageKey }).from(documents).where(inArray(documents.storageKey, unique))).map((r) => r.k));
+  let removed = 0;
+  for (const k of unique) {
+    if (still.has(k)) continue;
+    await storage.delete('private', k).catch((err) => logger.warn({ err, key: k }, 'Fichier de document non effacé'));
+    removed++;
+  }
+  return removed;
+}
+
+/** Contenu d'un document tel que téléchargé (fichier compressé décompressé). */
+export async function readDocument(doc: Pick<typeof documents.$inferSelect, 'storageKey' | 'encoding'>): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  for await (const c of await storage.get('private', doc.storageKey)) chunks.push(c as Buffer);
+  return decodeStored(Buffer.concat(chunks), doc.encoding);
 }
 
 // ------------------------------------------------------------------ Liens signés

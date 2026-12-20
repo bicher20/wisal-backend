@@ -14,7 +14,7 @@ import { createLead, type GuestContact } from '../leads/leads.service.js';
 import type { Rubric } from '../leads/leads.schema.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
-import { processImage } from '../uploads/images.js';
+import { imageOptions, processImage } from '../uploads/images.js';
 import { revalidateListings } from './listings.revalidate.js';
 import { listingDeletability } from './listings.delete.js';
 import { defaultSeed, pickFeatured, type PromotionKind } from '../promotions/promotions.service.js';
@@ -235,7 +235,8 @@ export async function archiveListing(db: Db, listing: Listing, actorId: string) 
 export async function addPhotos(db: Db, listing: Listing, files: Buffer[]) {
   const [{ n }] = (await db.select({ n: count() }).from(listingPhotos).where(eq(listingPhotos.listingId, listing.id))) as [{ n: number }];
   if (n + files.length > MAX_PHOTOS) throw AppError.badRequest('TOO_MANY_PHOTOS', fmt('{max} photos maximum par annonce.', { max: MAX_PHOTOS }));
-  const processed = await Promise.all(files.map(processImage)); // tout ou rien : une image refusée annule l'envoi
+  const imgOpts = await imageOptions();
+  const processed = await Promise.all(files.map((f) => processImage(f, imgOpts))); // tout ou rien : une image refusée annule l'envoi
   const rows = [];
   for (const [i, img] of processed.entries()) {
     const key = `listings/${listing.id}/${randomUUID()}`;

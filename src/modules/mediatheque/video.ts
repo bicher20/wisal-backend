@@ -33,8 +33,9 @@ export type ProcessedVideo = { mp4: Buffer; poster: Buffer; width: number; heigh
  * en MP4 H.264 (preset veryfast, CRF 28, 1280 px de large au plus, sans son, métadonnées retirées, lecture progressive),
  * poids final ≤ 20 Mo, affiche (poster) WebP tirée de la première seconde.
  */
-export async function processVideo(buffer: Buffer): Promise<ProcessedVideo> {
-  if (buffer.length > VIDEO_LIMITS.maxInputBytes) throw AppError.badRequest('FILE_TOO_LARGE', 'Vidéo trop lourde (80 Mo maximum avant compression).');
+export async function processVideo(buffer: Buffer, maxInputBytes: number = VIDEO_LIMITS.maxInputBytes): Promise<ProcessedVideo> {
+  const max = Math.min(maxInputBytes, VIDEO_LIMITS.maxInputBytes);
+  if (buffer.length > max) throw AppError.badRequest('FILE_TOO_LARGE', fmt('Vidéo trop lourde ({max} Mo maximum avant compression).', { max: Math.round(max / 1024 / 1024) }));
   const type = await fileTypeFromBuffer(buffer);
   if (!type || !ALLOWED.has(type.mime)) throw AppError.badRequest('UNSUPPORTED_FILE', 'Format non accepté : MP4, MOV ou WebM uniquement.');
   const dir = await mkdtemp(path.join(tmpdir(), 'wisal-video-'));

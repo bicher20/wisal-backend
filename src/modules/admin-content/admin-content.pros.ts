@@ -18,7 +18,7 @@ import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service
 import { createProfileSchema, updateProfileSchema } from '../designbuild/designbuild.schema.js';
 import { checkServicesMatchRubrics, MAX_PORTFOLIO_PHOTOS, PRO_ORG_TYPES, type Rubric } from '../designbuild/designbuild.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
-import { processImage } from '../uploads/images.js';
+import { imageOptions, processImage } from '../uploads/images.js';
 import { requestSiteRevalidation, RUBRIC_WRITE_TAGS } from '../../shared/revalidate.js';
 import { auditChange } from './admin-content.audit.js';
 import { putInTrash, TRASH_DAYS, trashOf } from './admin-content.trash.js';
@@ -205,7 +205,8 @@ export async function addProPhotosByStaff(db: Db, id: string, files: { buffer: B
   const p = await proOr404(db, id);
   const [{ n }] = (await db.select({ n: count() }).from(proPhotos).where(eq(proPhotos.profileId, id))) as [{ n: number }];
   if (n + files.length > MAX_PORTFOLIO_PHOTOS) throw AppError.badRequest('TOO_MANY_PHOTOS', fmt('{max} photos maximum.', { max: MAX_PORTFOLIO_PHOTOS }));
-  const processed = await Promise.all(files.map((f) => processImage(f.buffer)));
+  const imgOpts = await imageOptions();
+  const processed = await Promise.all(files.map((f) => processImage(f.buffer, imgOpts)));
   const rows = [];
   for (const [i, img] of processed.entries()) {
     const key = `pros/${p.id}/${randomUUID()}`;

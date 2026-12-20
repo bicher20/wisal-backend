@@ -645,8 +645,8 @@ export const RULES: RuleDef[] = [
   {
     key: 'orphan_files',
     group: 'ops',
-    label: 'Nettoyage des fichiers orphelins',
-    description: 'Fichiers stockés qui ne sont plus référencés nulle part (annonce supprimée, brouillon abandonné). Par défaut : rapport seulement ; en mode « quarantaine », ils sont déplacés puis supprimés après un délai.',
+    label: 'Ménage du stockage (fichiers orphelins)',
+    description: 'Fichiers et documents qui ne servent plus (annonce supprimée, brouillon abandonné, CV remplacé), médias inutilisés et fichiers temporaires, plus la durée de conservation des candidatures (Paramètres → Stockage). Par défaut : quarantaine (fichiers déplacés, récupérables, puis supprimés après le délai) ; mode « rapport seulement » possible.',
     trigger: 'Chaque lundi',
     audience: 'team',
     priority: 'business',
@@ -655,7 +655,7 @@ export const RULES: RuleDef[] = [
     defaultChannel: 'bell',
     channels: ['none', 'email', 'bell', 'both'],
     params: [
-      { key: 'mode', label: 'Action', type: 'select', default: 'report', options: [{ value: 'report', label: 'Rapport seulement' }, { value: 'quarantine', label: 'Quarantaine puis suppression' }] },
+      { key: 'mode', label: 'Action', type: 'select', default: 'quarantine', options: [{ value: 'report', label: 'Rapport seulement' }, { value: 'quarantine', label: 'Quarantaine puis suppression' }] },
       n('graceDays', 'Ne pas toucher aux fichiers de moins de', 7, 1, 90, 'jours'),
       n('purgeDays', 'Supprimer de la quarantaine après', 30, 7, 365, 'jours'),
     ],

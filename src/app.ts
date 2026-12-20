@@ -24,6 +24,7 @@ import { accountRouter, adminVerificationsRouter } from './modules/account/accou
 import { adminCmsRouter, cmsRouter } from './modules/cms/cms.routes.js';
 import { adminContentRouter as adminDictionaryRouter, contentCacheMiddleware, contentRouter } from './modules/content/content.routes.js';
 import { adminMediathequeRouter } from './modules/mediatheque/mediatheque.routes.js';
+import { adminStockageRouter, publicUploadsRouter } from './modules/stockage/stockage.routes.js';
 import { adminMediaRouter, mediaRouter } from './modules/media/media.routes.js';
 import { adminRouter } from './modules/admin/admin.routes.js';
 import { adminDesignBuildRouter, inspirationsRouter, projectsRouter, prosRouter } from './modules/designbuild/designbuild.routes.js';
@@ -191,6 +192,8 @@ export function createApp() {
   // Libellés et listes du site (dictionnaire) ; /admin/content = contenus des rubriques (autre module)
   api.use('/admin/dictionary', adminDictionaryRouter);
   api.use('/admin/mediatheque', adminMediathequeRouter);
+  api.use('/admin/stockage', adminStockageRouter);
+  api.use('/uploads', publicUploadsRouter);
   api.use('/admin/automations', adminAutomationsRouter);
   api.use('/admin/accounts', adminAccountsRouter);
   api.use('/admin/ops', adminOpsRouter);

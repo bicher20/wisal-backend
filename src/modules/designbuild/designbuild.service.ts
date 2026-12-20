@@ -30,7 +30,7 @@ import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service
 import { createLead, type GuestContact } from '../leads/leads.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
-import { processImage } from '../uploads/images.js';
+import { imageOptions, processImage } from '../uploads/images.js';
 import { BUILD_TRADES, DESIGN_SERVICES, type CreateProjectInput } from './designbuild.schema.js';
 import { fmt } from '../../shared/utils/message.js';
 import { historyText, listLabels } from '../content/content.service.js';
@@ -261,7 +261,8 @@ export async function addProPhotos(db: Db, userId: string, profileId: string, fi
   const p = await profileForMember(db, userId, profileId, true);
   const [{ n }] = (await db.select({ n: count() }).from(proPhotos).where(eq(proPhotos.profileId, p.id))) as [{ n: number }];
   if (n + files.length > MAX_PORTFOLIO_PHOTOS) throw AppError.badRequest('TOO_MANY_PHOTOS', fmt('{max} photos maximum.', { max: MAX_PORTFOLIO_PHOTOS }));
-  const processed = await Promise.all(files.map((f) => processImage(f.buffer)));
+  const imgOpts = await imageOptions();
+  const processed = await Promise.all(files.map((f) => processImage(f.buffer, imgOpts)));
   const rows = [];
   for (const [i, img] of processed.entries()) {
     const key = `pros/${p.id}/${randomUUID()}`;

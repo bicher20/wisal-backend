@@ -1,6 +1,7 @@
 #!/bin/bash
 # Sauvegarde de Wisal (service « sauvegarde » du compose Dokploy) :
-#   1. bases PostgreSQL « wisal » et « openfga » (pg_dump, format personnalisé) et fichiers (volume storage) ;
+#   1. bases PostgreSQL « wisal » et « openfga » (pg_dump, format personnalisé) et fichiers (volume storage, sans les
+#      vignettes régénérables, les fichiers temporaires ni la quarantaine) ;
 #   2. vérification de chaque archive EN CLAIR (pg_restore --list, gzip -t) ;
 #   3. chiffrement avec age vers BACKUP_AGE_RECIPIENTS (clé(s) publique(s)) puis suppression de la version en clair :
 #      la clé privée n'est jamais sur le serveur, un vol du serveur ou du stockage externe ne révèle rien ;
@@ -73,8 +74,14 @@ for base in ${SAUVEGARDE_BASES:-wisal openfga}; do
 done
 
 # --- Fichiers (photos publiques et documents privés)
+# Stockage léger (docs/rubriques/stockage.md) : on ne sauvegarde pas ce qui se régénère ou ne sert plus —
+# vignettes *-sm.webp (recréées depuis la grande taille par scripts/stockage-reprise.ts après restauration),
+# écritures interrompues *.tmp-*, quarantaine (fichiers orphelins en attente d'effacement).
+# Compression gzip rapide (-1) : photos WebP, vidéos, PDF optimisés et empreintes 3D Brotli sont déjà compressés.
 log "archivage des fichiers"
-tar -C "$(dirname "$STOCKAGE")" -czf "$DOSSIER/storage-$STAMP.tar.gz" "$(basename "$STOCKAGE")"
+tar -C "$(dirname "$STOCKAGE")" -I 'gzip -1' \
+  --exclude='*-sm.webp' --exclude='*.tmp-*' --exclude="$(basename "$STOCKAGE")/quarantaine" \
+  -cf "$DOSSIER/storage-$STAMP.tar.gz" "$(basename "$STOCKAGE")"
 gzip -t "$DOSSIER/storage-$STAMP.tar.gz"
 age "${DESTINATAIRES[@]}" -o "$DOSSIER/storage-$STAMP.tar.gz.age" "$DOSSIER/storage-$STAMP.tar.gz"
 rm -f "$DOSSIER/storage-$STAMP.tar.gz"
