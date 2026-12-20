@@ -1,0 +1,88 @@
+# Routage de l'environnement de RECETTE (test.wisal.ma) par le Traefik de Dokploy — même serveur que la production.
+#
+# INSTALLATION : Dokploy → Traefik File System → dossier « dynamic » → nouveau fichier « wisal-recette.yml » → coller → Save.
+# PRÉREQUIS : dynamic/wisal.yml (production) déjà installé : ce fichier réutilise ses middlewares (wisal-securite,
+# wisal-noindex, wisal-panneau-cloudflare, wisal-interdit, wisal-corps-api, wisal-compression, wisal-vers-https).
+#
+# Noms à UN seul niveau (test, admin-test, api-test, media-test) : le certificat gratuit de Cloudflare ne couvre que
+# *.wisal.ma (pas *.test.wisal.ma). test et admin-test passent par Cloudflare Access (nuage orange) ; api-test et
+# media-test restent « DNS only » (appelés par le navigateur depuis test.wisal.ma). Tout est marqué « noindex ».
+# Services Dokploy attendus : Applications « wisal-front-test » (3000) et « wisal-admin-test » (3200), Compose
+# « wisal-recette » avec WISAL_SUFFIXE=-test (alias wisal-api-test et wisal-statique-test).
+
+http:
+  routers:
+    wisal-test-http:
+      entryPoints: [web]
+      rule: "Host(`test.wisal.ma`) || Host(`admin-test.wisal.ma`) || Host(`api-test.wisal.ma`) || Host(`media-test.wisal.ma`)"
+      middlewares: [wisal-vers-https]
+      service: noop@internal
+      priority: 1
+
+    # Site de recette : seulement via Cloudflare (Access), jamais indexé
+    wisal-test-site:
+      entryPoints: [websecure]
+      rule: "Host(`test.wisal.ma`)"
+      middlewares: [wisal-panneau-cloudflare, wisal-securite, wisal-noindex, wisal-compression]
+      service: wisal-test-site
+      tls:
+        certResolver: letsencrypt
+    wisal-test-site-revalidation:
+      entryPoints: [websecure]
+      rule: "Host(`test.wisal.ma`) && (Path(`/api/revalidate`) || PathPrefix(`/api/revalidate/`))"
+      priority: 1000
+      middlewares: [wisal-securite, wisal-interdit]
+      service: wisal-test-site
+      tls:
+        certResolver: letsencrypt
+
+    wisal-test-admin:
+      entryPoints: [websecure]
+      rule: "Host(`admin-test.wisal.ma`)"
+      middlewares: [wisal-panneau-cloudflare, wisal-securite, wisal-noindex, wisal-compression]
+      service: wisal-test-admin
+      tls:
+        certResolver: letsencrypt
+
+    # API de recette : joignable par le navigateur (données d'exemple uniquement, e-mails redirigés, CMI en test)
+    wisal-test-api:
+      entryPoints: [websecure]
+      rule: "Host(`api-test.wisal.ma`)"
+      middlewares: [wisal-securite, wisal-noindex, wisal-compression]
+      service: wisal-test-api
+      tls:
+        certResolver: letsencrypt
+    wisal-test-api-envois:
+      entryPoints: [websecure]
+      rule: "Host(`api-test.wisal.ma`) && (Method(`POST`) || Method(`PUT`) || Method(`PATCH`))"
+      priority: 500
+      middlewares: [wisal-securite, wisal-noindex, wisal-corps-api, wisal-compression]
+      service: wisal-test-api
+      tls:
+        certResolver: letsencrypt
+
+    wisal-test-media:
+      entryPoints: [websecure]
+      rule: "Host(`media-test.wisal.ma`)"
+      middlewares: [wisal-securite, wisal-noindex]
+      service: wisal-test-media
+      tls:
+        certResolver: letsencrypt
+
+  services:
+    wisal-test-site:
+      loadBalancer:
+        servers:
+          - url: "http://wisal-front-test:3000"
+    wisal-test-admin:
+      loadBalancer:
+        servers:
+          - url: "http://wisal-admin-test:3200"
+    wisal-test-api:
+      loadBalancer:
+        servers:
+          - url: "http://wisal-api-test:4000"
+    wisal-test-media:
+      loadBalancer:
+        servers:
+          - url: "http://wisal-statique-test:8080"

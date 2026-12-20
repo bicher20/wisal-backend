@@ -48,10 +48,11 @@ x-backend-env: &backend-env
   # (publie authz/model.json s'il a changé ; store « wisal » trouvé ou créé). OPENFGA_STORE_ID ne sert qu'à forcer
   # un store précis (cas exceptionnel) ; OPENFGA_MODEL_ID n'est jamais à saisir.
   OPENFGA_STORE_ID: ${OPENFGA_STORE_ID:-}
-  WEB_URL: https://${WISAL_DOMAIN:?WISAL_DOMAIN manquant}
-  ADMIN_URL: https://admin.${WISAL_DOMAIN:?WISAL_DOMAIN manquant}
-  API_PUBLIC_URL: https://api.${WISAL_DOMAIN:?WISAL_DOMAIN manquant}
-  MEDIA_PUBLIC_URL: https://media.${WISAL_DOMAIN:?WISAL_DOMAIN manquant}
+  # Adresses publiques déduites du domaine ; la recette (test.wisal.ma) les fixe une à une (deploy/dokploy/recette/)
+  WEB_URL: ${WEB_URL:-https://${WISAL_DOMAIN:?WISAL_DOMAIN manquant}}
+  ADMIN_URL: ${ADMIN_URL:-https://admin.${WISAL_DOMAIN:?WISAL_DOMAIN manquant}}
+  API_PUBLIC_URL: ${API_PUBLIC_URL:-https://api.${WISAL_DOMAIN:?WISAL_DOMAIN manquant}}
+  MEDIA_PUBLIC_URL: ${MEDIA_PUBLIC_URL:-https://media.${WISAL_DOMAIN:?WISAL_DOMAIN manquant}}
   COOKIE_DOMAIN: ""
   JWT_SECRET: ${JWT_SECRET:?JWT_SECRET manquant}
   TOKEN_PEPPER: ${TOKEN_PEPPER:?TOKEN_PEPPER manquant}
@@ -67,6 +68,12 @@ x-backend-env: &backend-env
   RESEND_WEBHOOK_SECRET: ${RESEND_WEBHOOK_SECRET:-}
   # Logo des e-mails : vide = https://api.<domaine>/email-assets (servi par l'API ; repli en pièce jointe si injoignable)
   EMAIL_ASSETS_URL: ${EMAIL_ASSETS_URL:-}
+  # RECETTE SEULEMENT : tous les e-mails vers cette adresse (destinataire d'origine dans l'objet). Vide en production.
+  EMAIL_REDIRECT_TO: ${EMAIL_REDIRECT_TO:-}
+  # RECETTE SEULEMENT : autorise les données d'exemple (refusées de toute façon sur l'adresse wisal.ma)
+  DEMO_DATA_ALLOWED: ${DEMO_DATA_ALLOWED:-false}
+  # Comptes de démonstration écrits en mémoire (système de fichiers en lecture seule) : à lire puis effacer
+  DEMO_ACCOUNTS_FILE: /tmp/comptes-demo.txt
   GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
   CLAMAV_HOST: clamav
   CLAMAV_PORT: "3310"
@@ -94,7 +101,8 @@ services:
     <<: *hardening
     # Image PostGIS officielle + script de création de la base « openfga » (copié dans l'image, voir postgres/)
     build: ./postgres
-    image: wisal-postgres:16-3.5
+    # Suffixe d'instance (« -test » en recette) : images, alias réseau et noms distincts de la production
+    image: wisal-postgres:16-3.5${WISAL_SUFFIXE:-}
     restart: unless-stopped
     networks: [backend]
     # Autovacuum plus réactif que les réglages par défaut (20 % / 10 %) : tables de journaux et de files (outbox,
@@ -216,7 +224,7 @@ services:
     build:
       context: ../..
       dockerfile: Dockerfile
-    image: wisal-backend:dokploy
+    image: wisal-backend:dokploy${WISAL_SUFFIXE:-}
     restart: unless-stopped
     # Au démarrage : 1) publication idempotente du modèle OpenFGA (identifiants exportés pour le processus),
     # 2) migrations de la base, 3) serveur. Un échec arrête le démarrage (Dokploy affiche le journal).
@@ -234,7 +242,9 @@ services:
       backend: {}
       dokploy-network:
         # Nom joint par Traefik (traefik/wisal.yml) et par le site / l'admin (API_INTERNAL_URL=http://wisal-api:4000)
-        aliases: [wisal-api]
+        # Recette : wisal-api-test (deux instances ne doivent jamais partager un alias : Traefik mélangerait les deux)
+        aliases:
+          - "wisal-api${WISAL_SUFFIXE:-}"
     expose: ["4000"]
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/health/live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
@@ -259,7 +269,7 @@ services:
     build:
       context: ../..
       dockerfile: Dockerfile
-    image: wisal-backend:dokploy
+    image: wisal-backend:dokploy${WISAL_SUFFIXE:-}
     restart: unless-stopped
     read_only: true
     tmpfs:
@@ -293,7 +303,7 @@ services:
   statique:
     <<: *sans-capacites
     build: ./statique
-    image: wisal-statique:dokploy
+    image: wisal-statique:dokploy${WISAL_SUFFIXE:-}
     restart: unless-stopped
     # Même utilisateur que l'API (uid 1000) : les fichiers stockés sont en 0640
     user: "1000:1000"
@@ -317,7 +327,8 @@ services:
           create_host_path: true
     networks:
       dokploy-network:
-        aliases: [wisal-statique]
+        aliases:
+          - "wisal-statique${WISAL_SUFFIXE:-}"
     expose: ["8080", "8081"]
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8082/sante || exit 1"]
@@ -368,7 +379,7 @@ services:
   sauvegarde:
     <<: *sans-capacites
     build: ./sauvegarde
-    image: wisal-sauvegarde:dokploy
+    image: wisal-sauvegarde:dokploy${WISAL_SUFFIXE:-}
     restart: unless-stopped
     user: "1000:1000"
     read_only: true

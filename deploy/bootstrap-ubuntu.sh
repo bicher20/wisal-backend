@@ -120,9 +120,10 @@ run "install -d -m 750 -o 1000 -g 1000 /srv/wisal/externe"
 
 if [[ -n "$NFS_SOURCE" ]]; then
   log "netcup Storage Space (NFS) sur /srv/wisal/externe : $NFS_SOURCE"
-  # Le Storage Space n'accepte que les adresses IP enregistrées dans le panneau netcup (ajouter celle de ce serveur).
+  # Le Storage Space n'accepte que l'IP principale du serveur activée dans le panneau client netcup (CCP → Produits →
+  # serveur → onglet Storage). Options NFSv3 + nolock recommandées par netcup ; restic gère ses propres verrous.
   run "DEBIAN_FRONTEND=noninteractive apt-get -y -q install nfs-common"
-  run "grep -qF ' /srv/wisal/externe ' /etc/fstab || echo '$NFS_SOURCE /srv/wisal/externe nfs _netdev,nofail,hard,timeo=600,retrans=2,noexec,nosuid,nodev 0 0' >> /etc/fstab"
+  run "grep -qF ' /srv/wisal/externe ' /etc/fstab || echo '$NFS_SOURCE /srv/wisal/externe nfs nfsvers=3,nolock,_netdev,nofail,hard,timeo=600,retrans=2,noexec,nosuid,nodev 0 0' >> /etc/fstab"
   run "systemctl daemon-reload && (mountpoint -q /srv/wisal/externe || mount /srv/wisal/externe)"
   run "mountpoint -q /srv/wisal/externe"
   # Fichier témoin : le service « sauvegarde » n'y copie que s'il le trouve (jamais sur le disque local par erreur)

@@ -1,12 +1,215 @@
 # Déploiement de Wisal sur wisal.ma (Dokploy sur netcup)
 
 > **Décision du 18/12/2026 (Marouane, option B)** : le serveur netcup dédié à Wisal est piloté par **Dokploy**. Pour publier un changement : on pousse sur GitHub, puis on clique sur **Deploy** dans Dokploy. Les clés (Resend, Google, CMI, jetons internes) se saisissent dans l'interface Dokploy, jamais dans le code ni dans un chat.
->
-> Ce guide est écrit pour être suivi **sans être développeur**, dans l'ordre. Chaque section se termine par un contrôle « ✅ ». Toutes les valeurs montrées sont **factices**.
 
-Sommaire : 1. Architecture · 2. Commander le serveur · 3. DNS Cloudflare · 4. Préparer le serveur · 5. Installer et sécuriser Dokploy · 6. Connecter GitHub · 7. Créer les services · 8. Variables à saisir · 9. Premier déploiement · 10. Vérifications J0 · 11. Publier un changement · 12. Retour arrière · 13. Sauvegardes et restauration · 14. Journaux, supervision, mises à jour · 15. Carte de secours et Photon · 16. Points à vérifier sur le serveur réel · 17. Recette · Annexe A (ancienne voie Caddy)
+Ce document a deux parties :
+- **Mise en ligne en 10 étapes** (juste en dessous) : la marche à suivre, écrite pour être suivie **sans être spécialiste serveur**. Chaque étape dit qui fait quoi, combien de temps cela prend, quoi cliquer ou copier, et comment la vérifier avec **`wisal-doctor`**.
+- **Annexe technique** (sections 1 à 21) : le détail de chaque brique, pour comprendre ou dépanner. Les étapes y renvoient (« § 13.2 »).
+
+Toutes les valeurs montrées sont **factices**. Aucun secret ne doit jamais être écrit dans un e-mail, un chat (y compris avec Claude), un ticket ou un fichier du dépôt.
+
+## Mise en ligne en 10 étapes
+
+**Qui fait quoi.** **Marouane** détient les comptes (netcup, Cloudflare, GitHub, Resend, Google, CMI) : il clique, colle les clés et lance les commandes indiquées. **Claude** a préparé les scripts et la configuration ; il relit les résultats de `wisal-doctor` que Marouane lui colle (ils ne contiennent **aucun secret** : seules la présence et la cohérence des clés sont affichées), explique chaque ✘ et corrige le code si besoin. Claude n'a accès ni au serveur ni aux comptes.
+
+**L'outil de vérification.** `deploy/wisal-doctor.sh` contrôle tout ce qui peut l'être et termine par **« WISAL PRÊT »** ou par la liste numérotée des points à corriger, chacun avec sa correction (✔ conforme, ✘ à corriger, ⚠ conseil non bloquant). Deux façons de le lancer :
+- **depuis votre ordinateur** (macOS : Terminal ; Windows : « Git Bash », installé avec [Git pour Windows](https://git-scm.com/download/win)) : `bash deploy/wisal-doctor.sh --depuis-mon-poste https://wisal.ma` — DNS, certificats, en-têtes, ports fermés, Cloudflare Access, API ;
+- **sur le serveur** (`ssh wisal@IP_DU_SERVEUR`, puis `bash ~/wisal-doctor.sh`) : tout, y compris services, variables, CMI, Google, sauvegardes, système.
+Option `--seulement dns,mail,…` pour ne vérifier qu'un groupe. Détail : § 20.
+
+**Avant de commencer** : télécharger le dépôt une fois sur votre ordinateur (GitHub → `bicher20/wisal-backend` → bouton vert **Code** → **Download ZIP** → décompresser, par ex. dans `Documents/wisal-backend`). Toutes les commandes `bash deploy/…` se lancent depuis ce dossier.
+
+| # | Étape | Qui | Temps |
+|---|---|---|---|
+| 1 | Générer les secrets | Marouane | 5 min |
+| 2 | Créer la clé SSH et commander le serveur netcup | Marouane | 20 min (+ livraison, souvent < 1 h) |
+| 3 | Activer le Storage Space (sauvegardes) | Marouane | 10 min |
+| 4 | Créer les enregistrements DNS chez Cloudflare | Marouane | 15 min (+ propagation, 5 à 30 min) |
+| 5 | Préparer et sécuriser le serveur | Marouane (copier-coller) | 15 min |
+| 6 | Installer et verrouiller le panneau Dokploy | Marouane | 30 min |
+| 7 | Relier GitHub et créer les 3 services | Marouane | 20 min |
+| 8 | Coller les clés | Marouane | 25 min |
+| 9 | Premier déploiement et textes légaux | Marouane, Claude relit | 45 min |
+| 10 | Sauvegarde initiale et vérification finale | Marouane, Claude relit | 20 min |
+
+### Étape 1 — Générer les secrets
+
+**Qui** : Marouane, sur son ordinateur. **Temps** : 5 minutes.
+
+Les secrets internes (mots de passe de la base, de Redis, jetons de session, mot de passe des sauvegardes…) sont générés **sur votre ordinateur**, jamais envoyés nulle part.
+
+- **macOS / Linux** (Terminal, dans le dossier du dépôt) : `bash deploy/generer-secrets.sh`
+- **Windows** : dans « Git Bash », la même commande ; ou dans PowerShell, le bloc du § 21.
+
+Résultat : un fichier `wisal-secrets-AAAA-MM-JJ.env` (lisible par vous seul) avec un **bloc 1** (à coller dans le Compose, étape 8), un **bloc 2** (à coller dans le site) et la liste des clés tierces à obtenir. Le script refuse d'écraser un fichier existant.
+
+1. Faire **2 copies hors ligne** de ce fichier (ex. gestionnaire de mots de passe + clé USB rangée, ou impression sous enveloppe au coffre). Le mot de passe des sauvegardes (`BACKUP_RESTIC_PASSWORD`) est **le seul moyen** de relire les sauvegardes.
+2. Garder le fichier sous la main jusqu'à l'étape 8, puis le supprimer de l'ordinateur.
+
+**Vérification** : à l'étape 9, `wisal-doctor` (section « Variables d'environnement ») confirme que chaque secret est présent, assez long, différent des autres et identique entre le Compose et le site — sans jamais afficher de valeur.
+
+### Étape 2 — Créer la clé SSH et commander le serveur netcup
+
+**Qui** : Marouane. **Temps** : 20 minutes, plus la livraison du serveur (e-mail de netcup).
+
+**Clé SSH** (la « clé » qui remplace le mot de passe pour se connecter au serveur ; à faire une seule fois) :
+- **Windows** (PowerShell, OpenSSH est intégré à Windows 10 et 11) :
+  ```powershell
+  ssh-keygen -t ed25519 -C "marouane-wisal"
+  Get-Content $env:USERPROFILE\.ssh\id_ed25519.pub | Set-Clipboard
+  ```
+- **macOS** (Terminal) :
+  ```bash
+  ssh-keygen -t ed25519 -C "marouane-wisal"
+  pbcopy < ~/.ssh/id_ed25519.pub
+  ```
+Choisir une **phrase de passe** quand elle est demandée (elle protège la clé si l'ordinateur est volé). La seconde ligne copie la **clé publique** (une ligne qui commence par `ssh-ed25519`) : c'est elle, et elle seule, que l'on colle chez netcup. Le fichier `id_ed25519` sans `.pub` est la clé privée : ne jamais la transmettre.
+
+**Commande** (§ 2) :
+1. [netcup.com](https://www.netcup.com/en/server/vps) → **VPS 2000 G12.5**, durée **12 mois**, emplacement **Nuremberg** (jamais « No preference »), système **Ubuntu 24.04**.
+2. Une fois livré : panneau **SCP** (Server Control Panel) → le serveur → *Media* → *Images* → **Ubuntu 24.04 LTS** → coller la clé publique SSH → installer.
+3. SCP → *Firewall* : n'autoriser en entrée que **22/tcp, 80/tcp, 443/tcp et 443/udp**.
+4. SCP → *Snapshots* : créer un **instantané** « installation ».
+5. Noter l'**adresse IPv4** du serveur : on l'appelle `IP_DU_SERVEUR` dans la suite.
+
+**Vérification** : `ssh root@IP_DU_SERVEUR` ouvre une session sans mot de passe du serveur (seule la phrase de passe de la clé est demandée). `wisal-doctor` prend le relais à partir de l'étape 4.
+
+### Étape 3 — Activer le Storage Space (sauvegardes)
+
+**Qui** : Marouane. **Temps** : 10 minutes.
+
+Le Storage Space est un disque **séparé** du serveur où partent les sauvegardes chiffrées (250 Go, décision du 17/12).
+1. Panneau client netcup **CCP** → *Products* → loupe du serveur → onglet **Storage** → **Order storage** → 250 Go.
+2. Activer l'**IP principale du serveur** pour le Storage Space dans ce même onglet (sans cela, l'accès est refusé) ([aide netcup](https://helpcenter.netcup.com/en/wiki/server/storagespace-usage)).
+3. Noter les **données de connexion NFS** affichées, de la forme `ADRESSE:/CHEMIN` (ex. `46.38.0.1:/voln123a4`).
+
+**Vérification** : à l'étape 5, `bash ~/wisal-doctor.sh --seulement sauvegarde` affiche « ✔ netcup Storage Space monté ».
+
+### Étape 4 — Créer les enregistrements DNS chez Cloudflare
+
+**Qui** : Marouane. **Temps** : 15 minutes, puis 5 à 30 minutes de propagation.
+
+Cloudflare → `wisal.ma` → **DNS** → **Records** → **Add record**, une ligne par nom. **Proxy status : « DNS only » (nuage gris) pour toutes au départ**, TTL Auto :
+
+| Type | Name | Contenu | Proxy | Plus tard |
+|---|---|---|---|---|
+| A | `@` | IP_DU_SERVEUR | DNS only | — |
+| A | `www` | IP_DU_SERVEUR | DNS only | — |
+| A | `api` | IP_DU_SERVEUR | DNS only | — |
+| A | `admin` | IP_DU_SERVEUR | DNS only | — |
+| A | `media` | IP_DU_SERVEUR | DNS only | — |
+| A | `tiles` | IP_DU_SERVEUR | DNS only | — |
+| A | `deploy` | IP_DU_SERVEUR | DNS only | **Proxied à l'étape 6** (Cloudflare Access) |
+| CAA | `@` | Flags `0`, Tag « Only allow specific hostnames » (`issue`), CA `letsencrypt.org` | — | — |
+
+Ne pas toucher aux enregistrements **Resend** déjà en place (`resend._domainkey.mail`, `rsend.mail`, `send.mail`, `_dmarc`). Pas d'enregistrement **AAAA** (IPv6) pour l'instant. Les noms de la recette (`test`, `admin-test`, `api-test`, `media-test`) se créent plus tard (§ 18).
+
+**Vérification** (depuis votre ordinateur, dans le dossier du dépôt) :
+```bash
+bash deploy/wisal-doctor.sh --depuis-mon-poste https://wisal.ma --ip IP_DU_SERVEUR --seulement dns,mail
+```
+Attendu : ✔ partout, **sauf** « deploy.wisal.ma n'est pas Proxied » (normal jusqu'à l'étape 6).
+
+### Étape 5 — Préparer et sécuriser le serveur
+
+**Qui** : Marouane (copier-coller). **Temps** : 15 minutes.
+
+Le script `deploy/bootstrap-ubuntu.sh` fait tout le durcissement (utilisateur `wisal`, SSH par clé seulement, pare-feu, fail2ban, mises à jour de sécurité automatiques, Docker), installe Dokploy et monte le Storage Space (§ 4). Depuis votre ordinateur, dans le dossier du dépôt :
+
+```bash
+scp deploy/bootstrap-ubuntu.sh root@IP_DU_SERVEUR:/root/
+ssh root@IP_DU_SERVEUR
+bash /root/bootstrap-ubuntu.sh --dry-run --dokploy --nfs-sauvegardes ADRESSE:/CHEMIN   # montre ce qui sera fait
+bash /root/bootstrap-ubuntu.sh --dokploy --nfs-sauvegardes ADRESSE:/CHEMIN             # applique (5 à 10 min)
+```
+`ADRESSE:/CHEMIN` = les données NFS de l'étape 3. **Sans fermer cette session**, ouvrir un second terminal et vérifier `ssh wisal@IP_DU_SERVEUR`. Puis, depuis votre ordinateur, copier l'outil de vérification sur le serveur :
+```bash
+scp deploy/wisal-doctor.sh wisal@IP_DU_SERVEUR:~/
+```
+
+**Vérification** (connecté en `wisal`) : `bash ~/wisal-doctor.sh --seulement systeme,sauvegarde` → ✔ pare-feu ufw, fail2ban, mises à jour automatiques, disque, **Storage Space monté** ; le seul ✘ attendu à ce stade est « Aucun Compose Dokploy » (créé à l'étape 7).
+
+### Étape 6 — Installer et verrouiller le panneau Dokploy
+
+**Qui** : Marouane. **Temps** : 30 minutes.
+
+1. **Premier accès par tunnel** (le port 3000 reste fermé au public). Sur votre ordinateur, laisser tourner `ssh -N -L 3000:127.0.0.1:3000 wisal@IP_DU_SERVEUR`, ouvrir **http://localhost:3000** et **créer immédiatement le compte administrateur** (votre e-mail, mot de passe long et unique).
+2. **2FA** : Dokploy → *Settings* → *Profile* → **2FA** → scanner le QR code avec l'application d'authentification → ranger les codes de secours (§ 5.2).
+3. **Domaine du panneau** : *Web Server* → **Server Domain** `deploy.wisal.ma`, certificat Let's Encrypt → Save. Ouvrir **https://deploy.wisal.ma**, se connecter, puis *Web Server* → **Disable Port 3000**. Le tunnel n'est plus utile.
+4. **Fichier de routage** : *Traefik File System* → dossier **dynamic** → nouveau fichier **`wisal.yml`** → coller le contenu de `deploy/dokploy/traefik/wisal.yml` → Save (§ 7.4). Les certificats des 6 noms publics arrivent dans la minute.
+5. **Cloudflare Access** :
+   - Cloudflare → *SSL/TLS* → mode **Full (strict)** ; *SSL/TLS* → *Edge Certificates* → **Always Use HTTPS : Off** (Traefik redirige déjà vers HTTPS ; activé, il casserait le renouvellement des certificats) ;
+   - *DNS* → ligne `deploy` → **Proxied** (nuage orange) ;
+   - **Zero Trust** (offre Free, jusqu'à 50 utilisateurs) → *Access* → *Applications* → **Add an application** → *Self-hosted* : nom « Panneau Wisal », domaine `deploy.wisal.ma`, politique **Allow** → *Include* → *Emails* : votre adresse (code à usage unique reçu par e-mail) ;
+   - seconde application *Self-hosted* « Renouvellement certificat » : domaine `deploy.wisal.ma`, chemin **`.well-known/acme-challenge/`**, politique **Bypass** → *Include* → *Everyone*. Sans elle, Access bloquerait le renouvellement du certificat du panneau (tous les 60 jours).
+6. **Fermer le contournement** (seulement une fois https://deploy.wisal.ma ouvert **via** l'écran Cloudflare Access) : *Traefik File System* → `dynamic/dokploy.yml` → au routeur HTTPS du panneau, ajouter `middlewares: [wisal-panneau-cloudflare@file]` → Save. Le panneau n'accepte alors que le trafic venu de Cloudflare. En cas de blocage : § 5.3 (« perte d'accès »).
+
+**Vérification** (depuis votre ordinateur) : `bash deploy/wisal-doctor.sh --depuis-mon-poste https://wisal.ma --seulement dns,acces,ports` → ✔ « Cloudflare Access protège deploy.wisal.ma », « pas joignable en contournant Cloudflare », « renouvellement possible », « aucun port interne joignable ».
+
+### Étape 7 — Relier GitHub et créer les 3 services
+
+**Qui** : Marouane. **Temps** : 20 minutes.
+
+1. Dokploy → **Git** → **GitHub** → *Personal Account* → **Create GitHub App** (`Dokploy-Wisal`) → **Install** → **Only select repositories** : `wisal-backend`, `wisal-front`, `wisal-admin` (§ 6).
+2. **Projects** → **Create Project** `Wisal`, puis dans ce projet (§ 7) :
+   - **Compose** `wisal` : dépôt `wisal-backend`, branche `main`, Compose Path `./deploy/dokploy/docker-compose.yml`, type Docker Compose, **Autodeploy désactivé**, onglet *Domains* vide ;
+   - **Application** `wisal-front` : **App Name exactement `wisal-front`** (effacer le suffixe proposé), dépôt `wisal-front`, Build Type **Dockerfile** ; *Domains* vide ;
+   - **Application** `wisal-admin` : **App Name exactement `wisal-admin`**, dépôt `wisal-admin`, Dockerfile.
+3. Pour les deux Applications : *Advanced* → *Swarm Settings* → **Update Config** (texte du § 7.3) et limites mémoire (768 Mo site, 512 Mo admin).
+
+**Vérification** : les 3 services apparaissent dans le projet Wisal ; `wisal-doctor` les contrôle à l'étape 9 (section « Services » : « Application wisal-front : en ligne »).
+
+### Étape 8 — Coller les clés
+
+**Qui** : Marouane. **Temps** : 25 minutes.
+
+1. **Compose `wisal`** → onglet **Environment** : coller le contenu de `deploy/dokploy/env.exemple`, puis **en dessous** le **bloc 1** du fichier de secrets (les lignes du bas remplacent les valeurs d'exemple du haut) → Save.
+2. Dans ce même onglet, remplacer les clés tierces (où les obtenir : fin du fichier de secrets et § 8.1) :
+   - `RESEND_API_KEY` : Resend → *API Keys* → *Create* (permission **Sending access**, domaine `mail.wisal.ma`) ;
+   - `RESEND_WEBHOOK_SECRET` : Resend → *Webhooks* → *Add endpoint* `https://api.wisal.ma/api/webhooks/resend`, événements `email.*` → *Signing secret* ;
+   - `GOOGLE_CLIENT_ID`, `GOOGLE_MAPS_BROWSER_KEY`, `GOOGLE_PLACES_API_KEY` (et, dans Google Cloud, restriction de la clé serveur à **IP_DU_SERVEUR**) ;
+   - `CMI_CLIENT_ID`, `CMI_STORE_KEY` : identifiants de **test** du CMI s'ils sont arrivés (sinon vides : paiement par carte désactivé) ;
+   - `BACKUP_ALERT_EMAIL` : votre adresse.
+3. **Application `wisal-front`** → *Environment* : *Build-time Arguments* et variables du § 8.2, avec le **bloc 2** du fichier de secrets (mêmes `API_INTERNAL_TOKEN` et `REVALIDATE_TOKEN` que le Compose).
+4. **Application `wisal-admin`** → *Build-time Arguments* du § 8.3.
+5. Ranger le fichier de secrets (2 copies hors ligne faites à l'étape 1) puis le **supprimer** de l'ordinateur.
+
+**Vérification** : après le déploiement (étape 9), `bash ~/wisal-doctor.sh --seulement env,cmi,google` → ✔ « Variables obligatoires de l'API présentes », « Secrets internes tous différents », « API_INTERNAL_TOKEN identique dans le Compose et wisal-front », « Clé serveur Google : appel Places (New) réussi ».
+
+### Étape 9 — Premier déploiement et textes légaux
+
+**Qui** : Marouane ; Claude relit la sortie de `wisal-doctor`. **Temps** : 45 minutes (dont 15 à 25 min de construction).
+
+1. **Compose `wisal` → Deploy** (5 à 10 min ; ClamAV met jusqu'à 5 min à démarrer). Suivre l'onglet *Deployments*.
+2. **`wisal-front` → Deploy**, attendre « Done », puis **`wisal-admin` → Deploy** (un à la fois).
+3. Compose `wisal` → onglet *Docker* → conteneur `api` → *Terminal* (`sh`) :
+   ```sh
+   node dist/scripts/seed-legal.js                 # textes légaux FR + AR (version provisoire) → SEED_LEGAL_OK
+   node dist/scripts/create-super-admin.js --email prenom@wisal.ma --first Prénom --last Nom --phone 06XXXXXXXX
+   node dist/scripts/stockage-reprise.js --appliquer   # sans effet sur une base neuve, inoffensif (§ 1)
+   ```
+   Le mot de passe du super administrateur est demandé dans le terminal ; se connecter ensuite sur https://admin.wisal.ma et **activer la double authentification**.
+4. Ouvrir une fois https://wisal.ma et chaque rubrique (§ 9 point 6) : les pages pré-rendues se remplissent en une minute.
+
+**Vérification** (sur le serveur) : `bash ~/wisal-doctor.sh --sans-restic-check` → tout ✔ sauf la section « Sauvegardes » (« Aucune sauvegarde réussie à ce jour » : c'est l'étape 10). Coller la sortie à Claude en cas de ✘.
+
+### Étape 10 — Sauvegarde initiale et vérification finale
+
+**Qui** : Marouane ; Claude relit. **Temps** : 20 minutes.
+
+1. Compose `wisal` → *Docker* → conteneur `sauvegarde` → *Terminal* → `wisal-sauvegarde --verifier` → attendu « vérification d'intégrité : OK » et « 1 destination(s) externe(s) » (§ 13.3).
+2. Sur le serveur : `bash ~/wisal-doctor.sh --email-test votre@adresse` (envoie 2 e-mails de test réels via Resend : les vérifier dans la boîte principale).
+3. Depuis votre ordinateur : `bash deploy/wisal-doctor.sh --depuis-mon-poste https://wisal.ma` (le pare-feu netcup ne se voit que de l'extérieur).
+4. Panneau netcup SCP → **instantané** « J0 ».
+5. Vérifications manuelles restantes du § 10 : SSL Labs (A/A+), carte Google sans erreur dans la console, paiement CMI de test, publication d'une annonce avec photo, dépôt d'un CV (antivirus).
+
+**Vérification** : les deux `wisal-doctor` (serveur et poste) se terminent par **« WISAL PRÊT »**. Wisal est en ligne. Ensuite : passage du CMI en production (§ 8.6), sonde externe (§ 14), recette `test.wisal.ma` (§ 18), runner GitHub (§ 19), cases du § 17.
 
 ---
+
+# Annexe technique
+
+Sommaire : 1. Architecture · 2. Commander le serveur · 3. DNS Cloudflare · 4. Préparer le serveur · 5. Installer et sécuriser Dokploy · 6. Connecter GitHub · 7. Créer les services · 8. Variables à saisir · 9. Premier déploiement · 10. Vérifications J0 · 11. Publier un changement · 12. Retour arrière · 13. Sauvegardes et restauration · 14. Journaux, supervision, mises à jour · 15. Carte de secours et Photon · 16. Points à vérifier sur le serveur réel · 17. Recette (cases à cocher) · 18. Environnement de recette test.wisal.ma · 19. Runner GitHub Actions sur le serveur · 20. wisal-doctor · 21. Générer les secrets (dont Windows PowerShell) · Annexe A (ancienne voie Caddy)
 
 ## 1. Architecture
 
@@ -95,7 +298,7 @@ Cloudflare → wisal.ma → *DNS* → *Records* → *Add record*. **Proxy status
 | A | `admin` | IP_DU_SERVEUR | DNS only |
 | A | `media` | IP_DU_SERVEUR | DNS only |
 | A | `tiles` | IP_DU_SERVEUR | DNS only |
-| A | `deploy` | IP_DU_SERVEUR | DNS only (voir 5.4 pour l'option Cloudflare Access) |
+| A | `deploy` | IP_DU_SERVEUR | DNS only, puis **Proxied** une fois le panneau en HTTPS (Cloudflare Access, étape 6 du guide et 5.4) |
 | CAA | `@` | flags `0`, tag `issue`, value `letsencrypt.org` | — |
 
 Les enregistrements **Resend** (`resend._domainkey.mail`, `rsend.mail`, `send.mail`, `_dmarc`) sont en place depuis le 18/12 : ne pas y toucher. Pas d'enregistrement AAAA au départ (une IPv6 mal configurée fait échouer les certificats) ; on les ajoutera après vérification.
@@ -113,7 +316,7 @@ Le script **`deploy/bootstrap-ubuntu.sh`** (idempotent : on peut le relancer) fa
 - **fail2ban** (SSH, et récidivistes bannis une semaine) ; **mises à jour de sécurité automatiques** (unattended-upgrades) ;
 - Docker Engine depuis le dépôt officiel Docker ; swap 4 Go ; journaux limités ; dossiers `/srv/wisal/maps` (carte) et `/srv/wisal/externe` (sauvegardes) ;
 - avec `--dokploy` : installation **officielle** de Dokploy (`curl -sSL https://dokploy.com/install.sh | sh`, [documentation](https://docs.dokploy.com/docs/core/installation)) ; le script est d'abord téléchargé dans `/root/dokploy-install.sh` (lisible) puis exécuté ;
-- avec `--nfs-sauvegardes ADRESSE:/chemin` : montage de netcup **Storage Space** pour les sauvegardes (section 13.2).
+- avec `--nfs-sauvegardes ADRESSE:/chemin` : montage de netcup **Storage Space** pour les sauvegardes (section 13.2), en NFSv3 `nolock` comme le recommande netcup.
 
 Depuis votre ordinateur, dans le dossier du dépôt wisal-backend :
 
@@ -159,7 +362,7 @@ En cas de perte d'accès (domaine du panneau cassé) : `ssh wisal@IP_DU_SERVEUR`
 ### 5.4 Restreindre l'accès au panneau (choisir une option)
 
 - **Option A — adresse IP fixe** (bureau) : dans *Traefik File System* (section 7.4), fichier `dynamic/wisal.yml`, dupliquer le middleware `wisal-admin-ip` sous le nom `wisal-panneau-ip` avec vos adresses ; puis dans `dynamic/dokploy.yml`, ajouter `middlewares: [wisal-panneau-ip@file]` au routeur HTTPS du panneau. ⚠️ Dokploy peut réécrire `dokploy.yml` si l'on change le domaine du panneau : revérifier après un tel changement.
-- **Option B — Cloudflare Access** (si l'IP change souvent) : passer **uniquement** l'enregistrement `deploy` en « Proxied » (nuage orange) ; Cloudflare → SSL/TLS → **Full (strict)** (sans effet sur les enregistrements « DNS only ») ; Cloudflare **Zero Trust → Access → Applications → Self-hosted** : domaine `deploy.wisal.ma`, politique « Allow » limitée à l'e-mail de Marouane (code à usage unique par e-mail). Pour qu'on ne puisse pas contourner Access en visant directement l'IP du serveur, ajouter au routeur du panneau (dans `dokploy.yml`, comme l'option A) le middleware prêt à l'emploi **`wisal-panneau-cloudflare@file`** (plages IP officielles de Cloudflare). Si le déploiement automatique sur push est activé un jour, créer une seconde application Access « Bypass » pour le chemin `deploy.wisal.ma/api/deploy` (appels de GitHub).
+- **Option B — Cloudflare Access** (si l'IP change souvent) : passer **uniquement** l'enregistrement `deploy` en « Proxied » (nuage orange) ; Cloudflare → SSL/TLS → **Full (strict)** (sans effet sur les enregistrements « DNS only ») ; Cloudflare **Zero Trust → Access → Applications → Self-hosted** : domaine `deploy.wisal.ma`, politique « Allow » limitée à l'e-mail de Marouane (code à usage unique par e-mail). Pour qu'on ne puisse pas contourner Access en visant directement l'IP du serveur, ajouter au routeur du panneau (dans `dokploy.yml`, comme l'option A) le middleware prêt à l'emploi **`wisal-panneau-cloudflare@file`** (plages IP officielles de Cloudflare). Créer aussi une application Access **Bypass** (Include : Everyone) pour le chemin `deploy.wisal.ma/.well-known/acme-challenge/` : sinon Access bloque le renouvellement Let's Encrypt du panneau (vérifié par `wisal-doctor`, groupe `acces`). Cloudflare → SSL/TLS → Edge Certificates → **Always Use HTTPS : Off** pour la même raison. Si le déploiement automatique sur push est activé un jour, créer une autre application « Bypass » pour le chemin `deploy.wisal.ma/api/deploy` (appels de GitHub).
 - **Socle dans tous les cas** : 2FA, port 3000 fermé, mises à jour de Dokploy (section 14).
 
 ✅ https://deploy.wisal.ma demande mot de passe + code 2FA ; `http://IP_DU_SERVEUR:3000` ne répond pas depuis l'extérieur.
@@ -211,7 +414,7 @@ Liste d'IP de l'admin (facultative) : dans ce fichier, middleware `wisal-admin-i
 
 ## 8. Variables à saisir
 
-Règles : chaque **secret** se génère sur votre ordinateur avec `openssl rand -hex 32` (64 caractères), **un différent par variable**, et se colle directement dans Dokploy (jamais dans un e-mail, un chat, un ticket ou un fichier du dépôt). Modèle complet à copier-coller, avec des valeurs factices à remplacer : [`deploy/dokploy/env.exemple`](../deploy/dokploy/env.exemple). Après toute modification d'une variable : **Deploy** du service concerné.
+Règles : chaque **secret** se génère sur votre ordinateur, **un différent par variable** — le plus simple : `bash deploy/generer-secrets.sh` (§ 21), qui les produit tous (64 caractères hexadécimaux, équivalent de `openssl rand -hex 32`) — et se colle directement dans Dokploy (jamais dans un e-mail, un chat, un ticket ou un fichier du dépôt). Modèle complet à copier-coller, avec des valeurs factices à remplacer : [`deploy/dokploy/env.exemple`](../deploy/dokploy/env.exemple). Après toute modification d'une variable : **Deploy** du service concerné.
 
 ### 8.1 Compose « wisal » → onglet Environment
 
@@ -247,6 +450,9 @@ Règles : chaque **secret** se génère sur votre ordinateur avec `openssl rand 
 | `BACKUP_RETENTION_DAYS` / `BACKUP_REMOTE_RETENTION_DAYS` | ancien format age seulement : jours avant effacement des anciennes archives sur le serveur / à l'extérieur (13.8) | | `14` / `60` |
 | `BACKUP_ALERT_EMAIL` | destinataire des alertes d'échec de sauvegarde | adresse de Marouane | `alertes@exemple.ma` |
 | `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION`, `BACKUP_S3_BUCKET`, `BACKUP_S3_PREFIX`, `BACKUP_S3_ACCESS_KEY`, `BACKUP_S3_SECRET_KEY` | stockage externe S3 compatible | console du fournisseur choisi (section 13.2) ; clé limitée à ce seul bucket | `https://s3.exemple-fournisseur.eu`, `wisal-sauvegardes`… |
+| `EMAIL_REDIRECT_TO` | **recette seulement** : tous les e-mails vers cette adresse (objet « [Recette → destinataire d'origine] ») ; **vide en production** (`wisal-doctor` le signale sinon) | votre adresse (§ 18) | vide |
+| `DEMO_DATA_ALLOWED` | **recette seulement** : autorise `seed-demo-client` (toujours refusé sur l'adresse wisal.ma) | `true` en recette | `false` |
+| `WISAL_SUFFIXE`, `WEB_URL`, `ADMIN_URL`, `API_PUBLIC_URL`, `MEDIA_PUBLIC_URL` | **recette seulement** : suffixe `-test` des images et alias réseau, adresses publiques à un seul niveau ; en production, ne pas les saisir (adresses déduites de `WISAL_DOMAIN`) | `deploy/dokploy/recette/env.exemple` | (absentes) |
 | `COMPOSE_PROFILES` | démarre Photon (adresses de secours) | `secours`, une fois l'index importé (section 15) ; absente sinon | (absente) |
 | `GEOCODER_PROVIDER`, `GEOCODER_LANGUAGES`, `PHOTON_VERSION`, `PHOTON_JAVA_OPTS`, `PHOTON_MEMORY_LIMIT` | réglages Photon | valeurs de `env.exemple` | |
 
@@ -345,6 +551,7 @@ URLs à déclarer si la banque les demande : `https://api.wisal.ma/api/payments/
 | 19 | Webhook Resend | Resend → *Webhooks* → l'adresse `https://api.wisal.ma/api/webhooks/resend` → onglet des livraisons ; puis Admin → E-mails → journal : le code de l'inscription test (J0 n° 10) | livraisons en **2xx** (jamais 401/503 : secret `RESEND_WEBHOOK_SECRET` absent ou faux) ; statut de l'e-mail « Délivré » (et non « Envoyé » indéfiniment) |
 | 20 | Pages pré-rendues | ouvrir l'accueil et chaque rubrique (étape 6 de la section 9) | contenu affiché (annonces, textes), jamais une page vide |
 | 21 | Plan du site | https://wisal.ma/sitemaps/pages.xml | aucune adresse `/rubrique-…` ; chaque adresse répond 200 |
+| 22 | Contrôle automatique | `bash ~/wisal-doctor.sh --email-test votre@adresse` (serveur) et `bash deploy/wisal-doctor.sh --depuis-mon-poste https://wisal.ma` (ordinateur), § 20 | **WISAL PRÊT** aux deux |
 
 ## 11. Publier un changement (demande du client)
 
@@ -419,7 +626,7 @@ Aucun des trois outils (restic, Borg, Kopia) ne sait chiffrer avec une clé publ
 
 ### 13.1 Mot de passe du dépôt (J0, une fois, sur votre ordinateur)
 
-1. Générer un mot de passe fort (ou laisser le gestionnaire de mots de passe le générer : 40 caractères au moins) :
+1. Générer un mot de passe fort : il est déjà dans le fichier produit par `deploy/generer-secrets.sh` (§ 21, 48 caractères) ; sinon (ou laisser le gestionnaire de mots de passe le générer : 40 caractères au moins) :
    ```bash
    openssl rand -base64 33
    ```
@@ -431,7 +638,7 @@ Aucun des trois outils (restic, Borg, Kopia) ne sait chiffrer avec une clé publ
 
 Dokploy n'envoie ses propres sauvegardes que vers un stockage **S3** ([Database Backups](https://docs.dokploy.com/docs/core/databases/backups), [Volume Backups](https://docs.dokploy.com/docs/core/volume-backups)) ; netcup **Storage Space** ne parle que **NFS** ([netcup — Storage Space](https://netcup.com/en/server/storage-space)). Notre service de sauvegarde accepte les deux (chacun reçoit son propre dépôt restic, avec le même mot de passe) :
 
-- **netcup Storage Space** (validé le 17/12, 250 Go à 5 €/mois) : dans le panneau netcup, autoriser l'IP du serveur et relever l'adresse NFS ; sur le serveur, `sudo bash /root/bootstrap-ubuntu.sh --nfs-sauvegardes ADRESSE:/chemin`, puis **Deploy** du Compose (le montage doit exister au démarrage du conteneur). Un fichier témoin `.wisal-externe` garantit qu'on n'écrit jamais sur le disque local en croyant écrire à l'extérieur. Dépôt : `/externe/wisal-restic` (sur l'hôte : `/srv/wisal/externe/wisal-restic`).
+- **netcup Storage Space** (validé le 17/12, 250 Go à 5 €/mois) : panneau client **CCP** → *Products* → loupe du serveur → onglet **Storage** : activer l'IP principale du serveur et relever l'adresse NFS ([aide netcup](https://helpcenter.netcup.com/en/wiki/server/storagespace-usage)) ; sur le serveur, `sudo bash /root/bootstrap-ubuntu.sh --nfs-sauvegardes ADRESSE:/chemin`, puis **Deploy** du Compose (le montage doit exister au démarrage du conteneur). Un fichier témoin `.wisal-externe` garantit qu'on n'écrit jamais sur le disque local en croyant écrire à l'extérieur. Dépôt : `/externe/wisal-restic` (sur l'hôte : `/srv/wisal/externe/wisal-restic`).
 - **S3 compatible (seconde copie conseillée)** : un fournisseur européen indépendant de netcup (Backblaze B2 région EU, Scaleway, OVHcloud, Cloudflare R2…). Créer un bucket privé `wisal-sauvegardes` et une clé limitée à ce bucket, puis renseigner les variables `BACKUP_S3_*` (dépôt `BACKUP_S3_PREFIX-restic` dans le bucket). Avantages : une suspension du compte netcup n'emporte pas les sauvegardes ; le **verrouillage d'objets** du fournisseur (Object Lock) protège contre l'effacement par un attaquant ; la même destination sert à la **sauvegarde du panneau Dokploy** ([documentation](https://docs.dokploy.com/docs/core/backups)). Vérifier le pays de stockage pour la CNDP.
 
 Sans aucune destination externe, la sauvegarde va dans un dépôt de secours sur le serveur (`/sauvegardes/depot-local`), sort en code 3 et alerte : à corriger.
@@ -530,13 +737,146 @@ Validés hors serveur : syntaxe et contenu du compose (`docker compose config`),
 - [ ] Journal de l'API : ligne `authz-sync` ; super admin créé avec 2FA ; pas d'« Accès refusé »
 - [ ] `wisal.yml` installé ; 6 certificats délivrés
 - [ ] Textes légaux publiés par `seed-legal` (version provisoire, FR + AR), relecture juridique demandée
-- [ ] Vérifications J0 1 à 21 passées (SSL Labs A/A+, Resend, carte Google, CMI test, sauvegarde externe, restauration)
+- [ ] `wisal-doctor` : **WISAL PRÊT** sur le serveur et depuis l'ordinateur (§ 20)
+- [ ] Vérifications J0 1 à 22 passées (SSL Labs A/A+, Resend, carte Google, CMI test, sauvegarde externe, restauration)
 - [ ] Restriction IP ajoutée à la clé Google « serveur »
 - [ ] Mot de passe des sauvegardes (`BACKUP_RESTIC_PASSWORD`) en 2 copies hors ligne ; `wisal-sauvegarde --verifier` réussi ; sauvegarde du panneau Dokploy configurée (si S3)
 - [ ] Sonde externe et alerte disque
 - [ ] Déclaration CNDP (transfert vers l'Allemagne) ; pages légales validées par le conseil (bandeau « version provisoire » retiré)
 - [ ] Paiement CMI passé en production (section 8.6) : paiement réel puis remboursement
 - [ ] Durée de conservation du journal des e-mails validée par le conseil (Paramètres → `emails.retentionMonths`, 12 mois par défaut)
+
+## 18. Environnement de recette test.wisal.ma
+
+Une copie de Wisal **sur le même serveur**, pour tester une version (ou une branche) avec des données d'exemple avant de la publier. Fichiers : `deploy/dokploy/recette/` (`env.exemple`, `README.md`) et `deploy/dokploy/traefik/wisal-recette.yml`. Le Compose est **le même fichier** que la production (`deploy/dokploy/docker-compose.yml`) : seules les variables changent, donc la recette teste exactement ce qui partira en production.
+
+| | Production | Recette |
+|---|---|---|
+| Services Dokploy | Compose `wisal`, Applications `wisal-front`, `wisal-admin` | Compose `wisal-recette`, Applications `wisal-front-test`, `wisal-admin-test` |
+| Adresses | wisal.ma, admin., api., media., tiles. | test.wisal.ma, admin-test., api-test., media-test. |
+| Base, Redis, fichiers | volumes du projet `wisal` | volumes **séparés** (autre projet Compose) |
+| Alias réseau / images | `wisal-api`, `wisal-statique`, `…:dokploy` | `wisal-api-test`, `wisal-statique-test`, `…:dokploy-test` (`WISAL_SUFFIXE=-test`) |
+| E-mails | vrais destinataires | **tous** vers `EMAIL_REDIRECT_TO`, objet « [Recette → adresse d'origine] » |
+| Données | réelles | **d'exemple** (`DEMO_DATA_ALLOWED=true`), supprimables en un clic |
+| Paiement CMI | test puis production | **test uniquement** |
+| Indexation | indexé | `X-Robots-Tag: noindex` sur tous les noms |
+| Accès | public | **Cloudflare Access** sur test. et admin-test. ; api-test. et media-test. publics (appelés par le navigateur) |
+| Connexion Google | active | désactivée (`GOOGLE_CLIENT_ID` vide) |
+| Sauvegardes | `/srv/wisal/externe/wisal-restic`, 7/4/6 | `/srv/wisal/externe/recette/wisal-restic`, 3/2/1 |
+
+**Pourquoi des noms à un seul niveau** (`api-test.wisal.ma` et non `api.test.wisal.ma`) : le certificat gratuit de Cloudflare couvre `*.wisal.ma`, pas `*.test.wisal.ma`. **Pourquoi l'API de recette reste publique** : le navigateur l'appelle depuis test.wisal.ma ; une page protégée par Access ne peut pas appeler une API protégée par Access sans session ouverte sur chaque nom. Elle ne contient que des données d'exemple, et un inconnu ne peut pas activer de compte : les codes de confirmation partent tous vers `EMAIL_REDIRECT_TO`.
+
+**Mise en place** (Marouane, 45 min, une fois la production en ligne) :
+1. Secrets : `bash deploy/generer-secrets.sh --recette` (valeurs **différentes** de la production).
+2. Cloudflare → DNS : A `test`, `admin-test`, `api-test`, `media-test` → IP_DU_SERVEUR, **DNS only** au départ.
+3. Sur le serveur : `sudo install -d -o 1000 -g 1000 /srv/wisal/externe/recette && sudo touch /srv/wisal/externe/recette/.wisal-externe` (dépôt de sauvegarde séparé sur le Storage Space).
+4. Dokploy → projet Wisal → **Compose `wisal-recette`** : même dépôt et même Compose Path que `wisal` (branche `main`, ou la branche à tester) ; *Environment* : contenu de `deploy/dokploy/recette/env.exemple` puis, en dessous, le bloc 1 du fichier de secrets de recette ; `EMAIL_REDIRECT_TO` = votre adresse ; identifiants CMI **de test** ; clé Resend (la même que la production : quota partagé de 100 e-mails/jour en offre gratuite).
+5. **Applications `wisal-front-test`** et **`wisal-admin-test`** (App Names exacts), comme § 7.2–7.3, avec les Build-time Arguments `NEXT_PUBLIC_API_URL=https://api-test.wisal.ma`, `NEXT_PUBLIC_SITE_URL=https://test.wisal.ma`, `NEXT_PUBLIC_MEDIA_URL=https://media-test.wisal.ma` ; pour le site, *Environment* : `API_INTERNAL_URL=http://wisal-api-test:4000` + bloc 2 du fichier de secrets de recette.
+6. *Traefik File System* → `dynamic/wisal-recette.yml` ← contenu de `deploy/dokploy/traefik/wisal-recette.yml`.
+7. Deploy : `wisal-recette`, puis `wisal-front-test`, puis `wisal-admin-test`. Terminal du conteneur `api` de la recette :
+   ```sh
+   node dist/scripts/seed-legal.js
+   node dist/scripts/seed-demo-client.js       # données d'exemple (3 à 5 par catégorie, badge « Exemple »)
+   cat /tmp/comptes-demo.txt && rm /tmp/comptes-demo.txt   # comptes de démonstration : les noter dans le gestionnaire de mots de passe
+   node dist/scripts/create-super-admin.js --email prenom@wisal.ma --first Prénom --last Nom --phone 06XXXXXXXX
+   ```
+8. Une fois les 4 certificats obtenus (1 à 2 min) : DNS → `test` et `admin-test` en **Proxied** ; Zero Trust → Access → application *Self-hosted* « Recette Wisal » avec les **deux** domaines `test.wisal.ma` et `admin-test.wisal.ma`, politique Allow (vos adresses e-mail) ; plus une application **Bypass** « Renouvellement recette » sur les chemins `.well-known/acme-challenge/` de ces deux domaines (comme à l'étape 6).
+9. Vérification : sur le serveur `bash ~/wisal-doctor.sh --recette`, depuis l'ordinateur `bash deploy/wisal-doctor.sh --depuis-mon-poste https://test.wisal.ma` → **WISAL PRÊT**.
+
+**Utilisation** : tester une branche = Dokploy → `wisal-recette` (et/ou `wisal-front-test`) → *General* → branche → Deploy. Vider les données d'exemple : Admin de recette → bouton « Supprimer les données d'exemple » (ou `node dist/scripts/seed-demo-client.js --supprimer`). **Mémoire** : la recette ajoute environ 5 Go (ClamAV compris) ; l'arrêter (Dokploy → *Stop* sur les 3 services) en dehors des séances de test. Ne jamais copier la base de production dans la recette (loi 09-08 : données personnelles).
+
+## 19. Runner GitHub Actions sur le serveur
+
+Quand les minutes GitHub Actions sont épuisées (limite de 2 000 min/mois), la CI peut tourner **sur le serveur Wisal** grâce à un runner auto-hébergé, gratuit. Par défaut **rien ne change** : les workflows des 3 dépôts restent sur les machines de GitHub tant que la variable de dépôt `RUNNER` ne vaut pas `self-hosted`.
+
+**Installation** (Marouane, 10 min par dépôt) :
+1. Copier le script : `scp deploy/installer-runner-github.sh wisal@IP_DU_SERVEUR:~/`, puis `ssh wisal@IP_DU_SERVEUR`.
+2. GitHub → `bicher20/wisal-backend` → *Settings* → *Actions* → *Runners* → **New self-hosted runner** → Linux → copier la valeur qui suit `--token` dans la commande `./config.sh` affichée (valable 1 heure, à usage unique).
+3. `sudo bash ~/installer-runner-github.sh --depot wisal-backend` → coller le jeton quand il est demandé (il ne s'affiche pas).
+4. GitHub → même dépôt → *Settings* → *Secrets and variables* → *Actions* → onglet **Variables** → *New repository variable* : `RUNNER` = `self-hosted`.
+5. Recommencer 2 à 4 pour `wisal-front` puis `wisal-admin` (un runner par dépôt : les dépôts sont sous un compte personnel, qui n'a pas de runners partagés).
+Retour aux machines de GitHub : supprimer la variable `RUNNER` (immédiat). Désinstaller : `sudo bash installer-runner-github.sh --depot … --desinstaller`. Suivi : `sudo journalctl -u github-runner-wisal-backend -f`.
+
+**Ce que fait le script** : utilisateur dédié `github-runner` **sans sudo et hors du groupe docker** ; **Docker « rootless »** propre à cet utilisateur (profil AppArmor requis par Ubuntu 24.04) ; outils des tests préinstallés (ffmpeg, qpdf, poppler, jq, shellcheck, PyYAML) puisque le runner n'a pas sudo ; runner officiel **v2.338.0** vérifié par **empreinte SHA-256** (il se met ensuite à jour seul, depuis GitHub) ; service systemd `github-runner-<dépôt>` durci (`NoNewPrivileges`, `ProtectSystem=full`, `PrivateTmp`) et **plafonné** (6 Go de mémoire, 4 cœurs sur 8, priorité basse) — même plafond pour les conteneurs de test ; **nettoyage** de l'espace de travail, des conteneurs et volumes de test **avant et après chaque tâche**.
+
+**Choix de sécurité** :
+- **Groupe docker refusé** : il vaut un accès root à la machine ; le runner exécute le code des dépôts, il aurait donc la main sur les conteneurs et les données de production. Le Docker rootless du runner ne voit pas ceux de Dokploy.
+- **Dépôts privés seulement** : le script refuse un dépôt public (vérifié auprès de GitHub). Les **PR venant d'un fork** ne tournent jamais sur le serveur (condition dans `runs-on` des workflows) et GitHub ne lance pas de workflow de fork sur un dépôt privé sans réglage explicite (*Settings* → *Actions* → « Fork pull request workflows » : laisser désactivé).
+- **Charge** : la CI de l'API (tests sur PostgreSQL et Redis, ~10 min) passe sous le plafond ; éviter de lancer une CI pendant un pic de trafic ou un Deploy. En cas de doute : supprimer la variable `RUNNER`.
+
+**Dans les workflows** (`.github/workflows/ci.yml` des 3 dépôts, `email-test.yml`) :
+```yaml
+runs-on: ${{ vars.RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","wisal"]') || 'ubuntu-latest' }}
+```
+L'étape `sudo apt-get install ffmpeg qpdf poppler-utils` ne s'exécute que sur les machines de GitHub (`if: runner.environment == 'github-hosted'`). Contrôles : `bash deploy/dokploy/tests/tester-runner.sh` (simulation, unité systemd, nettoyage réel, workflows) → `RUNNER_TEST_OK`.
+
+## 20. wisal-doctor : vérification automatique
+
+`deploy/wisal-doctor.sh` vérifie l'installation et dit, pour chaque problème, quoi corriger. Aucune valeur secrète n'est affichée (présence, longueur, cohérence seulement) : sa sortie peut être collée à Claude.
+
+| Commande | Où | Vérifie |
+|---|---|---|
+| `bash deploy/wisal-doctor.sh --depuis-mon-poste https://wisal.ma` | votre ordinateur (Terminal, Git Bash) | ce qui se voit d'Internet |
+| `bash ~/wisal-doctor.sh` | serveur (utilisateur `wisal`) | tout |
+| `… --recette` / `--depuis-mon-poste https://test.wisal.ma` | | l'environnement de recette |
+| `… --email-test adresse` | serveur | + envoi réel de 2 e-mails de test |
+| `… --seulement dns,mail` | | seulement ces groupes |
+| `… --ip IP_DU_SERVEUR` | ordinateur | IP de référence (sinon déduite du DNS de api.) |
+| `… --sans-restic-check` | serveur | saute `restic check` (quelques minutes) |
+
+| Groupe | Contrôles |
+|---|---|
+| `dns` | A des 7 noms vers l'IP du serveur ; nuage gris attendu sauf `deploy` (orange, Access) ; AAAA signalé ; CAA `letsencrypt.org` |
+| `mail` | DKIM, SPF, MX de retour, DMARC de `mail.wisal.ma` ; webhook Resend joignable et protégé (requête non signée refusée) ; sur le serveur, **événement signé avec le vrai secret accepté** (204) ; `--email-test` |
+| `tls` | certificat valide, nom, expiration (< 21 j : ⚠, < 7 j : ✘), émetteur attendu |
+| `entetes` | HSTS ≥ 1 an, nosniff, Referrer-Policy, protection des cadres, CSP, site indexable, admin et recette non indexés, HTTP → HTTPS, www → nu, `/api/revalidate` en 403 |
+| `ports` | depuis le poste : 3000, 3200, 4000, 5432, 6379, 8080–8082, 3310, 2322, 9000 fermés (témoin : 443 ouvert) ; sur le serveur : aucune écoute publique, port 3000 du panneau désactivé |
+| `acces` | Cloudflare Access actif, **non contournable** par l'IP, chemin ACME non bloqué |
+| `api` | `/health` (base, Redis), carte de secours (facultative) |
+| `services` | santé de postgres, redis, openfga, clamav, api, worker, statique, sauvegarde (+ photon si activé) ; PING Redis, `pg_isready`, sonde OpenFGA, ClamAV ; applications site et admin en ligne |
+| `env` | variables obligatoires présentes, ni d'exemple ni trop courtes, toutes différentes ; jetons identiques Compose ↔ site ; mot de passe restic ; `EMAIL_REDIRECT_TO`/`DEMO_DATA_ALLOWED` interdits en production, obligatoires en recette |
+| `cmi` | configuré ou non, mode test/production cohérent avec la passerelle ; jamais en production dans la recette |
+| `google` | appel réel Places (New) avec la clé serveur **depuis l'IP du serveur** (la clé ne sort pas du conteneur) ; IP non autorisée ou API non activée expliquées |
+| `sauvegarde` | Storage Space monté et marqué, dernière réussite < 26 h, `restic check` |
+| `systeme` | disque (⚠ 80 %, ✘ 90 %), mises à jour de sécurité automatiques et en attente, redémarrage requis, ufw, fail2ban |
+
+Codes de sortie : 0 = **WISAL PRÊT**, 1 = points à corriger, 2 = mauvaise utilisation. Sans `dig`, le DNS est lu par DNS sur HTTPS (Cloudflare) ; sans `nc`, les ports sont testés par bash. Tests : `bash deploy/dokploy/tests/tester-doctor.sh` (fonctions réelles sur serveur HTTP et certificats locaux, installation simulée tout verte puis chaque panne seule, aucune fuite de secret) → `DOCTOR_TEST_OK`.
+
+**Claude et wisal-doctor** : Claude peut lancer lui-même le mode `--depuis-mon-poste` si son accès réseau autorise `wisal.ma` et ses sous-domaines (réglage des domaines autorisés de Claude) ; sinon Marouane colle la sortie.
+
+## 21. Générer les secrets (macOS, Linux, Windows)
+
+`deploy/generer-secrets.sh` (macOS, Linux, Git Bash sous Windows) écrit `wisal-secrets-AAAA-MM-JJ.env` (droits 600) : 7 secrets de 64 caractères hexadécimaux (256 bits) — `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `OPENFGA_PRESHARED_KEY`, `JWT_SECRET`, `TOKEN_PEPPER`, `API_INTERNAL_TOKEN`, `REVALIDATE_TOKEN` — et `BACKUP_RESTIC_PASSWORD` (48 lettres et chiffres), en deux blocs prêts à coller (Compose, puis site). Aucun accès réseau ; jamais d'écrasement ; `--recette` pour la recette ; `--dossier CHEMIN` pour choisir le dossier. Les clés tierces (Resend, Google, CMI) ne se génèrent pas : le fichier dit où les obtenir. Tests : `bash deploy/dokploy/tests/tester-secrets.sh` → `SECRETS_TEST_OK`.
+
+**Windows sans Git Bash** — PowerShell (Windows PowerShell 5.1 ou PowerShell 7), coller ce bloc entier :
+```powershell
+$ErrorActionPreference = 'Stop'
+$rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+function Hex32 { $b = New-Object byte[] 32; $rng.GetBytes($b); -join ($b | ForEach-Object { $_.ToString('x2') }) }
+function MotDePasse { $c = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'; $s = ''; $b = New-Object byte[] 1
+  while ($s.Length -lt 48) { $rng.GetBytes($b); if ($b[0] -lt 248) { $s += $c[$b[0] % 62] } }; $s }
+$f = Join-Path $HOME ("Documents\wisal-secrets-{0}.env" -f (Get-Date -Format 'yyyy-MM-dd'))
+if (Test-Path $f) { throw "Le fichier $f existe déjà : il n'est jamais écrasé." }
+$api = Hex32; $rev = Hex32
+@"
+# Wisal — secrets internes PRODUCTION. 2 copies HORS LIGNE. Ne jamais envoyer par e-mail ni chat.
+# BLOC 1 — Dokploy → Compose « wisal » → Environment
+POSTGRES_PASSWORD=$(Hex32)
+REDIS_PASSWORD=$(Hex32)
+OPENFGA_PRESHARED_KEY=$(Hex32)
+JWT_SECRET=$(Hex32)
+TOKEN_PEPPER=$(Hex32)
+API_INTERNAL_TOKEN=$api
+REVALIDATE_TOKEN=$rev
+BACKUP_RESTIC_PASSWORD=$(MotDePasse)
+# BLOC 2 — Dokploy → Application « wisal-front » → Environment
+API_INTERNAL_TOKEN=$api
+REVALIDATE_TOKEN=$rev
+"@ | Set-Content -Path $f -Encoding UTF8
+icacls $f /inheritance:r /grant:r "$($env:USERNAME):F" | Out-Null
+Write-Host "Secrets générés dans $f (accessible à vous seul). Faites 2 copies hors ligne."
+```
+Même contenu que le script bash (générateur cryptographique du système, mot de passe sans biais par rejet des octets ≥ 248), droits limités à votre compte par `icacls`. Pour la recette, remplacer `wisal-secrets` par `wisal-recette-secrets`, « wisal » par « wisal-recette » et « wisal-front » par « wisal-front-test ».
 
 ## Annexe A — Ancienne voie Docker Compose + Caddy (secours, non utilisée en production)
 
