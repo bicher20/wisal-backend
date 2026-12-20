@@ -240,9 +240,11 @@ Règles : chaque **secret** se génère sur votre ordinateur avec `openssl rand 
 | `CMI_GATEWAY_URL` | passerelle CMI | test : `https://testpayment.cmi.co.ma/fim/est3Dgate` ; production : URL fournie par le CMI (allmedicaldental.ma utilise `https://attijari-payment.cmi.co.ma/fim/est3Dgate`, banque Attijariwafa) | (test) |
 | `CMI_TEST_MODE` | mode test | `true` jusqu'à la validation par le CMI | `true` |
 | `CMI_CALLBACK_RESPONSE` | réponse au rappel du CMI | `POSTAUTH` ou `APPROVED` selon le contrat | `POSTAUTH` |
-| `BACKUP_AGE_RECIPIENTS` | **clé publique** de chiffrement des sauvegardes (`age1…`) | section 13.1 ; **jamais la clé privée** | `age1factice…` |
+| `BACKUP_RESTIC_PASSWORD` | mot de passe du dépôt de sauvegardes (chiffrement) | généré par Marouane (section 13.1), **2 copies hors ligne** ; 24 caractères au moins | `FACTICE_…` (refusé) |
 | `BACKUP_TIME_UTC` | heure de la sauvegarde (UTC) | | `03:30` |
-| `BACKUP_RETENTION_DAYS` / `BACKUP_REMOTE_RETENTION_DAYS` | jours conservés sur le serveur / à l'extérieur | | `14` / `60` |
+| `BACKUP_KEEP_DAILY` / `BACKUP_KEEP_WEEKLY` / `BACKUP_KEEP_MONTHLY` | rotation GFS : sauvegardes quotidiennes, hebdomadaires, mensuelles gardées | | `7` / `4` / `6` |
+| `BACKUP_CHECK_WEEKDAY`, `BACKUP_CHECK_SUBSET`, `BACKUP_SAMPLE_FILES` | vérification d'intégrité : jour (1 = lundi … 7 = dimanche), part des données relue, fichiers restaurés pour test | | `7`, `5%`, `20` |
+| `BACKUP_RETENTION_DAYS` / `BACKUP_REMOTE_RETENTION_DAYS` | ancien format age seulement : jours avant effacement des anciennes archives sur le serveur / à l'extérieur (13.8) | | `14` / `60` |
 | `BACKUP_ALERT_EMAIL` | destinataire des alertes d'échec de sauvegarde | adresse de Marouane | `alertes@exemple.ma` |
 | `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION`, `BACKUP_S3_BUCKET`, `BACKUP_S3_PREFIX`, `BACKUP_S3_ACCESS_KEY`, `BACKUP_S3_SECRET_KEY` | stockage externe S3 compatible | console du fournisseur choisi (section 13.2) ; clé limitée à ce seul bucket | `https://s3.exemple-fournisseur.eu`, `wisal-sauvegardes`… |
 | `COMPOSE_PROFILES` | démarre Photon (adresses de secours) | `secours`, une fois l'index importé (section 15) ; absente sinon | (absente) |
@@ -336,7 +338,7 @@ URLs à déclarer si la banque les demande : `https://api.wisal.ma/api/payments/
 | 12 | Paiement CMI (test) | acheter un pack de crédits avec une **carte de test fournie par le CMI** | retour « paiement accepté », crédits ajoutés, paiement « payé » dans l'admin |
 | 13 | Fichiers | publier une annonce test avec photo, la valider dans l'admin | photo servie par `https://media.wisal.ma/…` |
 | 14 | Antivirus | déposer un CV (PDF) dans Career | accepté ; journal de l'API sans erreur ClamAV |
-| 15 | Sauvegarde | `wisal-sauvegarde` dans le conteneur `sauvegarde` | « terminée … 1 copie(s) externe(s) » ; fichiers `.age` visibles à l'extérieur |
+| 15 | Sauvegarde | `wisal-sauvegarde --verifier` dans le conteneur `sauvegarde` | « vérification d'intégrité : OK » puis « terminée … 1 destination(s) externe(s) » ; dossier `wisal-restic` visible sur le Storage Space |
 | 16 | Panneau | https://deploy.wisal.ma | mot de passe + 2FA ; `http://IP_DU_SERVEUR:3000` injoignable |
 | 17 | Restauration | section 13.4, variante « base temporaire » | comptes de lignes identiques |
 | 18 | Textes légaux | https://wisal.ma/conditions, /confidentialite, /cgv, /mentions-legales, /cookies et /ar/conditions | texte affiché avec le bandeau « Version provisoire — en cours de validation juridique » (pas « Page en cours de validation ») ; liens de l'inscription et de la commande Fournitures vers ces pages |
@@ -370,65 +372,124 @@ Option : activer **Autodeploy** sur wisal-front / wisal-admin pour qu'un push su
 
 ## 13. Sauvegardes et restauration
 
+> Depuis le 20/12/2026 (#65) : sauvegardes **incrémentales et dédupliquées** avec [restic](https://restic.net) à la place d'une archive age complète chaque nuit. Choix, comparatif et gain d'espace : 13.0.
+
 Le service **`sauvegarde`** du Compose fait chaque nuit (`BACKUP_TIME_UTC`, 03:30 UTC par défaut) :
-1. `pg_dump` des bases `wisal` et `openfga`, archive des fichiers (photos et documents privés) **sans** ce qui se régénère ou ne sert plus : vignettes `*-sm.webp` (recréées après restauration, 13.4 étape 7), écritures interrompues `*.tmp-*`, dossier `quarantaine/` (fichiers orphelins en attente d'effacement) ; compression gzip rapide (`-1`) car photos, vidéos et PDF sont déjà compressés ;
-2. vérification de chaque archive (`pg_restore --list`, `gzip -t`) ;
-3. **chiffrement age** vers la clé publique `BACKUP_AGE_RECIPIENTS`, suppression immédiate de la version en clair ; empreintes `SHA256SUMS` ;
-4. copie **hors du serveur** (S3 compatible et/ou netcup Storage Space), puis contrôle de la copie ;
-5. rotation : 14 jours sur le serveur, 60 jours à l'extérieur (réglables) ;
-6. en cas d'échec : e-mail à `BACKUP_ALERT_EMAIL`, et service « unhealthy » dans Dokploy si aucune sauvegarde complète depuis 26 h (y compris quand **aucune** copie externe n'est configurée) ;
-7. double contrôle par l'application : chaque jour à 9 h 10, le worker lit le fichier témoin `/sauvegardes/.derniere-reussite` (variable `BACKUP_STATUS_FILE`, imposée par le compose) et alerte l'équipe (centre de notifications + e-mail, catégorie « Alertes de sauvegarde » de Paramètres → Notifications) si la dernière réussite a plus de 26 h (réglable dans Admin → Automatisations → « Contrôle des sauvegardes »). Ce contrôle ne dépend pas de `BACKUP_ALERT_EMAIL` et prévient aussi si le service de sauvegarde s'est arrêté.
+1. `pg_dump` **cohérent** (instantané transactionnel, format personnalisé) des bases `wisal` et `openfga`, vérifié par `pg_restore --list` ;
+2. **une photographie restic** (« snapshot ») qui contient ces vidages et les fichiers (photos et documents privés) **sans** ce qui se régénère ou ne sert plus : vignettes `*-sm.webp` (recréées après restauration, 13.4 étape 6), écritures interrompues `*.tmp-*`, dossier `quarantaine/`. Seuls les **morceaux nouveaux** partent : une photo déjà sauvegardée n'est jamais recopiée, une base qui a peu changé n'ajoute que quelques Mo. Tout est **chiffré** (AES-256, authentifié) et compressé avant d'être écrit ; aucun vidage en clair ne reste sur le serveur ;
+3. **relecture quotidienne** : chaque base est déchiffrée depuis le dépôt et relue entièrement (`pg_restore`) ;
+4. **rotation GFS** : 7 quotidiennes, 4 hebdomadaires, 6 mensuelles (`BACKUP_KEEP_DAILY`, `BACKUP_KEEP_WEEKLY`, `BACKUP_KEEP_MONTHLY`), puis récupération de la place libérée (`prune`) ;
+5. **vérification d'intégrité hebdomadaire** (`BACKUP_CHECK_WEEKDAY`, 7 = dimanche) : `restic check` (structure) + relecture de `BACKUP_CHECK_SUBSET` (5 %) des données, différente chaque semaine, + **restauration test** de `BACKUP_SAMPLE_FILES` (20) fichiers tirés au hasard, comparés octet par octet aux originaux ;
+6. **journal** lisible `/sauvegardes/journal.log` (5 000 dernières lignes : fichiers nouveaux/modifiés, volume ajouté, photographies gardées, vérifications) ;
+7. en cas d'échec : e-mail à `BACKUP_ALERT_EMAIL`, et service « unhealthy » dans Dokploy si aucune sauvegarde complète depuis 26 h (y compris quand **aucune** destination externe n'est configurée) ;
+8. double contrôle par l'application : chaque jour à 9 h 10, le worker lit le fichier témoin `/sauvegardes/.derniere-reussite` (variable `BACKUP_STATUS_FILE`, imposée par le compose) et alerte l'équipe (centre de notifications + e-mail, catégorie « Alertes de sauvegarde » de Paramètres → Notifications) si la dernière réussite a plus de 26 h (réglable dans Admin → Automatisations → « Contrôle des sauvegardes »). Le témoin n'est écrit que si **toutes** les étapes ont réussi (vérification hebdomadaire comprise) et qu'au moins une destination est hors du serveur.
 
-Sauvegarde et restauration sont testées automatiquement (vraie base PostgreSQL, vrai age, restauration complète des bases et des fichiers) : `deploy/dokploy/tests/tester-sauvegarde.sh`.
+Sauvegarde et restauration sont testées automatiquement (vraie base PostgreSQL, vrai restic de la même version que l'image) : `RESTIC_BIN=/chemin/restic deploy/dokploy/tests/tester-sauvegarde.sh` → incrémental (la 2e sauvegarde ne stocke que la différence), restauration exacte sur base vierge, mauvais mot de passe refusé, rotation, corruption détectée, refus de configuration.
 
-### 13.1 Clé de chiffrement (une fois, sur votre ordinateur, jamais sur le serveur)
+### 13.0 Pourquoi restic (comparatif du 20/12/2026)
 
-Installer [age](https://age-encryption.org) (Windows : `winget install FiloSottile.age` ; macOS : `brew install age`), puis :
+| | **restic 0.18** (retenu) | BorgBackup 1.4 | Kopia 0.21 |
+|---|---|---|---|
+| Incrémental + déduplication + compression | oui (morceaux de taille variable, zstd) | oui (zstd/lz4) | oui |
+| Chiffrement | AES-256-CTR + Poly1305, clé maîtresse protégée par mot de passe (scrypt) | AES-CTR + HMAC (repokey/keyfile) | AES-256-GCM ou ChaCha20 |
+| Dépôt sur NFS (Storage Space) | oui, dossier local | oui, mais verrouillage sur NFS déconseillé ; à distance il faut `borg` côté serveur (SSH) | oui |
+| S3 natif (2e copie possible) | **oui** | non (rclone mount) | oui |
+| Rotation GFS | `forget --keep-daily/weekly/monthly --prune` | `prune --keep-*` | politiques `keep-*` |
+| Vérification partielle des données | **`check --read-data-subset=5%`** (tournante) | `check --verify-data` (tout) ou `--max-duration` | `snapshot verify --verify-files-percent` |
+| Distribution | binaire officiel signé (GPG) + paquets Debian/Alpine | paquets Debian/Alpine (Python) | binaire signé, dépôt APT de l'éditeur |
+| Maturité / communauté | très large, format stable depuis 2015 | très large, Borg 2 encore en bêta (format incompatible) | plus jeune |
 
-```bash
-age-keygen -o wisal-sauvegardes.key
-```
+**Pourquoi restic** : un seul binaire statique (aucune dépendance dans l'image Alpine), dépôt sur simple dossier NFS **et** S3 natif (une seconde destination ne coûte qu'une variable), vérification **partielle tournante** des données chaque semaine sans tout relire, restauration d'un seul fichier ou d'une base par `restic dump` en flux. Borg perd sur le S3 et le verrouillage NFS, Kopia sur la maturité. Le binaire est le **binaire officiel** de GitHub, version épinglée et **vérifiée par empreinte SHA-256** à la construction de l'image (`deploy/dokploy/sauvegarde/Dockerfile`).
 
-La ligne « Public key: age1… » va dans `BACKUP_AGE_RECIPIENTS`. Le fichier `wisal-sauvegardes.key` est la clé **privée** : **2 copies hors ligne** (Marouane et le client, par ex. clé USB chiffrée + gestionnaire de mots de passe). **Sans elle, les sauvegardes sont irrécupérables.** Plusieurs clés publiques séparées par des espaces sont acceptées (une par détenteur). Une clé privée collée par erreur dans `BACKUP_AGE_RECIPIENTS` est refusée.
+**Sécurité comparée à l'ancien modèle age** — à lire par Marouane :
+
+| Menace | age (avant) | restic (maintenant) |
+|---|---|---|
+| Vol ou fuite du Storage Space / du bucket S3 | illisible | **illisible** (identique) : sans le mot de passe, rien n'est déchiffrable ; noms de fichiers et contenus chiffrés |
+| Modification silencieuse d'une sauvegarde | détectée (SHA256SUMS) | **détectée** (chaque morceau est authentifié + vérification hebdomadaire) |
+| Perte du serveur | restauration avec la clé privée hors ligne | **restauration avec le mot de passe hors ligne** (identique : 2 copies hors ligne obligatoires) |
+| Prise de contrôle du serveur (root) | l'attaquant lit les données **actuelles** du serveur, pas l'historique (clé privée absente) | l'attaquant lit les données actuelles **et** l'historique des sauvegardes (≤ 6 mois) : le mot de passe est dans l'environnement du service |
+| Suppression des sauvegardes par un attaquant root | possible | possible (identique : seul l'instantané netcup ou une copie S3 à rétention verrouillée protège) |
+
+Aucun des trois outils (restic, Borg, Kopia) ne sait chiffrer avec une clé publique seule : un outil qui déduplique doit pouvoir relire son dépôt, donc détenir la clé. L'écart porte **uniquement** sur l'historique en cas de prise de contrôle du serveur ; il est limité par la rotation (6 mois au plus) et par le fait que cet attaquant lit déjà toute la base actuelle. Alternatives qui gardent une clé publique seule, écartées : **bupstash** (clés « put » en écriture seule, mais logiciel en bêta et peu maintenu), **Duplicacy** (chiffrement RSA, mais licence commerciale payante), ou garder **age avec rotation GFS** sans déduplication (17 archives complètes au lieu de 60 : gain bien moindre, et aucune restauration test possible sur le serveur). Décision à confirmer par Marouane (rapport SAUVEGARDES du 20/12).
+
+**Gain d'espace** (estimation pour S = fichiers sauvegardés, B = vidages de bases ; volume réel aujourd'hui : quelques dizaines de Mo, mais les fichiers grossissent avec les rubriques) :
+- avant : chaque nuit une archive complète, 14 gardées sur le serveur **et** 60 sur le Storage Space → 14 × (S + B) sur le disque du serveur + 60 × (S + B) à l'extérieur. Avec S = 20 Go : 280 Go sur un disque de 256 Go et 1,2 To sur 250 Go — **impossible** ;
+- maintenant : rien sur le disque du serveur (hormis le cache restic, quelques centaines de Mo, et les vidages pendant la sauvegarde) ; à l'extérieur ≈ S × 0,98 (photos déjà compressées) + fichiers supprimés gardés ≤ 6 mois + B × 0,3 (compression zstd) + ~1 à 3 % de B par jour conservé. Avec S = 20 Go et B = 1 Go : ≈ 21 à 23 Go pour 17 points de restauration, soit **≈ 98 % de place en moins à l'extérieur et ≈ 280 Go libérés sur le serveur**. Mesuré en test : 2e sauvegarde après l'ajout d'une photo de 150 ko et la modification de 21 lignes = **+164 ko** sur un dépôt de 3 Mo.
+
+### 13.1 Mot de passe du dépôt (J0, une fois, sur votre ordinateur)
+
+1. Générer un mot de passe fort (ou laisser le gestionnaire de mots de passe le générer : 40 caractères au moins) :
+   ```bash
+   openssl rand -base64 33
+   ```
+2. **Le garder hors ligne en 2 copies** (Marouane ; et une seconde, par ex. gestionnaire de mots de passe + papier sous enveloppe au coffre, ou le client) avec la mention « Wisal — mot de passe des sauvegardes restic — dépôt /externe/wisal-restic ». **Sans lui, les sauvegardes sont irrécupérables** ; il ne figure dans aucun dépôt Git, aucun ticket, aucun chat.
+3. Le coller dans Dokploy → Compose wisal → *Environment* → `BACKUP_RESTIC_PASSWORD`, puis **Deploy**.
+4. Première sauvegarde (13.3) : le dépôt est créé automatiquement sur le Storage Space. Le script refuse un mot de passe vide, de moins de 24 caractères ou laissé à la valeur d'exemple, et ne crée **jamais** un nouveau dépôt par-dessus un dépôt existant dont le mot de passe diffère (« mot de passe refusé par le dépôt »).
 
 ### 13.2 Destination externe (au moins une)
 
-Dokploy n'envoie ses propres sauvegardes que vers un stockage **S3** ([Database Backups](https://docs.dokploy.com/docs/core/databases/backups), [Volume Backups](https://docs.dokploy.com/docs/core/volume-backups)) ; netcup **Storage Space** ne parle que **NFS** ([netcup — Storage Space](https://netcup.com/en/server/storage-space)). Notre service de sauvegarde accepte les deux :
+Dokploy n'envoie ses propres sauvegardes que vers un stockage **S3** ([Database Backups](https://docs.dokploy.com/docs/core/databases/backups), [Volume Backups](https://docs.dokploy.com/docs/core/volume-backups)) ; netcup **Storage Space** ne parle que **NFS** ([netcup — Storage Space](https://netcup.com/en/server/storage-space)). Notre service de sauvegarde accepte les deux (chacun reçoit son propre dépôt restic, avec le même mot de passe) :
 
-- **S3 compatible (recommandé)** : un fournisseur européen indépendant de netcup (Backblaze B2 région EU, Scaleway, OVHcloud, Cloudflare R2…). Créer un bucket privé `wisal-sauvegardes` et une clé limitée à ce bucket, puis renseigner les variables `BACKUP_S3_*`. Avantages : la même destination sert à la **sauvegarde du panneau Dokploy** lui-même (Settings → Destinations, puis Backups : base de Dokploy et `/etc/dokploy`, [documentation](https://docs.dokploy.com/docs/core/backups)), et une suspension du compte netcup n'emporte pas les sauvegardes. Vérifier le pays de stockage pour la CNDP.
-- **netcup Storage Space** (validé le 17/12, 250 Go à 5 €/mois) : dans le panneau netcup, autoriser l'IP du serveur et relever l'adresse NFS ; sur le serveur, `sudo bash /root/bootstrap-ubuntu.sh --nfs-sauvegardes ADRESSE:/chemin`, puis **Deploy** du Compose (le montage doit exister au démarrage du conteneur). Un fichier témoin `.wisal-externe` garantit qu'on n'écrit jamais sur le disque local en croyant écrire à l'extérieur.
+- **netcup Storage Space** (validé le 17/12, 250 Go à 5 €/mois) : dans le panneau netcup, autoriser l'IP du serveur et relever l'adresse NFS ; sur le serveur, `sudo bash /root/bootstrap-ubuntu.sh --nfs-sauvegardes ADRESSE:/chemin`, puis **Deploy** du Compose (le montage doit exister au démarrage du conteneur). Un fichier témoin `.wisal-externe` garantit qu'on n'écrit jamais sur le disque local en croyant écrire à l'extérieur. Dépôt : `/externe/wisal-restic` (sur l'hôte : `/srv/wisal/externe/wisal-restic`).
+- **S3 compatible (seconde copie conseillée)** : un fournisseur européen indépendant de netcup (Backblaze B2 région EU, Scaleway, OVHcloud, Cloudflare R2…). Créer un bucket privé `wisal-sauvegardes` et une clé limitée à ce bucket, puis renseigner les variables `BACKUP_S3_*` (dépôt `BACKUP_S3_PREFIX-restic` dans le bucket). Avantages : une suspension du compte netcup n'emporte pas les sauvegardes ; le **verrouillage d'objets** du fournisseur (Object Lock) protège contre l'effacement par un attaquant ; la même destination sert à la **sauvegarde du panneau Dokploy** ([documentation](https://docs.dokploy.com/docs/core/backups)). Vérifier le pays de stockage pour la CNDP.
 
-Les deux peuvent être actives en même temps (deux copies externes).
+Sans aucune destination externe, la sauvegarde va dans un dépôt de secours sur le serveur (`/sauvegardes/depot-local`), sort en code 3 et alerte : à corriger.
 
 ### 13.3 Lancer et contrôler
 
-Dokploy → Compose wisal → terminal du conteneur **sauvegarde** → `wisal-sauvegarde`. Codes de sortie : 0 = réussite complète ; 3 = sauvegarde locale seulement (aucune destination externe : à corriger) ; 1 = échec (voir le message). Liste locale : `ls -l /sauvegardes`.
+Dokploy → Compose wisal → terminal du conteneur **sauvegarde** :
+- `wisal-sauvegarde` : sauvegarde complète maintenant ; `wisal-sauvegarde --verifier` : la même + vérification d'intégrité et restauration test. Codes de sortie : 0 = réussite complète ; 3 = dépôt local seulement (aucune destination externe : à corriger) ; 1 = échec (voir le message et `/sauvegardes/journal.log`).
+- `tail -n 50 /sauvegardes/journal.log` : journal des dernières nuits.
+- Photographies disponibles : `export RESTIC_PASSWORD="$BACKUP_RESTIC_PASSWORD"; restic -r /externe/wisal-restic snapshots` (date, identifiant court) ; place occupée : `restic -r /externe/wisal-restic stats --mode raw-data`.
 
 ### 13.4 Restaurer (pas à pas)
 
-La clé privée **ne va jamais sur le serveur** : on déchiffre sur votre ordinateur et on envoie le flux au serveur par SSH.
+Tout se fait depuis le serveur : le conteneur `sauvegarde` a restic, `pg_restore` 16, l'accès à la base et au Storage Space. Remplacer `latest` par l'identifiant court d'une photographie (`restic snapshots`) pour revenir à une date précise.
 
-1. **Instantané netcup** (si le serveur fonctionne encore) ; noter l'horodatage `AAAAMMJJ-HHMMSS` de la sauvegarde à restaurer.
-2. Récupérer les 3 fichiers `.age` et `SHA256SUMS` sur votre ordinateur (console web du bucket, ou `scp wisal@IP_DU_SERVEUR:/srv/wisal/externe/wisal/AAAAMMJJ-HHMMSS/* .`), puis vérifier : `sha256sum -c SHA256SUMS` (macOS : `shasum -a 256 -c SHA256SUMS`).
-3. Repérer les noms exacts : `ssh wisal@IP_DU_SERVEUR 'docker ps -a --format "{{.Names}}" | grep -E "postgres|api"; docker volume ls --format "{{.Name}}" | grep storage'` → noter le conteneur PostgreSQL (`PG` ci-dessous) et le volume de fichiers (`VOL_STORAGE`).
-4. Dokploy → Compose wisal → **Stop** ; puis relancer seulement la base : `ssh wisal@IP_DU_SERVEUR docker start PG`.
-5. Restaurer les bases (depuis votre ordinateur) :
+1. **Instantané netcup** (si le serveur fonctionne encore).
+2. Repérer les noms exacts : `docker ps -a --format "{{.Names}}" | grep -E "postgres|sauvegarde|api"; docker volume ls --format "{{.Name}}" | grep storage` → conteneurs `PG`, `SAUV` et volume de fichiers `VOL_STORAGE`.
+3. Dokploy → Compose wisal → **Stop** ; puis relancer la base et la sauvegarde seulement : `docker start PG SAUV`.
+4. Restaurer les bases (le mot de passe est déjà dans l'environnement du conteneur ; sur un serveur neuf, voir 13.5) :
    ```bash
-   age -d -i wisal-sauvegardes.key wisal-AAAAMMJJ-HHMMSS.dump.age   | ssh wisal@IP_DU_SERVEUR "docker exec -i PG pg_restore -U wisal -d wisal --clean --if-exists --no-owner"
-   age -d -i wisal-sauvegardes.key openfga-AAAAMMJJ-HHMMSS.dump.age | ssh wisal@IP_DU_SERVEUR "docker exec -i PG pg_restore -U wisal -d openfga --clean --if-exists --no-owner"
+   docker exec -i SAUV sh -c 'export RESTIC_PASSWORD="$BACKUP_RESTIC_PASSWORD" R=/externe/wisal-restic
+     restic -r $R dump latest /sauvegardes/bases/wisal.dump   | pg_restore -d wisal   --clean --if-exists --no-owner &&
+     restic -r $R dump latest /sauvegardes/bases/openfga.dump | pg_restore -d openfga --clean --if-exists --no-owner'
    ```
-6. Restaurer les fichiers (conteneur temporaire sur le même volume) :
+5. Restaurer les fichiers (conteneur temporaire de la même image, sur le même volume, en root pour rétablir les propriétaires ; les fichiers absents de la sauvegarde sont retirés). Saisir d'abord le mot de passe dans le shell de l'hôte (il ne s'affiche pas et ne reste pas dans l'historique) : `read -rs BACKUP_RESTIC_PASSWORD; export BACKUP_RESTIC_PASSWORD`, puis :
    ```bash
-   age -d -i wisal-sauvegardes.key storage-AAAAMMJJ-HHMMSS.tar.gz.age | ssh wisal@IP_DU_SERVEUR "docker run --rm -i -v VOL_STORAGE:/donnees/storage alpine sh -c 'rm -rf /donnees/storage/* && tar -C /donnees -xzf - && chown -R 1000:1000 /donnees/storage'"
+   docker run --rm -it --user 0:0 -e BACKUP_RESTIC_PASSWORD -v VOL_STORAGE:/donnees/storage -v /srv/wisal/externe:/externe:ro \
+     --entrypoint sh wisal-sauvegarde:dokploy -c 'export RESTIC_PASSWORD="$BACKUP_RESTIC_PASSWORD"
+     restic -r /externe/wisal-restic restore latest --target / --include /donnees/storage --delete && chown -R 1000:1000 /donnees/storage'
+   unset BACKUP_RESTIC_PASSWORD
    ```
-7. Dokploy → Compose wisal → **Deploy** ; puis recréer les vignettes des photos (non sauvegardées) : terminal du service `api` → `node dist/scripts/stockage-reprise.js --appliquer` (idempotent) ; vérifications J0 n° 1, 2, 3 et 13.
-8. Contrôle : nombre d'annonces et d'utilisateurs dans l'admin cohérent avec la date de la sauvegarde.
+6. Dokploy → Compose wisal → **Deploy** ; puis recréer les vignettes des photos (non sauvegardées) : terminal du service `api` → `node dist/scripts/stockage-reprise.js --appliquer` (idempotent) ; vérifications J0 n° 1, 2, 3 et 13.
+7. Contrôle : nombre d'annonces et d'utilisateurs dans l'admin cohérent avec la date de la sauvegarde.
 
-**Test mensuel sans toucher à la production** : étape 5 vers une base temporaire (`docker exec PG createdb -U wisal verif`, puis `-d verif` au lieu de `-d wisal`), comparer `docker exec PG psql -U wisal -Atc "select count(*) from users" verif` avec la même commande sur `wisal`, puis `docker exec PG dropdb -U wisal verif`.
+Un seul fichier perdu : `restic -r /externe/wisal-restic restore latest --target /tmp/r --include /donnees/storage/private/…` dans le conteneur `sauvegarde`, puis le recopier (le volume y est en lecture seule).
+
+**Test mensuel sans toucher à la production** : étape 4 vers une base temporaire (`docker exec PG createdb -U wisal verif`, puis `-d verif` au lieu de `-d wisal`), comparer `docker exec PG psql -U wisal -Atc "select count(*) from users" verif` avec la même commande sur `wisal`, puis `docker exec PG dropdb -U wisal verif`.
 
 ### 13.5 Restaurer sur un serveur neuf (perte totale)
 
-Sections 2 à 8 sur le nouveau serveur avec **les mêmes** valeurs de variables (en particulier `JWT_SECRET`, `TOKEN_PEPPER`, `POSTGRES_PASSWORD` ; elles figurent aussi dans la sauvegarde du panneau Dokploy si elle est configurée), premier Deploy du Compose, puis 13.4 étapes 3 à 8 (le store d'autorisations restauré est retrouvé par son nom « wisal »), puis wisal-front, wisal-admin, fichier Traefik, et enfin DNS vers la nouvelle IP.
+1. Sections 2 à 8 sur le nouveau serveur avec **les mêmes** valeurs de variables (en particulier `JWT_SECRET`, `TOKEN_PEPPER`, `POSTGRES_PASSWORD` ; elles figurent aussi dans la sauvegarde du panneau Dokploy si elle est configurée) et `BACKUP_RESTIC_PASSWORD` = **la copie hors ligne de Marouane**.
+2. Panneau netcup → Storage Space : autoriser l'**IP du nouveau serveur**, puis `bootstrap-ubuntu.sh --nfs-sauvegardes ADRESSE:/chemin` (même partage : le dépôt `wisal-restic` y est). Si le Storage Space est perdu aussi : la copie S3 (variables `BACKUP_S3_*`, dépôt `s3:…/wisal-restic`).
+3. Premier Deploy du Compose, **sans lancer de sauvegarde** avant la restauration, puis 13.4 étapes 2 à 7 (le store d'autorisations restauré est retrouvé par son nom « wisal »), puis wisal-front, wisal-admin, fichier Traefik, et enfin DNS vers la nouvelle IP.
+4. Sans serveur du tout (lecture depuis un ordinateur) : installer restic (`winget install restic.restic`, `brew install restic`), récupérer le dossier `wisal-restic` (S3 : `restic -r s3:https://ENDPOINT/BUCKET/wisal-restic`), puis `restic -r CHEMIN snapshots` / `dump` / `restore` comme ci-dessus.
+
+### 13.6 Changer le mot de passe (rotation, fuite, départ d'un détenteur)
+
+- **Rotation ordinaire** (départ d'une personne qui le connaissait) : dans le conteneur `sauvegarde`, `export RESTIC_PASSWORD="$BACKUP_RESTIC_PASSWORD"; restic -r /externe/wisal-restic key add` (saisir le nouveau mot de passe), `restic -r … key list`, puis `restic -r … key remove ID_DE_L_ANCIENNE` ; remplacer `BACKUP_RESTIC_PASSWORD` dans Dokploy et les 2 copies hors ligne ; Deploy ; `wisal-sauvegarde`. Le dépôt n'est pas réécrit (la clé maîtresse ne change pas).
+- **Fuite suspectée avec accès possible au dépôt** (ou prise de contrôle du serveur) : changer de mot de passe ne suffit pas (la clé maîtresse a pu être lue). Créer un **nouveau dépôt** : renommer l'ancien (`mv /srv/wisal/externe/wisal-restic /srv/wisal/externe/wisal-restic-ancien`), nouveau mot de passe (13.1), `wisal-sauvegarde` (crée le nouveau dépôt). Garder l'ancien dépôt le temps de la rotation (6 mois) puis le supprimer.
+- Une copie S3 suit la même règle (un `key add/remove` par dépôt).
+
+### 13.7 Mettre à jour restic
+
+Dans `deploy/dokploy/sauvegarde/Dockerfile` : `RESTIC_VERSION` et les deux empreintes `RESTIC_SHA256_AMD64` / `RESTIC_SHA256_ARM64`, recopiées depuis le fichier `SHA256SUMS` de la [page de la version](https://github.com/restic/restic/releases) après vérification de sa signature (`gpg --verify SHA256SUMS.asc SHA256SUMS`, clé des mainteneurs `CF8F18F2844575973F79D4E191A6868BD3F7A907`). Lancer `tester-sauvegarde.sh` avec ce binaire, puis Deploy. Le format de dépôt v2 est stable : une nouvelle version relit les anciens dépôts.
+
+### 13.8 Archives de l'ancien format (age, avant le 20/12/2026)
+
+Les dossiers horodatés `AAAAMMJJ-HHMMSS` (fichiers `.age`) déjà présents restent restaurables avec la clé privée age (procédure dans l'historique Git de ce fichier) et sont effacés automatiquement après `BACKUP_RETENTION_DAYS` (14) jours sur le serveur et `BACKUP_REMOTE_RETENTION_DAYS` (60) jours sur le Storage Space. Garder la clé privée age jusqu'à cette date, puis la détruire. Une copie S3 de l'ancien format (rclone) n'est plus nettoyée automatiquement : supprimer le préfixe `wisal/` du bucket après 60 jours.
 
 ## 14. Journaux, supervision, mises à jour
 
@@ -446,13 +507,13 @@ Tant que les clés Google sont dans le quota gratuit, ces deux briques peuvent a
 
 ## 16. Points à vérifier sur le serveur réel (non testables avant)
 
-Validés hors serveur : syntaxe et contenu du compose (`docker compose config`), simulation du routage Traefik, commande de démarrage de l'API (publication du modèle, arrêt en cas d'échec), publication idempotente du modèle contre un vrai OpenFGA, serveur statique (vrai Caddy), sauvegarde et restauration (vraie base, vrai age), scripts (shellcheck). À confirmer au premier déploiement :
+Validés hors serveur : syntaxe et contenu du compose (`docker compose config`), simulation du routage Traefik, commande de démarrage de l'API (publication du modèle, arrêt en cas d'échec), publication idempotente du modèle contre un vrai OpenFGA, serveur statique (vrai Caddy), sauvegarde incrémentale et restauration (vraie base, vrai restic 0.18.1), scripts (shellcheck). À confirmer au premier déploiement :
 
 1. Le Traefik de Dokploy (v3.6) charge `wisal.yml` sans erreur (Dokploy → Traefik → *View Logs* : aucune ligne « error » citant `wisal`) et délivre les 6 certificats.
 2. Les noms `wisal-front` / `wisal-admin` (services Swarm) et `wisal-api` / `wisal-statique` (alias du Compose) se résolvent depuis Traefik et depuis le worker (sinon « Bad Gateway » : vérifier l'App Name exact, 7.2).
 3. API et worker démarrent en **lecture seule** (`read_only`) ; sinon le journal l'indique : retirer `read_only: true` de ces deux services et prévenir l'équipe.
 4. Le premier démarrage crée le volume `storage` avec le propriétaire 1000 (l'API démarre avant `statique` et `sauvegarde`) : une photo publiée doit s'afficher sur media.
-5. La sauvegarde atteint le bucket S3 (fournisseur réel) ou le Storage Space (droits NFS : l'utilisateur 1000 doit pouvoir écrire ; sinon `chown 1000:1000` sur le dossier `wisal` du partage).
+5. La sauvegarde atteint le bucket S3 (fournisseur réel) ou le Storage Space (droits NFS : l'utilisateur 1000 doit pouvoir écrire ; sinon `chown 1000:1000` sur la racine du partage). L'image `sauvegarde` télécharge restic depuis GitHub à la construction (empreinte vérifiée) : construction non testée ici faute de démon Docker.
 6. Dokploy n'ajoute pas de suffixe aux App Names `wisal-front` / `wisal-admin`.
 7. La limite de débit du site (50/s, pointes 150) ne gêne pas une navigation normale (sinon augmenter `average`/`burst` dans `wisal.yml`).
 8. Mesures réelles de mémoire (`docker stats`) pour ajuster les limites.
@@ -471,7 +532,7 @@ Validés hors serveur : syntaxe et contenu du compose (`docker compose config`),
 - [ ] Textes légaux publiés par `seed-legal` (version provisoire, FR + AR), relecture juridique demandée
 - [ ] Vérifications J0 1 à 21 passées (SSL Labs A/A+, Resend, carte Google, CMI test, sauvegarde externe, restauration)
 - [ ] Restriction IP ajoutée à la clé Google « serveur »
-- [ ] Clé privée age en 2 copies hors ligne ; sauvegarde du panneau Dokploy configurée (si S3)
+- [ ] Mot de passe des sauvegardes (`BACKUP_RESTIC_PASSWORD`) en 2 copies hors ligne ; `wisal-sauvegarde --verifier` réussi ; sauvegarde du panneau Dokploy configurée (si S3)
 - [ ] Sonde externe et alerte disque
 - [ ] Déclaration CNDP (transfert vers l'Allemagne) ; pages légales validées par le conseil (bandeau « version provisoire » retiré)
 - [ ] Paiement CMI passé en production (section 8.6) : paiement réel puis remboursement

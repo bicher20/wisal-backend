@@ -21,7 +21,7 @@ import { notifText, notify } from '../notifications/notifications.service.js';
 import { imageOptions, processImage } from '../uploads/images.js';
 import { requestSiteRevalidation, RUBRIC_WRITE_TAGS } from '../../shared/revalidate.js';
 import { auditChange } from './admin-content.audit.js';
-import { putInTrash, TRASH_DAYS, trashOf } from './admin-content.trash.js';
+import { putInTrash, trashDays, trashOf } from './admin-content.trash.js';
 
 type Profile = typeof proProfiles.$inferSelect;
 const like = (q: string) => `%${q.replace(/[%_\\]/g, '')}%`;
@@ -251,7 +251,7 @@ export async function trashPro(db: Db, id: string, reasonText: string | undefine
   const r = await db.transaction(async (tx) => {
     await putInTrash(tx, { targetType: 'pro_profile', targetId: id, rubric: before.rubrics.join('+'), title: org?.name ?? before.headline, previousStatus: before.status, reason: reasonText, snapshot: before, actorId });
     const [u] = await tx.update(proProfiles).set({ status: 'suspended' }).where(eq(proProfiles.id, id)).returning();
-    await auditChange(tx, { actorId, action: 'pro_profile.trashed', targetType: 'pro_profile', targetId: id, before: { status: before.status }, after: { status: 'suspended' }, ip, extra: { reason: reasonText ?? null, purgeInDays: TRASH_DAYS } });
+    await auditChange(tx, { actorId, action: 'pro_profile.trashed', targetType: 'pro_profile', targetId: id, before: { status: before.status }, after: { status: 'suspended' }, ip, extra: { reason: reasonText ?? null, purgeInDays: await trashDays(tx) } });
     return u!;
   });
   await reval();

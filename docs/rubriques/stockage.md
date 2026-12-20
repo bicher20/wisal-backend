@@ -65,7 +65,8 @@ trop petites pour être représentatives : les gains réels sont mesurés sur un
    **désactivé par défaut (0)**, comme l'anonymisation des comptes inactifs, tant que le conseil juridique n'a pas validé la
    durée (24 mois = usage courant des référentiels de recrutement).
 10. **Sauvegardes** : vignettes `*-sm.webp`, `*.tmp-*` et quarantaine exclues (≈ 10–30 % des photos selon leur taille) ;
-    gzip `-1` (fichiers déjà compressés) ; vignettes recréées après restauration par le script de reprise.
+    vignettes recréées après restauration par le script de reprise. Depuis le 20/12 (#65) : sauvegardes incrémentales
+    dédupliquées restic (une photo n'est stockée qu'une fois), voir `docs/rubriques/sauvegardes.md`.
 11. **Serveur statique (Caddy)** : pas de compression des photos/vidéos (déjà compressées) ; compression zstd/gzip des
     seuls JSON de la carte (`style-*.json`, `provenance.json`) — brotli n'existe pas dans le Caddy standard, zstd est
     équivalent ; cache `immutable` conservé (chaque fichier a une adresse unique ; un média remplacé change d'adresse
@@ -104,5 +105,5 @@ visuellement à 200 ppp (net). butteraugli non disponible sur la machine.
 
 - Durée de conservation des candidatures : 24 mois à valider par le conseil juridique avant d'activer.
 - Mode « quarantaine » par défaut du ménage (au lieu de « rapport ») : à confirmer.
-- #39 restant hors de ce lot : VACUUM planifié, rétention des journaux d'audit, sauvegardes incrémentales (aujourd'hui
-  archive complète chaque nuit, 14 jours gardés sur le serveur : c'est le plus gros consommateur de disque à terme).
+- #39 restant hors de ce lot (VACUUM planifié, rétention des journaux d'audit, sauvegardes incrémentales) : traité le 20/12
+  par #65, voir `docs/rubriques/sauvegardes.md`. La durée de la corbeille est réglable (#66, `trash.retentionDays`).

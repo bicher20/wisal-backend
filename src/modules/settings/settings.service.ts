@@ -315,7 +315,7 @@ export const SETTINGS = {
     default: { compressPdf: true, pdfImageMaxPx: 2500, pdfJpegQuality: 80, optimizeImages: true, compress3d: true, dedupe: true },
   },
   /**
-   * Cycle de vie des fichiers (la corbeille garde sa durée fixe de 30 jours, affichée dans l'admin) : CV des candidatures
+   * Cycle de vie des fichiers (la durée de la corbeille est le réglage `trash.retentionDays`) : CV des candidatures
    * sans nouvelle depuis N mois (loi 09-08 ; 0 = désactivé tant que le conseil juridique n'a pas validé la durée),
    * fichiers temporaires abandonnés, médias inutilisés de la médiathèque (0 = jamais supprimés automatiquement).
    */
@@ -327,6 +327,18 @@ export const SETTINGS = {
     }),
     default: { cvApplicationMonths: 0, tempHours: 24, unusedMediaDays: 0 },
   },
+  /**
+   * Corbeille commune (#66) : nombre de jours pendant lesquels un contenu supprimé reste restaurable avant d'être
+   * effacé définitivement (fichiers compris). S'applique aux contenus mis à la corbeille APRÈS le changement : la date
+   * d'effacement d'un élément déjà dans la corbeille ne change pas (pas d'effacement surprise).
+   */
+  'trash.retentionDays': { schema: z.number().int().min(7).max(365), default: 30 },
+  /**
+   * Journal d'audit (#65) : durée de conservation, en mois (5 ans par défaut ; 12 mois au moins). Au-delà, les lignes
+   * sont supprimées chaque nuit par le worker — seule suppression autorisée : le journal reste en ajout seul
+   * (modification et suppression refusées par la base en dehors de cette purge).
+   */
+  'audit.retentionMonths': { schema: z.number().int().min(12).max(120), default: 60 },
 } as const;
 
 export type SettingKey = keyof typeof SETTINGS;

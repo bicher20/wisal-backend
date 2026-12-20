@@ -205,6 +205,10 @@ adminContentRouter.get('/trash', validate({ query: s.trashQuery }), async (req, 
   const q = req.validatedQuery as z.infer<typeof s.trashQuery>;
   res.json(await svc.listTrash(db, { ...q, ...((await managesMembers(req)) ? {} : { wisalOnly: WISAL_TRASH_TYPES }) }));
 });
+/** Durée de la corbeille (réglage `trash.retentionDays`) : textes de l'admin (« restaurable N jours »). */
+adminContentRouter.get('/trash/retention', async (_req, res) => {
+  res.json({ days: await svc.trashDays(db) });
+});
 adminContentRouter.post('/trash/:id/restore', validate({ params: idParams }), async (req, res) => {
   if (!(await managesMembers(req)) && !(await svc.isWisalTrashItem(db, String(req.params.id), WISAL_TRASH_TYPES))) throw AppError.forbidden('Contenu d’un membre : réservé à la modération.');
   res.json(await svc.restoreFromTrash(db, String(req.params.id), req.auth!.userId, req.ip));

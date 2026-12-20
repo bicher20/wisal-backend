@@ -97,6 +97,10 @@ services:
     image: wisal-postgres:16-3.5
     restart: unless-stopped
     networks: [backend]
+    # Autovacuum plus réactif que les réglages par défaut (20 % / 10 %) : tables de journaux et de files (outbox,
+    # sessions, e-mails) très écrites ; complété par un VACUUM (ANALYZE) hebdomadaire lancé par le worker.
+    command: ["postgres", "-c", "autovacuum_vacuum_scale_factor=0.05", "-c", "autovacuum_analyze_scale_factor=0.02",
+              "-c", "autovacuum_vacuum_insert_scale_factor=0.05", "-c", "autovacuum_naptime=30s", "-c", "log_autovacuum_min_duration=10s"]
     environment:
       POSTGRES_USER: wisal
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD manquant}
@@ -356,10 +360,11 @@ services:
     logging: *logging
 
   # ---------------------------------------------------------------- Sauvegardes
-  # Chaque nuit (BACKUP_TIME_UTC) : bases wisal + openfga (pg_dump) et fichiers (stockage), chiffrés avec age
-  # (clé publique BACKUP_AGE_RECIPIENTS ; la clé privée n'est JAMAIS sur le serveur), conservés localement
-  # BACKUP_RETENTION_DAYS jours et copiés hors du serveur (S3 compatible et/ou netcup Storage Space).
-  # Lancement manuel : Dokploy → service « sauvegarde » → Terminal → wisal-sauvegarde
+  # Chaque nuit (BACKUP_TIME_UTC) : sauvegarde INCRÉMENTALE et DÉDUPLIQUÉE (restic) des bases wisal + openfga
+  # (pg_dump) et des fichiers (stockage, sans vignettes ni quarantaine), chiffrée (mot de passe BACKUP_RESTIC_PASSWORD,
+  # copie hors ligne chez Marouane), vers netcup Storage Space (NFS) et/ou un S3 compatible ; rotation GFS
+  # BACKUP_KEEP_DAILY/WEEKLY/MONTHLY ; vérification d'intégrité + restauration test chaque BACKUP_CHECK_WEEKDAY.
+  # Lancement manuel : Dokploy → service « sauvegarde » → Terminal → wisal-sauvegarde [--verifier]
   sauvegarde:
     <<: *sans-capacites
     build: ./sauvegarde
@@ -373,8 +378,16 @@ services:
       PGHOST: postgres
       PGUSER: wisal
       PGPASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD manquant}
-      BACKUP_AGE_RECIPIENTS: ${BACKUP_AGE_RECIPIENTS:?BACKUP_AGE_RECIPIENTS manquant (clé publique age1…, docs/09-deploiement.md)}
+      # Mot de passe du dépôt restic (24 caractères au moins) : sans lui, les sauvegardes sont illisibles
+      BACKUP_RESTIC_PASSWORD: ${BACKUP_RESTIC_PASSWORD:?BACKUP_RESTIC_PASSWORD manquant (docs/09-deploiement.md 13.1)}
       BACKUP_TIME_UTC: ${BACKUP_TIME_UTC:-03:30}
+      BACKUP_KEEP_DAILY: ${BACKUP_KEEP_DAILY:-7}
+      BACKUP_KEEP_WEEKLY: ${BACKUP_KEEP_WEEKLY:-4}
+      BACKUP_KEEP_MONTHLY: ${BACKUP_KEEP_MONTHLY:-6}
+      BACKUP_CHECK_WEEKDAY: ${BACKUP_CHECK_WEEKDAY:-7}
+      BACKUP_CHECK_SUBSET: ${BACKUP_CHECK_SUBSET:-5%}
+      BACKUP_SAMPLE_FILES: ${BACKUP_SAMPLE_FILES:-20}
+      # Ancien format (archives age complètes d'avant le 20/12/2026) : durée de conservation avant effacement automatique
       BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
       BACKUP_REMOTE_RETENTION_DAYS: ${BACKUP_REMOTE_RETENTION_DAYS:-60}
       BACKUP_S3_ENDPOINT: ${BACKUP_S3_ENDPOINT:-}
