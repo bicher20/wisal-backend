@@ -6,6 +6,14 @@
  */
 import type { LegalDraft } from './types.js';
 
+/**
+ * Bandeau des textes PUBLIÉS en version provisoire (décision orchestrateur du 19/12/2026, constats parcours-04 / tech-03) :
+ * l'inscription et le paiement renvoient vers ces pages, elles doivent donc exister dès J0, clairement marquées.
+ * L'équipe retire le bandeau dans l'admin une fois le texte validé par le conseil juridique.
+ */
+export const PROVISIONAL_BANNER_FR =
+  '<blockquote><p><strong>Version provisoire — en cours de validation juridique.</strong> Ce texte s’applique en attendant sa version définitive, actuellement relue par un conseil juridique ; il pourra être modifié. Toute modification importante vous sera signalée.</p></blockquote>';
+
 export const BANNER_FR =
   '<blockquote><p><strong>Projet préliminaire — à faire valider par un conseil juridique avant publication.</strong> Ce texte est un premier jet rédigé à partir du fonctionnement de la plateforme ; il ne constitue pas un avis juridique et ne garantit pas la conformité à la réglementation.</p></blockquote>';
 

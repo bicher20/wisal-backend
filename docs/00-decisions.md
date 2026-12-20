@@ -534,6 +534,25 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   leur raison (admin interne, données structurées, noms de marques, attributions de cartes, texte juridique versionné de
   l'engagement de confidentialité).
 
+## 19/12/2026 — Correctifs de la vérification A→Z, lot API (CORRECTIFS-A ; constats dans swarm/verif)
+- **Rédaction et contenus des membres** (tech-01) : nouveau droit `can_manage_wisal_content` (rédaction ou modération) pour
+  les contenus publiés par Wisal (pages CMS, formations sans organisme et leurs sessions, corbeille de ces contenus et du
+  catalogue) ; `can_manage_content` (annonces, cessions, emploi, fiches pros, formations d'organismes, recherche de comptes
+  et structures, exports) réservé à la **modération**. Formation d'un organisme pour un rédacteur : 403 explicite (admin-04).
+- **Textes légaux publiés dès J0 en version provisoire** (parcours-04, tech-03) : `seed-legal` publie les 5 textes FR + AR
+  avec le bandeau « Version provisoire — en cours de validation juridique » (`--brouillon` pour l'ancien comportement) ;
+  étape ajoutée au guide de déploiement (§ 9) et à la recette J0. Remplace « jamais publiés sans approbation » : l'inscription
+  et le paiement renvoyaient vers des pages vides.
+- **CGU non acceptées** (#62) : l'API refuse toute écriture (403 `TERMS_REQUIRED`) d'un client qui doit (ré)accepter les
+  conditions, sauf connexion/compte (`/api/auth/*`, mot de passe, sessions) et suppression du compte (loi 09-08).
+- **Validation en français** (parcours-09, admin-07) : messages Zod génériques en français, modifiables dans l'admin (groupe
+  « Messages d'erreur », code `VALIDATION_ERROR`) ; réponse 400 `{ code, message, details: [{ path, message, code }], fields }`.
+- **Journal des e-mails** (tech-07) : conservation réglable `emails.retentionMonths` (12 mois par défaut, à valider par le
+  conseil), purge chaque nuit ; adresse remplacée et contenu effacé à la suppression d'un compte. Structure dont le compte
+  supprimé était le seul membre : retirée de la file de validation (admin-19).
+- Type de compte « Annonceur » masqué par défaut à l'inscription (#64) ; pied de page des e-mails au dictionnaire
+  (`email.pied.*`, admin-14) ; un seul e-mail par commande Fournitures ou inscription Academy (admin-13).
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.

@@ -107,19 +107,23 @@ tests:
     check:
       - user: user:sara
         object: platform:wisal
-        assertions: { can_manage_content: true, can_purge_content: true }
+        assertions: { can_manage_content: true, can_manage_wisal_content: true, can_purge_content: true }
       - user: user:nadia
         object: platform:wisal
-        assertions: { can_manage_content: true, can_purge_content: false }
+        assertions: { can_manage_content: true, can_manage_wisal_content: true, can_purge_content: false }
+      # tech-01 (19/12) : le rédacteur gère les contenus de Wisal, jamais ceux des membres
+      - user: user:redac-omar
+        object: platform:wisal
+        assertions: { can_manage_content: false, can_manage_wisal_content: true, can_purge_content: false }
       - user: user:karim
         object: platform:wisal
-        assertions: { can_manage_content: false, can_purge_content: false }
+        assertions: { can_manage_content: false, can_manage_wisal_content: false, can_purge_content: false }
       - user: user:leila
         object: platform:wisal
-        assertions: { can_manage_content: false, can_purge_content: false }
+        assertions: { can_manage_content: false, can_manage_wisal_content: false, can_purge_content: false }
       - user: user:youssef
         object: platform:wisal
-        assertions: { can_manage_content: false, can_purge_content: false }
+        assertions: { can_manage_content: false, can_manage_wisal_content: false, can_purge_content: false }
   - name: comptes, effacement et journal (admin-crud-2)
     check:
       - user: user:sara

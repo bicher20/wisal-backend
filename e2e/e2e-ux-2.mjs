@@ -57,7 +57,8 @@ try {
     await p.browserContext().close();
   }
   const terms = psql(`select terms_accepted_at is not null, terms_version from users where email='${email}'`);
-  if (!/^t\|conditions:[^;]+;confidentialite:/.test(terms)) fail(`acceptation non enregistrée : ${terms}`);
+  // « cgu:<version réglée>; » en tête depuis #59
+  if (!/^t\|(cgu:[^;]+;)?conditions:[^;]+;confidentialite:/.test(terms)) fail(`acceptation non enregistrée : ${terms}`);
   ok(`inscription sans case : mention sous le bouton (2 liens), compte créé en un envoi, acceptation enregistrée (${terms.split('|')[1]})`);
 
   // ---------------------------------------------------------------- 2. Connexion par code e-mail
@@ -219,7 +220,8 @@ try {
       await gotoReady(p, SITE + path);
       if (needle && !(await text(p)).includes(needle)) fail(`${path} : données fictives absentes`);
     }
-    await gotoReady(p, `${SITE}/academy`);
+    // Recherche plutôt que la 1re page : les formations d'exemple de seed:demo peuvent la remplir
+    await gotoReady(p, `${SITE}/academy?q=${encodeURIComponent('premiers pas')}`);
     await clickText(p, 'Implantologie : premiers pas', 'a');
     await p.waitForFunction(() => location.pathname.startsWith('/academy/'), { timeout: 20000 });
     await waitText(p, 'S’inscrire').catch(() => waitText(p, 'inscri'));

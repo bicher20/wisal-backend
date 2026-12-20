@@ -16,6 +16,16 @@ const ALLOWED = new Set(['video/mp4', 'video/quicktime', 'video/webm', 'video/x-
 const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
 const FFPROBE = process.env.FFPROBE_PATH || 'ffprobe';
 
+/**
+ * Arguments d'entrée durcis de ffmpeg / ffprobe (tech-09, défense en profondeur) : fichier local seulement
+ * (`-protocol_whitelist file` : aucune URL, aucun fichier référencé par une liste de lecture) et démuxeur imposé
+ * d'après le type détecté par le contenu (`-f`), jamais deviné par ffmpeg.
+ */
+export function inputArgs(mime: string, file: string): string[] {
+  const demuxer = mime === 'video/webm' || mime === 'video/x-matroska' ? 'matroska' : 'mov';
+  return ['-protocol_whitelist', 'file', '-f', demuxer, '-i', file];
+}
+
 export type ProcessedVideo = { mp4: Buffer; poster: Buffer; width: number; height: number; durationS: number };
 
 /**
@@ -35,7 +45,7 @@ export async function processVideo(buffer: Buffer): Promise<ProcessedVideo> {
     await writeFile(input, buffer);
     let durationS: number;
     try {
-      const probe = await run(FFPROBE, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', input], { timeout: 20_000 });
+      const probe = await run(FFPROBE, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', ...inputArgs(type.mime, input).filter((x) => x !== '-i')], { timeout: 20_000 });
       durationS = Number.parseFloat(probe.stdout.trim());
     } catch {
       throw AppError.badRequest('INVALID_VIDEO', 'Vidéo illisible ou corrompue.');
@@ -45,10 +55,10 @@ export async function processVideo(buffer: Buffer): Promise<ProcessedVideo> {
     try {
       await run(
         FFMPEG,
-        ['-v', 'error', '-y', '-i', input, '-map_metadata', '-1', '-an', '-vf', "scale='min(1280,iw)':-2", '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', output],
+        ['-v', 'error', '-y', ...inputArgs(type.mime, input), '-map_metadata', '-1', '-an', '-vf', "scale='min(1280,iw)':-2", '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', output],
         { timeout: 180_000 },
       );
-      await run(FFMPEG, ['-v', 'error', '-y', '-ss', durationS > 1 ? '0.5' : '0', '-i', output, '-frames:v', '1', frame], { timeout: 30_000 });
+      await run(FFMPEG, ['-v', 'error', '-y', '-ss', durationS > 1 ? '0.5' : '0', ...inputArgs('video/mp4', output), '-frames:v', '1', frame], { timeout: 30_000 });
     } catch {
       throw AppError.badRequest('INVALID_VIDEO', 'La vidéo n’a pas pu être convertie. Essayez un fichier MP4.');
     }

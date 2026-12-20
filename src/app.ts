@@ -54,6 +54,7 @@ import { adminEmailsRouter, emailAssetsRouter, resendWebhookRouter, unsubscribeR
 import { adminDemoRouter } from './modules/demo/demo.routes.js';
 import { revalidateOnWrite, RUBRIC_WRITE_TAGS } from './shared/revalidate.js';
 import { adminAccountsRouter, adminJournalRouter, adminOpsRouter } from './modules/admin-content/admin-ops.routes.js';
+import { requireTermsForWrites } from './shared/middlewares/terms.js';
 
 export function createApp() {
   const app = express();
@@ -118,6 +119,8 @@ export function createApp() {
   api.use(contentCacheMiddleware);
   api.use(globalLimiter);
   api.use(csrfProtection);
+  // #62 : conditions d'utilisation à (ré)accepter → aucune écriture côté API (hors connexion, compte et suppression)
+  api.use(requireTermsForWrites);
   api.use('/auth', authRouter);
   api.use('/admin/organizations', adminOrganizationsRouter);
   api.use('/leads', leadsRouter);

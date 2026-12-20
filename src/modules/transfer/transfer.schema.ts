@@ -1,5 +1,8 @@
 import { z } from 'zod';
 import { termCode } from '../taxonomy/taxonomy.cache.js';
+import { REVENUE_RANGES } from './transfer.constants.js';
+// Constantes sans import (lues aussi par le dictionnaire : évite l'import circulaire content.registry ↔ schémas).
+export { REVENUE_RANGES } from './transfer.constants.js';
 
 /** Rubrique Transfer — inspirée de BizBuySell / BizQuest (annonce anonyme, NDA, dossier) et des cessions de cabinets. */
 // @taxonomie transfer.transaction
@@ -19,15 +22,6 @@ export const PRACTICE_TYPES = {
   pediatric: 'Pédodontie',
   periodontics: 'Parodontologie',
   multi: 'Cabinet de groupe / centre',
-} as const;
-
-// @dictionnaire option.tranche_ca
-export const REVENUE_RANGES = {
-  lt_500k: 'Moins de 500 000 MAD',
-  '500k_1m': '500 000 à 1 M MAD',
-  '1m_2m': '1 à 2 M MAD',
-  '2m_4m': '2 à 4 M MAD',
-  gt_4m: 'Plus de 4 M MAD',
 } as const;
 
 const range = z.enum(Object.keys(REVENUE_RANGES) as [keyof typeof REVENUE_RANGES]);

@@ -11,6 +11,7 @@ import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { cmsPages, listings, products } from '../../db/schema.js';
 import { getSetting } from '../settings/settings.service.js';
+import { RUBRIC_PAGE_PREFIX } from '../cms/cms.schema.js';
 
 export type SitemapEntry = { path: string; lastmod: string | null };
 
@@ -69,7 +70,8 @@ async function cmsEntries(db: Db): Promise<SitemapEntry[]> {
     .where(and(eq(cmsPages.status, 'published'), eq(cmsPages.isExample, false), sql`${cmsPages.type} in ('page', 'faq', 'legal')`));
   const lang = (l: string) => (l === 'fr' ? '' : `/${l}`);
   return rows
-    .filter((p) => !(p.seo as { noindex?: boolean }).noindex)
+    // Pages de blocs des rubriques (rubrique-*) : contenu affiché dans /finance, /career… jamais servi à leur adresse (tech-04)
+    .filter((p) => !(p.seo as { noindex?: boolean }).noindex && !(p.type === 'page' && p.slug.startsWith(RUBRIC_PAGE_PREFIX)))
     .map((p) => {
       const base = p.type === 'faq' ? `/faq/${p.slug}` : p.type === 'page' && p.slug === 'accueil' ? '' : `/${p.slug}`;
       return { path: `${lang(p.locale)}${base}` || '/', lastmod: iso(p.updatedAt) };

@@ -74,6 +74,19 @@ export async function recordSent(db: Db, now = new Date()): Promise<{ day: numbe
   return { day, month };
 }
 
+/**
+ * Seuils d'alerte vérifiés sans nouvel envoi (admin-18) : après une modification du plafond (abaissé sous la
+ * consommation du jour ou du mois) et à chaque report pour quota. L'alerte reste unique par période.
+ */
+export async function checkQuotaThresholds(db: Db, now = new Date()) {
+  const cfg = await getSetting(db, 'emails.quota');
+  const { day, month } = await usageCounts(db, now);
+  for (const [kind, value, cap] of [['day', day, cfg.dailyCap], ['month', month, cfg.monthlyCap]] as const) {
+    if (kind === 'day' && cfg.proMode) continue;
+    if (value > 0 && value >= (cap * cfg.alertPct) / 100) await maybeAlert(db, kind, kind === 'day' ? dayPeriod(now) : monthPeriod(now), value, cap, cfg.alertPct);
+  }
+}
+
 /** Resend a répondu « quota atteint » : le compteur local est remonté au plafond (envois hors application, ex. tests). */
 export async function syncQuotaExhausted(db: Db, kind: 'day' | 'month', now = new Date()) {
   const cfg = await getSetting(db, 'emails.quota');
@@ -276,6 +289,23 @@ export async function purgeOldPayloads(db: Db, now = new Date()) {
     .where(and(isNotNull(emailDeliveries.payload), lt(emailDeliveries.createdAt, new Date(now.getTime() - 30 * 86400_000))))
     .returning({ id: emailDeliveries.id });
   return res.length;
+}
+
+/**
+ * Durée de conservation du journal des e-mails (tech-07) : lignes plus anciennes que le réglage
+ * `emails.retentionMonths` (12 mois par défaut) supprimées ; appelé chaque nuit par le worker.
+ */
+export async function purgeExpiredDeliveries(db: Db, now = new Date()) {
+  const months = await getSetting(db, 'emails.retentionMonths');
+  const limit = new Date(now);
+  limit.setMonth(limit.getMonth() - months);
+  const res = await db.delete(emailDeliveries).where(lt(emailDeliveries.createdAt, limit)).returning({ id: emailDeliveries.id });
+  return res.length;
+}
+
+/** Maintenance nocturne du journal : contenu effacé après 30 jours, lignes supprimées après la durée de conservation. */
+export async function emailsMaintenance(db: Db, now = new Date()) {
+  return { payloadsCleared: await purgeOldPayloads(db, now), deliveriesDeleted: await purgeExpiredDeliveries(db, now) };
 }
 
 // ------------------------------------------------------------------ Webhooks Resend

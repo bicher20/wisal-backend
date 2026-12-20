@@ -16,7 +16,7 @@ Le rapport détaillé (scénarios, preuves, commandes) est conservé par l'équi
 
 ### Droits d'accès
 - Toutes les autorisations passent par OpenFGA (refus par défaut si le service ne répond pas) ; chaque objet (annonce, data room, document, bon de travail, candidature) est contrôlé individuellement.
-- **Moindre privilège pour l'équipe** : seuls les modérateurs agissent sur les annonces et structures des membres ; les candidatures (CV) ne sont lisibles que par la structure qui recrute (et les super admins) ; les rédacteurs et gestionnaires de notifications n'ont accès à aucune donnée privée des membres.
+- **Moindre privilège pour l'équipe** : seuls les modérateurs agissent sur les annonces et structures des membres ; les candidatures (CV) ne sont lisibles que par la structure qui recrute (et les super admins) ; les rédacteurs et gestionnaires de notifications n'ont accès à aucune donnée privée des membres. Dans « Contenus des rubriques » de l'admin, le rédacteur ne gère que les contenus publiés par Wisal (`can_manage_wisal_content` : pages, formations de Wisal et leurs sessions) ; annonces, cessions, offres d'emploi, fiches pros et formations des organismes, avec leurs exports, relèvent de `can_manage_content` (modération) — constat tech-01 du 19/12/2026.
 - Paiements CMI : montant fixé par le serveur, signature SHA-512 vérifiée en temps constant, statut « payé » uniquement par le rappel signé de la banque, rappels idempotents, paiements abandonnés expirés.
 
 ### Fichiers

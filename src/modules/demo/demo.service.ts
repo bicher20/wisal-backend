@@ -45,7 +45,8 @@ import { storage } from '../../shared/storage/storage.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
 
-export { EXAMPLE_EMAIL_DOMAIN } from '../../shared/example-data.js';
+import { EXAMPLE_EMAIL_DOMAIN } from '../../shared/example-data.js';
+export { EXAMPLE_EMAIL_DOMAIN };
 
 const exampleUsers = sql`(select id from users where is_example)`;
 const exampleOrgs = sql`(select id from organizations where is_example)`;
@@ -189,7 +190,9 @@ export async function purgeExamples(db: Db, opts: { actorId?: string | null; ip?
     // Corbeille : une ligne vers un contenu effacé casserait la restauration ; signalements : file de modération.
     // Le journal d'audit (append-only) et les paiements (pièces comptables) ne sont jamais touchés.
     const orphans = await purgeOrphanReferences(tx);
-    await audit(tx, { actorId: opts.actorId ?? null, action: 'demo.examples_purged', targetType: 'demo', meta: { counts: before, orphans }, ip: opts.ip });
+    // Journal des e-mails : lignes vers des adresses d'exemple (jamais envoyées, admin-11)
+    const mails = await tx.execute(sql`delete from email_deliveries d where exists (select 1 from unnest(d.recipients) r where lower(r) like ${`%@${EXAMPLE_EMAIL_DOMAIN}`})`);
+    await audit(tx, { actorId: opts.actorId ?? null, action: 'demo.examples_purged', targetType: 'demo', meta: { counts: before, orphans, emailLines: mails.rowCount ?? 0 }, ip: opts.ip });
   });
 
   for (const f of files) await storage.delete(f.visibility, f.key).catch(() => undefined);

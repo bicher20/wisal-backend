@@ -5,18 +5,22 @@
  * plus proposée à l'inscription, les comptes existants gardent leur type).
  * Valeur par défaut = constante du code (texte affiché jusqu'ici). Les /meta appliquent `listLabels(clé, CONSTANTE)`.
  */
-import { AUDIENCES, FORMATS, LANGUAGES as ACADEMY_LANGUAGES, LEVELS } from '../academy/academy.schema.js';
-import { LANGUAGES as CAREER_LANGUAGES, SPECIALTIES } from '../career/career.schema.js';
-import { PREMISES_STATUS, PRICE_UNITS as PRO_PRICE_UNITS, TIMELINES } from '../designbuild/designbuild.schema.js';
-import { CONDITIONS, PRICE_MODES, SERVICES } from '../equip/equip.schema.js';
-import { FINANCE_TYPES, SITUATIONS } from '../finance/finance.schema.js';
-import { PRICE_UNITS as IMMO_PRICE_UNITS } from '../immo/immo.schema.js';
+import { AUDIENCES, FORMATS, LANGUAGES as ACADEMY_LANGUAGES, LEVELS } from '../academy/academy.constants.js';
+import { LANGUAGES as CAREER_LANGUAGES, SPECIALTIES } from '../career/career.constants.js';
+import { PREMISES_STATUS, PRICE_UNITS as PRO_PRICE_UNITS, TIMELINES } from '../designbuild/designbuild.constants.js';
+import { CONDITIONS, PRICE_MODES, SERVICES } from '../equip/equip.constants.js';
+import { FINANCE_TYPES, SITUATIONS } from '../finance/finance.constants.js';
+import { PRICE_UNITS as IMMO_PRICE_UNITS } from '../immo/immo.constants.js';
 import { MATERIALS, SHADE_SYSTEMS } from '../lab/lab.constants.js';
-import { LEAD_TYPE_LABELS } from '../leads/leads.schema.js';
-import { TAG_FACETS } from '../tags/tags.schema.js';
+import { LEAD_TYPE_LABELS } from '../leads/leads.constants.js';
+import { TAG_FACETS } from '../tags/tags.constants.js';
 import { fromRecord, list, text, withHints, type ContentDef } from './content.defs.js';
 
-/** Types de compte proposés à l'inscription (libellé, aide sous le libellé). Valeurs = PUBLIC_ACCOUNT_TYPES de l'API. */
+/**
+ * Types de compte proposés à l'inscription (libellé, aide sous le libellé). Valeurs = PUBLIC_ACCOUNT_TYPES de l'API.
+ * « Annonceur » masqué par défaut (#64, décision du 19/12 : pas encore de parcours propre) ; réaffichable dans
+ * Libellés et listes › Listes d'options.
+ */
 export const ACCOUNT_TYPES_DEFAULT = withHints({
   practitioner: ['Chirurgien-dentiste', 'Je cherche un local, un cabinet, du matériel ou un financement'],
   student: ['Étudiant ou jeune diplômé', 'Je cherche un stage, un premier emploi ou je prépare mon installation'],
@@ -28,7 +32,7 @@ export const ACCOUNT_TYPES_DEFAULT = withHints({
   candidate: ['Candidat à un emploi', 'Assistant(e), secrétaire, prothésiste, hygiéniste… je cherche un poste'],
   buyer: ['Repreneur', 'Je veux reprendre un cabinet'],
   advertiser: ['Annonceur', 'Je veux communiquer auprès des dentistes'],
-});
+}).map((i) => (i.value === 'advertiser' ? { ...i, hidden: true } : i));
 
 /** Texte de l'avertissement des simulations de financement (renvoyé par /api/finance/meta et /simulate). */
 export const FINANCE_DISCLAIMER = 'Simulation indicative, sans valeur d’offre. Le taux, la durée et l’accord dépendent de l’étude de votre dossier par le partenaire financier.';

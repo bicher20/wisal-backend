@@ -12,6 +12,12 @@ export default tseslint.config(
     },
   },
   {
+    // Outils de test lancés par Node (contrôle de l'ordre des imports) : sorties console voulues
+    files: ['tests/tools/**/*.mjs'],
+    languageOptions: { globals: { process: 'readonly', console: 'readonly', setTimeout: 'readonly', clearTimeout: 'readonly' } },
+    rules: { 'no-console': 'off' },
+  },
+  {
     // Outils d'exploitation de la carte (Node + navigateur via Playwright) : sorties console voulues
     files: ['deploy/**/*.mjs'],
     languageOptions: { globals: { process: 'readonly', console: 'readonly', window: 'readonly' } },

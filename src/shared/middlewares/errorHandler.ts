@@ -5,6 +5,7 @@ import { isProd } from '../../config/env.js';
 import { errorMessage } from '../../modules/content/content.service.js';
 import { AppError } from '../utils/AppError.js';
 import { logger } from '../utils/logger.js';
+import { vmsg } from '../validation/zod-fr.js';
 
 export const notFound: RequestHandler = (_req, _res, next) => {
   next(AppError.notFound('Route introuvable.'));
@@ -25,7 +26,17 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
     return;
   }
   if (err instanceof ZodError) {
-    res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Données invalides.', details: err.issues });
+    // parcours-09 / admin-07 : messages en français (voir shared/validation/zod-fr.ts), champ concerné dans `details`
+    // (tableau des erreurs : path, message, code) et `fields` ({ « chemin.du.champ » : premier message }).
+    const fields: Record<string, string> = {};
+    for (const i of err.issues) {
+      const key = i.path.map(String).join('.');
+      fields[key] ??= i.message;
+    }
+    const first = err.issues[0];
+    const message =
+      err.issues.length === 1 && first ? vmsg('Données invalides : {detail}', { detail: first.message }) : vmsg('Données invalides : {n} champs à corriger.', { n: Object.keys(fields).length });
+    res.status(400).json({ code: 'VALIDATION_ERROR', message, details: err.issues.map((i) => ({ code: i.code, path: i.path, message: i.message })), fields });
     return;
   }
   if (err instanceof multer.MulterError) {

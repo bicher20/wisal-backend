@@ -1,14 +1,9 @@
 import { z } from 'zod';
 import { tagSlug } from './tags.normalize.js';
+import { TAG_FACETS } from './tags.constants.js';
+// Constantes sans import (lues aussi par le dictionnaire : évite l'import circulaire content.registry ↔ schémas).
+export { TAG_FACETS } from './tags.constants.js';
 
-// @dictionnaire option.facettes_tags
-export const TAG_FACETS = {
-  specialty: 'Spécialité clinique',
-  skill: 'Compétence',
-  theme: 'Thème',
-  clinical_use: 'Usage clinique',
-  space: 'Espace du cabinet',
-} as const;
 export type TagFacet = keyof typeof TAG_FACETS;
 export const FACET_KEYS = Object.keys(TAG_FACETS) as [TagFacet, ...TagFacet[]];
 

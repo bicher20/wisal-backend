@@ -249,6 +249,11 @@ export const SETTINGS = {
    */
   'legal.termsVersion': { schema: z.string().trim().regex(/^[A-Za-z0-9._-]{1,20}$/, 'Lettres, chiffres, point, tiret (20 caractères au plus).'), default: '1' },
   /** Paiements en ligne : délai avant qu'un paiement non abouti soit considéré abandonné (stock rendu). */
+  /**
+   * Journal des e-mails (tech-07, loi 09-08) : durée de conservation des lignes (adresse, objet, statut), en mois.
+   * Au-delà, les lignes sont supprimées chaque nuit par le worker. Défaut 12 mois, à faire valider par le conseil juridique.
+   */
+  'emails.retentionMonths': { schema: z.number().int().min(1).max(120), default: 12 },
   'payments.expiryMinutes': { schema: z.number().int().min(10).max(24 * 60), default: 60 },
   /**
    * Cartes et adresses : mode (auto = Google tant que le seuil n'est pas atteint), seuil de bascule et

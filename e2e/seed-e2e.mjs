@@ -42,6 +42,11 @@ for (const [title, kind] of [
   const live = psql(`select count(*) from listing_promotions where listing_id=${q(id)} and status='active' and ends_at > now()`);
   if (live === '0') psql(`insert into listing_promotions (listing_id, kind, priority, ends_at, note) values (${q(id)}, '${kind}', 5, now() + interval '90 days', 'Données de démonstration e2e')`);
 }
+// Comptes de démonstration des parcours (*.demo@wisal.test) créés avant #59 : CGU acceptées comme à leur première
+// connexion ; sinon l'API refuse leurs écritures (#62, 403 TERMS_REQUIRED) et les parcours scriptés échouent
+psql("update users set terms_accepted_at = now(), terms_version = 'cgu:' || coalesce((select value #>> '{}' from settings where key = 'legal.termsVersion'), '1') where email like '%.demo@wisal.test' and kind = 'customer'");
+// Mises en avant d'EXEMPLE (seed:demo) en pause dans cet environnement : e2e-featured vérifie l'encart filtré par ville
+psql("update listing_promotions set status='paused' where is_example and status='active'");
 ok('mises en avant « À la une » actives');
 
 // 6. Fichiers d'entrée des parcours (photos et PDF neutres générés)

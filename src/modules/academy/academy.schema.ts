@@ -2,6 +2,9 @@ import { z } from 'zod';
 import { termCode } from '../taxonomy/taxonomy.cache.js';
 import { tagQueryParam, tagSlugsInput } from '../tags/tags.schema.js';
 import { sourceSchema } from '../leads/leads.schema.js';
+import { FORMATS, AUDIENCES, LEVELS, LANGUAGES } from './academy.constants.js';
+// Constantes sans import (lues aussi par le dictionnaire : évite l'import circulaire content.registry ↔ schémas).
+export { FORMATS, AUDIENCES, LEVELS, LANGUAGES } from './academy.constants.js';
 
 /** Thèmes de formation (libellés affichés côté site). */
 // @taxonomie academy.theme
@@ -21,14 +24,6 @@ export const THEMES = {
   assistanat: 'Assistanat dentaire',
   numerique: 'Numérique et logiciels',
 } as const;
-// @dictionnaire option.format_formation
-export const FORMATS = { in_person: 'Présentiel', live_online: 'En ligne (direct)', elearning: 'E-learning (à votre rythme)' } as const;
-// @dictionnaire option.public_formation
-export const AUDIENCES = { dentist: 'Chirurgiens-dentistes', assistant: 'Assistant(e)s dentaires', prosthetist: 'Prothésistes', student: 'Étudiants' } as const;
-// @dictionnaire option.niveau_formation
-export const LEVELS = { all: 'Tous niveaux', beginner: 'Débutant', intermediate: 'Intermédiaire', advanced: 'Avancé' } as const;
-// @dictionnaire option.langue_formation
-export const LANGUAGES = { fr: 'Français', ar: 'Arabe', en: 'Anglais' } as const;
 
 const keys = <T extends Record<string, string>>(o: T) => Object.keys(o) as [keyof T & string, ...(keyof T & string)[]];
 const text = (min: number, max: number) => z.string().trim().min(min).max(max);

@@ -5,6 +5,7 @@ import type { Db } from '../../db/client.js';
 import {
   candidateProfiles,
   creditTransactions,
+  emailDeliveries,
   jobApplications,
   newsletterSubscribers,
   savedSearches,
@@ -249,6 +250,26 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
     await tx.delete(candidateProfiles).where(eq(candidateProfiles.userId, userId));
     await tx.delete(savedSearches).where(eq(savedSearches.userId, userId));
     await tx.delete(newsletterSubscribers).where(sql`lower(${newsletterSubscribers.email}) = ${u.email.toLowerCase()}`);
+    // Journal des e-mails (tech-07) : l'adresse est remplacée par celle du compte anonymisé (ligne gardée pour les
+    // statistiques d'envoi) et le contenu conservé pour le renvoi est effacé.
+    const erased = `supprime-${u.id}@wisal.invalid`;
+    const mail = u.email.toLowerCase();
+    await tx
+      .update(emailDeliveries)
+      .set({ recipients: sql`(select array_agg(case when lower(r) = ${mail} then ${erased} else r end) from unnest(${emailDeliveries.recipients}) r)`, payload: null })
+      .where(sql`exists (select 1 from unnest(${emailDeliveries.recipients}) r where lower(r) = ${mail})`);
+    // Structures dont ce compte était le seul membre (admin-19) : retirées de la file « à valider » (plus personne pour
+    // répondre à la vérification) ; elles restent rattachées aux demandes et commandes passées.
+    const alone = await tx
+      .select({ id: organizations.id })
+      .from(organizations)
+      .innerJoin(memberships, and(eq(memberships.organizationId, organizations.id), eq(memberships.userId, userId)))
+      .where(and(eq(organizations.verificationStatus, 'pending'), sql`not exists (select 1 from memberships m where m.organization_id = ${organizations.id} and m.user_id <> ${userId})`));
+    if (alone.length)
+      await tx
+        .update(organizations)
+        .set({ verificationStatus: 'rejected', rejectionReason: 'Compte supprimé : structure retirée de la file de validation.' })
+        .where(inArray(organizations.id, alone.map((o) => o.id)));
     await audit(tx, { actorId, action: actorId === null ? 'account.anonymized_inactive' : 'account.deleted', targetType: 'user', targetId: userId, ...(actorId !== null && actorId !== userId ? { meta: { byStaff: true, ...(meta ?? {}) } } : {}) });
     return live;
   });

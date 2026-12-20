@@ -159,6 +159,15 @@ describe('lead_unhandled — lead non traité 24 h', () => {
     expect((await runRule(db, 'lead_unhandled'))!.converted).toBe(1);
   });
 
+  it('admin-11 : destinataire d’exemple (@exemple.wisal.ma) → aucune ligne « En file » éternelle dans le journal', async () => {
+    const demo = await mkStaff('commercial@exemple.wisal.ma');
+    await mkLead({ assigneeId: demo.id, createdAt: ago(25 * H) });
+    await runRule(db, 'lead_unhandled');
+    const rows = await db.execute(sql`select status from email_deliveries where 'commercial@exemple.wisal.ma' = any(recipients)`);
+    expect(rows.rows).toHaveLength(0);
+    expect(mailsTo('commercial@exemple.wisal.ma')).toHaveLength(0);
+  });
+
   it('désactivée : rien ne part ; délai réglable', async () => {
     await mkLead({ createdAt: ago(5 * H) });
     await setRule('lead_unhandled', { enabled: false });

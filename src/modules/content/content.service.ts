@@ -85,7 +85,7 @@ export function parseValue(def: ContentDef, value: unknown): TextValue | ListVal
 /** Valeur par défaut (texte du code) au format stocké. */
 export function defaultValue(def: ContentDef): TextValue | ListValue {
   if (def.kind === 'text') return { fr: def.default };
-  return { items: def.default.map((d) => ({ value: d.value, label: { fr: d.label }, ...(d.description ? { description: { fr: d.description } } : {}) })) };
+  return { items: def.default.map((d) => ({ value: d.value, label: { fr: d.label }, ...(d.description ? { description: { fr: d.description } } : {}), ...(d.hidden ? { hidden: true } : {}) })) };
 }
 
 const getDef = (key: string) => {

@@ -114,6 +114,11 @@ crmRouter.post('/leads/:id/invoiced', validate({ params: idParams }), async (req
   res.json(await svc.markInvoiced(db, String(req.params.id), req.auth!.userId, req.ip));
 });
 
+/** Commerciaux à qui attribuer une demande (admin-03) : lisible par tout membre ayant le droit CRM, pas seulement le super admin. */
+crmRouter.get('/assignees', requireRelation('can_manage_leads', () => PLATFORM), async (_req, res) => {
+  res.json({ items: await svc.salesAssignees(db) });
+});
+
 crmRouter.get('/stats', requireRelation('can_manage_leads', () => PLATFORM), validate({ query: statsQuery }), async (req, res) => {
   const q = req.validatedQuery as z.infer<typeof statsQuery>;
   const to = q.to ?? new Date();
@@ -156,13 +161,15 @@ config.get('/routing-rules', async (_req, res) => {
   res.json({ items: await db.select().from(leadRoutingRules).orderBy(asc(leadRoutingRules.rubric), asc(leadRoutingRules.priority)) });
 });
 config.post('/routing-rules', validate({ body: routingRuleSchema }), async (req, res) => {
-  if (!(await svc.staffIdsExist(db, req.body.assigneeIds))) throw AppError.badRequest('INVALID_ASSIGNEE', 'Chaque personne doit faire partie de l’équipe Wisal.');
+  await svc.assertRoutingRule(db, req.body);
   const [row] = await db.insert(leadRoutingRules).values(req.body).returning();
   await audit(db, { actorId: req.auth!.userId, action: 'crm.routing_rule_created', targetType: 'routing_rule', targetId: row!.id, meta: req.body });
   res.status(201).json(row);
 });
 config.patch('/routing-rules/:id', validate({ params: idParams, body: routingRulePatchSchema }), async (req, res) => {
-  if (req.body.assigneeIds && !(await svc.staffIdsExist(db, req.body.assigneeIds))) throw AppError.badRequest('INVALID_ASSIGNEE', 'Chaque personne doit faire partie de l’équipe Wisal.');
+  const [cur] = await db.select().from(leadRoutingRules).where(eq(leadRoutingRules.id, String(req.params.id)));
+  if (!cur) throw AppError.notFound();
+  await svc.assertRoutingRule(db, { rubric: req.body.rubric ?? cur.rubric, city: req.body.city === undefined ? cur.city : req.body.city, assigneeIds: req.body.assigneeIds ?? cur.assigneeIds }, cur.id);
   const [row] = await db.update(leadRoutingRules).set(req.body).where(eq(leadRoutingRules.id, String(req.params.id))).returning();
   if (!row) throw AppError.notFound();
   await audit(db, { actorId: req.auth!.userId, action: 'crm.routing_rule_updated', targetType: 'routing_rule', targetId: row.id, meta: req.body });

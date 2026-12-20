@@ -2,6 +2,9 @@ import { z } from 'zod';
 import { isActiveCode, termCode } from '../taxonomy/taxonomy.cache.js';
 import { staffTagsInput, tagQueryParam } from '../tags/tags.schema.js';
 import { email, moroccanPhone } from '../auth/auth.schema.js';
+import { TIMELINES, PREMISES_STATUS, PRICE_UNITS } from './designbuild.constants.js';
+// Constantes sans import (lues aussi par le dictionnaire : évite l'import circulaire content.registry ↔ schémas).
+export { TIMELINES, PREMISES_STATUS, PRICE_UNITS } from './designbuild.constants.js';
 
 /** Services de conception (Wisal Design). */
 // @taxonomie design.service
@@ -32,25 +35,6 @@ export const BUILD_TRADES = {
   compressed_air: 'Air comprimé et compresseur',
   turnkey: 'Travaux clé en main (tous corps d’état)',
 } as const;
-
-// @dictionnaire option.delai_projet
-export const TIMELINES = {
-  asap: 'Dès que possible',
-  within_3_months: 'Dans les 3 mois',
-  within_6_months: 'Dans les 6 mois',
-  later: 'Plus tard / je me renseigne',
-} as const;
-
-// @dictionnaire option.local_projet
-export const PREMISES_STATUS = {
-  found_on_wisal: 'Local trouvé sur Wisal',
-  found_elsewhere: 'Local trouvé ailleurs',
-  searching: 'Je cherche encore un local',
-  existing_cabinet: 'Cabinet existant à réaménager',
-} as const;
-
-// @dictionnaire option.unite_prix_pro
-export const PRICE_UNITS = { per_m2: 'MAD / m²', per_project: 'MAD par projet', per_day: 'MAD par jour' } as const;
 
 /** Prestation d'aménagement ou corps de métier actif (taxonomie gérée dans l'admin). */
 const serviceKey = z

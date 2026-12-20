@@ -61,6 +61,8 @@ const ownerEmail = 'proprietaire.demo@wisal.test';
 let logPos = logSizes();
 const login = await owner('/api/auth/login', { body: { email: ownerEmail, password: 'Demo2026demo' } });
 if (login?.step === 'email_otp') await owner('/api/auth/login/verify', { body: { code: await codeFor(ownerEmail, logPos) } });
+// #62 : un compte qui doit (ré)accepter les conditions ne peut rien écrire avant de les accepter (comme dans le navigateur)
+if ((await owner('/api/auth/me'))?.termsRequired) await owner('/api/auth/accept-terms', { method: 'POST' });
 // Nettoyage des conversations laissées ouvertes par les exécutions précédentes (plafond de conversations ouvertes par utilisateur)
 psql("update conversations set status='closed' where subject like 'Question E2E %' and status='open'");
 const subject = `Question E2E ${stamp}`;

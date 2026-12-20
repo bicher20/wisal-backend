@@ -9,7 +9,7 @@ import { generateReferralCode, generateToken } from '../../shared/utils/crypto.j
 import type { GoogleProfile } from './google.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
-import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
+import { check, enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
 import { addCredits, getBalance } from '../credits/credits.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { renderMail } from '../emails/emails.templates.js';
@@ -353,7 +353,27 @@ export async function getProfile(db: Db, userId: string) {
     .from(memberships)
     .innerJoin(organizations, eq(organizations.id, memberships.organizationId))
     .where(eq(memberships.userId, userId));
-  return { ...publicUser(user), credits: await getBalance(db, userId), organizations: orgs, termsAcceptedAt: user.termsAcceptedAt, termsRequired: termsRequired(user, await getSetting(db, 'legal.termsVersion')) };
+  return {
+    ...publicUser(user),
+    credits: await getBalance(db, userId),
+    organizations: orgs,
+    termsAcceptedAt: user.termsAcceptedAt,
+    termsRequired: termsRequired(user, await getSetting(db, 'legal.termsVersion')),
+    ...(user.kind === 'staff' ? { staffPermissions: await staffPermissions(userId) } : {}),
+  };
+}
+
+/** Droits effectifs d'un membre de l'équipe sur la plateforme (relations `can_*` vraies) : menu de l'admin par rôle (admin-02). */
+export const STAFF_PERMISSIONS = [
+  'can_access_admin', 'can_manage_users', 'can_manage_settings', 'can_moderate', 'can_manage_leads', 'can_edit_content', 'can_manage_catalog',
+  'can_manage_notifications', 'can_manage_promotions', 'can_manage_orders', 'can_manage_payments', 'can_supervise_lab', 'can_supervise_career',
+  'can_manage_tags', 'can_manage_taxonomy', 'can_manage_content', 'can_manage_wisal_content', 'can_purge_content', 'can_manage_accounts',
+  'can_erase_accounts', 'can_view_audit',
+] as const;
+
+export async function staffPermissions(userId: string): Promise<string[]> {
+  const ok = await Promise.all(STAFF_PERMISSIONS.map((r) => check(userId, r, PLATFORM).catch(() => false)));
+  return STAFF_PERMISSIONS.filter((_r, i) => ok[i]);
 }
 
 /**

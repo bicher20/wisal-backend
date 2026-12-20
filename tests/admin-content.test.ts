@@ -149,7 +149,7 @@ describe('Contenus des rubriques par l’équipe (admin-crud)', () => {
   it('Emploi / Campus : stage créé au nom d’un cabinet et publié sans photo ; filtre « stages » ; candidat refusé comme recruteur', async () => {
     await registeredAgent();
     const ownerId = await userId('dr.amal@example.ma');
-    const editor = await staffAgent('edit@wisal.ma', 'editor');
+    const editor = await staffAgent('mod-emploi@wisal.ma', 'moderator'); // annonces des membres : modération (tech-01)
     const c = await editor.post('/api/admin/content/listings', { rubric: 'career', ownerId, data: internship() });
     expect(c.status).toBe(201);
     expect((await editor.post(`/api/admin/content/listings/${c.body.id}/status`, { action: 'publish' })).body.status).toBe('published');
@@ -256,7 +256,7 @@ describe('Contenus des rubriques par l’équipe (admin-crud)', () => {
     await seedVocabulary();
     await registeredAgent();
     const ownerId = await userId('dr.amal@example.ma');
-    const editor = await staffAgent('edit@wisal.ma', 'editor');
+    const editor = await staffAgent('mod-emploi@wisal.ma', 'moderator');
     const job = await editor.post('/api/admin/content/listings', { rubric: 'career', ownerId, data: internship({ details: { experienceLevel: 'student', schedule: 'full_time', specialties: ['orthodontics'] } }) });
     expect(job.status).toBe(201);
     const d = await editor.get(`/api/admin/content/listings/${job.body.id}`);

@@ -2,6 +2,9 @@ import { z } from 'zod';
 import { termCode } from '../taxonomy/taxonomy.cache.js';
 import { email, moroccanPhone } from '../auth/auth.schema.js';
 import { geoSearchQuery, normalizeGeoAliases, refineGeo } from '../geo/geo.schema.js';
+import { PRICE_UNITS } from './immo.constants.js';
+// Constantes sans import (lues aussi par le dictionnaire : évite l'import circulaire content.registry ↔ schémas).
+export { PRICE_UNITS } from './immo.constants.js';
 
 /**
  * Rubrique Immo — champs inspirés des leaders (Mubawab, Avito Immobilier, LoopNet) et adaptés
@@ -24,9 +27,6 @@ export const IMMO_CATEGORIES = {
   professional_apartment: 'Appartement à usage professionnel',
   villa: 'Villa à usage professionnel',
 } as const;
-
-// @dictionnaire option.unite_prix_immo
-export const PRICE_UNITS = { month: 'par mois', total: 'prix total', half_day: 'par demi-journée' } as const;
 
 export const immoDetailsSchema = z.strictObject({
   floor: z.number().int().min(-2).max(60).optional(),

@@ -374,7 +374,8 @@ for (const [i, c] of D.COURSES.entries()) {
   const v = createCourseSchema.parse({
     title: c.title,
     summary: c.summary,
-    description: `<p>${c.summary}</p><p>Programme d’exemple : alternance d’exposés, de cas cliniques et d’échanges avec le formateur. Formation fictive pour la démonstration de Wisal.</p>`,
+    // Texte brut en paragraphes (comme le formulaire de l'organisme et le rendu du site, parcours-03)
+    description: `${c.summary}\n\nProgramme d’exemple : alternance d’exposés, de cas cliniques et d’échanges avec le formateur. Formation fictive pour la démonstration de Wisal.`,
     objectives: c.objectives,
     theme: c.theme,
     audiences: c.audiences,

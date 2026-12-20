@@ -107,6 +107,7 @@ adminEmailsRouter.get('/usage', manage, async (_req, res) => {
 adminEmailsRouter.put('/quota', settingsRight, validate({ body: SETTINGS['emails.quota'].schema.strict() }), async (req, res) => {
   const value = await setSetting(db, 'emails.quota', req.body, req.auth!.userId);
   await audit(db, { actorId: req.auth!.userId, action: 'settings.updated', targetType: 'setting', targetId: 'emails.quota', meta: { value }, ip: req.ip });
+  await svc.checkQuotaThresholds(db); // plafond abaissé sous la consommation : alerte tout de suite (admin-18)
   res.json(await svc.usageReport(db));
 });
 

@@ -5,6 +5,10 @@
  */
 import type { LegalDraft } from './types.js';
 
+/** Bandeau des textes publiés en version provisoire (voir PROVISIONAL_BANNER_FR). */
+export const PROVISIONAL_BANNER_AR =
+  '<blockquote><p><strong>نسخة مؤقتة — قيد المصادقة القانونية.</strong> يُطبَّق هذا النص في انتظار نسخته النهائية التي يراجعها حالياً مستشار قانوني، وقد يُعدَّل. سيتم إشعاركم بكل تعديل مهم.</p></blockquote>';
+
 export const BANNER_AR =
   '<blockquote><p><strong>مشروع أولي — يجب أن يُصادق عليه مستشار قانوني قبل النشر.</strong> هذا النص مسودة أولى حُرّرت انطلاقاً من طريقة اشتغال المنصة، ولا يُعدّ استشارة قانونية ولا يضمن المطابقة للتشريعات الجاري بها العمل.</p></blockquote>';
 

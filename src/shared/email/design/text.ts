@@ -1,4 +1,5 @@
 import { EMAIL_IDENTITY as ID } from './theme.js';
+import { EMAIL_FOOTER_DEFAULTS, type EmailFooterTexts } from './footer.constants.js';
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", '#x27': "'", nbsp: ' ', rsquo: '’', laquo: '«', raquo: '»', hellip: '…', mdash: '—', ndash: '–', middot: '·' };
 const decode = (s: string) =>
@@ -46,16 +47,16 @@ export function htmlToText(html: string): string {
 export type TextFrame = { homeUrl: string; preferencesUrl: string; unsubscribeUrl?: string | undefined; audience: 'user' | 'team' };
 
 /** Encadre la version texte : en-tête de marque, pied de page identique à la version HTML. */
-export function frameText(body: string, f: TextFrame): string {
+export function frameText(body: string, f: TextFrame, t: EmailFooterTexts = EMAIL_FOOTER_DEFAULTS): string {
   const lines = [
-    `${ID.brand} — ${ID.slogan}`,
+    `${ID.brand} — ${t.slogan}`,
     '',
     body.trim(),
     '',
     '——',
-    f.audience === 'team' ? `Régler les notifications de l’équipe : ${f.preferencesUrl}` : `Préférences de notification : ${f.preferencesUrl}`,
-    ...(f.unsubscribeUrl ? [`Se désinscrire : ${f.unsubscribeUrl}`] : []),
-    `${ID.brand} — édité par ${ID.publisher}, ${ID.city} — ${f.homeUrl}`,
+    `${f.audience === 'team' ? t.preferences_equipe : t.preferences} : ${f.preferencesUrl}`,
+    ...(f.unsubscribeUrl ? [`${t.desinscription} : ${f.unsubscribeUrl}`] : []),
+    `${ID.brand} — ${t.editeur} — ${f.homeUrl}`,
   ];
   return lines.join('\n');
 }

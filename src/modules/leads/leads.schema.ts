@@ -2,6 +2,9 @@ import { z } from 'zod';
 import { listLabels, textOf } from '../content/content.service.js';
 import { email, moroccanPhone } from '../auth/auth.schema.js';
 
+// Constantes sans import (lues aussi par le dictionnaire : évite l'import circulaire content.registry ↔ schémas).
+export { LEAD_TYPE_LABELS } from './leads.constants.js';
+
 export const RUBRICS = [
   'immo', 'transfer', 'finance', 'equip', 'career', 'academy',
   'design', 'build', 'supply', 'campus', 'lab', 'media',
@@ -71,18 +74,6 @@ export const guestLeadSchema = createLeadSchema
   .refine((v) => (GUEST_LEAD_TYPES as Record<string, string>)[v.type] === v.rubric, { path: ['type'], message: 'Ce type de demande nécessite un compte.' });
 
 /** Intitulés lisibles des demandes (espace personnel). */
-// @dictionnaire option.type_demande
-export const LEAD_TYPE_LABELS: Record<string, string> = {
-  contact_annonce: 'Contact d’une annonce',
-  demande_dossier: 'Accès au dossier de cession',
-  financement_reprise: 'Financement d’une reprise',
-  demande_financement: 'Demande de financement',
-  demande_credits: 'Achat de crédits',
-  demande_devis: 'Demande de devis',
-  demande_demo: 'Demande de démonstration',
-  demande_rappel: 'Demande de rappel',
-  cession_cabinet: 'Cession de cabinet',
-};
 
 export const adminListQuery = z.object({
   stage: z.string().max(40).optional(),

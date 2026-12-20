@@ -80,15 +80,24 @@ const cards = await p.$$eval('div[data-listing-id]', (els) => els.map((e) => e.d
 const onMap = await p.$$eval('[data-testid="results-map"] button[data-listing-id]', (els) => els.map((e) => e.dataset.listingId));
 const other = cards.find((x) => x && x !== id && onMap.includes(x));
 if (!other) await fail('aucune autre annonce visible à la fois dans la liste et sur la carte');
-await p.hover(`div[data-listing-id="${other}"]`);
-// Pastille de l'annonce survolée en couleur, ou anneau sur le groupe qui la contient
-await p
-  .waitForFunction(
-    (o) => document.querySelector(`[data-testid="results-map"] button[data-listing-id="${o}"]`)?.className.includes('bg-brand') || !!document.querySelector('[data-testid="results-map"] button[data-cluster].ring-4'),
-    { timeout: 10000 },
-    other,
-  )
-  .catch(() => fail('pastille ou groupe non mis en avant au survol de la liste'));
+// Pastille de l'annonce survolée en couleur, ou anneau sur le groupe qui la contient. Machine chargée : la carte peut
+// encore bouger (regroupement) au premier survol ; on ressort du cadre puis on survole de nouveau, deux essais au plus.
+const highlighted = (timeout) =>
+  p
+    .waitForFunction(
+      (o) => document.querySelector(`[data-testid="results-map"] button[data-listing-id="${o}"]`)?.className.includes('bg-brand') || !!document.querySelector('[data-testid="results-map"] button[data-cluster].ring-4'),
+      { timeout },
+      other,
+    )
+    .then(() => true, () => false);
+let lit = false;
+for (let attempt = 0; attempt < 2 && !lit; attempt++) {
+  await p.$eval(`div[data-listing-id="${other}"]`, (e) => e.scrollIntoView({ block: 'center' }));
+  await p.mouse.move(1, 1);
+  await p.hover(`div[data-listing-id="${other}"]`);
+  lit = await highlighted(10000);
+}
+if (!lit) await fail('pastille ou groupe non mis en avant au survol de la liste');
 ok('survol de la liste : pastille correspondante mise en avant');
 
 // ---------------------------------------------------------------- 2. annonce : zone approximative
