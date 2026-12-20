@@ -187,3 +187,28 @@ export async function missingDescriptions(db: Db) {
   const rubricsWithout = ['immo', 'transfer', 'finance', 'equip', 'career', 'campus', 'academy', 'design', 'build', 'supply', 'lab', 'media'].filter((r) => !overrides[r]?.description);
   return { pages: items, rubricsWithoutDescription: rubricsWithout };
 }
+
+/**
+ * Compteurs de la grille des rubriques de l'accueil (refonte du 20/12/2026, emprunt de la piste B) : contenus visibles
+ * aujourd'hui sur chaque rubrique, avec les mêmes règles que leurs listes publiques (annonces non expirées, produits
+ * publiés, événements à venir…). Les données d'exemple comptent comme sur les listes (jamais chargées en production).
+ * Financement est un service (pas de liste) : pas de compteur.
+ */
+export async function rubricCounts(db: Db): Promise<Record<string, number>> {
+  const r = await db.execute<Record<string, string | number>>(sql`
+    select
+      (select count(*) from listings where rubric = 'immo' and status = 'published' and (expires_at is null or expires_at > now())) as immo,
+      (select count(*) from listings where rubric = 'transfer' and status = 'published' and (expires_at is null or expires_at > now())) as transfer,
+      (select count(*) from listings where rubric = 'career' and status = 'published' and (expires_at is null or expires_at > now())) as career,
+      (select count(*) from products where status = 'published') as equip,
+      (select count(*) from academy_courses where status = 'published') as academy,
+      (select count(*) from pro_profiles where status = 'published' and 'design' = any(rubrics::text[])) as design,
+      (select count(*) from pro_profiles where status = 'published' and 'build' = any(rubrics::text[])) as build,
+      (select count(*) from supply_products where status = 'active') as supply,
+      (select count(*) from campus_events where status = 'published' and starts_at > now()) as campus,
+      (select count(*) from lab_profiles where published = true) as lab,
+      (select count(*) from cms_pages where status = 'published' and locale = 'fr' and type in ('article', 'guide')) as media
+  `);
+  const row = r.rows[0] ?? {};
+  return Object.fromEntries(Object.entries(row).map(([k, v]) => [k, Number(v) || 0]));
+}

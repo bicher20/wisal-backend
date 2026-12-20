@@ -60,30 +60,40 @@ export const blockSchema = z.discriminatedUnion('type', [
     searchPlaceholder: text(80).optional(),
     /** Arguments courts sous la recherche (« Annonceurs vérifiés »…) */
     bullets: z.array(text(60).min(2)).max(5).default([]),
-    /** Tuiles de rubriques à droite du titre (nom et description suivent la liste « Rubriques » du dictionnaire) */
+    /**
+     * Rubriques du bandeau (nom et description suivent la liste « Rubriques » du dictionnaire). Avec la recherche : choix
+     * de « Je cherche » (rubriques filtrables par ville) ; sans recherche : tuiles à droite du titre.
+     */
     tiles: z.array(z.enum(RUBRICS)).max(4).default([]),
+    /** Raccourcis en pastilles sous la recherche (« Cabinets à reprendre »…), refonte du 20/12/2026 */
+    links: z.array(z.strictObject({ label: text(40).min(2), href })).max(6).default([]),
   }),
   z.strictObject({ type: z.literal('rich_text'), html: z.string().max(60_000).transform(cleanHtml) }),
   z.strictObject({ type: z.literal('stats'), title: text(120).optional(), items: z.array(z.strictObject({ value: text(30).min(1), label: text(80).min(1), source: text(160).optional() })).min(1).max(6) }),
   z.strictObject({ type: z.literal('cards'), title: text(120).optional(), items: z.array(z.strictObject({ title: text(80).min(1), text: text(300).optional(), href: href.optional(), icon: text(40).optional() })).min(1).max(12) }),
   z.strictObject({ type: z.literal('faq'), title: text(120).optional(), items: z.array(z.strictObject({ question: text(200).min(3), answer: z.string().max(4000).transform(cleanHtml) })).min(1).max(40) }),
   z.strictObject({ type: z.literal('testimonials'), items: z.array(z.strictObject({ quote: text(600).min(10), author: text(80).min(2), role: text(80).optional() })).min(1).max(9) }),
-  z.strictObject({ type: z.literal('cta'), title: text(120).min(3), text: text(300).optional(), ctaLabel: text(60).min(2), ctaHref: href }),
+  /** Bandeau d'appel à l'action : sarcelle clair, ou marine avec une image (médiathèque ; illustration par défaut sinon) */
+  z.strictObject({ type: z.literal('cta'), title: text(120).min(3), text: text(300).optional(), ctaLabel: text(60).min(2), ctaHref: href, image: mediaKey.optional(), tone: z.enum(['soft', 'navy']).default('soft') }),
   z.strictObject({
     type: z.literal('listings'),
     title: text(120).optional(),
+    /** Phrase d'accroche sous le titre */
+    text: text(200).optional(),
     rubric: z.enum(['immo', 'transfer']),
     city: text(80).optional(),
     limit: z.number().int().min(3).max(12).default(6),
     moreLabel: text(40).optional(),
     moreHref: href.optional(),
     emptyText: text(200).optional(),
+    /** « À la une » : seulement les annonces mises en avant, en grandes photos (bloc masqué s'il n'y en a aucune) */
+    featured: z.boolean().default(false),
   }),
   z.strictObject({ type: z.literal('image'), image: mediaKey, alt: text(200).min(3), caption: text(200).optional() }),
   z.strictObject({ type: z.literal('partners'), title: text(120).optional(), items: z.array(z.strictObject({ name: text(80).min(1), logo: mediaKey.optional(), href: href.optional() })).min(1).max(24) }),
   z.strictObject({ type: z.literal('ad_slot'), placement: z.string().regex(/^[a-z0-9_]{3,40}$/) }),
   /** Grille de rubriques (nom et description depuis le dictionnaire), badge facultatif par rubrique (« Bientôt »…) */
-  z.strictObject({ type: z.literal('rubric_grid'), title: text(120).optional(), items: z.array(z.strictObject({ rubric: z.enum(RUBRICS), badge: text(20).optional() })).min(1).max(12) }),
+  z.strictObject({ type: z.literal('rubric_grid'), title: text(120).optional(), text: text(200).optional(), items: z.array(z.strictObject({ rubric: z.enum(RUBRICS), badge: text(20).optional() })).min(1).max(12) }),
   /** Étapes « Comment ça marche » */
   z.strictObject({ type: z.literal('steps'), title: text(120).optional(), numbering: z.enum(['badge', 'label']).default('badge'), items: z.array(z.strictObject({ title: text(80).min(2), text: text(300).optional() })).min(1).max(8) }),
   /** Introduction d'une page de rubrique : petite étiquette, titre principal (h1), texte */

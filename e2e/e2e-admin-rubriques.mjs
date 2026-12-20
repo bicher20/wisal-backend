@@ -117,7 +117,7 @@ const fieldFor = async (label) => {
   const handle = await page.waitForFunction(
     (label) => {
       const items = [...document.querySelectorAll('.ant-modal .ant-form-item, .ant-drawer-open .ant-form-item')].filter((x) => x.offsetParent !== null);
-      const item = items.find((x) => x.querySelector('label')?.textContent?.trim() === label);
+      const item = items.find((x) => ((t) => t === label || t.replace(/\s*\*$/, '') === label || t.replace(/\s*\(facultatif\)$/, '') === label)((x.querySelector('label')?.textContent ?? '').trim()));
       return item?.querySelector('input, textarea') ?? null;
     },
     { timeout: 30000 },

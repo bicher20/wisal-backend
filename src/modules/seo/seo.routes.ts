@@ -39,6 +39,12 @@ seoRouter.get('/categories', validate({ query: z.object({ rubric: z.enum(CATEGOR
   res.json({ ...(await categoryPages(db, rubric)), redirects: await categoryRedirects(db, rubric) });
 });
 
+// Compteurs de la grille des rubriques de l'accueil (nombre de contenus visibles par rubrique)
+seoRouter.get('/counts', async (_req, res) => {
+  cache(res);
+  res.json({ counts: await svc.rubricCounts(db) });
+});
+
 seoRouter.get('/rubrics', async (_req, res) => {
   cache(res);
   res.json(await svc.rubricSeo(db));

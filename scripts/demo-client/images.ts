@@ -1,11 +1,13 @@
 /**
  * Illustrations des données d'exemple, générées localement (sharp) aux couleurs de la charte :
- * aplats sobres, aucun dégradé, aucune photo ni image d'un autre site. Chaque image porte la mention « EXEMPLE ».
+ * aplats sobres, aucun dégradé, aucune photo ni image d'un autre site. Pas de tampon « EXEMPLE » dans l'image (refonte
+ * visuelle du 20/12/2026, choix de Marouane) : le site marque déjà chaque contenu d'exemple d'un badge « Exemple » en
+ * pastille, et un tampon incrusté doublait ce marquage et gênait le bouton favori des cartes.
  */
 import sharp from 'sharp';
 
-const BRAND = '#C2410C'; // terre cuite
-const ACCENT = '#0F766E'; // vert
+const BRAND = '#02315F'; // marine (charte Wisal.ma)
+const ACCENT = '#067C77'; // sarcelle foncé
 const ZINC = ['#F4F4F5', '#E4E4E7', '#D4D4D8', '#A1A1AA', '#52525B'];
 const WALLS = ['#F5EFE8', '#EEF2F1', '#F4F1EC', '#EDEFF2'];
 
@@ -13,10 +15,6 @@ export type IllustrationKind = 'local' | 'objet' | 'logo' | 'couverture' | 'even
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
-function badge(w: number) {
-  return `<rect x="${w - 230}" y="28" width="200" height="56" rx="8" fill="#FFFFFF" stroke="${BRAND}" stroke-width="3"/>
-  <text x="${w - 130}" y="66" font-family="DejaVu Sans, Arial, sans-serif" font-size="28" font-weight="700" fill="${BRAND}" text-anchor="middle">EXEMPLE</text>`;
-}
 
 function scene(kind: IllustrationKind, seed: number, label: string): { w: number; h: number; body: string } {
   const wall = WALLS[seed % WALLS.length]!;
@@ -101,6 +99,6 @@ function scene(kind: IllustrationKind, seed: number, label: string): { w: number
 /** PNG prêt pour le pipeline d'images de l'API (réencodé en WebP à l'enregistrement). */
 export async function illustration(kind: IllustrationKind, seed: number, label = ''): Promise<Buffer> {
   const { w, h, body } = scene(kind, seed, label);
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">${body}${badge(w)}</svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">${body}</svg>`;
   return sharp(Buffer.from(svg)).png().toBuffer();
 }
