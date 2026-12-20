@@ -116,7 +116,7 @@ describe('finalisation et pied de page', () => {
     expect(m.html).toContain('Préférences de notification');
     expect(m.html).not.toContain('Se désinscrire');
     expect(m.headers?.['List-Unsubscribe']).toBeUndefined();
-    expect(m.text).toContain('édité par ALL MEDICAL SARL AU, Meknès');
+    expect(m.text).toContain('Édité par ALL MEDICAL SARL AU, Meknès'); // texte du dictionnaire email.pied.editeur (admin-14)
   });
 
   it('non transactionnel (engagement, marketing) : lien et en-têtes de désinscription en un clic', async () => {

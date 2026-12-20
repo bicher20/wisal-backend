@@ -1,6 +1,7 @@
 /** Types et constructeurs des déclarations du dictionnaire (partagés par content.registry.ts et content.registry.more.ts). */
 
-export type ListItemDefault = { value: string; label: string; description?: string };
+/** `hidden` : option masquée par défaut (listes « hideable ») ; l'équipe peut la réafficher dans l'admin. */
+export type ListItemDefault = { value: string; label: string; description?: string; hidden?: boolean };
 export type Base = {
   key: string;
   group: GroupKey;

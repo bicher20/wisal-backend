@@ -51,6 +51,17 @@ describe('publication automatique du modèle OpenFGA', () => {
     expect(choisi.storeId).toBe(a.id);
   });
 
+  it('tech-09 : API et worker démarrés au même instant convergent vers un seul store (tri déterministe)', async () => {
+    const storeName = `wisal-sync-course-${Date.now()}`;
+    const model = await modele();
+    const results = await Promise.all([1, 2, 3].map(() => syncAuthorizationModel({ apiUrl: apiUrl(), storeName, model })));
+    expect(new Set(results.map((r) => r.storeId)).size).toBe(1);
+    const stores = ((await new OpenFgaClient({ apiUrl: apiUrl() }).listStores({ pageSize: 100 })).stores ?? []).filter((s) => s.name === storeName);
+    expect(stores).toHaveLength(1);
+    // Redémarrage : le store unique est retrouvé, sans erreur « plusieurs stores »
+    expect((await syncAuthorizationModel({ apiUrl: apiUrl(), storeName, model })).storeId).toBe(results[0]!.storeId);
+  });
+
   it('le script imprime uniquement des lignes export sûres pour eval', async () => {
     const storeName = `wisal-sync-script-${Date.now()}`;
     const { stdout } = await run('npx', ['tsx', 'scripts/authz-sync.ts'], {

@@ -2,7 +2,7 @@ import { randomInt } from 'node:crypto';
 import { listLabels, textOf } from '../content/content.service.js';
 import { and, asc, desc, eq, gte, ilike, inArray, isNull, lt, lte, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
-import { leadEvents, leadLostReasons, leadRoutingRules, leads, leadStages, users, type Lead } from '../../db/schema.js';
+import { leadEvents, leadLostReasons, leadRoutingRules, leads, leadStages, staffGrants, users, type Lead } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
 import { guestLeadAckEmail, leadAckEmail, leadAlertEmail, leadEscalationEmail } from './leads.emails.js';
 import { AppError } from '../../shared/utils/AppError.js';
@@ -10,7 +10,7 @@ import { addBusinessMinutes } from '../../shared/utils/businessHours.js';
 import { notifyTeam } from '../team-notifications/team-notifications.service.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
-import { enqueueTuples, PLATFORM, userRef } from '../authz/authz.service.js';
+import { check, enqueueTuples, PLATFORM, userRef } from '../authz/authz.service.js';
 import { notifText, notify, teamText } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { scheduleSlaCheck } from './leads.jobs.js';
@@ -63,7 +63,11 @@ export type GuestContact = { name: string; email: string; phone: string };
  * Un visiteur dont l'email correspond à un compte existant est rattaché à ce compte (sans connexion
  * et sans le révéler dans la réponse) ; sinon le lead sera rattaché à son inscription.
  */
-export async function createLead(db: Db, who: string | GuestContact, input: Omit<CreateLeadInput, 'rubric'> & { rubric: Rubric }, opts: { ownerId?: string } = {}): Promise<Lead> {
+/**
+ * `opts.silentAck` : pas d'accusé de réception « demande reçue » au demandeur, quand le parcours d'origine envoie déjà
+ * son propre e-mail (commande Fournitures, inscription Academy) : un seul e-mail par action (admin-13).
+ */
+export async function createLead(db: Db, who: string | GuestContact, input: Omit<CreateLeadInput, 'rubric'> & { rubric: Rubric }, opts: { ownerId?: string; silentAck?: boolean } = {}): Promise<Lead> {
   const guest = typeof who === 'string' ? null : { ...who, email: who.email.trim().toLowerCase() };
   let requester: { id: string; email: string; firstName: string; lastName: string } | null = null;
   if (typeof who === 'string') {
@@ -138,12 +142,14 @@ export async function createLead(db: Db, who: string | GuestContact, input: Omit
 
   // Après validation de la transaction : emails et contrôle SLA planifié
   const contact = { name: displayName, email: requester?.email ?? guest!.email, phone: guest?.phone ?? null };
-  await afterLeadCreated(db, lead, requester, contact).catch((err) => logger.error({ err, leadId: lead.id }, 'Suites de création du lead'));
+  await afterLeadCreated(db, lead, requester, contact, opts.silentAck ?? false).catch((err) => logger.error({ err, leadId: lead.id }, 'Suites de création du lead'));
   return lead;
 }
 
-async function afterLeadCreated(db: Db, lead: Lead, requester: { email: string; firstName: string } | null, contact: { name: string; email: string; phone: string | null }) {
-  if (requester) {
+async function afterLeadCreated(db: Db, lead: Lead, requester: { email: string; firstName: string } | null, contact: { name: string; email: string; phone: string | null }, silentAck: boolean) {
+  if (silentAck) {
+    // Le parcours d'origine a déjà confirmé par e-mail (commande, inscription)
+  } else if (requester) {
     await sendMail({ to: requester.email, ...(await leadAckEmail(db, { firstName: requester.firstName, reference: lead.reference, rubric: lead.rubric })), tag: 'lead_ack' });
   } else {
     // Visiteur sans compte : accusé de réception + invitation à créer un compte pour suivre la demande
@@ -229,10 +235,13 @@ export async function assignLead(db: Db, input: { leadId: string; assigneeId: st
     }
     const [updated] = await tx.update(leads).set({ assigneeId: input.assigneeId }).where(eq(leads.id, lead.id)).returning();
     await tx.insert(leadEvents).values({ leadId: lead.id, type: 'assigned', actorId: input.actorId, meta: { from: lead.assigneeId, to: input.assigneeId } });
-    await enqueueTuples(tx, {
-      deletes: lead.assigneeId ? [{ user: userRef(lead.assigneeId), relation: 'assignee', object: leadRef(lead.id) }] : [],
-      writes: input.assigneeId ? [{ user: userRef(input.assigneeId), relation: 'assignee', object: leadRef(lead.id) }] : [],
-    });
+    // Même responsable : aucun changement de droits (évite un retrait + ajout du même tuple dans une requête OpenFGA)
+    if (lead.assigneeId !== input.assigneeId) {
+      await enqueueTuples(tx, {
+        deletes: lead.assigneeId ? [{ user: userRef(lead.assigneeId), relation: 'assignee', object: leadRef(lead.id) }] : [],
+        writes: input.assigneeId ? [{ user: userRef(input.assigneeId), relation: 'assignee', object: leadRef(lead.id) }] : [],
+      });
+    }
     if (input.assigneeId && input.assigneeId !== input.actorId) {
       await notify(tx, { userId: input.assigneeId, type: 'lead.assigned', ...(await notifText(tx, 'lead_attribue', { reference: lead.reference })), link: `/crm/leads/${lead.id}` });
     }
@@ -430,6 +439,9 @@ export async function leadStats(db: Db, from: Date, to: Date) {
       total: sql<number>`count(*)::int`,
       contacted: sql<number>`count(${leads.firstContactAt})::int`,
       slaOk: sql<number>`count(*) filter (where ${leads.firstContactAt} <= ${leads.slaDueAt})::int`,
+      // Base du taux « rappel dans le délai » (admin-06) : demandes contactées + demandes dont l'échéance est passée sans
+      // contact (sauf celles clôturées avant l'échéance). Avant : seules les contactées, d'où « 100 % » avec 68 en retard.
+      slaBase: sql<number>`count(*) filter (where ${leads.firstContactAt} is not null or (${leads.slaDueAt} < now() and not (${leads.closedAt} is not null and ${leads.closedAt} <= ${leads.slaDueAt})))::int`,
       avgFirstContactMin: sql<number | null>`round(avg(extract(epoch from (${leads.firstContactAt} - ${leads.createdAt})) / 60))::int`,
       overdue: sql<number>`count(*) filter (where ${leads.firstContactAt} is null and ${leads.closedAt} is null and ${leads.slaDueAt} < now())::int`,
     })
@@ -461,7 +473,7 @@ export async function leadStats(db: Db, from: Date, to: Date) {
     total: t.total,
     overdue: t.overdue,
     avgFirstContactMinutes: t.avgFirstContactMin,
-    slaRate: t.contacted ? Math.round((t.slaOk / t.contacted) * 100) : null,
+    slaRate: t.slaBase ? Math.round((t.slaOk / t.slaBase) * 100) : null,
     conversionRate: conv!.closedCounted ? Math.round((conv!.won / conv!.closedCounted) * 100) : null,
     byRubric,
     bySource,
@@ -501,6 +513,35 @@ export async function overdueLeadIds(db: Db): Promise<string[]> {
     .where(and(isNull(leads.firstContactAt), isNull(leads.closedAt), isNull(leads.escalatedAt), lt(leads.slaDueAt, new Date())))
     .limit(500);
   return rows.map((r) => r.id);
+}
+
+/**
+ * Membres de l'équipe qui peuvent recevoir des demandes (admin-03) : comptes équipe actifs ayant le droit CRM
+ * (`can_manage_leads` : rôle commercial, rôle personnalisé qui l'inclut, ou super admin). Sert au sélecteur
+ * « Responsable » et aux règles d'attribution automatique ; aucune autre donnée que le nom, l'e-mail et les rôles.
+ */
+export async function salesAssignees(db: DbOrTx) {
+  const staff = await db
+    .select({ id: users.id, email: users.email, firstName: users.firstName, lastName: users.lastName })
+    .from(users)
+    .where(and(eq(users.kind, 'staff'), eq(users.status, 'active')))
+    .orderBy(asc(users.firstName), asc(users.lastName));
+  const grants = staff.length ? await db.select().from(staffGrants).where(inArray(staffGrants.userId, staff.map((s) => s.id))) : [];
+  const allowed = await Promise.all(staff.map((s) => check(s.id, 'can_manage_leads', PLATFORM)));
+  return staff
+    .filter((_s, i) => allowed[i])
+    .map((s) => ({ id: s.id, name: [s.firstName, s.lastName].filter(Boolean).join(' ') || s.email, email: s.email, relations: grants.filter((g) => g.userId === s.id).map((g) => g.relation) }));
+}
+
+/** Règle d'attribution valide (admin-15) : destinataires commerciaux uniquement, pas de règle identique active. */
+export async function assertRoutingRule(db: DbOrTx, rule: { rubric: string; city: string | null; assigneeIds: string[] }, exceptId?: string) {
+  const sales = new Set((await salesAssignees(db)).map((s) => s.id));
+  if (rule.assigneeIds.some((id) => !sales.has(id))) throw AppError.badRequest('INVALID_ASSIGNEE', 'Chaque destinataire doit être un membre commercial de l’équipe Wisal.');
+  const same = await db.select().from(leadRoutingRules).where(eq(leadRoutingRules.rubric, rule.rubric as never));
+  const key = (ids: string[]) => [...new Set(ids)].sort().join(',');
+  const city = (c: string | null) => (c ?? '').trim().toLowerCase();
+  const dup = same.find((r) => r.id !== exceptId && r.active && city(r.city) === city(rule.city) && key(r.assigneeIds) === key(rule.assigneeIds));
+  if (dup) throw AppError.conflict('DUPLICATE_RULE', 'Une règle identique existe déjà (même rubrique, même ville, mêmes destinataires).');
 }
 
 export async function staffIdsExist(db: DbOrTx, ids: string[]): Promise<boolean> {

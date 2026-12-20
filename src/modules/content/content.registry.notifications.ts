@@ -5,6 +5,7 @@
  * Quand une notification n'a pas de clé « texte », son texte est une donnée (titre de l'annonce, motif saisi…).
  */
 import { text, type ContentDef } from './content.defs.js';
+import { EMAIL_FOOTER_DEFAULTS, EMAIL_FOOTER_LABELS } from '../../shared/email/design/footer.constants.js';
 
 const G = 'notifications' as const;
 const M = 'emails' as const;
@@ -101,6 +102,10 @@ export const NOTIFICATION_DEFS: ContentDef[] = [
 ].map((d) => ({ ...d, public: false, help: 'Variables entre accolades remplacées à l’envoi : gardez-les telles quelles.' }));
 
 export const EMAIL_FRAGMENT_DEFS: ContentDef[] = [
+  // Pied de page de tous les e-mails (admin-14)
+  ...(Object.keys(EMAIL_FOOTER_DEFAULTS) as (keyof typeof EMAIL_FOOTER_DEFAULTS)[]).map((k) =>
+    text(`email.pied.${k}`, M, EMAIL_FOOTER_LABELS[k], EMAIL_FOOTER_DEFAULTS[k], { max: 200, public: false }),
+  ),
   text('email.formation.elearning', M, 'Formation : lieu d’un e-learning (variable {{where}} des e-mails)', 'E-learning, à votre rythme', { max: 80, public: false }),
   text('email.formation.lieu_en_ligne', M, 'Formation : session en ligne (variable {{where}})', '{date} — en ligne', { max: 120, vars: ['date'], public: false }),
   text('email.formation.lieu_ville', M, 'Formation : session dans une ville (variable {{where}})', '{date} — {ville}', { max: 120, vars: ['date', 'ville'], public: false }),

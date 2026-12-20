@@ -18,6 +18,7 @@ import { notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { getTeamConfig } from '../team-notifications/team-notifications.service.js';
 import { defaultParams, GUARDS_DEFAULT, guardsSchema, paramsSchema, PREF_KEYS, extraTemplateKey, RULES_BY_KEY, tagOf, templateKeyOf, WELCOME_TIPS_DEFAULT, welcomeTipsSchema, type Channel, type PrefCategory, type RuleDef } from './automations.catalog.js';
+import { isExampleEmail } from '../../shared/example-data.js';
 
 export type RuleConfig = { key: string; enabled: boolean; channel: Channel; params: Record<string, unknown>; bellTitle: string; bellBody: string; customized: boolean };
 
@@ -142,7 +143,9 @@ export async function recordAction(db: DbOrTx, def: RuleDef, t: Pick<Target, 'su
   return (await claim(db, def, { ...t, vars: {}, path: '' }, 'action', false)) !== null;
 }
 
-async function queueEmail(db: DbOrTx, def: RuleDef, to: string, mail: { subject: string; html: string; text: string }) {
+async function queueEmail(db: DbOrTx, def: RuleDef, to: string, mail: { subject: string; html: string; text: string }): Promise<string | null> {
+  // Comptes d'exemple : aucun envoi, donc aucune ligne « En file » éternelle dans le journal (admin-11)
+  if (isExampleEmail(to)) return null;
   const tag = tagOf(def);
   const audience = def.audience;
   const [row] = await db
@@ -201,7 +204,7 @@ export async function dispatch(db: Db, key: string, t: Target, ctx: RunContext):
     }
     if (tpl && t.email) {
       deliveryId = await queueEmail(db, def, t.email, renderEmail(tpl, { ...t.vars, link }));
-      emailed = true;
+      emailed = deliveryId !== null;
     }
   } else {
     const link = `${env.ADMIN_URL}${t.path}`;
@@ -223,8 +226,11 @@ export async function dispatch(db: Db, key: string, t: Target, ctx: RunContext):
     if (tpl && email) {
       for (const to of recipients) {
         const [first] = to.split('@');
-        deliveryId = await queueEmail(db, def, to, renderEmail(tpl, { firstName: first ?? '', ...t.vars, link }));
-        emailed = true;
+        const id = await queueEmail(db, def, to, renderEmail(tpl, { firstName: first ?? '', ...t.vars, link }));
+        if (id) {
+          deliveryId = id;
+          emailed = true;
+        }
       }
     }
   }

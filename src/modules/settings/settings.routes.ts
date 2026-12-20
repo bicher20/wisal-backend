@@ -6,6 +6,7 @@ import { validate } from '../../shared/middlewares/validate.js';
 import { audit } from '../audit/audit.service.js';
 import { PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { invalidateProviderState } from '../geo/geo.usage.js';
+import { checkQuotaThresholds } from '../emails/emails.service.js';
 import { getSetting, setSetting, SETTINGS, type SettingKey } from './settings.service.js';
 
 /** Réglages de la plateforme, modifiables par les super admins de l'équipe Wisal. */
@@ -19,10 +20,32 @@ adminSettingsRouter.get('/', async (_req, res) => {
   res.json(Object.fromEntries(entries));
 });
 
+/**
+ * Description des réglages (admin-09) : pour chaque clé, valeur par défaut et contraintes (JSON Schema : minimum,
+ * maximum, champs…), pour que l'admin affiche des champs bornés sans dupliquer les règles de l'API.
+ * Les 4 réglages signalés sans écran (career.applicationReminderDays, promotions.maxFeatured, payments.expiryMinutes,
+ * geo.providers) sont lus par GET / et modifiés par PUT /:key comme les autres.
+ */
+const jsonSchema = (schema: z.ZodType): unknown => {
+  try {
+    return z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' });
+  } catch {
+    return null; // schéma non représentable : l'admin garde son formulaire dédié
+  }
+};
+adminSettingsRouter.get('/schema', (_req, res) => {
+  const items = (Object.keys(SETTINGS) as SettingKey[]).map((key) => {
+    const def = SETTINGS[key];
+    return { key, default: def.default, schema: jsonSchema(def.schema as z.ZodType) };
+  });
+  res.json({ items });
+});
+
 adminSettingsRouter.put('/:key', validate({ params: keyParams, body: z.strictObject({ value: z.unknown() }) }), async (req, res) => {
   const key = req.params.key as SettingKey;
   const value = await setSetting(db, key, req.body.value, req.auth!.userId);
   if (key === 'geo.providers') invalidateProviderState();
+  if (key === 'emails.quota') await checkQuotaThresholds(db); // plafond abaissé sous la consommation (admin-18)
   await audit(db, { actorId: req.auth!.userId, action: 'settings.updated', targetType: 'setting', targetId: key, meta: { value }, ip: req.ip });
   res.json({ key, value });
 });

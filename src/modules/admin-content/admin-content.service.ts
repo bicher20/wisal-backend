@@ -8,7 +8,7 @@
  * Règles métier conservées : position = épingle confirmée (seul le place_id Google est gardé), photo obligatoire
  * pour publier une annonce Immobilier ou Cession, prix en MAD entiers comme dans les rubriques, revalidation du site.
  */
-import { and, asc, count, desc, eq, ilike, inArray, lte, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, ilike, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import {
   academyCourses,
@@ -101,8 +101,15 @@ async function ownerOr400(db: DbOrTx, ownerId: string) {
 
 // ======================================================================= Corbeille (commun)
 
-export async function listTrash(db: Db, q: { type?: string | undefined; rubric?: string | undefined; q?: string | undefined; limit: number; offset: number }) {
-  const where = and(q.type ? eq(contentTrash.targetType, q.type) : undefined, q.rubric ? eq(contentTrash.rubric, q.rubric) : undefined, q.q ? ilike(contentTrash.title, like(q.q)) : undefined);
+export async function listTrash(db: Db, q: { type?: string | undefined; rubric?: string | undefined; q?: string | undefined; limit: number; offset: number; wisalOnly?: string[] }) {
+  // Rédaction (tech-01) : contenus de Wisal et catalogue seulement ; formations d'organismes et annonces exclues
+  const wisalOnly = q.wisalOnly
+    ? and(
+        inArray(contentTrash.targetType, q.wisalOnly),
+        sql`(${contentTrash.targetType} <> 'academy_course' or exists (select 1 from academy_courses c where c.id = ${contentTrash.targetId} and c.organization_id is null))`,
+      )
+    : undefined;
+  const where = and(wisalOnly, q.type ? eq(contentTrash.targetType, q.type) : undefined, q.rubric ? eq(contentTrash.rubric, q.rubric) : undefined, q.q ? ilike(contentTrash.title, like(q.q)) : undefined);
   const [rows, [total]] = await Promise.all([
     db
       .select({ t: contentTrash, deletedBy: sql<string | null>`(select u.first_name || ' ' || u.last_name from users u where u.id = ${contentTrash.deletedById})` })
@@ -405,13 +412,39 @@ async function purgeListing(db: Db, t: typeof contentTrash.$inferSelect, actorId
 
 // ======================================================================= Formations (Academy)
 
-function courseWhere(q: CourseQuery): SQL | undefined {
+/** Formations proposées par Wisal (sans organisme) : seules visibles par la rédaction (tech-01). */
+type CourseFilter = CourseQuery & { wisalOnly?: boolean };
+
+/** Formation proposée par Wisal (aucun organisme) ? Introuvable → 404. */
+export async function isWisalCourse(db: DbOrTx, courseId: string): Promise<boolean> {
+  const [c] = await db.select({ organizationId: academyCourses.organizationId }).from(academyCourses).where(eq(academyCourses.id, courseId));
+  if (!c) throw AppError.notFound('Formation introuvable.');
+  return c.organizationId === null;
+}
+
+/** Formation d'une session (404 si la session n'existe pas). */
+export async function courseIdOfSession(db: DbOrTx, sessionId: string): Promise<string> {
+  const [r] = await db.select({ courseId: academySessions.courseId }).from(academySessions).where(eq(academySessions.id, sessionId));
+  if (!r) throw AppError.notFound('Session introuvable.');
+  return r.courseId;
+}
+
+/** Élément de corbeille d'un type autorisé à la rédaction (formation : seulement celles de Wisal). */
+export async function isWisalTrashItem(db: Db, trashId: string, types: string[]): Promise<boolean> {
+  const [t] = await db.select().from(contentTrash).where(eq(contentTrash.id, trashId));
+  if (!t) throw AppError.notFound('Élément introuvable dans la corbeille.');
+  if (!types.includes(t.targetType)) return false;
+  return t.targetType === 'academy_course' ? isWisalCourse(db, t.targetId) : true;
+}
+
+function courseWhere(q: CourseFilter): SQL | undefined {
   const inTrash = sql`exists (select 1 from content_trash t where t.target_type = 'academy_course' and t.target_id = ${academyCourses.id})`;
   return and(
     q.status ? eq(academyCourses.status, q.status) : undefined,
     q.format ? eq(academyCourses.format, q.format) : undefined,
     q.theme ? eq(academyCourses.theme, q.theme) : undefined,
     q.organizationId ? eq(academyCourses.organizationId, q.organizationId) : undefined,
+    q.wisalOnly ? isNull(academyCourses.organizationId) : undefined,
     q.q ? or(ilike(academyCourses.title, like(q.q)), ilike(academyCourses.slug, like(q.q)), isUuid(q.q) ? eq(academyCourses.id, q.q) : undefined) : undefined,
     q.trash === 'only' ? inTrash : q.trash === 'include' ? undefined : sql`not ${inTrash}`,
   );
@@ -426,7 +459,7 @@ const courseSelect = {
   trashId: sql<string | null>`(select t.id from content_trash t where t.target_type = 'academy_course' and t.target_id = ${academyCourses.id})`,
 };
 
-export async function listCourses(db: Db, q: CourseQuery) {
+export async function listCourses(db: Db, q: CourseFilter) {
   const where = courseWhere(q);
   const [rows, [total]] = await Promise.all([
     db.select(courseSelect).from(academyCourses).leftJoin(organizations, eq(organizations.id, academyCourses.organizationId)).innerJoin(users, eq(users.id, academyCourses.createdById)).where(where).orderBy(desc(academyCourses.updatedAt)).limit(q.limit).offset(q.offset),
@@ -620,7 +653,7 @@ export async function listingsCsv(db: Db, q: ListingQuery) {
   );
 }
 
-export async function coursesCsv(db: Db, q: CourseQuery) {
+export async function coursesCsv(db: Db, q: CourseFilter) {
   const { items } = await listCourses(db, { ...q, limit: 5000, offset: 0 });
   return toCsv(
     ['Identifiant', 'Statut', 'Corbeille', 'Titre', 'Organisme', 'Format', 'Thème', 'Niveau', 'Langue', 'Durée (h)', 'Prix e-learning (MAD)', 'Sessions à venir', 'Inscriptions', 'Auteur', 'Publiée le', 'Modifiée le', 'Adresse sur le site'],

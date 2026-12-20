@@ -6,8 +6,9 @@ import { validate } from '../../shared/middlewares/validate.js';
 import { audit } from '../audit/audit.service.js';
 import { PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { setSetting } from '../settings/settings.service.js';
-import { CATEGORY_RUBRICS, categoryPages, type CategoryRubric } from './seo.categories.js';
+import { CATEGORY_RUBRICS, categoryPages, categoryRedirects, type CategoryRubric } from './seo.categories.js';
 import * as svc from './seo.service.js';
+import { requestSiteRevalidation } from '../../shared/revalidate.js';
 
 // ------------------------------------------------------------ Public (consommé par le site : sitemap.xml, pages villes, métadonnées)
 export const seoRouter = Router();
@@ -33,7 +34,9 @@ seoRouter.get('/cities', validate({ query: z.object({ rubric: z.enum(svc.CITY_RU
 // Pages catégories (#51) : décompte, indexabilité, textes SEO des termes de la taxonomie
 seoRouter.get('/categories', validate({ query: z.object({ rubric: z.enum(CATEGORY_RUBRICS).optional() }) }), async (req, res) => {
   cache(res);
-  res.json(await categoryPages(db, req.query.rubric as CategoryRubric | undefined));
+  const rubric = req.query.rubric as CategoryRubric | undefined;
+  // `redirects` : catégories fusionnées → 301 vers la catégorie cible (tech-05)
+  res.json({ ...(await categoryPages(db, rubric)), redirects: await categoryRedirects(db, rubric) });
 });
 
 seoRouter.get('/rubrics', async (_req, res) => {
@@ -56,5 +59,7 @@ adminSeoRouter.get('/rubrics', async (_req, res) => {
 adminSeoRouter.put('/rubrics', validate({ body: z.strictObject({ value: z.unknown() }) }), async (req, res) => {
   const value = await setSetting(db, 'seo.rubrics', req.body.value, req.auth!.userId);
   await audit(db, { actorId: req.auth!.userId, action: 'seo.rubrics_updated', targetType: 'setting', targetId: 'seo.rubrics', ip: req.ip });
+  // Site à jour tout de suite (admin-12) : sinon le nouveau titre n'apparaissait qu'à l'expiration du cache (~1 min)
+  await requestSiteRevalidation(['seo-rubrics']);
   res.json(value);
 });

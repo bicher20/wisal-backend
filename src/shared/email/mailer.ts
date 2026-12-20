@@ -6,6 +6,7 @@ import { getEmailQueue } from '../jobs/queues.js';
 import { logger } from '../utils/logger.js';
 import { resolveLogo, type InlineAttachment } from './design/assets.js';
 import { FOOTER_SLOT, renderFooter } from './design/shell.js';
+import { EMAIL_FOOTER_DEFAULTS, type EmailFooterTexts } from './design/footer.constants.js';
 import { frameText } from './design/text.js';
 import { audienceFor, isBulk, isCodeTag, journalSubject, normalizePriority, priorityFor, type EmailAudience, type EmailPriority } from './policy.js';
 
@@ -101,8 +102,24 @@ export async function prepareMail(mail: Mail): Promise<Mail> {
     headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
   }
   const footer = { audience, preferencesUrl: preferencesUrl(audience), unsubscribeUrl, homeUrl: homeUrl() };
-  const html = mail.html.includes(FOOTER_SLOT) ? mail.html.replace(FOOTER_SLOT, renderFooter(footer)) : mail.html;
-  return { ...mail, html, text: frameText(mail.text, footer), priority, audience, headers, prepared: true };
+  const texts = await footerTexts();
+  const html = mail.html.includes(FOOTER_SLOT) ? mail.html.replace(FOOTER_SLOT, renderFooter(footer, texts)) : mail.html;
+  return { ...mail, html, text: frameText(mail.text, footer, texts), priority, audience, headers, prepared: true };
+}
+
+/** Textes du pied de page tels que rédigés dans l'admin (dictionnaire `email.pied.*`, admin-14) ; défauts du code sinon. */
+async function footerTexts(): Promise<EmailFooterTexts> {
+  try {
+    const content = await import('../../modules/content/content.service.js');
+    const { db } = await dbModules();
+    await content.refreshContentCache(db);
+    const out = { ...EMAIL_FOOTER_DEFAULTS };
+    for (const k of Object.keys(out) as (keyof EmailFooterTexts)[]) out[k] = content.textOf(`email.pied.${k}`);
+    return out;
+  } catch (err) {
+    logger.warn({ err }, 'Pied des e-mails : textes du dictionnaire indisponibles, textes par défaut');
+    return EMAIL_FOOTER_DEFAULTS;
+  }
 }
 
 async function dbModules() {
@@ -156,6 +173,8 @@ export async function deliverMail(input: Mail, attempt = { attempt: 1, maxAttemp
   if (decision.defer) {
     const until = new Date(decision.until.getTime() + jitter(priority === 'business' ? 30 : 120));
     if (mail.deliveryId) await recordAttempt(mail.deliveryId, { deferred: until, reason: decision.reason });
+    // Un report pour quota prévient l'équipe, même si aucun envoi n'a franchi le seuil (plafond abaissé : admin-18)
+    await quota.checkQuotaThresholds(db).catch((err) => logger.error({ err }, 'alerte quota e-mails : vérification impossible'));
     return { status: 'deferred', deferredUntil: until };
   }
 

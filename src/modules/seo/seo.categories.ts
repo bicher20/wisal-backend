@@ -109,6 +109,25 @@ export async function categoryPages(db: Db, rubric?: CategoryRubric): Promise<{ 
   return { items, minItems };
 }
 
+/**
+ * Catégories fusionnées (tech-05) : ancienne adresse → adresse de la catégorie qui l'a absorbée (chaîne de fusions suivie),
+ * pour une redirection 301 côté site, comme pour les tags et les catégories d'Actualités.
+ */
+export async function categoryRedirects(db: Db, rubric?: CategoryRubric): Promise<{ rubric: CategoryRubric; from: string; to: string; path: string }[]> {
+  const out: { rubric: CategoryRubric; from: string; to: string; path: string }[] = [];
+  for (const r of rubric ? [rubric] : CATEGORY_RUBRICS) {
+    const terms = await db.select({ id: taxonomyTerms.id, slug: taxonomyTerms.slug, status: taxonomyTerms.status, mergedIntoId: taxonomyTerms.mergedIntoId }).from(taxonomyTerms).where(eq(taxonomyTerms.scheme, SCHEME[r]));
+    const byId = new Map(terms.map((t) => [t.id, t]));
+    for (const t of terms) {
+      if (!t.mergedIntoId) continue;
+      let target = byId.get(t.mergedIntoId);
+      for (let i = 0; target?.mergedIntoId && i < 10; i++) target = byId.get(target.mergedIntoId);
+      if (target && target.status === 'active' && !target.mergedIntoId && target.slug !== t.slug) out.push({ rubric: r, from: t.slug, to: target.slug, path: CATEGORY_PATH[r](target.slug) });
+    }
+  }
+  return out;
+}
+
 /** Entrées du plan du site : pages catégories indexables seulement. */
 export async function categorySitemap(db: Db) {
   return (await categoryPages(db)).items.filter((c) => c.indexable).map((c) => ({ path: c.path, lastmod: c.lastmod }));

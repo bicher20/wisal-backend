@@ -2,6 +2,7 @@ import { escapeHtml } from './components.js';
 import { styleBody } from './body.js';
 import { LOGO_HEIGHT, LOGO_WIDTH } from './logo.generated.js';
 import { EMAIL_COLORS as C, EMAIL_IDENTITY as ID, EMAIL_WIDTH, FONT_STACK } from './theme.js';
+import { EMAIL_FOOTER_DEFAULTS, type EmailFooterTexts } from './footer.constants.js';
 
 /** Identifiant de la pièce jointe en ligne du logo : remplacé par l'URL publique quand elle est joignable (voir assets.ts). */
 export const LOGO_CID = 'wisal-logo';
@@ -129,18 +130,13 @@ export type FooterOptions = {
 const FP = `margin:0 0 8px 0;font-family:${FONT_STACK};font-size:13px;line-height:20px;color:${C.muted};`;
 const FA = `color:${C.blue};text-decoration:underline;`;
 
-export function renderFooter(f: FooterOptions): string {
-  const why =
-    f.audience === 'team'
-      ? 'Vous recevez cet e-mail en tant que membre de l’équipe Wisal.ma.'
-      : f.unsubscribeUrl
-        ? 'Vous recevez cet e-mail car vous êtes inscrit(e) à ce type de messages sur Wisal.ma.'
-        : 'Vous recevez cet e-mail suite à une action liée à votre compte ou à votre demande sur Wisal.ma.';
+export function renderFooter(f: FooterOptions, t: EmailFooterTexts = EMAIL_FOOTER_DEFAULTS): string {
+  const why = f.audience === 'team' ? t.raison_equipe : f.unsubscribeUrl ? t.raison_inscription : t.raison_action;
   const links = [
-    `<a href="${escapeHtml(f.preferencesUrl)}" target="_blank" style="${FA}">${f.audience === 'team' ? 'Régler les notifications de l’équipe' : 'Préférences de notification'}</a>`,
-    ...(f.unsubscribeUrl ? [`<a href="${escapeHtml(f.unsubscribeUrl)}" target="_blank" style="${FA}">Se désinscrire</a>`] : []),
+    `<a href="${escapeHtml(f.preferencesUrl)}" target="_blank" style="${FA}">${escapeHtml(f.audience === 'team' ? t.preferences_equipe : t.preferences)}</a>`,
+    ...(f.unsubscribeUrl ? [`<a href="${escapeHtml(f.unsubscribeUrl)}" target="_blank" style="${FA}">${escapeHtml(t.desinscription)}</a>`] : []),
   ].join(' &nbsp;·&nbsp; ');
-  return `<p style="${FP}">${why}</p>
+  return `<p style="${FP}">${escapeHtml(why)}</p>
 <p style="${FP}">${links}</p>
-<p style="${FP}"><a href="${escapeHtml(f.homeUrl)}" target="_blank" style="${FA}font-weight:600;">${ID.brand}</a> — ${ID.slogan}<br>Édité par ${ID.publisher}, ${ID.city}</p>`;
+<p style="${FP}"><a href="${escapeHtml(f.homeUrl)}" target="_blank" style="${FA}font-weight:600;">${ID.brand}</a> — ${escapeHtml(t.slogan)}<br>${escapeHtml(t.editeur)}</p>`;
 }

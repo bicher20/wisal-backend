@@ -1,5 +1,5 @@
 import puppeteer from 'puppeteer-core';
-import { SITE, CHROME, otpFor, logMark } from './e2e-env.mjs';
+import { SITE, API, CHROME, otpFor, logMark, gotoReady } from './e2e-env.mjs';
 const email = `espace.${Date.now()}@wisal.test`;
 const b = await puppeteer.launch({ executablePath: CHROME, args: ['--no-sandbox'], headless: true });
 const p = await b.newPage();
@@ -63,10 +63,20 @@ await go(`${SITE}/espace/demandes`);
 await waitText('Achat de crédits');
 ok('la demande apparaît dans « Mes demandes »');
 await p.screenshot({ path: '/tmp/shots/espace-demandes.png' });
-await go(`${SITE}/espace/profil`);
-await clickText('Se déconnecter');
-await p.waitForFunction(() => location.pathname === '/', { timeout: 30000 });
-await waitText('Se connecter');
-ok('déconnexion');
+// Déconnexion (#63 : étape instable) : page hydratée et bouton visible AVANT le clic (sinon le clic tombe avant les
+// gestionnaires React), clic sur le bouton de la page de profil (le menu du compte peut aussi en contenir un, masqué),
+// puis preuve côté serveur : la session est fermée (/api/auth/me → 401), indépendamment du rendu de l'en-tête.
+await gotoReady(p, `${SITE}/espace/profil`);
+await waitText('Cet appareil');
+const logout = await p.waitForFunction(
+  () => [...document.querySelectorAll('main button, main a')].find((x) => x.textContent?.trim() === 'Se déconnecter' && x.offsetParent && Object.keys(x).some((k) => k.startsWith('__reactProps'))),
+  { timeout: 30000 },
+);
+await Promise.all([p.waitForFunction(() => location.pathname === '/', { timeout: 30000 }), logout.asElement().click()]);
+const me = await p.evaluate(async (api) => (await fetch(`${api}/api/auth/me`, { credentials: 'include' })).status, API);
+if (me !== 401) throw new Error(`session encore ouverte après déconnexion (/api/auth/me → ${me})`);
+const cookies = (await p.cookies(API)).map((c) => c.name);
+if (cookies.includes('wisal_at')) throw new Error('cookie de session encore présent après déconnexion');
+ok('déconnexion (session fermée côté API)');
 await b.close();
 console.log('E2E_ESPACE_OK');

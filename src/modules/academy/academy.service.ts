@@ -33,7 +33,8 @@ type CourseInput = Partial<Omit<AcademyCourse, 'id' | 'slug' | 'status' | 'creat
 
 /** Peut gérer une formation : membre administrateur de l'organisme, ou équipe contenus pour une formation Wisal. */
 export async function canManageCourse(userId: string, course: Pick<AcademyCourse, 'organizationId'>): Promise<boolean> {
-  return course.organizationId ? check(userId, 'can_manage', orgRef(course.organizationId)) : check(userId, 'can_edit_content', PLATFORM);
+  // Formation de Wisal (sans organisme) : rédaction ou modération (admin-04) ; formation d'un organisme : ses administrateurs ou la modération
+  return course.organizationId ? check(userId, 'can_manage', orgRef(course.organizationId)) : check(userId, 'can_manage_wisal_content', PLATFORM);
 }
 
 async function courseOr404(db: DbOrTx, id: string): Promise<AcademyCourse> {
@@ -541,7 +542,7 @@ export async function afterRegistration(db: Db, userId: string, c: AcademyCourse
       data: { courseTitle: c.title, courseSlug: c.slug, organizationId: c.organizationId, sessionStartsAt: s?.startsAt ?? null, registrationStatus: r.status, price: s ? s.price : c.elearningPrice, paidOnline: r.paidOnline },
       source: input.source,
       partnerConsent: input.partnerConsent,
-    });
+    }, { silentAck: true }); // le participant reçoit l'e-mail d'inscription ci-dessous (un seul e-mail, admin-13)
     await db.update(academyRegistrations).set({ leadId: lead.id }).where(eq(academyRegistrations.id, r.id));
   } catch (err) {
     logger.error({ err, registrationId: r.id }, 'Lead d’inscription Academy');

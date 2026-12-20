@@ -564,7 +564,7 @@ async function afterOrderConfirmedForTeam(db: Db, order: Order) {
       partnerConsent: false,
       subjectType: 'supply_order',
       subjectId: order.id,
-    });
+    }, { silentAck: true }); // l'acheteur a déjà l'e-mail « Commande reçue » (admin-13)
   } catch (err) {
     logger.error({ err, code: order.code }, 'Lead de commande Supply');
   }

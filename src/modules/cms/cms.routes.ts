@@ -136,6 +136,13 @@ adminCmsRouter.delete('/menus/:key/draft', validate({ params: menuKey }), async 
 adminCmsRouter.put('/menus/:key', validate({ params: z.object({ key: z.enum(MENU_KEYS) }), body: menuSchema }), async (req, res) => {
   res.json(await svc.setMenu(db, String(req.params.key), req.body.items, req.auth!.userId));
 });
+/**
+ * Retour au menu d'origine (admin-10) : le menu enregistré est retiré du site, qui réaffiche son menu par défaut
+ * (`exists: false`). L'historique est conservé : une version publiée reste restaurable.
+ */
+adminCmsRouter.delete('/menus/:key', validate({ params: menuKey }), async (req, res) => {
+  res.json(await svc.resetMenu(db, String(req.params.key), req.auth!.userId));
+});
 adminCmsRouter.get('/menus/:key/versions', validate({ params: z.object({ key: z.enum(MENU_KEYS) }) }), async (req, res) => {
   res.json({ items: await svc.listMenuVersions(db, String(req.params.key)) });
 });

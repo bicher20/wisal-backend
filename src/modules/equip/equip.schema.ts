@@ -1,12 +1,8 @@
 import { z } from 'zod';
 import { email, moroccanPhone } from '../auth/auth.schema.js';
-
-// @dictionnaire option.etat_equipement
-export const CONDITIONS = { new: 'Neuf', demo: 'Démonstration', refurbished: 'Reconditionné', used: 'Occasion' } as const;
-// @dictionnaire option.mode_prix_equipement
-export const PRICE_MODES = { shown: 'Prix affiché', from: 'À partir de', quote: 'Sur devis' } as const;
-// @dictionnaire option.services_equipement
-export const SERVICES = { installation: 'Installation', training: 'Formation', maintenance: 'Maintenance', extended_warranty: 'Extension de garantie', financing: 'Financement' } as const;
+import { CONDITIONS, PRICE_MODES, SERVICES } from './equip.constants.js';
+// Constantes sans import (lues aussi par le dictionnaire : évite l'import circulaire content.registry ↔ schémas).
+export { CONDITIONS, PRICE_MODES, SERVICES } from './equip.constants.js';
 
 const specs = z.record(z.string().trim().min(1).max(60), z.string().trim().min(1).max(200)).refine((v) => Object.keys(v).length <= 40, 'Maximum 40 caractéristiques.');
 const serviceKeys = z.array(z.enum(Object.keys(SERVICES) as [keyof typeof SERVICES])).max(5);
@@ -58,7 +54,7 @@ export const resaleSchema = z.strictObject({
   specs: specs.default({}),
   condition: z.enum(['used', 'refurbished']),
   basePrice: z.number().int().min(100).max(50_000_000),
-  yearOfPurchase: z.number().int().min(1990).max(2100).optional(),
+  yearOfPurchase: z.number().int().min(1990, 'Année d’achat : 1990 au plus tôt.').max(2100, 'Année d’achat invalide.').optional(),
 });
 
 export const categoryInput = z.strictObject({

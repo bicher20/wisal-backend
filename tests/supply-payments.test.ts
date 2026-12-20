@@ -140,6 +140,8 @@ describe('Supply : boutique', () => {
     const [v] = await db.select().from(supplyVariants).where(eq(supplyVariants.id, shop.m));
     expect(v!.stock).toBe(40);
     expect(devOutbox.some((m) => m.to === 'salma@example.ma' && m.subject.includes(o.code))).toBe(true);
+    // admin-13 : un seul e-mail à l'acheteur (plus d'accusé « demande reçue » du lead CRM en plus de « Commande reçue »)
+    expect(devOutbox.filter((m) => m.to === 'salma@example.ma')).toHaveLength(1);
 
     // Accès invité : bon email → OK ; autre email ou sans email → introuvable (pas d'énumération)
     expect((await request(app).get(`/api/supply/orders/${o.code}?email=SALMA@example.ma`)).status).toBe(200);

@@ -27,7 +27,21 @@ export function fga(): OpenFgaClient {
 }
 
 /** Écriture idempotente : rejouer un message de l'outbox ne provoque pas d'erreur. */
-export async function writeTuples(writes: Tuple[], deletes: Tuple[]): Promise<void> {
+/**
+ * Normalise un changement de droits : doublons retirés, et un tuple à la fois retiré et ajouté (ex. lead réattribué à la
+ * même personne) n'est qu'ajouté — OpenFGA refuse sinon la requête entière (« cannot_allow_duplicate_tuples_in_one_request »)
+ * et le message d'outbox restait bloqué en reprise (constaté pendant les correctifs du 19/12).
+ */
+export function normalizeTuples(writes: Tuple[], deletes: Tuple[]): { writes: Tuple[]; deletes: Tuple[] } {
+  const key = (t: Tuple) => `${t.user}|${t.relation}|${t.object}`;
+  const uniq = (list: Tuple[]) => [...new Map(list.map((t) => [key(t), t])).values()];
+  const w = uniq(writes);
+  const written = new Set(w.map(key));
+  return { writes: w, deletes: uniq(deletes).filter((t) => !written.has(key(t))) };
+}
+
+export async function writeTuples(rawWrites: Tuple[], rawDeletes: Tuple[]): Promise<void> {
+  const { writes, deletes } = normalizeTuples(rawWrites, rawDeletes);
   if (writes.length === 0 && deletes.length === 0) return;
   await fga().write(
     { writes, deletes },

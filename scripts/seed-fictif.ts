@@ -219,7 +219,8 @@ for (const c of COURSES) {
       createdById: org.user.id,
       title: `${c.title} ${TAG}`,
       summary: 'Formation fictive de démonstration pour valider le parcours d’inscription.',
-      description: cleanHtml(`<p>Programme de démonstration : théorie le matin, cas pratiques l’après-midi.</p>${NOTE}`),
+      // Texte brut en paragraphes (rendu du site et formulaire de l'organisme, parcours-03)
+      description: 'Programme de démonstration : théorie le matin, cas pratiques l’après-midi.\n\nDonnées fictives de démonstration : cette offre n’existe pas.',
       objectives: ['Connaître les indications', 'Appliquer le protocole au cabinet'],
       theme: c.theme,
       audiences: c.audiences,

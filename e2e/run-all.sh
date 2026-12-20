@@ -10,7 +10,7 @@ fail=0
 for n in $LIST; do
   start=$(date +%s)
   case $n in
-    legal) timeout 1200 node e2e-legal.mjs "$SITE" draft ;;
+    legal) timeout 1200 node e2e-legal.mjs "$SITE" provisional ;; # textes publiés en version provisoire (seed-legal, J0)
     *) timeout 1200 node "e2e-$n.mjs" ;;
   esac
   rc=$?

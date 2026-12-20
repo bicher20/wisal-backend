@@ -25,7 +25,12 @@ try {
     await p.screenshot({ path: `/tmp/shots/media-list-${tag}.png`, fullPage: true });
     ok(`liste (${tag}) : ${cards.length} articles`);
 
-    // Ouvrir le guide depuis la liste (clic réel)
+    // Ouvrir le guide depuis une liste (clic réel) : la première page des Actualités peut ne pas l'afficher quand les
+    // contenus d'exemple de seed:demo sont plus récents ; la liste des guides le propose toujours
+    if (!(await p.$('a[href="/media/guides/ouvrir-son-cabinet-dentaire-au-maroc"]'))) {
+      await go(p, `${base}/media/guides`);
+      await p.waitForSelector('a[href="/media/guides/ouvrir-son-cabinet-dentaire-au-maroc"]', { visible: true });
+    }
     await p.click('a[href="/media/guides/ouvrir-son-cabinet-dentaire-au-maroc"]');
     await p.waitForFunction(() => location.pathname === '/media/guides/ouvrir-son-cabinet-dentaire-au-maroc' && document.querySelectorAll('article details').length > 0, { timeout: 240000, polling: 500 });
     const h1 = await p.$eval('h1', (e) => e.textContent);
@@ -51,7 +56,8 @@ try {
     await p.click('nav[aria-label="Fil d’Ariane"] a[href^="/media/categorie/"]');
     await p.waitForFunction(() => { const vis = (sel) => [...document.querySelectorAll(sel)].filter((e) => e.checkVisibility()); return location.pathname === '/media/categorie/installation' && vis('h1').length === 1 && vis('h1')[0].textContent.includes('S’installer') && vis('article details').length === 0; }, { timeout: 240000, polling: 500 });
     const n = await p.evaluate(() => [...document.querySelectorAll('article a[href^="/media/"]')].filter((e) => e.checkVisibility()).length);
-    if (n !== 2) throw new Error(`rubrique : ${n} articles au lieu de 2`);
+    // Au moins les 2 contenus de seed:media (les données d'exemple de seed:demo peuvent en ajouter)
+    if (n < 2) throw new Error(`rubrique : ${n} articles au lieu d'au moins 2`);
     ok(`rubrique (${tag}) : ${n} articles`);
 
     // Page des guides

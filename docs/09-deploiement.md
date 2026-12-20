@@ -259,7 +259,7 @@ Les clés Google Maps ne vont pas ici : le site les reçoit de l'API, qui choisi
 
 ### 8.3 Application « wisal-admin »
 
-Build-time Arguments : `NEXT_PUBLIC_API_URL=https://api.wisal.ma`, `NEXT_PUBLIC_SITE_URL=https://wisal.ma`, `NEXT_PUBLIC_MEDIA_URL=https://media.wisal.ma`. Environment : `API_INTERNAL_URL=http://wisal-api:4000`.
+Build-time Arguments : `NEXT_PUBLIC_API_URL=https://api.wisal.ma`, `NEXT_PUBLIC_SITE_URL=https://wisal.ma`, `NEXT_PUBLIC_MEDIA_URL=https://media.wisal.ma`. Aucune variable d'environnement d'exécution (l'admin appelle l'API depuis le navigateur ; `API_INTERNAL_URL` n'est pas utilisée).
 
 ### 8.4 Google (connexion)
 
@@ -274,18 +274,33 @@ Le protocole est le même que sur allmedicaldental.ma (3D Pay Hosting, `PreAuth`
 4. Faire valider par la banque l'encaissement pour le compte de tiers (formations d'organismes partenaires reversées) : à défaut, désactiver le paiement en ligne de ces formations (Admin → Paramètres → Academy).
 URLs à déclarer si la banque les demande : `https://api.wisal.ma/api/payments/cmi/ok`, `…/fail`, `…/callback`.
 
+### 8.6 Passer le paiement CMI du mode test à la production (après la recette J0 n° 12)
+
+À faire seulement quand la banque a validé le magasin wisal.ma en production (e-mail du CMI avec les identifiants de production).
+1. Compose wisal → *Environment* : remplacer `CMI_CLIENT_ID` et `CMI_STORE_KEY` par les valeurs **de production** (jamais celles d'allmedicaldental.ma), `CMI_GATEWAY_URL` par l'adresse de production fournie par le CMI, et passer `CMI_TEST_MODE=false`.
+2. **Deploy** du Compose wisal (10 à 30 s de coupure de l'API).
+3. Paiement réel de faible montant (le pack de crédits le moins cher, avec votre propre carte) : retour « paiement accepté », crédits ajoutés, paiement « payé » dans Admin → Paiements.
+4. Rembourser ce paiement depuis l'espace marchand du CMI, puis le noter dans Admin → Paiements (remboursement, avec note).
+5. En cas d'échec (« empreinte invalide », retour « fail ») : remettre les valeurs de test et `CMI_TEST_MODE=true`, Deploy, puis contacter le CMI avec la référence du paiement (Admin → Paiements).
+
 ## 9. Premier déploiement (dans cet ordre)
 
 1. **Compose wisal → Deploy.** Dokploy clone le dépôt, construit l'API, la base, le serveur statique et la sauvegarde (5 à 10 min la première fois), puis démarre tout. Suivre les onglets *Deployments* et *Logs*. ClamAV met jusqu'à 5 min à devenir « healthy ». Au démarrage, le journal de l'API affiche `authz-sync : store … (créé), modèle … (nouvelle version publiée)` : les autorisations sont prêtes, rien à recopier.
 2. **wisal-front → Deploy**, puis **wisal-admin → Deploy** (3 à 6 min chacun ; un seul à la fois, la machine construit les images).
 3. **Fichier Traefik** (section 7.4), s'il n'est pas encore en place. Les certificats arrivent en moins d'une minute.
-4. **Premier super administrateur** : Compose wisal → onglet *Docker* → conteneur `api` → *Terminal* (`sh`) →
+4. **Textes légaux** (obligatoires avant l'ouverture : l'inscription, l'acceptation des CGU et le paiement y renvoient) : Compose wisal → onglet *Docker* → conteneur `api` → *Terminal* (`sh`) →
+   ```sh
+   node dist/scripts/seed-legal.js
+   ```
+   Attendu : `Textes légaux créés et publiés (version provisoire, en cours de validation juridique) : fr/mentions-legales, …` puis `SEED_LEGAL_OK`. Les 5 textes (mentions légales, confidentialité, CGU, cookies, CGV) sont **publiés en français et en arabe** avec le bandeau « Version provisoire — en cours de validation juridique ». Après relecture par le conseil juridique : Admin → Contenus → Pages → texte concerné → corriger, retirer le bandeau, publier (et, si le changement est important, augmenter la version des CGU dans Paramètres pour faire ré-accepter les clients). Sans effet si les pages existent déjà (jamais d'écrasement). Variante sans publication : `node dist/scripts/seed-legal.js --brouillon`.
+5. **Premier super administrateur** : Compose wisal → onglet *Docker* → conteneur `api` → *Terminal* (`sh`) →
    ```sh
    node dist/scripts/create-super-admin.js --email prenom@wisal.ma --first Prénom --last Nom --phone 06XXXXXXXX
    ```
    Le mot de passe est demandé dans le terminal (jamais en argument). Se connecter sur https://admin.wisal.ma et **activer la double authentification**.
-5. **Sauvegarde initiale** : terminal du conteneur `sauvegarde` → `wisal-sauvegarde` (section 13).
-6. **Instantané netcup** (SCP) : point de retour « J0 ».
+6. **Pages du site à jour** : le site est construit avant que l'API ne lui réponde (étape 2) ; ses pages pré-rendues peuvent être vides pendant environ une minute. Ouvrir une fois https://wisal.ma, https://wisal.ma/immo, /transfer, /finance, /equip, /career, /academy, /media, /design, /build, /supply, /lab et https://wisal.ma/sitemap.xml : chaque page se met à jour seule (revalidation à la minute) ; recharger au bout d'une minute si l'une est vide. Même geste après chaque **Deploy de wisal-front** fait pendant une coupure de l'API.
+7. **Sauvegarde initiale** : terminal du conteneur `sauvegarde` → `wisal-sauvegarde` (section 13).
+8. **Instantané netcup** (SCP) : point de retour « J0 ».
 
 **Modèle d'autorisation modifié par une mise à jour** (`authz/model.fga`, par ex. droits des tags ou de l'équipe) : rien à faire. Au Deploy suivant, le journal de l'API indique `(nouvelle version publiée)`, sinon `(inchangé)`. Si l'API refuse de démarrer avec `authz-sync : échec…`, OpenFGA est injoignable : voir le journal du service `openfga`.
 
@@ -310,6 +325,10 @@ URLs à déclarer si la banque les demande : `https://api.wisal.ma/api/payments/
 | 15 | Sauvegarde | `wisal-sauvegarde` dans le conteneur `sauvegarde` | « terminée … 1 copie(s) externe(s) » ; fichiers `.age` visibles à l'extérieur |
 | 16 | Panneau | https://deploy.wisal.ma | mot de passe + 2FA ; `http://IP_DU_SERVEUR:3000` injoignable |
 | 17 | Restauration | section 13.4, variante « base temporaire » | comptes de lignes identiques |
+| 18 | Textes légaux | https://wisal.ma/conditions, /confidentialite, /cgv, /mentions-legales, /cookies et /ar/conditions | texte affiché avec le bandeau « Version provisoire — en cours de validation juridique » (pas « Page en cours de validation ») ; liens de l'inscription et de la commande Fournitures vers ces pages |
+| 19 | Webhook Resend | Resend → *Webhooks* → l'adresse `https://api.wisal.ma/api/webhooks/resend` → onglet des livraisons ; puis Admin → E-mails → journal : le code de l'inscription test (J0 n° 10) | livraisons en **2xx** (jamais 401/503 : secret `RESEND_WEBHOOK_SECRET` absent ou faux) ; statut de l'e-mail « Délivré » (et non « Envoyé » indéfiniment) |
+| 20 | Pages pré-rendues | ouvrir l'accueil et chaque rubrique (étape 6 de la section 9) | contenu affiché (annonces, textes), jamais une page vide |
+| 21 | Plan du site | https://wisal.ma/sitemaps/pages.xml | aucune adresse `/rubrique-…` ; chaque adresse répond 200 |
 
 ## 11. Publier un changement (demande du client)
 
@@ -435,11 +454,14 @@ Validés hors serveur : syntaxe et contenu du compose (`docker compose config`),
 - [ ] Variables saisies (secrets uniques, `openssl rand -hex 32`) ; `env.exemple` jamais copié tel quel
 - [ ] Journal de l'API : ligne `authz-sync` ; super admin créé avec 2FA ; pas d'« Accès refusé »
 - [ ] `wisal.yml` installé ; 6 certificats délivrés
-- [ ] Vérifications J0 1 à 17 passées (SSL Labs A/A+, Resend, carte Google, CMI test, sauvegarde externe, restauration)
+- [ ] Textes légaux publiés par `seed-legal` (version provisoire, FR + AR), relecture juridique demandée
+- [ ] Vérifications J0 1 à 21 passées (SSL Labs A/A+, Resend, carte Google, CMI test, sauvegarde externe, restauration)
 - [ ] Restriction IP ajoutée à la clé Google « serveur »
 - [ ] Clé privée age en 2 copies hors ligne ; sauvegarde du panneau Dokploy configurée (si S3)
 - [ ] Sonde externe et alerte disque
-- [ ] Déclaration CNDP (transfert vers l'Allemagne) ; pages légales publiées
+- [ ] Déclaration CNDP (transfert vers l'Allemagne) ; pages légales validées par le conseil (bandeau « version provisoire » retiré)
+- [ ] Paiement CMI passé en production (section 8.6) : paiement réel puis remboursement
+- [ ] Durée de conservation du journal des e-mails validée par le conseil (Paramètres → `emails.retentionMonths`, 12 mois par défaut)
 
 ## Annexe A — Ancienne voie Docker Compose + Caddy (secours, non utilisée en production)
 

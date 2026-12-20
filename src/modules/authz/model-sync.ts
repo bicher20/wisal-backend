@@ -56,6 +56,17 @@ export function modelSignature(m: Record<string, unknown>): string {
   );
 }
 
+async function storesNamed(racine: OpenFgaClient, nom: string): Promise<string[]> {
+  const ids: string[] = [];
+  let suite: string | undefined;
+  do {
+    const page = await racine.listStores({ pageSize: 100, ...(suite ? { continuationToken: suite } : {}) });
+    for (const s of page.stores ?? []) if (s.name === nom) ids.push(s.id);
+    suite = page.continuation_token || undefined;
+  } while (suite);
+  return ids;
+}
+
 export async function syncAuthorizationModel(opts: ModelSyncOptions): Promise<ModelSyncResult> {
   const auth = opts.token
     ? { credentials: { method: CredentialsMethod.ApiToken as const, config: { token: opts.token } } }
@@ -66,21 +77,23 @@ export async function syncAuthorizationModel(opts: ModelSyncOptions): Promise<Mo
 
   if (!storeId) {
     const racine = new OpenFgaClient({ apiUrl: opts.apiUrl, ...auth });
-    const trouves: string[] = [];
-    let suite: string | undefined;
-    do {
-      const page = await racine.listStores({ pageSize: 100, ...(suite ? { continuationToken: suite } : {}) });
-      for (const s of page.stores ?? []) if (s.name === nom) trouves.push(s.id);
-      suite = page.continuation_token || undefined;
-    } while (suite);
+    const trouves = await storesNamed(racine, nom);
     if (trouves.length > 1) {
       throw new Error(`Plusieurs stores OpenFGA nommés « ${nom} » : renseigner OPENFGA_STORE_ID pour choisir.`);
     }
     if (trouves.length === 1) {
       storeId = trouves[0];
     } else {
-      storeId = (await racine.createStore({ name: nom })).id;
-      storeCreated = true;
+      const cree = (await racine.createStore({ name: nom })).id;
+      // Démarrages simultanés (API et worker, tech-09) : chacun a pu créer « son » store. Tri déterministe : le plus
+      // ancien (identifiant ULID le plus petit) gagne ; le perdant supprime le store vide qu'il vient de créer.
+      const memes = (await storesNamed(racine, nom)).sort();
+      storeId = memes[0] ?? cree;
+      if (storeId !== cree) {
+        await racine.deleteStore({ storeId: cree }).catch(() => undefined);
+      } else {
+        storeCreated = true;
+      }
     }
   }
 

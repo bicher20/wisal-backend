@@ -37,8 +37,13 @@ type platform
     define can_manage_tags: editor or moderator
     # Catégories et sous-catégories des rubriques (taxonomie) : rédaction ou modération
     define can_manage_taxonomy: editor or moderator
-    # Contenus des rubriques (annonces, formations, pages) : création au nom d'un tiers, modification, retrait, corbeille
-    define can_manage_content: moderator or editor
+    # Contenus des MEMBRES (annonces, cessions, emploi, fiches pros, formations d'organismes) : création au nom d'un tiers,
+    # modification, retrait, corbeille, export. Modération seulement (constat tech-01 du 19/12 : le rédacteur n'a accès
+    # à aucune donnée privée des membres, cf. audit sécurité 18/12 n° 7).
+    define can_manage_content: moderator
+    # Contenus publiés PAR WISAL (pages CMS, formations proposées par Wisal et leurs sessions, corbeille de ces contenus) :
+    # rédaction et modération.
+    define can_manage_wisal_content: editor or moderator
     # Suppression définitive depuis la corbeille (irréversible)
     define can_purge_content: super_admin
     # Comptes clients et structures (admin-crud-2) : coordonnées, création au nom d'un client (invitation), désactivation

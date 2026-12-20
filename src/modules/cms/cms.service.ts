@@ -293,6 +293,17 @@ export async function setMenu(db: Db, key: string, items: unknown[], actorId: st
   return getMenu(db, key);
 }
 
+/** Retour au menu par défaut du site (admin-10) : versions conservées, brouillon effacé. */
+export async function resetMenu(db: Db, key: string, actorId: string) {
+  await db
+    .insert(cmsMenus)
+    .values({ key, items: [], isPublished: false, updatedById: actorId })
+    .onConflictDoUpdate({ target: cmsMenus.key, set: { items: [], isPublished: false, draft: null, draftUpdatedAt: null, draftUpdatedById: null, updatedById: actorId } });
+  await audit(db, { actorId, action: 'cms.menu_reset', targetType: 'menu', targetId: key });
+  await requestSiteRevalidation(['cms-menus']);
+  return getMenuForAdmin(db, key);
+}
+
 export async function listMenuVersions(db: Db, key: string) {
   const rows = await db.select().from(contentEntryVersions).where(eq(contentEntryVersions.key, menuHistoryKey(key))).orderBy(desc(contentEntryVersions.version));
   return rows.map((r) => ({ version: r.version, items: (r.value as { items: unknown[] } | null)?.items ?? [], createdById: r.createdById, createdAt: r.createdAt }));

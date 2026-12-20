@@ -46,7 +46,8 @@ if (!exists) {
   if (r?.step) await call('/api/auth/login/verify', { method: 'POST', body: { code: await otpFor(email, { after: mark }) } });
 }
 const already = (await call('/api/transfer/my-listings')).items.filter((l) => l.status === 'published').length;
-const writeSlug = () => writeState('tslug', psql("select slug from listings where rubric='transfer' and status='published' order by published_at desc limit 1"));
+// Annonce du cédant de démonstration seulement (les données d'exemple de seed:demo publient aussi des cessions, plus récentes)
+const writeSlug = () => writeState('tslug', psql(`select l.slug from listings l join users u on u.id = l.owner_id where l.rubric='transfer' and l.status='published' and u.email='${email}' order by l.published_at desc limit 1`));
 if (already >= 6) { writeSlug(); console.log('Déjà prêt'); process.exit(0); }
 
 const DEMO = [

@@ -58,14 +58,15 @@ describe('ADMIN-CRUD-2 : droits de chaque nouvelle route', () => {
     const mod = await staffAgent('nadia@wisal.ma', 'moderator');
     const z = '00000000-0000-4000-8000-000000000000';
 
-    // Fiches pros (contenus : modération ou rédaction)
+    // Fiches pros des membres : modération seulement (tech-01 du 19/12 : plus la rédaction)
     for (const url of ['/api/admin/content/pros', '/api/admin/content/pros/export.csv', `/api/admin/content/pros/${z}`]) {
       expect((await anon.get(url)).status).toBe(401);
       expect((await customer.get(url)).status).toBe(403);
       expect((await sales.get(url)).status).toBe(403);
     }
     expect((await sales.post('/api/admin/content/pros', { ownerId: z, organizationName: 'X', data: proData() })).status).toBe(403);
-    expect((await editor.get('/api/admin/content/pros')).status).toBe(200);
+    expect((await editor.get('/api/admin/content/pros')).status).toBe(403);
+    expect((await mod.get('/api/admin/content/pros')).status).toBe(200);
 
     // Comptes et structures : modération seulement ; effacement : super admin
     for (const url of ['/api/admin/accounts/users', '/api/admin/accounts/organizations', '/api/admin/accounts/users/export.csv', `/api/admin/accounts/users/${z}`]) {
@@ -403,9 +404,12 @@ describe('Exports CSV, actions groupées et journal', () => {
     expect(list.body.total).toBe(1);
     expect(list.body.items[0]).toMatchObject({ courseTitle: 'Implantologie : les bases', organizationName: 'Wisal', participantEmail: 'dr.amal@example.ma' });
     expect((await mod.get('/api/admin/ops/academy-registrations/export.csv')).text).toContain('Implantologie : les bases');
-    // Pointage groupé refusé à un modérateur qui n'organise pas la formation (message clair)
+    // Formation proposée par Wisal : la modération la gère aussi (admin-04 du 19/12 : droit « contenus de Wisal »)
     const b = await mod.post('/api/admin/ops/academy-registrations/bulk', { ids: [list.body.items[0].id], status: 'cancelled' });
-    expect(b.body.results[0].error).toContain('organisme');
+    expect(b.body.done).toBe(1);
+    // … mais pas un commercial (route réservée à la modération)
+    const salesB = await (await staffAgent('karim2@wisal.ma', 'sales')).post('/api/admin/ops/academy-registrations/bulk', { ids: [list.body.items[0].id], status: 'confirmed' });
+    expect(salesB.status).toBe(403);
 
     const [org] = await db.select().from(organizations).limit(1);
     const [job] = await db.insert(listings).values({ rubric: 'career', transaction: 'cdi', category: 'assistant', title: 'Assistante dentaire', description: 'Poste à pourvoir', city: 'Casablanca', ownerId: amal, organizationId: org!.id, slug: 'assistante-dentaire-x', status: 'published' } as typeof listings.$inferInsert).returning();

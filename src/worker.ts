@@ -1,3 +1,4 @@
+import './shared/validation/zod-fr.js'; // messages de validation en français (parcours-09, admin-07)
 import { DelayedError, Worker } from 'bullmq';
 import { db, pool } from './db/client.js';
 import { processOutboxBatch } from './modules/outbox/outbox.processor.js';
@@ -18,7 +19,7 @@ import { expireUnpaidRegistrations } from './modules/academy/academy.payments.js
 import './modules/promotions/promotions.payments.js';
 import { deliverMail, type Mail } from './shared/email/mailer.js';
 import { EMAILS_MAINTENANCE_JOB, registerEmailJobs } from './modules/emails/emails.jobs.js';
-import { purgeOldPayloads } from './modules/emails/emails.service.js';
+import { emailsMaintenance } from './modules/emails/emails.service.js';
 import { QUEUES } from './shared/jobs/queues.js';
 import { bullConnection } from './shared/jobs/redis.js';
 import { callSiteRevalidate, SITE_QUEUE } from './shared/revalidate.js';
@@ -65,7 +66,7 @@ const leadsWorker = new Worker<{ leadId?: string }>(
     if (job.name === ACADEMY_REMINDERS_JOB) return runReminders(db);
     if (job.name === 'geo-reassign') return reassignNeighborhoods(db);
     if (job.name === CONTENT_TRASH_PURGE_JOB) return purgeExpiredTrash(db);
-    if (job.name === EMAILS_MAINTENANCE_JOB) return purgeOldPayloads(db);
+    if (job.name === EMAILS_MAINTENANCE_JOB) return emailsMaintenance(db);
     if (job.name in AUTOMATION_JOBS) return runCadence(db, AUTOMATION_JOBS[job.name as keyof typeof AUTOMATION_JOBS]);
     if (job.name === 'payments-expire') {
       // Paiements abandonnés d'abord, puis inscriptions Academy restées sans paiement après leur délai

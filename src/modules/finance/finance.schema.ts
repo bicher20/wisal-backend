@@ -1,5 +1,8 @@
 import { z } from 'zod';
 import { termCode } from '../taxonomy/taxonomy.cache.js';
+import { SITUATIONS } from './finance.constants.js';
+// Constantes sans import (lues aussi par le dictionnaire : évite l'import circulaire content.registry ↔ schémas).
+export { FINANCE_TYPES, SITUATIONS } from './finance.constants.js';
 
 // @taxonomie finance.object
 export const FINANCE_OBJECTS = {
@@ -9,10 +12,6 @@ export const FINANCE_OBJECTS = {
   works: 'Travaux d’aménagement',
   cash: 'Trésorerie d’installation',
 } as const;
-// @dictionnaire option.type_financement
-export const FINANCE_TYPES = { credit: 'Crédit bancaire', leasing: 'Leasing (crédit-bail)' } as const;
-// @dictionnaire option.situation_financement
-export const SITUATIONS = { installed: 'Déjà installé', installing: 'En cours d’installation', student: 'Étudiant / jeune diplômé' } as const;
 
 export const simulateSchema = z
   .strictObject({

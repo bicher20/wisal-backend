@@ -1,6 +1,6 @@
-import { APPLICATION_STATUSES, BENEFITS, EXPERIENCE_LEVELS, SALARY_PERIODS, SCHEDULES } from '../career/career.schema.js';
+import { APPLICATION_STATUSES, BENEFITS, EXPERIENCE_LEVELS, SALARY_PERIODS, SCHEDULES } from '../career/career.constants.js';
 import { ORDER_STATUSES as LAB_ORDER_STATUSES } from '../lab/lab.constants.js';
-import { REVENUE_RANGES } from '../transfer/transfer.schema.js';
+import { REVENUE_RANGES } from '../transfer/transfer.constants.js';
 import { ERROR_MESSAGES } from './errors.generated.js';
 
 /**

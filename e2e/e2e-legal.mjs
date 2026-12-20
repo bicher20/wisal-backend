@@ -1,5 +1,6 @@
 // Textes légaux : brouillons « en cours de validation » (noindex) puis, après publication, FR et AR (rtl).
-// Usage : node e2e-legal.mjs <url-site> <phase:draft|published>
+// Usage : node e2e-legal.mjs <url-site> <phase:draft|published|provisional>
+// provisional (J0, 19/12) : textes publiés par `seed-legal` avec le bandeau « Version provisoire — en cours de validation juridique ».
 import puppeteer from 'puppeteer-core';
 import { SITE, CHROME } from './e2e-env.mjs';
 const [base = SITE, phase = 'draft'] = process.argv.slice(2);
@@ -22,7 +23,7 @@ const go = async (url) => {
 const check = (ok, msg) => { console.log(ok ? '✔' : '✘', msg); if (!ok) fail++; };
 for (const vp of [{ width: 390, height: 844, isMobile: true }, { width: 1440, height: 1000 }]) {
   await p.setViewport(vp);
-  for (const s of phase === 'draft' ? slugs : ['confidentialite']) {
+  for (const s of phase === 'published' ? ['confidentialite'] : slugs) {
     for (const ar of [false, true]) {
       const url = `${base}${ar ? '/ar' : ''}/${s}`;
       const res = await go(url);
@@ -44,6 +45,16 @@ for (const vp of [{ width: 390, height: 844, isMobile: true }, { width: 1440, he
       if (phase === 'draft') {
         check(/en cours de validation|قيد المصادقة/.test(info.text) && /noindex/.test(info.robots), `${tag} « en cours de validation » et noindex`);
         check(!/Projet préliminaire|مشروع أولي/.test(info.text), `${tag} aucun texte de brouillon exposé`);
+      } else if (phase === 'provisional') {
+        // Revalidation demandée par seed-legal juste avant (file du worker) : une page encore en cache est rechargée une fois
+        if (!/en cours de validation juridique|قيد المصادقة القانونية/.test(info.text)) {
+          await new Promise((r) => setTimeout(r, 3000));
+          await go(url);
+          await p.waitForSelector('main h1', { timeout: 120000 }).catch(() => {});
+          Object.assign(info, await p.evaluate(() => ({ robots: document.querySelector('meta[name="robots"]')?.getAttribute('content') ?? '', text: document.body.innerText })));
+        }
+        check(/en cours de validation juridique|قيد المصادقة القانونية/.test(info.text) && !/noindex/.test(info.robots), `${tag} publié, bandeau « version provisoire », indexable`);
+        check(!/Projet préliminaire|مشروع أولي|Page en cours de validation/.test(info.text), `${tag} ni brouillon ni page d’attente`);
       } else {
         { const okp = info.version && /Projet préliminaire|مشروع أولي/.test(info.text) && !/noindex/.test(info.robots); if (!okp) console.log('DEBUG', JSON.stringify({ v: info.version, r: info.robots, t: info.text.slice(0, 300) })); check(okp, `${tag} texte publié affiché (bandeau, date, version), indexable`); }
         await p.screenshot({ path: `/tmp/shots/legal-${ar ? 'ar' : 'fr'}-${vp.width}.png`, fullPage: false });

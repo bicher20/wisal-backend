@@ -94,6 +94,26 @@ describe('projets de textes légaux', () => {
     }
   });
 
+  it('parcours-04 / tech-03 : seed:legal publie les 5 textes FR + AR en version provisoire « en cours de validation juridique »', async () => {
+    const r = await seedLegalDrafts(db, { publish: true });
+    expect(r.created).toHaveLength(10);
+    const { a: visitor } = await agent();
+    for (const slug of ['conditions', 'confidentialite', 'cgv', 'mentions-legales', 'cookies']) {
+      const fr = await visitor.get(`/api/cms/pages/legal/${slug}`);
+      expect(fr.status, slug).toBe(200);
+      expect(JSON.stringify(fr.body)).toContain('en cours de validation juridique');
+      expect(JSON.stringify(fr.body)).not.toContain('Projet préliminaire');
+      const ar = await visitor.get(`/api/cms/pages/legal/${slug}?locale=ar`);
+      expect(ar.status, `ar/${slug}`).toBe(200);
+      expect(JSON.stringify(ar.body)).toContain('قيد المصادقة القانونية');
+    }
+    // Les pages publiées entrent dans le plan du site
+    const paths = (await sitemapEntries(db)).map((e) => e.path);
+    expect(paths).toEqual(expect.arrayContaining(['/conditions', '/cgv', '/ar/conditions']));
+    // Une page corrigée par l'équipe n'est jamais écrasée
+    expect((await seedLegalDrafts(db, { publish: true })).created).toHaveLength(0);
+  });
+
   it('chaque projet porte le bandeau « projet préliminaire » et n’invente aucun identifiant légal', () => {
     for (const [locale, drafts] of [['fr', LEGAL_FR], ['ar', LEGAL_AR]] as const) {
       expect(drafts.map((d) => d.slug).sort()).toEqual([...LEGAL_SLUGS].sort());

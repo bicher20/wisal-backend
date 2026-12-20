@@ -1,7 +1,7 @@
 /**
  * Messages d'erreur métier visibles par l'utilisateur (« rien en dur ») : extraction depuis le code.
  *
- * Lit tous les `AppError.xxx(...)` / `new AppError(...)` de `src/` et (re)génère
+ * Lit tous les `AppError.xxx(...)` / `new AppError(...)` / `vmsg(...)` (messages de validation) de `src/` et (re)génère
  * `src/modules/content/errors.generated.ts` : un message = une clé du dictionnaire (groupe « Messages d'erreur »),
  * avec le texte actuel comme valeur par défaut. Les codes d'erreur ne changent pas.
  *
@@ -84,6 +84,9 @@ export function extract(): { found: Found[]; problems: string[] } {
         const m = n.expression.name.text;
         if (m === 'badRequest' || m === 'conflict') add(n, n.arguments[0], n.arguments[1]);
         else if (m in FIXED_CODE) add(n, FIXED_CODE[m], n.arguments[0], DEFAULTS[m]!.message);
+      } else if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'vmsg') {
+        // Messages de validation (shared/validation/zod-fr.ts, errorHandler) : modifiables comme les erreurs métier
+        add(n, 'VALIDATION_ERROR', n.arguments[0]);
       } else if (ts.isNewExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'AppError' && !file.endsWith(path.join('utils', 'AppError.ts'))) {
         add(n, n.arguments?.[1], n.arguments?.[2]);
       }
