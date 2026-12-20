@@ -103,6 +103,9 @@ ok('survol de la liste : pastille correspondante mise en avant');
 // ---------------------------------------------------------------- 2. annonce : zone approximative
 const href = await p.$eval(`[data-popup="${id}"] a`, (a) => a.getAttribute('href'));
 await gotoReady(p, `${BASE}${href}`);
+// carte chargée à l'approche (parcours-18, 20/12) : on fait défiler jusqu'à la zone
+await p.waitForSelector('[data-testid="area-map"]', { timeout: 30000 });
+await p.$eval('[data-testid="area-map"]', (e) => e.scrollIntoView({ block: 'center' }));
 await p.waitForSelector('[data-testid="area-map"] [data-map-status="ready"]', { timeout: 120000 }).catch(() => fail('zone approximative non affichée'));
 if (await p.$('[data-testid="area-map"] [data-pin], [data-testid="area-map"] button[data-listing-id]')) await fail('un repère précis est affiché sur l’annonce');
 await waitText('Zone approximative');

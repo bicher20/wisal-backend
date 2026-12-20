@@ -238,6 +238,7 @@ try {
     await shot(p, 'career-vide-390');
     await p.click('[data-testid=create-alert]');
     await p.waitForFunction(() => location.pathname === '/connexion', { timeout: 20000 });
+    await p.waitForSelector('input[name=email]', { timeout: 15000 }); // formulaire rendu dans le navigateur
     await p.type('input[name=email]', email);
     await p.type('input[name=password]', 'MotDePasse2026');
     mark = logMark();

@@ -19,6 +19,8 @@ if (dbOfApi !== DB) throw new Error(`BACKEND_DIR pointe sur la base ${dbOfApi}, 
 for (const s of ['seed:demo', 'seed:legal', 'seed:media']) ok(`${s} : ${run('npm', ['run', '-s', s]).split('\n').pop()}`);
 // Annonces de démo laissées « en modération » par un e2e-admin interrompu (il en dépublie une puis l'approuve) : republiées
 psql("update listings set status='published', published_at=coalesce(published_at, now()) where rubric='immo' and status='pending_review' and owner_id in (select id from users where email in ('proprietaire.demo@wisal.test','agence.demo@wisal.test'))");
+// Base copiée d'un environnement plus ancien : une annonce de démo arrivée à expiration (fiche en 404) est prolongée
+psql("update listings set expires_at=now() + interval '60 days' where rubric='immo' and status='published' and expires_at <= now() and owner_id in (select id from users where email in ('proprietaire.demo@wisal.test','agence.demo@wisal.test'))");
 writeState('slug', psql("select slug from listings where rubric='immo' and status='published' and title like 'Plateau médical de 120 m²%' limit 1"));
 
 // 2. Transfer (6 cessions publiées) + slug de l'annonce testée
@@ -28,9 +30,9 @@ ok(run('node', [`${E2E_DIR}/seed-transfer.mjs`]).split('\n').pop());
 ok(run('node', [`${E2E_DIR}/seed-equip.mjs`]).split('\n').pop());
 ok(run('node', [`${E2E_DIR}/seed-equip-resales.mjs`]).split('\n').pop());
 
-// 4. Supply : catalogue, villes de livraison, code promo (seulement si le catalogue est vide : le seed efface puis recrée)
-if (psql('select count(*) from supply_products') === '0') ok(run('npx', ['tsx', `${E2E_DIR}/seed-supply.mts`]).split('\n').pop());
-else ok('catalogue Supply déjà présent');
+// 4. Supply : catalogue, villes de livraison, code promo, vente flash
+// seed-supply.mts est idempotent et non destructif (20/12) : relancé à chaque fois, il complète ce qui manque
+ok(run('npx', ['tsx', `${E2E_DIR}/seed-supply.mts`]).split('\n').pop());
 
 // 5. « À la une » : une Sélection Wisal à Casablanca (2,45 M MAD, vente) et une Sponsorisée à Rabat
 for (const [title, kind] of [
@@ -47,6 +49,9 @@ for (const [title, kind] of [
 psql("update users set terms_accepted_at = now(), terms_version = 'cgu:' || coalesce((select value #>> '{}' from settings where key = 'legal.termsVersion'), '1') where email like '%.demo@wisal.test' and kind = 'customer'");
 // Mises en avant d'EXEMPLE (seed:demo) en pause dans cet environnement : e2e-featured vérifie l'encart filtré par ville
 psql("update listing_promotions set status='paused' where is_example and status='active'");
+// Base copiée d'un environnement plus ancien : seules les deux mises en avant ci-dessus restent actives sur les annonces Immo
+// de démonstration (une annonce prolongée plus haut pouvait réactiver une ancienne mise en avant et fausser e2e-featured)
+psql("update listing_promotions set status='paused' where status='active' and coalesce(note, '') <> 'Données de démonstration e2e' and listing_id in (select id from listings where rubric='immo' and owner_id in (select id from users where email in ('proprietaire.demo@wisal.test','agence.demo@wisal.test')))");
 ok('mises en avant « À la une » actives');
 
 // 6. Fichiers d'entrée des parcours (photos et PDF neutres générés)

@@ -718,6 +718,7 @@ export const WELCOME_TIPS_DEFAULT: Record<string, { profil: string; d3: string; 
   buyer: { profil: 'repreneur', d3: 'créez une alerte pour être prévenu des cabinets à reprendre', d7: 'simulez le financement de votre reprise', link: '/espace/alertes' },
   lab: { profil: 'laboratoire', d3: 'complétez votre fiche laboratoire pour obtenir le badge « Vérifié »', d7: 'suivez vos bons de travail depuis votre espace', link: '/espace/lab/fiche' },
   training_org: { profil: 'organisme de formation', d3: 'publiez votre première formation', d7: 'ajoutez des sessions et suivez vos inscrits', link: '/espace/academy/organisateur' },
+  designbuild_pro: { profil: 'architecte ou entreprise de travaux', d3: 'complétez votre profil professionnel et ajoutez vos réalisations', d7: 'répondez aux demandes de conception et de travaux reçues', link: '/espace/pro' },
   advertiser: { profil: 'annonceur', d3: 'publiez votre première annonce', d7: 'mettez votre annonce « À la une » pour plus de visibilité', link: '/espace/annonces' },
   default: { profil: 'professionnel', d3: 'complétez votre profil pour être reconnu par la communauté', d7: 'explorez les rubriques de Wisal.ma', link: '/espace' },
 };

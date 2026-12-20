@@ -105,7 +105,8 @@ try {
   const p = await newPage(ctx);
   await go(p, `${BASE}/supply`);
   await waitText(p, 'Consommables dentaires');
-  await must(clickText(p, 'Hygiène et protection', 'a'), 'puce catégorie absente');
+  // par l'adresse : les catalogues d'exemple et fictif ont aussi une catégorie « Hygiène et protection »
+  await must(clickText(p, 'Hygiène et protection', 'a[href$="categorie=hygiene"]'), 'puce catégorie absente');
   await p.waitForFunction(() => location.search.includes('categorie=hygiene'), { timeout: 30000 });
   await waitText(p, 'Gants d’examen nitrile');
   ok('catalogue filtré par catégorie');

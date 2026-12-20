@@ -42,6 +42,7 @@ export const accountType = pgEnum('account_type', [
   'advertiser', // annonceur
   'candidate', // candidat (Career)
   'student', // étudiant (Campus)
+  'designbuild_pro', // architecte / entreprise de travaux (Aménagement, Travaux) : profil pro créé après l'inscription
 ]);
 
 export const verificationStatus = pgEnum('verification_status', ['pending', 'approved', 'rejected']);

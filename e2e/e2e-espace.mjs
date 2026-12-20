@@ -33,6 +33,8 @@ await waitText('Bonjour Omar');
 ok('inscrit et arrivé sur l’aperçu');
 await p.screenshot({ path: '/tmp/shots/espace.png' });
 await go(`${SITE}/espace/messages`);
+// l'espace s'affiche après la lecture de la session : on attend le bouton avant de cliquer (clic perdu sinon)
+await p.waitForFunction(() => [...document.querySelectorAll('button')].some((x) => x.textContent?.trim().startsWith('Nouveau message') && x.offsetParent), { timeout: 30000 });
 await clickText('Nouveau message');
 await p.waitForSelector('input[name=subject]');
 await p.type('input[name=subject]', 'Question sur un local à Rabat');

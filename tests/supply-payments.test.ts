@@ -159,7 +159,10 @@ describe('Supply : boutique', () => {
     expect(crm.body.items?.[0]?.reference ?? crm.body.items?.length).toBeTruthy();
 
     // Suivi : confirmée → expédiée → livrée (paiement à la livraison encaissé)
-    expect((await sales.post(`/api/admin/supply/orders/${o.code}/status`, { status: 'shipped' })).body.code).toBe('INVALID_TRANSITION');
+    const bad = await sales.post(`/api/admin/supply/orders/${o.code}/status`, { status: 'shipped' });
+    expect(bad.body.code).toBe('INVALID_TRANSITION');
+    // admin-07 : libellés du dictionnaire (« statut.commande »), jamais les codes d'état
+    expect(bad.body.message).toBe('Passage de « En attente » à « Expédiée » impossible.');
     await sales.post(`/api/admin/supply/orders/${o.code}/status`, { status: 'confirmed' }).expect(200);
     await sales.post(`/api/admin/supply/orders/${o.code}/status`, { status: 'shipped', trackingNumber: 'AMANA-123' }).expect(200);
     const done = await sales.post(`/api/admin/supply/orders/${o.code}/status`, { status: 'delivered' });
