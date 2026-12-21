@@ -18,6 +18,7 @@ import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { buildCmiForm, cmiConfig, sanitizeParams, verifyHash, type CmiForm } from './cmi.js';
+import { trackServerEvent } from '../stats/stats.collect.js';
 
 export type Payment = typeof payments.$inferSelect;
 export type PayableType = Payment['payableType'];
@@ -112,6 +113,7 @@ export async function handleCallback(db: Db, params: Record<string, string>): Pr
     return false;
   }
   let paidNow: Payment | null = null;
+  let failedNow: { payableType: string; motif: 'refuse' | 'montant' | 'non_capturable' } | null = null;
   const ok = await db.transaction(async (tx) => {
     const [p] = await tx.select().from(payments).where(eq(payments.reference, reference)).for('update');
     if (!p) {
@@ -134,6 +136,7 @@ export async function handleCallback(db: Db, params: Record<string, string>): Pr
       await tx.update(payments).set({ status: 'failed', failureReason: 'amount_mismatch', procReturnCode: params.ProcReturnCode ?? null }).where(eq(payments.id, p.id));
       await handlers.get(p.payableType)?.onFailed?.(tx, p.payableId, p, 'amount_mismatch');
       await logEvent(tx, { paymentId: p.id, reference, source: 'callback', hashValid, outcome: 'amount_mismatch', payload: params });
+      failedNow = { payableType: p.payableType, motif: 'montant' };
       logger.error({ reference, expected: p.amountCents, received: params.amount }, 'Montant CMI incohérent');
       return false;
     }
@@ -145,6 +148,7 @@ export async function handleCallback(db: Db, params: Record<string, string>): Pr
         .returning();
       await handlers.get(p.payableType)?.onFailed?.(tx, p.payableId, failed!, 'declined');
       await logEvent(tx, { paymentId: p.id, reference, source: 'callback', hashValid, outcome: 'declined', payload: params });
+      failedNow = { payableType: p.payableType, motif: 'refuse' };
       return false;
     }
     const handler = handlers.get(p.payableType);
@@ -152,6 +156,7 @@ export async function handleCallback(db: Db, params: Record<string, string>): Pr
     if (handler.canCapture && !(await handler.canCapture(tx, p.payableId, p))) {
       await tx.update(payments).set({ status: 'failed', failureReason: 'not_capturable', procReturnCode: params.ProcReturnCode ?? null }).where(eq(payments.id, p.id));
       await logEvent(tx, { paymentId: p.id, reference, source: 'callback', hashValid, outcome: 'not_capturable', payload: params });
+      failedNow = { payableType: p.payableType, motif: 'non_capturable' };
       logger.warn({ reference, payableType: p.payableType }, 'Paiement refusé : l’objet ne peut plus être payé');
       return false;
     }
@@ -166,6 +171,10 @@ export async function handleCallback(db: Db, params: Record<string, string>): Pr
     return true;
   });
   const done = paidNow as Payment | null;
+  // Mesure d'audience (après validation de la transaction) : conversion et revenu en MAD, ou échec et son motif technique
+  const failed = failedNow as { payableType: string; motif: 'refuse' | 'montant' | 'non_capturable' } | null;
+  if (done) trackServerEvent('paiement_reussi', { objet: done.payableType, revenue: done.amountCents / 100, currency: 'MAD' });
+  else if (failed) trackServerEvent('paiement_echoue', { objet: failed.payableType, motif: failed.motif });
   if (done) {
     await handlers
       .get(done.payableType)
@@ -183,14 +192,17 @@ export async function handleReturn(db: Db, source: 'ok' | 'fail', params: Record
   const cfg = cmiConfig();
   const valid = cfg.configured && verifyHash(params, cfg.storeKey);
   const reference = (params.oid ?? '').slice(0, 64);
+  let failedType: string | null = null;
   await db.transaction(async (tx) => {
     const [p] = await tx.select().from(payments).where(eq(payments.reference, reference)).for('update');
     await logEvent(tx, { paymentId: p?.id, reference, source: `return_${source}`, hashValid: valid, outcome: valid ? 'logged' : 'invalid_hash', payload: params });
     if (valid && p && source === 'fail' && p.status === 'created') {
       const [failed] = await tx.update(payments).set({ status: 'failed', failureReason: (params.ErrMsg ?? 'declined').slice(0, 200), procReturnCode: params.ProcReturnCode ?? null }).where(eq(payments.id, p.id)).returning();
       await handlers.get(p.payableType)?.onFailed?.(tx, p.payableId, failed!, 'declined');
+      failedType = p.payableType;
     }
   });
+  if (failedType) trackServerEvent('paiement_echoue', { objet: failedType, motif: 'refuse' });
   return { reference: /^[A-Z0-9]{6,64}$/.test(reference) ? reference : '', valid };
 }
 

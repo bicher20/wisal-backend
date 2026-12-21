@@ -603,6 +603,28 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Encaissement pour le compte de tiers / validation par la banque** : sujet retiré (gestion interne de la société).
 - Détail : `docs/rubriques/juridique-contact.md`.
 
+## 21/12/2026 — Mesure d'audience et écran Statistiques (demande de Marouane ; détail : docs/rubriques/statistiques.md)
+
+- **Outil : Umami 3 auto-hébergé** (licence MIT, **sans cookie**, base PostgreSQL dédiée `umami` sur le serveur) +
+  **Google Search Console** pour le référencement. Benchmark (Umami, Plausible CE, Matomo, PostHog, GA4) : GA4 écarté
+  (cookies → bandeau obligatoire, données chez Google), Plausible CE (ClickHouse ; entonnoirs, parcours et revenus
+  exclus de l'édition communautaire) et PostHog (16 Go de RAM minimum en auto-hébergé) trop lourds pour le VPS,
+  Matomo (PHP + MySQL : second moteur de base). Umami : API complète, propriétés d'événements, Core Web Vitals natifs.
+- **Collecte par l'API Wisal** (`POST /api/stats/collect`, liste blanche stricte, aucune donnée personnelle, Do Not
+  Track/GPC respectés, équipe et fiches d'exemple exclues) : aucun script ni domaine tiers sur le site, **CSP
+  inchangée** ; le `/api/send` d'Umami est fermé au public, son tableau natif est sur `stats.wisal.ma` derrière
+  Cloudflare Access. Conversions (leads, commandes, paiements, candidatures…) envoyées par l'API après succès.
+- **Plan de marquage** réglable dans l'admin (événements coupables, domaines, échantillon Core Web Vitals, durée de
+  conservation 25 mois, propriété Search Console) ; refus du visiteur par `?mesure=off` (stockage local).
+- **Admin → Statistiques** (droit OpenFGA `can_view_stats` : commerciaux, modération, super admins) : vue d'ensemble,
+  entonnoirs par rubrique (vues → contacts → leads → conversions), contenus, événements, recherche interne (termes sans
+  résultat), Core Web Vitals, Référencement (Search Console par compte de service, clé JSON collée dans Dokploy),
+  réglages ; comparaison de périodes, export CSV. Rapport hebdomadaire enrichi (visiteurs, pages vues, clics Google).
+- Infrastructure : services `umami-init`, `umami`, `umami-admin` dans le compose de bicher20/wisal-deploy (production et
+  recette), base sauvegardée par restic, contrôles wisal-doctor, secrets par generer-secrets.
+- À valider : rotation mensuelle du sel des visites (quotidienne possible), accès des rédacteurs à l'onglet
+  Référencement (non par défaut), texte « Mesure d'audience » des pages légales (fourni à l'agent JURIDIQUE-CONTACT).
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.

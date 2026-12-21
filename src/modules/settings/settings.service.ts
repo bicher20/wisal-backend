@@ -435,6 +435,49 @@ export const SETTINGS = {
    * (modification et suppression refusées par la base en dehors de cette purge).
    */
   'audit.retentionMonths': { schema: z.number().int().min(12).max(120), default: 60 },
+  /**
+   * Mesure d'audience (Umami auto-hébergé, sans cookie) et Search Console — écran Statistiques → Réglages.
+   * disabledEvents : événements du plan de marquage coupés (docs/rubriques/statistiques.md) ; hosts : domaines du site
+   * dont les pages sont mesurées (les autres sont ignorées : recette, copies) ; retentionMonths : purge des données
+   * Umami plus anciennes ; searchConsole.siteUrl : propriété Search Console (« sc-domain:wisal.ma » ou une URL).
+   */
+  'stats.tracking': {
+    schema: z.strictObject({
+      enabled: z.boolean(),
+      pageviews: z.boolean(),
+      webVitals: z.boolean(),
+      /** Part des visites dont les Core Web Vitals sont mesurés (%). */
+      webVitalsSamplePct: z.number().int().min(0).max(100),
+      respectDoNotTrack: z.boolean(),
+      excludeStaff: z.boolean(),
+      excludeExamples: z.boolean(),
+      disabledEvents: z.array(z.string().regex(/^[a-z_]{2,40}$/)).max(50).transform((l) => [...new Set(l)]),
+      hosts: z.array(z.string().trim().toLowerCase().regex(/^[a-z0-9.-]{3,100}$/)).min(1).max(10),
+      retentionMonths: z.number().int().min(1).max(60),
+      cacheMinutes: z.number().int().min(0).max(1440),
+      searchConsole: z.strictObject({
+        siteUrl: z.string().trim().max(200).regex(/^(sc-domain:[a-z0-9.-]+|https?:\/\/[^\s]+)$/),
+        inspectPages: z.number().int().min(0).max(100),
+        cacheMinutes: z.number().int().min(5).max(1440),
+      }),
+      weeklyReport: z.boolean(),
+    }),
+    default: {
+      enabled: true,
+      pageviews: true,
+      webVitals: true,
+      webVitalsSamplePct: 100,
+      respectDoNotTrack: true,
+      excludeStaff: true,
+      excludeExamples: true,
+      disabledEvents: [] as string[],
+      hosts: ['wisal.ma', 'www.wisal.ma'],
+      retentionMonths: 25,
+      cacheMinutes: 5,
+      searchConsole: { siteUrl: 'sc-domain:wisal.ma', inspectPages: 20, cacheMinutes: 360 },
+      weeklyReport: true,
+    },
+  },
 } as const;
 
 export type SettingKey = keyof typeof SETTINGS;
