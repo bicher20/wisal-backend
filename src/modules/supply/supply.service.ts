@@ -42,6 +42,7 @@ import type { z } from 'zod';
 import type { catalogQuery, checkoutSchema } from './supply.schema.js';
 import { fmt } from '../../shared/utils/message.js';
 import { resolveCatalogSlug } from '../taxonomy/catalog.js';
+import { effectiveSeller } from '../site/site.service.js';
 
 export type Product = typeof supplyProducts.$inferSelect;
 export type Variant = typeof supplyVariants.$inferSelect;
@@ -97,7 +98,7 @@ export async function categoryTree(db: DbOrTx) {
 export async function shopMeta(db: Db) {
   const [cats, seller, shipping, checkout, cities, brands] = await Promise.all([
     categoryTree(db),
-    getSetting(db, 'supply.seller'),
+    effectiveSeller(db),
     getSetting(db, 'supply.shipping'),
     getSetting(db, 'supply.checkout'),
     db.select({ city: supplyShippingCities.city, feeCents: supplyShippingCities.feeCents }).from(supplyShippingCities).where(eq(supplyShippingCities.active, true)).orderBy(asc(supplyShippingCities.city)),
@@ -460,7 +461,7 @@ export async function placeOrder(db: Db, owner: CartOwner | null, input: z.infer
   if (input.paymentMethod === 'cod' && !checkout.cod) throw AppError.badRequest('PAYMENT_METHOD_DISABLED', 'Le paiement à la livraison n’est pas proposé.');
   if (input.paymentMethod === 'cmi' && (!checkout.cmi || !isCardPaymentAvailable())) throw new AppError(503, 'CARD_PAYMENT_UNAVAILABLE', 'Le paiement par carte n’est pas disponible pour le moment.');
   const email = input.email.trim().toLowerCase();
-  const seller = await getSetting(db, 'supply.seller');
+  const seller = await effectiveSeller(db);
 
   const result = await db.transaction(async (tx) => {
     const cart = owner ? await findCart(tx, owner) : null;

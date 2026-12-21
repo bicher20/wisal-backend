@@ -324,13 +324,14 @@ describe('#62 : CGU non acceptées → l’API refuse les écritures', () => {
 describe('admin-14 : pied de page des e-mails modifiable (dictionnaire)', () => {
   it('le texte rédigé dans l’admin remplace le pied par défaut (HTML et texte)', async () => {
     const boss = await staffAgent('sara@wisal.ma', 'super_admin');
-    const put = await boss.a.put('/api/admin/dictionary/entries/email.pied.editeur').set('X-CSRF-Token', boss.csrf).send({ value: { fr: 'Édité par Wisal Test SARL, Rabat' } });
+    const put = await boss.a.put('/api/admin/dictionary/entries/email.pied.editeur').set('X-CSRF-Token', boss.csrf).send({ value: { fr: 'Publication : {societe} (test)' } });
     expect(put.status, JSON.stringify(put.body)).toBe(200);
     devOutbox.length = 0;
     await registeredAgent({ email: 'pied@example.ma' });
     const m = devOutbox.find((x) => x.to === 'pied@example.ma')!;
-    expect(m.html).toContain('Édité par Wisal Test SARL, Rabat');
-    expect(m.text).toContain('Édité par Wisal Test SARL, Rabat');
+    // La variable {societe} (ligne légale des réglages) est obligatoire : le texte autour est libre
+    expect(m.html).toContain('Publication : ALL MEDICAL, société');
+    expect(m.text).toContain('Publication : ALL MEDICAL, société');
     await boss.a.delete('/api/admin/dictionary/entries/email.pied.editeur').set('X-CSRF-Token', boss.csrf);
   });
 });

@@ -44,7 +44,7 @@ describe('#59 conditions d’utilisation à accepter', () => {
     expect(ok.body.termsRequired).toBe(false);
     const [after] = await db.select().from(users).where(eq(users.email, 'dr.salma@example.ma'));
     expect(after?.termsAcceptedAt).toBeInstanceOf(Date);
-    expect(after?.termsVersion).toMatch(/^cgu:1;conditions:[^;]+;confidentialite:[^;]+$/);
+    expect(after?.termsVersion).toMatch(/^cgu:v1;conditions:[^;]+;confidentialite:[^;]+$/);
     const [log] = await db.select().from(auditLogs).where(and(eq(auditLogs.action, 'auth.terms_accepted'), eq(auditLogs.targetId, after!.id)));
     expect(log?.meta).toMatchObject({ firstAcceptance: true, previous: null });
     expect((await ag.get('/api/auth/me')).body.termsRequired).toBe(false);
@@ -67,7 +67,7 @@ describe('#59 conditions d’utilisation à accepter', () => {
     const [u] = await db.select().from(users).where(eq(users.email, 'dr.karim@example.ma'));
     expect(u?.termsVersion).toMatch(/^cgu:2026-12;/);
     const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'auth.terms_accepted'));
-    expect(log?.meta).toMatchObject({ firstAcceptance: false, previous: expect.stringMatching(/^cgu:1;/) });
+    expect(log?.meta).toMatchObject({ firstAcceptance: false, previous: expect.stringMatching(/^cgu:v1;/) });
   });
 
   it('acceptation enregistrée avant le réglage (sans « cgu: ») = version 1', () => {
@@ -75,7 +75,7 @@ describe('#59 conditions d’utilisation à accepter', () => {
     expect(acceptedTermsVersion({ termsAcceptedAt: at, termsVersion: 'conditions:v3;confidentialite:v2' })).toBe('1');
     expect(acceptedTermsVersion({ termsAcceptedAt: null, termsVersion: null })).toBeNull();
     expect(termsRequired({ kind: 'customer', termsAcceptedAt: at, termsVersion: 'conditions:v3;confidentialite:v2' }, '1')).toBe(false);
-    expect(termsRequired({ kind: 'customer', termsAcceptedAt: at, termsVersion: 'cgu:1;conditions:v3' }, '2')).toBe(true);
+    expect(termsRequired({ kind: 'customer', termsAcceptedAt: at, termsVersion: 'cgu:v1;conditions:v3' }, '2')).toBe(true);
     expect(termsRequired({ kind: 'staff', termsAcceptedAt: null, termsVersion: null }, '1')).toBe(false);
   });
 });

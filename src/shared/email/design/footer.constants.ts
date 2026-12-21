@@ -11,8 +11,18 @@ export const EMAIL_FOOTER_DEFAULTS = {
   preferences_equipe: 'Régler les notifications de l’équipe',
   desinscription: 'Se désinscrire',
   slogan: 'L’écosystème dentaire au Maroc',
-  editeur: 'Édité par ALL MEDICAL SARL AU, Meknès',
+  /** {societe} : ligne légale de l'éditeur, construite depuis Paramètres › Société et contact (ICE et IF si renseignés). */
+  editeur: 'Édité par {societe}',
 };
+
+/** Éditeur utilisé quand les réglages sont illisibles (aperçus hors base, panne) : jamais de « {societe} » affiché. */
+export const EMAIL_PUBLISHER_FALLBACK = 'ALL MEDICAL SARL AU, Meknès';
+
+/** Textes du pied avec la variable {societe} remplie. */
+export const withPublisher = (t: EmailFooterTexts, societe: string): EmailFooterTexts => ({ ...t, editeur: t.editeur.split('{societe}').join(societe) });
+
+/** Pied par défaut, prêt à afficher. */
+export const footerFallback = (): EmailFooterTexts => withPublisher(EMAIL_FOOTER_DEFAULTS, EMAIL_PUBLISHER_FALLBACK);
 
 export type EmailFooterTexts = typeof EMAIL_FOOTER_DEFAULTS;
 
@@ -24,5 +34,5 @@ export const EMAIL_FOOTER_LABELS: Record<keyof EmailFooterTexts, string> = {
   preferences_equipe: 'Pied des e-mails : lien « régler les notifications » (équipe)',
   desinscription: 'Pied des e-mails : lien de désinscription',
   slogan: 'Pied des e-mails : slogan après la marque',
-  editeur: 'Pied des e-mails : ligne de l’éditeur',
+  editeur: 'Pied des e-mails : ligne de l’éditeur ({societe} = raison sociale, forme, capital, RC, ICE/IF s’ils sont renseignés, siège : Paramètres › Société et contact)',
 };

@@ -55,6 +55,7 @@ import { adminEmailsRouter, emailAssetsRouter, resendWebhookRouter, unsubscribeR
 import { adminDemoRouter } from './modules/demo/demo.routes.js';
 import { revalidateOnWrite, RUBRIC_WRITE_TAGS } from './shared/revalidate.js';
 import { adminAccountsRouter, adminJournalRouter, adminOpsRouter } from './modules/admin-content/admin-ops.routes.js';
+import { siteRouter } from './modules/site/site.routes.js';
 import { requireTermsForWrites } from './shared/middlewares/terms.js';
 
 export function createApp() {
@@ -198,6 +199,7 @@ export function createApp() {
   api.use('/admin/accounts', adminAccountsRouter);
   api.use('/admin/ops', adminOpsRouter);
   api.use('/admin/journal', adminJournalRouter);
+  api.use('/site', siteRouter);
   api.use('/admin', adminRouter);
   app.use('/api', api);
 

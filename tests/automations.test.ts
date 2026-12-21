@@ -134,8 +134,10 @@ describe('catalogue des automatisations', () => {
       expect(r.channels, r.key).toContain(r.defaultChannel);
     }
     for (const k of Object.keys(AUTOMATION_TEMPLATE_KEYS)) expect(EMAIL_INDEX.has(k)).toBe(true);
-    // Comptes inactifs : désactivé par défaut (à valider avec le conseil juridique)
-    expect(RULES.find((r) => r.key === 'inactive_accounts')!.defaultEnabled).toBe(false);
+    // Comptes inactifs : activé depuis le 21/12/2026 (24 mois + 30 jours de préavis, durées validées par le client)
+    const inactive = RULES.find((r) => r.key === 'inactive_accounts')!;
+    expect(inactive.defaultEnabled).toBe(true);
+    expect(defaultParams(inactive)).toMatchObject({ inactiveMonths: 24, graceDays: 30 });
   });
 });
 
@@ -510,13 +512,14 @@ describe('verification_reminder — vérifications en attente', () => {
 });
 
 describe('inactive_accounts — comptes inactifs (loi 09-08)', () => {
-  it('désactivé par défaut ; activé : avertit puis anonymise après le délai, sauf reconnexion', async () => {
+  it('coupé par l’équipe : rien ; actif (défaut) : avertit puis anonymise après le délai, sauf reconnexion', async () => {
     const sleeping = await mkUser({ lastLoginAt: ago(800 * D), createdAt: ago(900 * D) });
     const back = await mkUser({ lastLoginAt: ago(800 * D), createdAt: ago(900 * D) });
     await mkUser({ lastLoginAt: ago(10 * D) });
     await mkUser({ lastLoginAt: ago(800 * D), createdAt: ago(900 * D), isExample: true }); // compte de démonstration : jamais touché
+    await setRule('inactive_accounts', { enabled: false, channel: 'email' });
     expect((await runRule(db, 'inactive_accounts'))!.sent).toBe(0);
-    await setRule('inactive_accounts', { channel: 'email' });
+    await db.delete(automationRules).where(eq(automationRules.key, 'inactive_accounts')); // réglage par défaut : actif, par e-mail
     expect((await runRule(db, 'inactive_accounts'))!.sent).toBe(2);
     expect(mailsTo(sleeping.email)[0]!.subject).toContain('anonymisé');
     // Délai écoulé ; l'un des deux s'est reconnecté
@@ -753,11 +756,11 @@ describe('reactivation — campagne de réactivation des comptes inactifs', () =
 });
 
 describe('inactive_accounts — cycle loi 09-08 après la campagne', () => {
-  it('avertissement à 23 mois, dernier rappel à J-7, anonymisation à J+30 ; une reconnexion fait sortir du cycle', async () => {
+  it('avertissement à 24 mois, dernier rappel à J-7, anonymisation à J+30 ; une reconnexion fait sortir du cycle', async () => {
     await setRule('inactive_accounts', { channel: 'email' });
-    const a = await mkUser({ lastLoginAt: ago(23 * 31 * D) });
-    const b = await mkUser({ lastLoginAt: ago(23 * 31 * D) });
-    await mkUser({ lastLoginAt: ago(22 * 30 * D) });
+    const a = await mkUser({ lastLoginAt: ago(24 * 31 * D) });
+    const b = await mkUser({ lastLoginAt: ago(24 * 31 * D) });
+    await mkUser({ lastLoginAt: ago(23 * 30 * D) });
     expect((await runRule(db, 'inactive_accounts'))!.sent).toBe(2);
     expect(mailsTo(a.email)[0]!.text).toContain('/connexion?methode=code');
     // 24 jours plus tard : dernier rappel (anonymisation dans 6 jours) ; b s'est reconnecté
