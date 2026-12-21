@@ -17,6 +17,12 @@ const SRC = path.resolve(__dirname, '../src/modules');
 
 export const EXCEPTIONS_FICHIERS: Record<string, string> = {
   'content/content.registry.ts': 'Déclarations du dictionnaire (valeurs par défaut éditables).',
+  'stats/stats.catalog.ts': 'Plan de marquage : libellés et descriptions de l’écran Statistiques (équipe) ; « [masqué] » = valeur stockée dans l’outil de mesure, jamais affichée sur le site.',
+  'stats/stats.service.ts': 'En-têtes des exports CSV de l’écran Statistiques (équipe).',
+  'stats/stats.routes.ts': 'Export CSV de l’écran Statistiques (équipe).',
+  'stats/stats.searchconsole.ts': 'Messages techniques internes (journal, état « non connecté » de l’écran Statistiques).',
+  'stats/stats.umami.ts': 'Messages techniques internes (journal).',
+  'stats/stats.jobs.ts': 'Requête SQL de purge (technique).',
   'content/content.registry.more.ts': 'Déclarations du dictionnaire.',
   'content/content.registry.espace.ts': 'Déclarations du dictionnaire.',
   'content/content.registry.forms.ts': 'Déclarations du dictionnaire (généré depuis le site).',

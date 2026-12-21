@@ -52,6 +52,8 @@ type platform
     define can_erase_accounts: super_admin
     # Journal d'audit global filtré (sans IP ni données sensibles) : rôles de modération
     define can_view_audit: moderator
+    # Statistiques (audience, entonnoirs, référencement) : commerciaux et modération (super admin inclus)
+    define can_view_stats: sales or moderator
 
 # Cabinet, agence, fournisseur, laboratoire, organisme de formation, annonceur…
 type organization

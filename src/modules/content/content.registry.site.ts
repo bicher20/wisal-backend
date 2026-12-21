@@ -1813,4 +1813,7 @@ export const SITE_DEFS: ContentDef[] = [
   text('site.projets.verifies_uniquement', 'fiches', 'Aménagement et travaux : « Vérifiés uniquement »', 'Vérifiés uniquement', { max: 120, path: '/design' }),
   text('site.projets.ville', 'fiches', 'Aménagement et travaux : « Ville »', 'Ville', { max: 120, path: '/design' }),
   text('site.projets.votre_demande_passe_par_l_equipe_wisal', 'fiches', 'Aménagement et travaux : « Votre demande passe par l’équipe Wisal, qui la transmet à »', 'Votre demande passe par l’équipe Wisal, qui la transmet à', { max: 120, path: '/design' }),
+  // Mesure d'audience (agent STATISTIQUES) : lien « ne pas mesurer mes visites » des pages légales (?mesure=off / ?mesure=on)
+  text('site.mesure.desactivee', 'fiches', 'Mesure d’audience : confirmation du refus', 'C’est noté : vos visites ne sont plus mesurées sur ce navigateur.', { max: 200, path: '/confidentialite' }),
+  text('site.mesure.reactivee', 'fiches', 'Mesure d’audience : confirmation de la reprise', 'La mesure anonyme de vos visites est réactivée sur ce navigateur.', { max: 200, path: '/confidentialite' }),
 ];
