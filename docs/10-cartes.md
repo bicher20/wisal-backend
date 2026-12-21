@@ -89,15 +89,15 @@ Ne jamais écrire une clé dans le code, le dépôt ou une conversation. Elles v
 
 ## 4. Carte hébergée (repli) — serveur
 
-Les scripts sont dans `deploy/maps/`. Leurs versions et empreintes sont figées dans `deploy/maps/versions.env`.
+Les scripts sont dans le dépôt **wisal-deploy**, dossier `maps/` (déplacés le 21/12/2026). Leurs versions et empreintes sont figées dans `maps/versions.env` de ce dépôt.
 
 | Étape | Commande |
 |---|---|
-| Construire l'extrait Maroc (Tanger → Lagouira, zoom 15) depuis le build Protomaps quotidien, par requêtes Range | `deploy/maps/build-morocco.sh` |
-| Valider le fichier (en-tête, emprise, tuiles témoins) | `deploy/maps/validate.sh` |
-| Revenir à la version précédente | `deploy/maps/rollback.sh` |
-| Mise à jour mensuelle | `deploy/maps/update.cron` (ou le timer systemd de `deploy/maps/systemd/`) |
-| Audit du serveur de tuiles | `deploy/maps/audit-server.sh` |
+| Construire l'extrait Maroc (Tanger → Lagouira, zoom 15) depuis le build Protomaps quotidien, par requêtes Range | `maps/build-morocco.sh` |
+| Valider le fichier (en-tête, emprise, tuiles témoins) | `maps/validate.sh` |
+| Revenir à la version précédente | `maps/rollback.sh` |
+| Mise à jour mensuelle | `maps/update.cron` (ou le timer systemd de `maps/systemd/`) |
+| Audit du serveur de tuiles | `maps/audit-server.sh` |
 
 Caddy sert `tiles.<domaine>` (bloc `tuiles` du `Caddyfile`) :
 
@@ -114,7 +114,7 @@ Côté API : `TILES_PUBLIC_URL=https://tiles.<domaine>/current.pmtiles`. Côté 
 docker compose --profile fallback up -d photon   # alias historique : --profile geocoding
 ```
 
-Ajouter ensuite `PHOTON_URL=http://photon:2322` dans l'environnement de l'API. L'image, l'import des données Maroc et la mémoire sont décrits dans `deploy/photon/README.md` et `docs/rubriques/geocoding.md`.
+Ajouter ensuite `PHOTON_URL=http://photon:2322` dans l'environnement de l'API. L'image, l'import des données Maroc et la mémoire sont décrits dans `photon/README.md` (dépôt wisal-deploy) et `docs/rubriques/geocoding.md`.
 
 ### Développement sans clé Google
 
