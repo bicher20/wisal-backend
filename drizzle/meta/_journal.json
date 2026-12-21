@@ -372,6 +372,13 @@
       "when": 1797783108320,
       "tag": "0052_refonte_accueil",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1797844339886,
+      "tag": "0053_juridique_contact",
+      "breakpoints": true
     }
   ]
 }

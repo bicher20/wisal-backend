@@ -203,7 +203,7 @@ try {
   await p3.keyboard.type(otp);
   await p3.waitForFunction(() => location.pathname === '/supply/pointes-papier-200', { timeout: 40000 });
   await waitText(p3, 'Ajouter à ma liste d’envies');
-  await p3.waitForFunction(() => document.querySelector('button[aria-label^="Panier, 1 article"]'), { timeout: 30000 });
+  await p3.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => /Panier\s*1?\s*\(1 article\)/.test(b.textContent ?? '')), { timeout: 30000 });
   ok('connexion : panier visiteur fusionné dans le compte');
   await must(clickText(p3, 'Ajouter à ma liste d’envies', 'button'), 'bouton liste d’envies absent');
   await waitText(p3, 'Dans ma liste d’envies');

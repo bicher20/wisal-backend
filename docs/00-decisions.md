@@ -574,6 +574,28 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - `e2e/seed-supply.mts` idempotent et **non destructif** (l'ancienne version vidait la vue `supply_categories`, donc des
   termes de taxonomie).
 
+## 21/12/2026 — Juridique et contact (décisions de Marouane, agent JURIDIQUE-CONTACT)
+
+- **Identité légale** partout via le réglage `company.identity` (Paramètres › Société et contact) : ALL MEDICAL, SARL AU,
+  capital 100 000 MAD, RC Meknès n° 39985 (Tribunal de première instance de Meknès), siège Rue 13 n° C4, Hay Moulay
+  Ismail RCD, Meknès ; directeur de la publication M. Mouhsine Chbiki, gérant. **ICE et IF vides** : la ligne n'est
+  affichée nulle part tant qu'ils ne sont pas renseignés (plus aucun « [à compléter] »). Jamais de CIN ni de date de naissance.
+- **Contact** (`contact.public`) : téléphone et WhatsApp +212 6 61 94 31 27, contact@wisal.ma, donnees@wisal.ma (boîtes
+  Capconnect), horaires affichés « 7 j/7, 9 h – 19 h » ; heures ouvrées du CRM passées à 7 j/7, 9 h – 19 h ; la promesse
+  « rappel sous 2 h » reste.
+- **Coordonnées bancaires uniquement sur demande** (e-mail ou téléphone), jamais de RIB affiché ; mention sur les crédits,
+  le panier, les formations payantes, les commandes et l'échec de paiement.
+- **Bouton WhatsApp** flottant (bas à droite, au-dessus des barres d'action mobiles) + bouton « Payer ou poser une
+  question via WhatsApp » ; lien wa.me sans script ni cookie ; numéro, messages par contexte, pages et activation
+  réglables (`whatsapp.widget`).
+- **Textes juridiques définitifs v1** (FR + AR), validés par le client ; bandeau « provisoire » retiré ; CGU réglées en
+  « v1 » (acceptation redemandée) ; note `docs/legal/NOTE-VALIDATION.md` (rédaction IA, validation client, avocat
+  recommandé, déclarations CNDP F-214, F-211, F-113, F-118).
+- **Durées de conservation actives** : comptes inactifs 24 mois + 30 j de préavis, candidatures et CV 24 mois, journal des
+  e-mails 12 mois, audit 5 ans.
+- **Encaissement pour le compte de tiers / validation par la banque** : sujet retiré (gestion interne de la société).
+- Détail : `docs/rubriques/juridique-contact.md`.
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.
