@@ -574,6 +574,13 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - `e2e/seed-supply.mts` idempotent et **non destructif** (l'ancienne version vidait la vue `supply_categories`, donc des
   termes de taxonomie).
 
+## 21/12/2026 — Déploiement séparé dans le dépôt wisal-deploy (Marouane)
+- **Nouveau dépôt `bicher20/wisal-deploy`** : toute l'infrastructure quitte `deploy/` (compose Dokploy prod + recette, Traefik, images PostGIS / statique / sauvegarde restic, scripts serveur et poste, carte de secours, Photon, voie Caddy de secours, guide « 10 étapes » = `docs/09-deploiement.md`, `docs/sauvegardes.md`, `docs/kit-deploiement.md`, partie serveur de `docs/securite.md`). Historique Git importé (git filter-repo). Les chemins `deploy/…` cités plus haut dans ce fichier désignent désormais ces fichiers dans wisal-deploy. Motif : changer d'outil de déploiement (Dokploy → Coolify, Kamal, k3s…) ou le mettre à jour sans toucher aux applications (benchmark : bonnes pratiques Argo CD, dépôt de configuration séparé).
+- **Versions déployées** : `versions.env` (et `versions-recette.env`) de wisal-deploy = commits exacts des 3 applications. `scripts/versions.sh publier` place la branche d'environnement `production` (`recette`) de chaque dépôt sur ces commits après contrôles (fichier poussé, commit sur `main`, CI verte) ; Dokploy construit chaque image depuis cette branche, avec le Dockerfile de l'application. Retour arrière : `versions.sh retour`. Ne jamais committer sur `production` / `recette`.
+- **Contrat d'environnement** : l'API publie `env.schema.json` (généré depuis `src/config/env.schema.ts` par `scripts/env-schema.ts`, testé par `tests/env-schema.test.ts`) ; la CI de wisal-deploy le lit à la version déployée et refuse un compose qui oublie une variable obligatoire ou en passe une inconnue. Le job « deploiement » a quitté la CI de ce dépôt.
+- Jetons à créer par Marouane : `WISAL_GITHUB_TOKEN` (Dokploy, lecture seule de wisal-backend, construction de l'API) et `WISAL_LECTURE_DEPOTS` (secret de dépôt de wisal-deploy, lecture seule des 3 dépôts, CI).
+- Guide CMI : retrait du point « encaissement pour compte de tiers / désactivation du paiement des formations partenaires » (gestion interne de la société, décision du 21/12).
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.

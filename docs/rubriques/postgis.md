@@ -50,7 +50,7 @@ Script `drizzle/rollback/0022-0024_postgis.down.sql` : supprime les déclencheur
 
 ## 6. Procédure quand une vraie base existera (production)
 
-1. **Sauvegarde vérifiée** : `deploy/backup.sh`, puis restauration de l'archive dans une base temporaire et comparaison du nombre de lignes des tables principales. Ne rien faire tant que la restauration n'a pas réussi.
+1. **Sauvegarde vérifiée** : `wisal-sauvegarde` (dépôt wisal-deploy ; à l'époque `deploy/backup.sh`), puis restauration de l'archive dans une base temporaire et comparaison du nombre de lignes des tables principales. Ne rien faire tant que la restauration n'a pas réussi.
 2. **Changement d'image** sur le même volume : `postgres:16-alpine` → `postgis/postgis:16-3.5-alpine` (même version majeure et même base Alpine). Arrêt de `api` et `worker`, redémarrage de `postgres` seul, contrôle `SELECT version()` et `SELECT count(*)` sur les tables principales.
 3. **Migration** : le service de migration applique `CREATE EXTENSION IF NOT EXISTS postgis` puis les colonnes, index et déclencheur. L'utilisateur PostgreSQL de Wisal est propriétaire du serveur dans notre déploiement Docker, donc il a le droit de créer l'extension. Sur une base gérée (cloud), il faudrait le rôle équivalent ou demander l'activation à l'hébergeur.
 4. **Contrôles** : `location_flag` par catégorie, comparaison `ST_X/ST_Y(location)` = `lng/lat`, `EXPLAIN ANALYZE` des recherches.
