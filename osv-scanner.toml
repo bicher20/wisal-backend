@@ -1,0 +1,11 @@
+﻿# Exceptions d'osv-scanner (CI .github/workflows/securite.yml). Chaque exception est justifiée et expire : passé
+# la date, la CI échoue de nouveau et l'exception doit être réexaminée.
+
+[[IgnoredVulns]]
+id = "GHSA-67mh-4wv8-2f99"
+ignoreUntil = 2027-03-31
+reason = """esbuild 0.18.20, dépendance de développement transitive (drizzle-kit → @esbuild-kit/esm-loader →
+@esbuild-kit/core-utils), utilisée seulement pour transformer du TypeScript lors de « npm run db:generate ».
+La faille ne touche que le serveur de développement « esbuild serve », jamais lancé ici ; absente de l'image de
+production (« npm prune --omit=dev », Dockerfile ligne 9). Revue du 22/12/2026 ; à lever quand drizzle-kit
+abandonne @esbuild-kit."""
