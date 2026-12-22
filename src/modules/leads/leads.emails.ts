@@ -40,6 +40,11 @@ export function leadEscalationEmail(db: DbOrTx, p: { reference: string; rubric: 
   return renderMail(db, 'lead_escalation', { reference: p.reference, rubric: RUBRIC_LABELS[p.rubric], link: crmLink(p.leadId) });
 }
 
+/** Équipe : la relance d'un lead perdu arrive à échéance (le lead est rouvert). */
+export function leadRecontactEmail(db: DbOrTx, p: { reference: string; rubric: Rubric; leadId: string; reason: string }) {
+  return renderMail(db, 'lead_recontact', { reference: p.reference, rubric: RUBRIC_LABELS[p.rubric], reason: p.reason, link: crmLink(p.leadId) });
+}
+
 export function dailyDigestEmail(db: DbOrTx, p: { date: string; total: number; byRubric: { rubric: Rubric; n: number }[]; overdue: { reference: string; id: string }[]; open: number }) {
   return renderMail(db, 'daily_digest', {
     date: p.date,

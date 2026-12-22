@@ -585,6 +585,27 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - Audit du code des quatre dépôts, registre open source et roadmap : `WISAL_PROJECT_AUDIT.md`,
   `OPEN_SOURCE_REGISTER.md`, `ROADMAP.md`.
 
+## 22/12/2026 — CRM : relances des leads perdus, total et pagination du pipeline (roadmap L7, migration 0053)
+- **« Relancer après N jours » devient effectif.** Quand un lead passe dans une étape « perdu » avec un motif dont
+  `recontactAfterDays` vaut N, l'échéance est enregistrée sur le lead (`leads.recontact_at` = J+N). Tout autre
+  changement d'étape l'efface (et une nouvelle perte la recalcule) : un lead sorti de « Perdu » n'est jamais relancé.
+- **Mécanisme : échéance en base + balayage BullMQ toutes les heures** (`leads-recontact`, file `leads`), plutôt qu'un
+  job différé par lead. Raisons : délais jusqu'à 730 jours (un job différé aussi long dépend de la persistance Redis et
+  doit être retrouvé puis supprimé à chaque changement d'étape) ; la base reste la seule source de vérité ; le balayage
+  est idempotent (ligne verrouillée, échéance relue puis effacée dans la même transaction) et rattrape seul une panne du
+  worker. Même principe que le filet de sécurité des SLA (balayage toutes les 15 min).
+- **À l'échéance, le lead revient à l'étape « Contacté »** (rouvert : `closed_at` et motif de perte effacés), et non à
+  « Nouveau » : il a déjà été traité (premier contact fait), le remettre dans « Nouveau » le mélangerait aux demandes
+  entrantes que le SLA et l'automatisation « Lead non traité » surveillent. Si « Contacté » est désactivée : première
+  étape ouverte active. Un événement `recontact_due` (motif, échéance) est ajouté à l'historique ; le commercial
+  attribué est notifié dans sa cloche (`notif.lead_relance`) et l'équipe dans son centre de notifications, catégorie
+  « Rappels en retard » (`notif.equipe.lead_relance`, e-mail `lead_recontact` modifiable, commercial en copie).
+- **API** : `GET /api/admin/crm/leads` renvoie désormais `{ items, total }` (total avec les mêmes filtres et les mêmes
+  droits ; `items` inchangé, ajout rétrocompatible) et un ordre stable (date puis identifiant) pour la pagination par
+  `offset`. Chaque lead (liste et fiche) expose `recontactAt` (date de relance programmée ou `null`).
+- **Admin** : le pipeline affiche le total réel et charge la suite par pages de 100 (« Charger plus ») ; la liste CRM
+  utilise le vrai total ; la fiche d'un lead perdu affiche la date de relance.
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.
