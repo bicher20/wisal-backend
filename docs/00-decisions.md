@@ -785,6 +785,30 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Limites connues** : variantes des brouillons conservées (pas encore de ménage automatique) ; serveur
   stable-diffusion.cpp absent du compose de wisal-deploy (variables facultatives, déclarées dans env.schema.json) ; lot
   de démonstration non généré (aucune clé ni GPU disponible, voir ARCHITECTURE_MEDIA § 6).
+
+## 22/12/2026 — Vidéos courtes de marque dans les pages (lot L-VIDEO, migration 0057)
+- **Pas de nouveau bloc ni de second lecteur** : le bloc « Vidéo » existant (source « Vidéo de la médiathèque ») sert les
+  vidéos de marque (~17 s, 16:9 ou 9:16, voix off). YouTube et Vimeo gardent leur façade (lecteur chargé au clic) ; la
+  vidéo de la médiathèque est lue par le `<video>` natif du navigateur (composant `VideoCourte` du site).
+- **Son conservé** : le traitement de la médiathèque gardait seulement l'image (`-an`). La première piste audio est
+  désormais réencodée en AAC 96 kb/s stéréo (voix off) ; une vidéo sans son reste sans son. Mise à l'échelle sur le
+  grand côté (1280 px au plus) : un portrait 9:16 n'est plus envoyé en 1080 × 1920.
+- **Jamais de lecture automatique avec le son** (WCAG 1.4.2, règles des navigateurs) : lecture au clic, `preload="none"`,
+  affiche WebP de la médiathèque. Nouveau champ du bloc `autoplayMuted` (vidéo de la médiathèque seulement, refusé pour
+  YouTube/Vimeo) : lecture muette en boucle tant que la vidéo est visible (IntersectionObserver), jamais si le visiteur
+  demande de réduire les animations ; un bouton « Mettre la vidéo en pause » (WCAG 2.2.2) et un bouton « Lire avec le
+  son » (reprise au début, contrôles natifs).
+- **Sous-titres WebVTT** : envoyés sur la fiche d'une vidéo de la médiathèque (`PUT /api/admin/mediatheque/:id/captions`,
+  fichier `.vtt` UTF-8 de 100 Ko au plus, en-tête `WEBVTT` et au moins un repère horaire ; retirés par `DELETE`).
+  Fichier public `cms/<uuid>.vtt`, version propre `captions_version` (adresse `?v=`), servi avec la page dans `media`
+  (`captions`). Gardés si la vidéo est remplacée.
+- **CORS sur media.<domaine> pour `*.mp4` et `*.vtt`** (serveur statique, dépôt wisal-deploy), origines Wisal seulement (comme les tuiles) : un `<track>` d'un
+  autre domaine n'est lu que si le lecteur est en `crossorigin="anonymous"`, ce qui exige CORS sur la vidéo et ses
+  sous-titres. `Content-Type: text/vtt` explicite (nosniff). En développement, l'API sert `/media` avec CORS pour
+  `http://localhost:*`.
+- **Aucun décalage de mise en page** : le cadre de la vidéo prend le ratio de la vidéo (largeur et hauteur enregistrées
+  par la médiathèque, 16:9 par défaut) ; un portrait est limité en largeur pour rester dans l'écran.
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.
