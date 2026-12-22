@@ -1,0 +1,58 @@
+name: Sécurité
+
+# Dépôt public (décision du 22/12/2026) : recherche de secrets dans tout l'historique (gitleaks) et de vulnérabilités
+# connues des dépendances (osv-scanner, package-lock.json). Binaires officiels à version épinglée, empreinte SHA-256
+# inscrite ici (pas lue depuis la release). Exceptions justifiées : .gitleaks.toml et osv-scanner.toml.
+# Lundi matin aussi : une vulnérabilité publiée après la dernière fusion est signalée sans attendre une PR.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: securite-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: gitleaks (historique complet)
+        env:
+          VERSION: 8.30.1
+          SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          set -euo pipefail
+          archive="gitleaks_${VERSION}_linux_x64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$archive" "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/${archive}"
+          echo "${SHA256}  $RUNNER_TEMP/$archive" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" gitleaks
+          config=(); [ -f .gitleaks.toml ] && config=(--config .gitleaks.toml)
+          "$RUNNER_TEMP/gitleaks" git . --log-opts=--all "${config[@]}" --redact --no-banner
+
+  dependances:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: osv-scanner (package-lock.json)
+        env:
+          VERSION: 2.8.1
+          SHA256: 57f5f728d1d2e5fe74c38e9e900d3ce707316b206360cfc3a798eb997d183b1f
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/osv-scanner_linux_amd64"
+          curl -fsSL -o "$bin" "https://github.com/google/osv-scanner/releases/download/v${VERSION}/osv-scanner_linux_amd64"
+          echo "${SHA256}  $bin" | sha256sum -c -
+          chmod +x "$bin"
+          config=(); [ -f osv-scanner.toml ] && config=(--config osv-scanner.toml)
+          "$bin" scan source "${config[@]}" --lockfile package-lock.json
