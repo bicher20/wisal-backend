@@ -406,12 +406,18 @@ export const leads = pgTable(
     escalatedAt: timestamp('escalated_at', { withTimezone: true }),
     closedAt: timestamp('closed_at', { withTimezone: true }),
     invoicedAt: timestamp('invoiced_at', { withTimezone: true }),
+    /**
+     * Relance programmée d'un lead perdu (motif avec « Relancer après N jours ») : J+N à la perte, effacée à tout
+     * changement d'étape. Le balayage `leads-recontact` rouvre le lead à l'échéance (décision du 22/12/2026).
+     */
+    recontactAt: timestamp('recontact_at', { withTimezone: true }),
     /** Donnée d'exemple (démo client) : badge « Exemple », supprimée par `seed:demo -- --supprimer` ou depuis l'admin. */
     isExample: boolean('is_example').notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [
+    index('leads_recontact_idx').on(t.recontactAt).where(sql`${t.recontactAt} is not null`),
     uniqueIndex('leads_reference_uq').on(t.reference),
     index('leads_stage_idx').on(t.stageId),
     index('leads_assignee_idx').on(t.assigneeId),
@@ -434,6 +440,8 @@ export const leadEventType = pgEnum('lead_event_type', [
   'transferred_to_partner',
   'sla_escalated',
   'invoiced',
+  /** Relance d'un lead perdu arrivée à échéance : le lead revient à l'étape « Contacté ». */
+  'recontact_due',
 ]);
 
 /** Historique d'un lead (timeline du CRM). */

@@ -10,6 +10,7 @@ import { dailyDigestEmail } from './leads.emails.js';
 import type { LeadRubric as Rubric } from './leads.schema.js';
 
 export const LEADS_QUEUE = 'leads';
+export const LEADS_RECONTACT_JOB = 'leads-recontact';
 let queue: Queue | undefined;
 
 export function leadsQueue(): Queue {
@@ -31,6 +32,8 @@ export async function registerRecurringJobs(): Promise<void> {
   const q = leadsQueue();
   await q.upsertJobScheduler('daily-digest', { pattern: '0 8 * * *', tz: 'Africa/Casablanca' }, { name: 'daily-digest' });
   await q.upsertJobScheduler('sla-sweep', { every: 15 * 60 * 1000 }, { name: 'sla-sweep' });
+  // Relances des leads perdus (motif « Relancer après N jours ») : échéance en base, balayage idempotent toutes les heures
+  await q.upsertJobScheduler(LEADS_RECONTACT_JOB, { every: 60 * 60 * 1000 }, { name: LEADS_RECONTACT_JOB });
   // Alertes de recherches enregistrées : chaque jour à 7 h
   await q.upsertJobScheduler('search-alerts', { pattern: '0 7 * * *', tz: 'Africa/Casablanca' }, { name: 'search-alerts' });
   // Publication des pages programmées du CMS

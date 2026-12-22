@@ -84,9 +84,10 @@ crmRouter.get('/leads', validate({ query: adminListQuery }), async (req, res) =>
   const userId = req.auth!.userId;
   const all = await canManageAll(userId);
   const filters = { ...q, assignee: q.assignee === 'me' ? userId : q.assignee };
-  const items = await svc.listLeads(db, filters, all ? undefined : userId);
+  const { items, total } = await svc.listLeads(db, filters, all ? undefined : userId);
   const labelMap = await labelsOf(db, 'lead', items.map((i) => i.id));
-  res.json({ items: items.map((i) => ({ ...i, labels: labelMap.get(i.id) ?? [] })) });
+  // `total` : nombre de leads correspondant aux filtres, toutes pages confondues (ajout rétrocompatible du 22/12/2026)
+  res.json({ items: items.map((i) => ({ ...i, labels: labelMap.get(i.id) ?? [] })), total });
 });
 
 crmRouter.get('/leads/:id', validate({ params: idParams }), async (req, res) => {

@@ -221,6 +221,19 @@ const DEFS: EmailDef[] = [
     button: { label: 'Traiter maintenant', url: '{{link}}' },
   },
   {
+    key: 'lead_recontact',
+    group: 'leads',
+    label: 'Équipe : relance d’un lead perdu',
+    when: 'Échéance de la relance d’un lead perdu (motif avec « Relancer après N jours ») : le lead revient à l’étape « Contacté ».',
+    audience: 'team',
+    vars: [REF, RUBRIC, v('reason', 'Motif de perte', 'Budget insuffisant'), v('link', 'Lien du lead dans le CRM (fixé par le code)', 'https://admin.wisal.ma/crm/leads/42')],
+    subject: 'Relance prévue — lead {{reference}}',
+    body: `<p>Le lead <strong>{{reference}}</strong> ({{rubric}}), perdu pour le motif « {{reason}} », arrive à sa date de relance.</p>
+<p>Il est revenu dans le pipeline : recontactez le praticien.</p>
+<p>{{bouton}}</p>`,
+    button: { label: 'Ouvrir le lead', url: '{{link}}' },
+  },
+  {
     key: 'daily_digest',
     group: 'leads',
     label: 'Équipe : résumé quotidien des leads',
