@@ -34,6 +34,7 @@ import { housekeeping } from '../stockage/stockage.lifecycle.js';
 import { RUBRIC_LABELS } from '../leads/leads.schema.js';
 import { articlePath } from '../media/media.service.js';
 import { unsubscribeLink as newsletterUnsubscribeLink } from '../newsletter/newsletter.routes.js';
+import { weeklyAudience } from '../stats/stats.service.js';
 import { RULES_BY_KEY } from './automations.catalog.js';
 import { dispatch, effectiveTemplate, renderEmail, type Target } from './automations.engine.js';
 import type { RuleResult, RuleRunner } from './automations.rules.js';
@@ -261,7 +262,7 @@ export async function weeklyReportData(db: Db, now = new Date()) {
 
 const weeklyReport: RuleRunner = {
   async run(db, ctx) {
-    const { start, cur, prev } = await weeklyReportData(db, ctx.now);
+    const { start, end, cur, prev } = await weeklyReportData(db, ctx.now);
     const diff = (a: number, b: number) => (b === 0 ? (a === 0 ? '=' : 'nouveau') : `${a >= b ? '+' : ''}${Math.round(((a - b) / b) * 100)} %`);
     const rate = (w: number, l: number) => (l ? `${Math.round((w / l) * 100)} %` : '—');
     const lines: [string, string, string][] = [
@@ -273,12 +274,23 @@ const weeklyReport: RuleRunner = {
       ['Relances automatiques converties', String(cur.conversions), diff(cur.conversions, prev.conversions)],
       ['E-mails envoyés', String(cur.emails), diff(cur.emails, prev.emails)],
     ];
+    // Audience (Umami) et Google (Search Console) : lignes ajoutées seulement si la mesure est connectée et activée
+    const audience = await weeklyAudience(start, end).catch(() => null);
+    if (audience) {
+      const vs = (a: number, b: number | null) => (b === null ? '—' : diff(a, b));
+      lines.unshift(
+        ['Visiteurs du site', String(audience.visitors), vs(audience.visitors, audience.prevVisitors)],
+        ['Pages vues', String(audience.pageviews), vs(audience.pageviews, audience.prevPageviews)],
+      );
+      if (audience.topSource) lines.push(['Première source de visites', audience.topSource, '']);
+      if (audience.googleClicks !== null) lines.push(['Clics depuis Google', String(audience.googleClicks), vs(audience.googleClicks, audience.prevGoogleClicks)]);
+    }
     const table = `<table role="presentation" cellpadding="6" style="border-collapse:collapse;width:100%">${lines.map(([a, b, c]) => `<tr><td>${escape(a)}</td><td style="text-align:right"><strong>${escape(b)}</strong></td><td style="text-align:right;color:#666">${escape(c)}</td></tr>`).join('')}</table>`;
     const t: Target = {
       subjectKey: `semaine:${start.toISOString().slice(0, 10)}`,
-      vars: { periode: frDate(start), tableauHtml: table, resume: `${cur.signups} inscriptions, ${cur.leads} leads, ${cur.orders} commandes, ${cur.emails} e-mails` },
+      vars: { periode: frDate(start), tableauHtml: table, resume: `${audience ? `${audience.visitors} visiteurs, ` : ''}${cur.signups} inscriptions, ${cur.leads} leads, ${cur.orders} commandes, ${cur.emails} e-mails` },
       path: '/',
-      meta: { cur, prev },
+      meta: { cur, prev, audience },
     };
     return one((await dispatch(db, 'weekly_report', t, ctx)) === 'sent' ? 1 : 0);
   },

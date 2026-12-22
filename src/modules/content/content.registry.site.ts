@@ -1556,10 +1556,7 @@ export const SITE_DEFS: ContentDef[] = [
   text('site.fournitures.paiement_securise_3_d_secure_sur_la_page', 'fiches', 'Fournitures (boutique, panier, commande) : « Paiement sécurisé 3-D Secure sur la page du CMI. Vos données de car… »', 'Paiement sécurisé 3-D Secure sur la page du CMI. Vos données de carte ne transitent pas par Wisal.', { max: 200, multiline: true, path: '/supply' }),
   text('site.fournitures.panier', 'fiches', 'Fournitures (boutique, panier, commande) : « Panier »', 'Panier', { max: 120, path: '/supply/panier' }),
   text('site.fournitures.panier_2', 'fiches', 'Fournitures (boutique, panier, commande) : « Panier ( »', 'Panier (', { max: 120, path: '/supply' }),
-  text('site.fournitures.panier_articles_1', 'fiches', 'Fournitures (boutique, panier, commande) : « Panier, {n} article »', 'Panier, {n} article', { max: 120, vars: ['n'], path: '/supply' }),
-  text('site.fournitures.panier_articles_n', 'fiches', 'Fournitures (boutique, panier, commande) : « Panier, {n} articles »', 'Panier, {n} articles', { max: 120, vars: ['n'], path: '/supply' }),
   text('site.fournitures.panier_et_commande', 'fiches', 'Fournitures (boutique, panier, commande) : « Panier et commande »', 'Panier et commande', { max: 120, path: '/supply/panier' }),
-  text('site.fournitures.panier_vide', 'fiches', 'Fournitures (boutique, panier, commande) : « Panier vide »', 'Panier vide', { max: 120, path: '/supply' }),
   text('site.fournitures.pas_encore_d_avis_sur_ce_produit', 'fiches', 'Fournitures (boutique, panier, commande) : « Pas encore d’avis sur ce produit. »', 'Pas encore d’avis sur ce produit.', { max: 120, path: '/supply' }),
   text('site.fournitures.passee_le', 'fiches', 'Fournitures (boutique, panier, commande) : « Passée le »', 'Passée le', { max: 120, path: '/supply' }),
   text('site.fournitures.payer_par_carte', 'fiches', 'Fournitures (boutique, panier, commande) : « Payer par carte »', 'Payer par carte', { max: 120, path: '/supply' }),
@@ -1840,4 +1837,7 @@ export const SITE_DEFS: ContentDef[] = [
   text('site.projets.verifies_uniquement', 'fiches', 'Aménagement et travaux : « Vérifiés uniquement »', 'Vérifiés uniquement', { max: 120, path: '/design' }),
   text('site.projets.ville', 'fiches', 'Aménagement et travaux : « Ville »', 'Ville', { max: 120, path: '/design' }),
   text('site.projets.votre_demande_passe_par_l_equipe_wisal', 'fiches', 'Aménagement et travaux : « Votre demande passe par l’équipe Wisal, qui la transmet à »', 'Votre demande passe par l’équipe Wisal, qui la transmet à', { max: 120, path: '/design' }),
+  // Mesure d'audience (agent STATISTIQUES) : lien « ne pas mesurer mes visites » des pages légales (?mesure=off / ?mesure=on)
+  text('site.mesure.desactivee', 'fiches', 'Mesure d’audience : confirmation du refus', 'C’est noté : vos visites ne sont plus mesurées sur ce navigateur.', { max: 200, path: '/confidentialite' }),
+  text('site.mesure.reactivee', 'fiches', 'Mesure d’audience : confirmation de la reprise', 'La mesure anonyme de vos visites est réactivée sur ce navigateur.', { max: 200, path: '/confidentialite' }),
 ];

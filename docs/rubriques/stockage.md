@@ -12,7 +12,7 @@ fonctionnalité. Branche `feat/stockage-leger` (API, admin, site).
 | Médiathèque : images | `mediatheque` | idem | 10 Mo → réglable | idem (lg + sm) | idem | public `cms/<uuid>` | bouton « Ménage » (inutilisés > 24 h) ; **nouveau** : automatique après N jours (réglage, 0 = jamais) |
 | Médiathèque : vidéos | `mediatheque/video.ts` | MP4, MOV, WebM | 80 Mo → réglable (≤ 80), 30 s, 20 Mo après compression | ffmpeg H.264 CRF 28, 1280 px, sans son ni métadonnées + affiche WebP | idem | public `cms/<uuid>.mp4` | idem |
 | CV du profil candidat | `career.service` | PDF, JPEG, PNG, WebP, Word, Excel | 25 Mo → **5 Mo** (réglable) | aucun (fichier tel quel) | PDF optimisé, scans sans GPS, dédoublonnage | privé `career_cv/<user>/<uuid>.pdf` | remplacé → effacé ; **nouveau** : ménage des CV plus cités |
-| CV joint à une candidature | `career.service` | idem | 25 → **5 Mo** | aucun | idem | privé `career_application/<offre>/…` | **nouveau** : durée réglable (loi 09-08, 0 = désactivé) ; purge de l'offre en corbeille |
+| CV joint à une candidature | `career.service` | idem | 25 → **5 Mo** | aucun | idem | privé `career_application/<offre>/…` | **24 mois** (réglable, loi 09-08, 0 = désactivé) ; purge de l'offre en corbeille |
 | Data room de cession | `transfer.routes` | PDF, images, Word, Excel | 25 Mo (réglable) | aucun | optimisé + dédoublonnage | privé `data_room/<annonce>/…` | suppression de l'annonce ; **nouveau** : purge en corbeille efface aussi les documents |
 | Pièces de financement | `finance.routes` | idem | 25 Mo | aucun | idem | privé `lead/<lead>/…` | lead |
 | Demandes et devis Design + Build | `designbuild.routes` | PDF (devis), idem (demande) | 25 Mo | aucun | idem | privé `project_request/`, `project_quote/` | demande |
@@ -62,11 +62,11 @@ trop petites pour être représentatives : les gains réels sont mesurés sur un
 8. **Corbeille** : durée fixe de 30 jours (affichée partout dans l'admin) ; la purge définitive d'une annonce efface
    désormais aussi ses documents (data room, CV des candidatures), lignes et fichiers.
 9. **Candidatures (loi 09-08)** : effacement (lettre, historique, CV non réutilisé) après N mois sans changement de statut ;
-   **désactivé par défaut (0)**, comme l'anonymisation des comptes inactifs, tant que le conseil juridique n'a pas validé la
-   durée (24 mois = usage courant des référentiels de recrutement).
+   **24 mois par défaut depuis le 21/12/2026** (durée validée par le client ; 0 = désactivé), comme l'anonymisation des
+   comptes inactifs, activée le même jour.
 10. **Sauvegardes** : vignettes `*-sm.webp`, `*.tmp-*` et quarantaine exclues (≈ 10–30 % des photos selon leur taille) ;
     vignettes recréées après restauration par le script de reprise. Depuis le 20/12 (#65) : sauvegardes incrémentales
-    dédupliquées restic (une photo n'est stockée qu'une fois), voir `docs/rubriques/sauvegardes.md`.
+    dédupliquées restic (une photo n'est stockée qu'une fois), voir `docs/sauvegardes.md` du dépôt wisal-deploy.
 11. **Serveur statique (Caddy)** : pas de compression des photos/vidéos (déjà compressées) ; compression zstd/gzip des
     seuls JSON de la carte (`style-*.json`, `provenance.json`) — brotli n'existe pas dans le Caddy standard, zstd est
     équivalent ; cache `immutable` conservé (chaque fichier a une adresse unique ; un média remplacé change d'adresse
@@ -103,7 +103,7 @@ visuellement à 200 ppp (net). butteraugli non disponible sur la machine.
 
 ## 5. Questions ouvertes
 
-- Durée de conservation des candidatures : 24 mois à valider par le conseil juridique avant d'activer.
+- Durée de conservation des candidatures : 24 mois, activée le 21/12/2026.
 - Mode « quarantaine » par défaut du ménage (au lieu de « rapport ») : à confirmer.
 - #39 restant hors de ce lot (VACUUM planifié, rétention des journaux d'audit, sauvegardes incrémentales) : traité le 20/12
-  par #65, voir `docs/rubriques/sauvegardes.md`. La durée de la corbeille est réglable (#66, `trash.retentionDays`).
+  par #65, voir `docs/sauvegardes.md` du dépôt wisal-deploy. La durée de la corbeille est réglable (#66, `trash.retentionDays`).

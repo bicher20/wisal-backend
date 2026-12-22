@@ -5,10 +5,11 @@ Instructions pour toute IA ou tout développeur qui travaille sur ce dépôt. À
 ## Le projet
 Wisal est une plateforme web pour les professionnels du dentaire au Maroc. Objectif business : **générer des leads**. Gratuite pour les cabinets et les candidats ; payée par les partenaires (fournisseurs, banques, agences, organismes…) qui reçoivent des demandes qualifiées.
 
-Trois dépôts privés :
+Quatre dépôts privés :
 - `bicher20/wisal-backend` — API (ce dépôt) + **documentation de référence dans `docs/`**
 - `bicher20/wisal-front` — site public
 - `bicher20/wisal-admin` — back-office et CRM
+- `bicher20/wisal-deploy` — serveur et mise en ligne (Dokploy, Traefik, sauvegardes, scripts, guide, versions déployées)
 
 Responsable projet : Marouane. Langue du projet, du code commenté et des contenus : **français**.
 
@@ -33,7 +34,8 @@ Responsable projet : Marouane. Langue du projet, du code commenté et des conten
 - Redis + BullMQ pour toute tâche planifiée ou asynchrone (relances, alertes, routage des leads, emails) — **pas de node-cron dans le processus web**
 - Zod pour toute validation d'entrée
 - Resend pour les emails ; OTP **par email** (pas de SMS) ; WhatsApp plus tard
-- Déploiement : **Dokploy** sur un VPS netcup (Compose `deploy/dokploy/` + Traefik de Dokploy, guide `docs/09-deploiement.md`) ; Docker Compose + Caddy conservé en secours
+- Déploiement : **Dokploy** sur un VPS netcup, configuré dans le dépôt séparé **`bicher20/wisal-deploy`** (compose, Traefik, sauvegardes, guide, versions déployées `versions.env`). L'image de l'API se construit depuis ce dépôt (`Dockerfile`), branche d'environnement `production`/`recette` placée par `wisal-deploy/scripts/versions.sh` : ne jamais committer sur ces branches.
+- Variables d'environnement : schéma Zod dans `src/config/env.schema.ts` ; après tout ajout ou changement, `npx tsx scripts/env-schema.ts --write` (contrat `env.schema.json` lu par la CI de wisal-deploy), puis ajouter la variable au compose de wisal-deploy.
 
 ## Structure
 ```
@@ -52,7 +54,7 @@ src/
   server.ts · worker.ts  processus web et processus de tâches (séparés)
 authz/                   model.fga · model.fga.yaml (tests) · model.json (généré)
 drizzle/                 migrations SQL versionnées
-deploy/                  dokploy/ (production : compose, Traefik, sauvegardes, tests) · bootstrap · maps · voie Caddy de secours
+env.schema.json          contrat des variables d'environnement (généré, lu par wisal-deploy)
 tests/                   tests d'API sur base réelle + OpenFGA réel
 ```
 Chaîne obligatoire : **route → validation Zod → contrôleur → service → Drizzle**. Un contrôleur n'appelle jamais la base directement. Une rubrique = un module + sa configuration (voir le cahier technique) ; toute demande passe par le service de leads.

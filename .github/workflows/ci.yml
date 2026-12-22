@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   qualite:
-    # Runner auto-hébergé (deploy/installer-runner-github.sh) si la variable de dépôt RUNNER vaut « self-hosted » ;
+    # Runner auto-hébergé (wisal-deploy : scripts/installer-runner-github.sh) si la variable de dépôt RUNNER vaut « self-hosted » ;
     # sinon machines GitHub. Une PR venant d'un fork ne tourne jamais sur le serveur.
     runs-on: ${{ vars.RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","wisal"]') || 'ubuntu-latest' }}
     services:
@@ -79,31 +79,14 @@ jobs:
       - name: Build
         run: npm run build
 
-  # Configuration de déploiement Dokploy : compose, routage Traefik simulé, doc des variables, scripts shell
-  deploiement:
-    # Runner auto-hébergé (deploy/installer-runner-github.sh) si la variable de dépôt RUNNER vaut « self-hosted » ;
-    # sinon machines GitHub. Une PR venant d'un fork ne tourne jamais sur le serveur.
-    runs-on: ${{ vars.RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","wisal"]') || 'ubuntu-latest' }}
-    steps:
-      - uses: actions/checkout@v5
-      - name: Compose et routage Traefik
-        run: |
-          python3 -c "import yaml" 2>/dev/null || pip install --quiet pyyaml
-          docker network create dokploy-network >/dev/null 2>&1 || true
-          python3 deploy/dokploy/tests/verifier-config.py
-      - name: Scripts shell (shellcheck)
-        run: shellcheck -x deploy/*.sh deploy/dokploy/sauvegarde/*.sh deploy/dokploy/tests/*.sh
-      - name: Kit de déploiement (wisal-doctor, secrets, runner)
-        run: |
-          bash deploy/dokploy/tests/tester-doctor.sh
-          bash deploy/dokploy/tests/tester-secrets.sh
-          bash deploy/dokploy/tests/tester-runner.sh
+  # Le job « deploiement » (compose, Traefik, kit) vit désormais dans le dépôt wisal-deploy, dont la CI lit le contrat
+  # env.schema.json de ce dépôt (tenu à jour et vérifié ici par tests/env-schema.test.ts, dans « Tests »).
 
   image:
     needs: qualite
     # Image Docker construite seulement sur main (ou à la demande) : les PR ne la construisent plus.
     if: github.event_name != 'pull_request'
-    # Runner auto-hébergé (deploy/installer-runner-github.sh) si la variable de dépôt RUNNER vaut « self-hosted » ;
+    # Runner auto-hébergé (wisal-deploy : scripts/installer-runner-github.sh) si la variable de dépôt RUNNER vaut « self-hosted » ;
     # sinon machines GitHub. Une PR venant d'un fork ne tourne jamais sur le serveur.
     runs-on: ${{ vars.RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","wisal"]') || 'ubuntu-latest' }}
     permissions:

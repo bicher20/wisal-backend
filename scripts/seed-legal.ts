@@ -1,9 +1,9 @@
 /**
- * Amorce les textes légaux (FR + AR : mentions légales, confidentialité, CGU, cookies, CGV) dans le CMS.
- * Par défaut (J0, guide docs/09 §9) : PUBLIÉS en version provisoire, avec le bandeau « Version provisoire — en cours de
- * validation juridique » (décision du 19/12/2026) ; l'équipe retire le bandeau dans l'admin après validation du conseil.
- * Option --brouillon : projets non publiés (bandeau « projet préliminaire »), publication ensuite depuis l'admin.
- * Sans effet sur les pages déjà présentes. À lancer une fois par environnement :
+ * Amorce les textes légaux DÉFINITIFS (v1 du 21/12/2026, FR + AR : mentions légales, confidentialité, CGU, cookies, CGV)
+ * dans le CMS, publiés et sans bandeau. Met aussi à niveau les pages encore marquées « version provisoire » ou « projet
+ * préliminaire » (ancienne version gardée dans l'historique de la page). Les pages déjà validées ou corrigées dans
+ * l'admin ne sont jamais modifiées. Option --brouillon : pages absentes créées en brouillon.
+ * À lancer une fois par environnement (et après la mise à jour du 21/12/2026) :
  *   npm run seed:legal                       (développement)
  *   node dist/scripts/seed-legal.js          (conteneur api en production)
  */
@@ -13,8 +13,9 @@ import { closeSiteQueue } from '../src/shared/revalidate.js';
 
 const publish = !process.argv.includes('--brouillon');
 const r = await seedLegalDrafts(db, { publish });
+const list = (x: string[]) => (x.length ? x.join(', ') : 'aucun');
 process.stdout.write(
-  `Textes légaux créés ${publish ? 'et publiés (version provisoire, en cours de validation juridique)' : 'en brouillon'} : ${r.created.length ? r.created.join(', ') : 'aucun'}\nDéjà présents (inchangés) : ${r.skipped.length ? r.skipped.join(', ') : 'aucun'}\nSEED_LEGAL_OK\n`,
+  `Textes légaux créés ${publish ? 'et publiés' : 'en brouillon'} : ${list(r.created)}\nMis à niveau (version provisoire → version définitive) : ${list(r.upgraded)}\nDéjà validés ou modifiés dans l'admin (inchangés) : ${list(r.skipped)}\nSEED_LEGAL_OK\n`,
 );
 await closeSiteQueue(); // file de revalidation du site éventuellement ouverte
 await pool.end();

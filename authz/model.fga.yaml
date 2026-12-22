@@ -34,6 +34,26 @@ tuples:
   - { user: organization:labo-atlas, relation: lab, object: lab_order:bon-1 }
   - { user: user:dr-amal, relation: dentist, object: lab_order:bon-1 }
 tests:
+  - name: statistiques (can_view_stats)
+    check:
+      - user: user:sara
+        object: platform:wisal
+        assertions: { can_view_stats: true }
+      - user: user:karim
+        object: platform:wisal
+        assertions: { can_view_stats: true }
+      - user: user:nadia
+        object: platform:wisal
+        assertions: { can_view_stats: true }
+      - user: user:redac-omar
+        object: platform:wisal
+        assertions: { can_view_stats: false }
+      - user: user:leila
+        object: platform:wisal
+        assertions: { can_view_stats: false }
+      - user: user:youssef
+        object: platform:wisal
+        assertions: { can_view_stats: false }
   - name: équipe Wisal
     check:
       - user: user:sara

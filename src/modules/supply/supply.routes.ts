@@ -39,6 +39,7 @@ import {
   variantUpdate,
 } from './supply.schema.js';
 import * as svc from './supply.service.js';
+import { effectiveSeller } from '../site/site.service.js';
 
 const limit = (prefix: string, windowMs: number, max: number, key?: (req: Request) => string) =>
   rateLimit({
@@ -126,7 +127,7 @@ supplyRouter.get('/orders/:code/recu.pdf', optionalAuth, orderLookupLimiter, val
   const q = req.validatedQuery as z.infer<typeof orderAccessQuery>;
   const o = await svc.findOrderForViewer(db, String(req.params.code), viewer(req, q.email));
   const v = await svc.orderView(db, o);
-  const seller = await getSetting(db, 'supply.seller');
+  const seller = await effectiveSeller(db);
   const { shippingRateBp } = await getSetting(db, 'supply.vat');
   const pdf = await renderPdf({
     shippingVatRateBp: shippingRateBp,
@@ -172,7 +173,7 @@ supplyRouter.get('/quotes/:id/pdf', requireAuth, validate({ params: z.object({ i
 
 /** Devis PDF (client ou équipe) : lignes TTC figées, ventilation HT / TVA, vendeur des réglages. */
 async function sendQuotePdf(res: Response, q: Awaited<ReturnType<typeof svc.getQuote>>, customer: { name: string; email: string; phone?: string | undefined }) {
-  const seller = await getSetting(db, 'supply.seller');
+  const seller = await effectiveSeller(db);
   const pdf = await renderPdf({
     kind: 'quote',
     number: q.number,

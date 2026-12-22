@@ -1,7 +1,7 @@
 /**
  * Publication automatique et idempotente du modèle d'autorisation OpenFGA (authz/model.json).
  *
- * Appelée au démarrage de l'API et du worker en production (deploy/dokploy/docker-compose.yml, script
+ * Appelée au démarrage de l'API et du worker en production (dépôt wisal-deploy, dokploy/docker-compose.yml, script
  * scripts/authz-sync.ts) : plus aucune étape manuelle « authz:bootstrap + recopier OPENFGA_MODEL_ID ».
  * - Store : OPENFGA_STORE_ID s'il est fourni, sinon le store nommé « wisal » (créé s'il n'existe pas ;
  *   refus s'il en existe plusieurs, pour ne jamais choisir au hasard).
