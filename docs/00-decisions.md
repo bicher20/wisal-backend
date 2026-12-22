@@ -641,6 +641,44 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **À surveiller** : coût d'écriture des index GIN (`fastupdate` par défaut) ; seuil `pg_trgm.word_similarity_threshold`
   réglable si les suggestions sont trop larges ; mots vides français non reconnus une fois les accents retirés (« été »).
 
+## 22/12/2026 — Santé de l'API et panne de Redis (lot L-SANTE)
+- **Constats vérifiés dans le code** : `/health/live` ne vérifie ni la base ni Redis (voulu : sonde de vie du
+  processus, utilisée par le healthcheck Docker) ; `/health` vérifiait déjà base et Redis, sans délai borné ; aucune
+  mesure du retard de l'outbox OpenFGA (un worker arrêté passait inaperçu). Hypothèse « Redis tombe → toute l'API
+  échoue » **confirmée par un test** (`tests/rate-limit-redis-panne.test.ts`, premier cas) : avec un store Redis et les
+  options par défaut d'express-rate-limit (`passOnStoreError: false`), l'erreur du store remonte au gestionnaire
+  d'erreurs, donc **500 sur chaque requête `/api`** (limite globale montée sur tout `/api`).
+- **Trois sondes** (`src/modules/health/`) :
+  - `/health/live` : le processus répond, rien d'autre (inchangé) ;
+  - `/health` : base (`select 1`) et Redis (`PING`), 200 ou 503 (doctor, vérification manuelle ; inchangé hors délais) ;
+  - **`/health/ready`** (nouvelle) : base, Redis et **retard de l'outbox** = âge du plus ancien message `pending`,
+    503 au-delà de `HEALTH_OUTBOX_MAX_LAG_S` (300 s par défaut). Surveillée par Gatus (wisal-Deploy).
+  La route `/health` existante a été réutilisée pour la base et Redis (même code) ; l'outbox n'y est pas ajoutée :
+  un worker arrêté ne doit pas rendre l'API « malade » pour un outil qui la redémarrerait ou la retirerait du routage.
+  Les messages `failed` (abandonnés après 10 essais) ne comptent pas dans le retard : ils restent en base (table
+  `outbox`, statut `failed`, `last_error`) et ne doivent pas bloquer la sonde indéfiniment.
+- **Délai court** : chaque vérification est bornée par `HEALTH_CHECK_TIMEOUT_MS` (1 000 ms par défaut), en parallèle.
+- **Aucune information sensible** dans la réponse : `{"status":"ok|degraded","checks":{"database":"ok|ko",…}}`
+  seulement (valeurs `ok`, `ko`, `en_retard`) ; ni version, ni hôte, ni âge mesuré, ni message d'erreur (journalisés
+  côté serveur). `Cache-Control: no-store`.
+- **Panne de Redis : limites « fail-open » journalisées, sauf connexion et codes « fail-closed »**
+  (`src/shared/middlewares/rateLimit.ts`, `redisBacked(nom, mode)`) :
+  - **ouvertes** (la requête passe, limite suspendue) : limite globale `/api`, estimation Transfer, contact sans compte,
+    Lab, géocodage, recherche et tags, Supply (commande, suivi). Justification : l'API publique en lecture et les
+    formulaires de lead continuent de répondre ; les autres protections restent (validation, CSRF, consentement,
+    quotas métier en base) ; une panne de Redis est courte et signalée par Gatus (`/health/ready` en 503).
+  - **fermées** (503 `SERVICE_UNAVAILABLE`, « Service momentanément indisponible… ») : `authLimiter` (connexion,
+    inscription, codes OTP, mot de passe oublié et modifié, suppression de compte, Google, newsletter) et les quatre
+    limites de la connexion par code e-mail. Justification : **sécurité d'abord** ; sans compteur partagé, la force
+    brute sur les mots de passe et les codes ne serait plus freinée (les 5 essais par code restent en base, mais pas la
+    demande de codes ni l'essai de mots de passe). Une connexion refusée quelques minutes est préférable.
+  - Chaque commande Redis d'une limite est bornée à 500 ms : un Redis figé (sans refus de connexion) ne fait pas
+    attendre les requêtes. Journal : une ligne `error` par limite et par minute au plus (champ `suppressed` = nombre de
+    pannes non journalisées depuis), pour ne pas noyer les journaux.
+- **Limites connues** : les requêtes passées pendant la panne ne sont pas comptées (limites ouvertes) ; les files BullMQ
+  (e-mails, routage des leads) dépendent toujours de Redis : une écriture qui met une tâche en file peut échouer
+  ou attendre pendant la panne (non traité dans ce lot, non testé).
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.

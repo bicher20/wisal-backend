@@ -1,13 +1,12 @@
 import * as tagsSvc from '../tags/tags.service.js';
 import { textOf } from '../content/content.service.js';
 import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
-import { RedisStore, type RedisReply } from 'rate-limit-redis';
 import { Router, type Request, type Response } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
 import { isTest } from '../../config/env.js';
 import { db } from '../../db/client.js';
-import { redis } from '../../shared/jobs/redis.js';
+import { redisBacked } from '../../shared/middlewares/rateLimit.js';
 import { optionalAuth, requireAuth } from '../../shared/middlewares/auth.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
@@ -47,7 +46,8 @@ const limit = (prefix: string, windowMs: number, max: number, key?: (req: Reques
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     message: () => ({ code: 'TOO_MANY_REQUESTS', message: textOf('api.limite.tentatives') }),
-    store: isTest ? undefined : new RedisStore({ prefix: `rl:${prefix}:`, sendCommand: (c: string, ...a: string[]) => redis.call(c, ...a) as Promise<RedisReply> }),
+    // Panne de Redis : limite suspendue et journalisée (fail-open), voir shared/middlewares/rateLimit.ts
+    ...redisBacked(prefix, 'open'),
     keyGenerator: key ?? ((req) => ipKeyGenerator(req.ip ?? '')),
   });
 /** Consultation d'une commande par code + email : freine toute tentative de deviner un numéro. */

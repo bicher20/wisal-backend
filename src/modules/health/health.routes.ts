@@ -1,30 +1,33 @@
-import { Router } from 'express';
-import { sql } from 'drizzle-orm';
-import { db } from '../../db/client.js';
-import { redis } from '../../shared/jobs/redis.js';
+import { Router, type Response } from 'express';
+import { checkHealth, type HealthOptions, type HealthReport } from './health.service.js';
 
-export const healthRouter = Router();
+function send(res: Response, report: HealthReport) {
+  // Jamais mis en cache (Traefik, navigateur) : chaque sonde doit voir l'état du moment
+  res.set('Cache-Control', 'no-store');
+  res.status(report.ok ? 200 : 503).json({ status: report.ok ? 'ok' : 'degraded', checks: report.checks });
+}
 
-/** Vivant : le processus répond. */
-healthRouter.get('/live', (_req, res) => {
-  res.json({ status: 'ok' });
-});
+/** Routes de santé ; `opts` permet aux tests d'injecter des sondes bouchonnées et des seuils. */
+export function createHealthRouter(opts: HealthOptions = {}) {
+  const router = Router();
 
-/** Prêt : base et Redis joignables (utilisé par Docker et la supervision). */
-healthRouter.get('/', async (_req, res) => {
-  const checks: Record<string, 'ok' | 'ko'> = {};
-  try {
-    await db.execute(sql`select 1`);
-    checks.database = 'ok';
-  } catch {
-    checks.database = 'ko';
-  }
-  try {
-    if (redis.status === 'wait') await redis.connect();
-    checks.redis = (await redis.ping()) === 'PONG' ? 'ok' : 'ko';
-  } catch {
-    checks.redis = 'ko';
-  }
-  const ok = Object.values(checks).every((v) => v === 'ok');
-  res.status(ok ? 200 : 503).json({ status: ok ? 'ok' : 'degraded', checks });
-});
+  /** Vivant : le processus répond (sonde de vie Docker). Ne vérifie volontairement aucune dépendance. */
+  router.get('/live', (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({ status: 'ok' });
+  });
+
+  /** Base et Redis joignables (doctor, vérification manuelle) : 200 ou 503. */
+  router.get('/', async (_req, res) => {
+    send(res, await checkHealth(false, opts));
+  });
+
+  /** Prêt : base, Redis et outbox OpenFGA à jour (supervision Gatus) : 200 ou 503. */
+  router.get('/ready', async (_req, res) => {
+    send(res, await checkHealth(true, opts));
+  });
+
+  return router;
+}
+
+export const healthRouter = createHealthRouter();

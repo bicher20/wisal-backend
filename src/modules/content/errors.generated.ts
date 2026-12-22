@@ -214,6 +214,7 @@ export const ERROR_MESSAGES: GeneratedError[] = [
   {"key":"erreur.75be6ca071","codes":["VALIDATION_ERROR"],"message":"Nombre entier attendu.","vars":[],"modules":["commun"]},
   {"key":"erreur.4836c8fae8","codes":["VALIDATION_ERROR"],"message":"Recopiez exactement : « {valeur} ».","vars":["valeur"],"modules":["commun"]},
   {"key":"erreur.8e20c89673","codes":["NOT_FOUND"],"message":"Route introuvable.","vars":[],"modules":["commun"]},
+  {"key":"erreur.c5568e13b7","codes":["SERVICE_UNAVAILABLE"],"message":"Service momentanément indisponible. Réessayez dans quelques instants.","vars":[],"modules":["commun"]},
   {"key":"erreur.0dbb7302aa","codes":["TOKEN_EXPIRED"],"message":"Session expirée.","vars":[],"modules":["commun"]},
   {"key":"erreur.400aeea384","codes":["UPLOAD_ERROR"],"message":"Trop de fichiers en une fois (10 maximum).","vars":[],"modules":["commun"]},
   {"key":"erreur.5c868b1b4c","codes":["VALIDATION_ERROR"],"message":"Valeur invalide.","vars":[],"modules":["commun"]},
