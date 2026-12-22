@@ -4,6 +4,7 @@ import { db, pool } from './db/client.js';
 import { startCacheRefresh } from './modules/taxonomy/taxonomy.service.js';
 import { closeQueues } from './shared/jobs/queues.js';
 import { closeLeadsQueue } from './modules/leads/leads.jobs.js';
+import { closeVisuelsQueue } from './modules/visuels/visuels.jobs.js';
 import { redis } from './shared/jobs/redis.js';
 import { closeSiteQueue } from './shared/revalidate.js';
 import { logger } from './shared/utils/logger.js';
@@ -18,7 +19,7 @@ startCacheRefresh(db);
 function shutdown(signal: string) {
   logger.info({ signal }, 'Arrêt en cours');
   server.close(async () => {
-    await Promise.allSettled([closeQueues(), closeLeadsQueue(), closeSiteQueue(), pool.end(), redis.quit()]);
+    await Promise.allSettled([closeQueues(), closeLeadsQueue(), closeVisuelsQueue(), closeSiteQueue(), pool.end(), redis.quit()]);
     process.exit(0);
   });
   setTimeout(() => process.exit(1), 15_000).unref();

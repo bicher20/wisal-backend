@@ -202,3 +202,15 @@ export const tagsLimiter = rateLimit({
   skip: (req) => isInternalRequest(req),
   keyGenerator: (req) => ipKeyGenerator(req.ip ?? ''),
 });
+
+/** Studio visuel : 20 générations d'images par heure et par membre de l'équipe (appels payants ou coûteux en calcul). */
+export const visuelsLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: isTest ? 1000 : 20,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message,
+  store: store('visuels'),
+  skipFailedRequests: true,
+  keyGenerator: (req) => (req as { auth?: { userId: string } }).auth?.userId ?? ipKeyGenerator(req.ip ?? ''),
+});
