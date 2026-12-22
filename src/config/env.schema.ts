@@ -72,6 +72,10 @@ export const envObjet = z.object({
   PHOTON_URL: z.url().optional().or(z.literal('').transform(() => undefined)),
   GEOCODER_TIMEOUT_MS: z.coerce.number().int().min(200).max(10_000).default(2500),
   GEOCODER_CACHE_TTL_S: z.coerce.number().int().min(0).default(7 * 24 * 3600),
+  /** Santé (/health, /health/ready) : délai maximal de chaque vérification (base, Redis, outbox), en millisecondes. */
+  HEALTH_CHECK_TIMEOUT_MS: z.coerce.number().int().min(100).max(10_000).default(1000),
+  /** /health/ready : âge maximal (secondes) du plus ancien message d'outbox non traité avant de déclarer l'API « non prête ». */
+  HEALTH_OUTBOX_MAX_LAG_S: z.coerce.number().int().min(10).max(86_400).default(300),
   /** Langues importées dans la base Photon (les dumps officiels contiennent fr et en ; ar seulement si importé). */
   GEOCODER_LANGUAGES: z
     .string()

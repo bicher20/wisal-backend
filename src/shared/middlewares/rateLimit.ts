@@ -1,17 +1,122 @@
-import { ipKeyGenerator, MemoryStore, rateLimit, type Options } from 'express-rate-limit';
+import { ipKeyGenerator, MemoryStore, rateLimit, type ClientRateLimitInfo, type Logger, type Options, type Store } from 'express-rate-limit';
 import { RedisStore, type RedisReply } from 'rate-limit-redis';
 import { timingSafeEqual } from 'node:crypto';
 import type { Request } from 'express';
 import { env, isTest } from '../../config/env.js';
 import { redis } from '../jobs/redis.js';
+import { AppError } from '../utils/AppError.js';
+import { logger } from '../utils/logger.js';
 
-function store(prefix: string): Options['store'] | undefined {
-  if (isTest) return undefined; // mémoire en test
-  return new RedisStore({
-    prefix: `rl:${prefix}:`,
-    sendCommand: (command: string, ...args: string[]) =>
-      redis.call(command, ...args) as Promise<RedisReply>,
-  });
+/**
+ * Panne de Redis (décision du 22/12/2026, docs/00-decisions.md) :
+ * - « open » : la limite est suspendue et la requête passe (panne journalisée) — API publique, formulaires, recherche ;
+ * - « closed » : la requête est refusée en 503 (SERVICE_UNAVAILABLE) — connexion, inscription, mots de passe et codes
+ *   de vérification : sans compteur, une attaque par force brute ne serait plus freinée.
+ * Sans ce choix, toute erreur du store remontait au gestionnaire d'erreurs : 500 sur toute l'API (limite globale).
+ */
+export type StoreFailureMode = 'open' | 'closed';
+
+/** Commande Redis brute (interface de rate-limit-redis) ; injectable pour simuler une panne en test. */
+export type SendCommand = (command: string, ...args: string[]) => Promise<RedisReply>;
+
+/** Une commande de limite plus lente que ce délai est traitée comme une panne : un Redis figé ne bloque pas l'API. */
+export const RATE_LIMIT_REDIS_TIMEOUT_MS = 500;
+
+const redisSend: SendCommand = (command, ...args) => redis.call(command, ...args) as Promise<RedisReply>;
+
+function bounded(send: SendCommand): SendCommand {
+  return (command, ...args) => {
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error(`Redis : pas de réponse en ${RATE_LIMIT_REDIS_TIMEOUT_MS} ms`)), RATE_LIMIT_REDIS_TIMEOUT_MS);
+    });
+    return Promise.race([send(command, ...args), timeout]).finally(() => clearTimeout(timer));
+  };
+}
+
+/** Journal de panne : une ligne par limite et par minute au plus (une panne de Redis ne doit pas noyer les journaux). */
+class FailureReporter {
+  private last: { at: number; suppressed: number } | undefined;
+  constructor(
+    private readonly name: string,
+    private readonly mode: StoreFailureMode,
+  ) {}
+  report(err: unknown) {
+    const now = Date.now();
+    if (this.last && now - this.last.at < 60_000) {
+      this.last.suppressed++;
+      return;
+    }
+    const suppressed = this.last?.suppressed ?? 0;
+    this.last = { at: now, suppressed: 0 };
+    logger.error(
+      { err, limiter: this.name, mode: this.mode, suppressed },
+      this.mode === 'open' ? 'limite de tentatives suspendue : Redis indisponible (fail-open)' : 'limite de tentatives indisponible : requête refusée (fail-closed)',
+    );
+  }
+}
+
+/** Erreur renvoyée par une limite « closed » quand Redis est indisponible. */
+export function rateLimitUnavailable() {
+  return new AppError(503, 'SERVICE_UNAVAILABLE', 'Service momentanément indisponible. Réessayez dans quelques instants.');
+}
+
+/** Store Redis qui applique le mode de panne choisi (et borne chaque commande dans le temps). */
+class GuardedRedisStore implements Store {
+  private readonly inner: RedisStore;
+  private readonly failures: FailureReporter;
+  readonly localKeys = false;
+  constructor(
+    private readonly name: string,
+    private readonly mode: StoreFailureMode,
+    send: SendCommand,
+  ) {
+    this.inner = new RedisStore({ prefix: `rl:${name}:`, sendCommand: bounded(send) });
+    this.failures = new FailureReporter(name, mode);
+  }
+  get prefix() {
+    return this.inner.prefix;
+  }
+  async init(options: Options) {
+    // Redis absent au démarrage : les scripts seront rechargés à la première requête (NOSCRIPT)
+    await this.inner.init(options).catch((err: unknown) => logger.warn({ err, limiter: this.name }, 'limite de tentatives : scripts Redis non chargés au démarrage (nouvel essai à la première requête)'));
+  }
+  async get(key: string): Promise<ClientRateLimitInfo | undefined> {
+    return this.inner.get(key).catch(() => undefined);
+  }
+  async increment(key: string): Promise<ClientRateLimitInfo> {
+    try {
+      return await this.inner.increment(key);
+    } catch (err) {
+      this.failures.report(err);
+      // « open » : erreur relancée puis ignorée par passOnStoreError ; « closed » : 503 propre via le gestionnaire d'erreurs
+      throw this.mode === 'closed' ? rateLimitUnavailable() : err;
+    }
+  }
+  async decrement(key: string) {
+    await this.inner.decrement(key).catch((err: unknown) => this.failures.report(err));
+  }
+  async resetKey(key: string) {
+    await this.inner.resetKey(key).catch((err: unknown) => this.failures.report(err));
+  }
+}
+
+/** La panne est déjà journalisée (avec limitation) par GuardedRedisStore : message en double d'express-rate-limit ignoré. */
+const limiterLogger: Logger = {
+  error: (err, msg) => {
+    if (msg?.startsWith('express-rate-limit: error from store')) return;
+    logger.error({ err }, msg ?? 'express-rate-limit');
+  },
+  warn: (err, msg) => logger.warn({ err }, msg ?? 'express-rate-limit'),
+};
+
+/**
+ * Options de stockage d'une limite : Redis partagé (production) avec le mode de panne `mode`.
+ * En test, mémoire (comme avant) sauf si `send` est fourni : client Redis bouchonné pour simuler une panne.
+ */
+export function redisBacked(name: string, mode: StoreFailureMode, send?: SendCommand): Partial<Options> {
+  if (isTest && !send) return {};
+  return { store: new GuardedRedisStore(name, mode, send ?? redisSend), passOnStoreError: mode === 'open', logger: limiterLogger };
 }
 
 const message = { code: 'TOO_MANY_REQUESTS', message: 'Trop de tentatives. Réessayez plus tard.' };
@@ -34,14 +139,14 @@ export function isInternalRequest(req: Request, token: string | undefined = env.
  * toutes ses pages rendues côté serveur viennent de la même IP (le conteneur du site) et
  * brideraient sinon le site entier.
  */
-export function createGlobalLimiter(limit = 600, token?: string) {
+export function createGlobalLimiter(limit = 600, token?: string, send?: SendCommand) {
   return rateLimit({
     windowMs: 15 * 60 * 1000,
     limit,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     message,
-    store: store('global'),
+    ...redisBacked('global', 'open', send),
     skip: (req) => isInternalRequest(req, token ?? env.API_INTERNAL_TOKEN),
     keyGenerator: (req) => ipKeyGenerator(req.ip ?? ''),
   });
@@ -55,7 +160,7 @@ export const valuationLimiter = rateLimit({
   standardHeaders: 'draft-8',
   legacyHeaders: false,
   message,
-  store: store('valuation'),
+  ...redisBacked('valuation', 'open'),
   keyGenerator: (req) => ipKeyGenerator(req.ip ?? ''),
 });
 
@@ -78,14 +183,14 @@ export async function authLimitKey(req: Request, identify?: AuthIdentity): Promi
 }
 
 /** Limite renforcée : connexion, inscription, OTP, mot de passe oublié, actions sensibles. 10 / 15 min par IP et par compte. */
-export function createAuthLimiter(identify?: AuthIdentity, limit = isTest ? 1000 : 10) {
+export function createAuthLimiter(identify?: AuthIdentity, limit = isTest ? 1000 : 10, send?: SendCommand) {
   return rateLimit({
     windowMs: 15 * 60 * 1000,
     limit,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     message,
-    store: store('auth'),
+    ...redisBacked('auth', 'closed', send),
     keyGenerator: (req) => authLimitKey(req, identify),
   });
 }
@@ -98,7 +203,7 @@ export const guestContactIpLimiter = rateLimit({
   standardHeaders: 'draft-8',
   legacyHeaders: false,
   message,
-  store: store('guest-ip'),
+  ...redisBacked('guest-ip', 'open'),
   keyGenerator: (req) => ipKeyGenerator(req.ip ?? ''),
 });
 
@@ -109,7 +214,7 @@ export const guestContactEmailLimiter = rateLimit({
   standardHeaders: 'draft-8',
   legacyHeaders: false,
   message,
-  store: store('guest-email'),
+  ...redisBacked('guest-email', 'open'),
   keyGenerator: (req) => (typeof req.body?.email === 'string' ? req.body.email.toLowerCase().trim().slice(0, 254) : 'sans-email'),
 });
 
@@ -120,7 +225,7 @@ export const labOrderLimiter = rateLimit({
   standardHeaders: 'draft-8',
   legacyHeaders: false,
   message,
-  store: store('lab-order'),
+  ...redisBacked('lab-order', 'open'),
   skipFailedRequests: true,
   keyGenerator: (req) => (req as { auth?: { userId: string } }).auth?.userId ?? ipKeyGenerator(req.ip ?? ''),
 });
@@ -132,7 +237,7 @@ export const geoLimiter = rateLimit({
   standardHeaders: 'draft-8',
   legacyHeaders: false,
   message,
-  store: store('geo'),
+  ...redisBacked('geo', 'open'),
   keyGenerator: (req) => ipKeyGenerator(req.ip ?? ''),
 });
 
@@ -143,7 +248,7 @@ export const geoUsageLimiter = rateLimit({
   standardHeaders: 'draft-8',
   legacyHeaders: false,
   message,
-  store: store('geo-usage'),
+  ...redisBacked('geo-usage', 'open'),
   keyGenerator: (req) => ipKeyGenerator(req.ip ?? ''),
 });
 
@@ -157,27 +262,28 @@ const loginCodeTestStores: MemoryStore[] = [];
 export async function resetLoginCodeLimitsForTests() {
   await Promise.all(loginCodeTestStores.map((s) => s.resetAll()));
 }
-function loginCodeLimiter(name: string, windowMs: number, limit: number, by: 'ip' | 'email') {
+export function createLoginCodeLimiter(name: string, windowMs: number, limit: number, by: 'ip' | 'email', send?: SendCommand) {
   let testStore: MemoryStore | undefined;
-  if (isTest) loginCodeTestStores.push((testStore = new MemoryStore()));
+  if (isTest && !send) loginCodeTestStores.push((testStore = new MemoryStore()));
   return rateLimit({
     windowMs,
     limit,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     message,
-    store: testStore ?? store(name),
+    ...redisBacked(name, 'closed', send),
+    ...(testStore && !send ? { store: testStore } : {}),
     keyGenerator: (req) =>
       by === 'ip' ? ipKeyGenerator(req.ip ?? '') : typeof req.body?.email === 'string' ? req.body.email.toLowerCase().trim().slice(0, 254) : 'sans-email',
   });
 }
 const HOUR = 60 * 60 * 1000;
 /** 5 codes demandés par heure et par email ; 30 par heure et par IP. */
-export const loginCodeRequestEmailLimiter = loginCodeLimiter('login-code-req-email', HOUR, 5, 'email');
-export const loginCodeRequestIpLimiter = loginCodeLimiter('login-code-req-ip', HOUR, 30, 'ip');
+export const loginCodeRequestEmailLimiter = createLoginCodeLimiter('login-code-req-email', HOUR, 5, 'email');
+export const loginCodeRequestIpLimiter = createLoginCodeLimiter('login-code-req-ip', HOUR, 30, 'ip');
 /** 10 vérifications par heure et par email ; 60 par heure et par IP. */
-export const loginCodeVerifyEmailLimiter = loginCodeLimiter('login-code-verify-email', HOUR, 10, 'email');
-export const loginCodeVerifyIpLimiter = loginCodeLimiter('login-code-verify-ip', HOUR, 60, 'ip');
+export const loginCodeVerifyEmailLimiter = createLoginCodeLimiter('login-code-verify-email', HOUR, 10, 'email');
+export const loginCodeVerifyIpLimiter = createLoginCodeLimiter('login-code-verify-ip', HOUR, 60, 'ip');
 
 /** Suggestions de recherche (une requête par frappe après délai côté site) → 60 par minute et par IP ; le site (SSR) en est exempté. */
 export const searchSuggestLimiter = rateLimit({
@@ -186,7 +292,7 @@ export const searchSuggestLimiter = rateLimit({
   standardHeaders: 'draft-8',
   legacyHeaders: false,
   message,
-  store: store('search-suggest'),
+  ...redisBacked('search-suggest', 'open'),
   skip: (req) => isInternalRequest(req),
   keyGenerator: (req) => ipKeyGenerator(req.ip ?? ''),
 });
@@ -198,7 +304,7 @@ export const tagsLimiter = rateLimit({
   standardHeaders: 'draft-8',
   legacyHeaders: false,
   message,
-  store: store('tags'),
+  ...redisBacked('tags', 'open'),
   skip: (req) => isInternalRequest(req),
   keyGenerator: (req) => ipKeyGenerator(req.ip ?? ''),
 });
@@ -210,7 +316,7 @@ export const visuelsLimiter = rateLimit({
   standardHeaders: 'draft-8',
   legacyHeaders: false,
   message,
-  store: store('visuels'),
+  ...redisBacked('visuels', 'open'),
   skipFailedRequests: true,
   keyGenerator: (req) => (req as { auth?: { userId: string } }).auth?.userId ?? ipKeyGenerator(req.ip ?? ''),
 });
