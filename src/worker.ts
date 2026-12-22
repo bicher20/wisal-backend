@@ -2,8 +2,8 @@ import './shared/validation/zod-fr.js'; // messages de validation en français (
 import { DelayedError, Worker } from 'bullmq';
 import { db, pool } from './db/client.js';
 import { processOutboxBatch } from './modules/outbox/outbox.processor.js';
-import { LEADS_QUEUE, registerRecurringJobs, sendDailyDigest } from './modules/leads/leads.jobs.js';
-import { checkSla, overdueLeadIds } from './modules/leads/leads.service.js';
+import { LEADS_QUEUE, LEADS_RECONTACT_JOB, registerRecurringJobs, sendDailyDigest } from './modules/leads/leads.jobs.js';
+import { checkSla, overdueLeadIds, runDueRecontacts } from './modules/leads/leads.service.js';
 import { runListingLifecycle } from './modules/listings/listings.service.js';
 import { publishScheduled } from './modules/cms/cms.service.js';
 import { runAlerts } from './modules/alerts/alerts.service.js';
@@ -59,6 +59,7 @@ const leadsWorker = new Worker<{ leadId?: string }>(
       for (const id of await overdueLeadIds(db)) await checkSla(db, id);
       return;
     }
+    if (job.name === LEADS_RECONTACT_JOB) return runDueRecontacts(db);
     if (job.name === 'daily-digest') return sendDailyDigest(db);
     if (job.name === 'listing-lifecycle') return runListingLifecycle(db);
     if (job.name === 'cms-publish') return publishScheduled(db);

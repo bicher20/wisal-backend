@@ -19,6 +19,7 @@ import {
 } from 'drizzle-orm/pg-core';
 
 import { geographyPoint } from './geo-types.js';
+import { searchText, searchVector } from './search-types.js';
 import { taxonomyTerms } from './schema/taxonomy.js';
 import { neighborhoods } from './schema/geo.js';
 
@@ -406,12 +407,18 @@ export const leads = pgTable(
     escalatedAt: timestamp('escalated_at', { withTimezone: true }),
     closedAt: timestamp('closed_at', { withTimezone: true }),
     invoicedAt: timestamp('invoiced_at', { withTimezone: true }),
+    /**
+     * Relance programmée d'un lead perdu (motif avec « Relancer après N jours ») : J+N à la perte, effacée à tout
+     * changement d'étape. Le balayage `leads-recontact` rouvre le lead à l'échéance (décision du 22/12/2026).
+     */
+    recontactAt: timestamp('recontact_at', { withTimezone: true }),
     /** Donnée d'exemple (démo client) : badge « Exemple », supprimée par `seed:demo -- --supprimer` ou depuis l'admin. */
     isExample: boolean('is_example').notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [
+    index('leads_recontact_idx').on(t.recontactAt).where(sql`${t.recontactAt} is not null`),
     uniqueIndex('leads_reference_uq').on(t.reference),
     index('leads_stage_idx').on(t.stageId),
     index('leads_assignee_idx').on(t.assigneeId),
@@ -434,6 +441,8 @@ export const leadEventType = pgEnum('lead_event_type', [
   'transferred_to_partner',
   'sla_escalated',
   'invoiced',
+  /** Relance d'un lead perdu arrivée à échéance : le lead revient à l'étape « Contacté ». */
+  'recontact_due',
 ]);
 
 /** Historique d'un lead (timeline du CRM). */
@@ -541,11 +550,21 @@ export const listings = pgTable(
     contactsCount: integer('contacts_count').notNull().default(0),
     /** Donnée d'exemple (démo client) : badge « Exemple », supprimée par `seed:demo -- --supprimer` ou depuis l'admin. */
     isExample: boolean('is_example').notNull().default(false),
+    /**
+     * Recherche (L8) : document plein texte pondéré (titre A, quartier et ville B, description C), français sans accents,
+     * et texte normalisé (titre, quartier, ville) pour les trigrammes (fautes de frappe, suggestions). Générés par la base.
+     */
+    searchVector: searchVector('search_vector').generatedAlwaysAs(
+      sql`setweight(to_tsvector('french', wisal_unaccent(title)), 'A') || setweight(to_tsvector('french', wisal_unaccent(coalesce(district, '') || ' ' || city)), 'B') || setweight(to_tsvector('french', wisal_unaccent(description)), 'C')`,
+    ),
+    searchText: searchText('search_text').generatedAlwaysAs(sql`wisal_unaccent(lower(title || ' ' || coalesce(district, '') || ' ' || city))`),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [
     uniqueIndex('listings_slug_uq').on(t.slug),
+    index('listings_search_vector_gin').using('gin', t.searchVector),
+    index('listings_search_text_trgm').using('gin', t.searchText.op('gin_trgm_ops')),
     index('listings_search_idx').on(t.rubric, t.status, t.city),
     index('listings_owner_idx').on(t.ownerId),
     index('listings_published_idx').on(t.publishedAt),
@@ -741,11 +760,16 @@ export const products = pgTable(
     featured: boolean('featured').notNull().default(false),
     /** Donnée d'exemple (démo client) : badge « Exemple », supprimée par `seed:demo -- --supprimer` ou depuis l'admin. */
     isExample: boolean('is_example').notNull().default(false),
+    /** Recherche (L8) : nom, marque, modèle et description en minuscules sans accents, indexés par trigrammes. */
+    searchText: searchText('search_text').generatedAlwaysAs(
+      sql`wisal_unaccent(lower(name || ' ' || coalesce(brand, '') || ' ' || coalesce(model, '') || ' ' || description))`,
+    ),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [
     uniqueIndex('products_slug_uq').on(t.slug),
+    index('products_search_text_trgm').using('gin', t.searchText.op('gin_trgm_ops')),
     uniqueIndex('products_sku_uq').on(t.sku).where(sql`${t.sku} is not null`),
     index('products_catalog_idx').on(t.status, t.categoryId),
     index('products_seller_idx').on(t.sellerId),
@@ -804,10 +828,23 @@ export const cmsPages = pgTable(
     updatedById: uuid('updated_by_id'),
     /** Donnée d'exemple (démo client) : badge « Exemple », supprimée par `seed:demo -- --supprimer` ou depuis l'admin. */
     isExample: boolean('is_example').notNull().default(false),
+    /**
+     * Recherche des Actualités (L8) : document plein texte pondéré (titre A, chapô B, blocs D), français sans accents,
+     * et titre normalisé pour les trigrammes (fautes de frappe). Générés par la base.
+     */
+    searchVector: searchVector('search_vector').generatedAlwaysAs(
+      sql`setweight(to_tsvector('french', wisal_unaccent(title)), 'A') || setweight(to_tsvector('french', wisal_unaccent(coalesce(excerpt, ''))), 'B') || setweight(to_tsvector('french', wisal_unaccent(blocks::text)), 'D')`,
+    ),
+    searchText: searchText('search_text').generatedAlwaysAs(sql`wisal_unaccent(lower(title))`),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [uniqueIndex('cms_pages_type_slug_locale_uq').on(t.type, t.slug, t.locale), index('cms_pages_status_idx').on(t.status, t.publishAt)],
+  (t) => [
+    uniqueIndex('cms_pages_type_slug_locale_uq').on(t.type, t.slug, t.locale),
+    index('cms_pages_status_idx').on(t.status, t.publishAt),
+    index('cms_pages_search_vector_gin').using('gin', t.searchVector),
+    index('cms_pages_search_text_trgm').using('gin', t.searchText.op('gin_trgm_ops')),
+  ],
 );
 
 /** Historique : les 30 dernières versions de chaque page, restaurables. */

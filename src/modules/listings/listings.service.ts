@@ -1,6 +1,6 @@
 import { tagFilterConditions } from '../tags/tags.service.js';
 import { randomUUID } from 'node:crypto';
-import { and, asc, count, desc, eq, gt, gte, ilike, inArray, lt, lte, notInArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, gte, inArray, lt, lte, notInArray, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { favorites, listingPhotos, listings, memberships, organizations, reports, users, type Listing } from '../../db/schema.js';
 import { storage } from '../../shared/storage/storage.js';
@@ -19,6 +19,7 @@ import { revalidateListings } from './listings.revalidate.js';
 import { listingDeletability } from './listings.delete.js';
 import { defaultSeed, pickFeatured, type PromotionKind } from '../promotions/promotions.service.js';
 import { fmt } from '../../shared/utils/message.js';
+import { textMatch, textRank } from '../search/search.sql.js';
 
 export const LISTING_TTL_DAYS = 60;
 export const MAX_PHOTOS = 20;
@@ -276,7 +277,7 @@ export async function photosFor(db: DbOrTx, ids: string[]) {
 
 // ------------------------------------------------------------------ Lecture publique
 
-const isLive = () => and(eq(listings.status, 'published'), sql`${listings.expiresAt} > now()`);
+export const isLive = () => and(eq(listings.status, 'published'), sql`${listings.expiresAt} > now()`);
 
 export function publicCard(l: Listing & { orgName?: string | null; orgVerified?: string | null }, photos: { small: string }[] = []) {
   // Cession : annonce anonyme (jamais le nom de la structure), prix affiché seulement si le cédant l'a choisi
@@ -326,6 +327,11 @@ function transferKeyFigures(details: unknown) {
   };
 }
 
+export type ListingSort = 'relevance' | 'recent' | 'price_asc' | 'price_desc' | 'surface_desc' | 'distance';
+
+/** Colonnes de recherche d'une annonce (générées par la base, indexées GIN). */
+const listingSearchCols = { vector: listings.searchVector, text: listings.searchText };
+
 export type SearchFilters = {
   city?: string | undefined;
   district?: string | undefined;
@@ -346,7 +352,8 @@ export type SearchFilters = {
   publishedAfter?: Date | undefined;
   /** Tags communs (slugs) : OU dans une facette, ET entre facettes. */
   tags?: string[] | undefined;
-  sort: 'recent' | 'price_asc' | 'price_desc' | 'surface_desc' | 'distance';
+  /** Tri demandé. Absent : pertinence si `q` est fourni, sinon les plus récentes. `relevance` sans `q` = plus récentes. */
+  sort?: ListingSort | undefined;
   /** Filtres géographiques (PostGIS) : rayon, quartier, zone de carte, polygone. */
   geo?: GeoFilters | undefined;
   page: number;
@@ -371,10 +378,8 @@ async function searchConditions(db: Db, rubric: Rubric, f: SearchFilters): Promi
   if (f.minChairs !== undefined) where.push(sql`(case when jsonb_typeof(${listings.details}->'chairs') = 'number' then (${listings.details}->>'chairs')::int else null end) >= ${f.minChairs}`);
   // Cession : un prix masqué ne doit pas être révélé par le filtre « prix max »
   if (rubric === 'transfer' && f.maxPrice !== undefined) where.push(sql`(${listings.details}->>'priceVisible')::boolean = true`);
-  if (f.q) {
-    const like = `%${f.q.replace(/[%_\\]/g, '')}%`;
-    where.push(or(ilike(listings.title, like), ilike(listings.description, like), ilike(listings.district, like))!);
-  }
+  // Plein texte (titre, quartier, ville, description) ou trigrammes (sous-chaîne sans accents, faute de frappe) : index GIN
+  if (f.q) where.push(textMatch(listingSearchCols, f.q));
   if (f.geo) where.push(...(await geoConditions(db, f.geo, f.city)));
   if (f.tags?.length) where.push(...(await tagFilterConditions(db, 'listing', f.tags, sql`${listings.id}`)));
   return where;
@@ -392,13 +397,16 @@ export type FeaturedCard = ReturnType<typeof publicCard> & { featuredKind: Promo
 export async function searchListings(db: Db, rubric: Rubric, f: SearchFilters, opts: { withFeatured?: boolean; seed?: string | undefined } = {}) {
   const where = await searchConditions(db, rubric, f);
   const byDistance = f.geo ? distanceOrder(f.geo) : null;
+  // Pertinence par défaut quand une recherche texte est fournie ; un tri explicite reste prioritaire
+  const sort: ListingSort = f.sort ?? (f.q ? 'relevance' : 'recent');
   const order = {
+    relevance: f.q ? [sql`${textRank(listingSearchCols, f.q)} desc`, desc(listings.publishedAt), desc(listings.id)] : [desc(listings.publishedAt), desc(listings.id)],
     distance: byDistance ? [byDistance, desc(listings.publishedAt), desc(listings.id)] : [desc(listings.publishedAt), desc(listings.id)],
     recent: [desc(listings.publishedAt), desc(listings.id)],
     price_asc: [sql`${listings.price} asc nulls last`, desc(listings.id)],
     price_desc: [sql`${listings.price} desc nulls last`, desc(listings.id)],
     surface_desc: [sql`${listings.surfaceM2} desc nulls last`, desc(listings.id)],
-  }[f.sort];
+  }[sort];
 
   const withFeatured = opts.withFeatured ?? true;
   const picked = withFeatured ? await pickFeatured(db, where, await getSetting(db, 'promotions.maxFeatured'), opts.seed || defaultSeed()) : [];

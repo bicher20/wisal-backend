@@ -585,6 +585,62 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - Audit du code des quatre dépôts, registre open source et roadmap : `WISAL_PROJECT_AUDIT.md`,
   `OPEN_SOURCE_REGISTER.md`, `ROADMAP.md`.
 
+## 22/12/2026 — CRM : relances des leads perdus, total et pagination du pipeline (roadmap L7, migration 0053)
+- **« Relancer après N jours » devient effectif.** Quand un lead passe dans une étape « perdu » avec un motif dont
+  `recontactAfterDays` vaut N, l'échéance est enregistrée sur le lead (`leads.recontact_at` = J+N). Tout autre
+  changement d'étape l'efface (et une nouvelle perte la recalcule) : un lead sorti de « Perdu » n'est jamais relancé.
+- **Mécanisme : échéance en base + balayage BullMQ toutes les heures** (`leads-recontact`, file `leads`), plutôt qu'un
+  job différé par lead. Raisons : délais jusqu'à 730 jours (un job différé aussi long dépend de la persistance Redis et
+  doit être retrouvé puis supprimé à chaque changement d'étape) ; la base reste la seule source de vérité ; le balayage
+  est idempotent (ligne verrouillée, échéance relue puis effacée dans la même transaction) et rattrape seul une panne du
+  worker. Même principe que le filet de sécurité des SLA (balayage toutes les 15 min).
+- **À l'échéance, le lead revient à l'étape « Contacté »** (rouvert : `closed_at` et motif de perte effacés), et non à
+  « Nouveau » : il a déjà été traité (premier contact fait), le remettre dans « Nouveau » le mélangerait aux demandes
+  entrantes que le SLA et l'automatisation « Lead non traité » surveillent. Si « Contacté » est désactivée : première
+  étape ouverte active. Un événement `recontact_due` (motif, échéance) est ajouté à l'historique ; le commercial
+  attribué est notifié dans sa cloche (`notif.lead_relance`) et l'équipe dans son centre de notifications, catégorie
+  « Rappels en retard » (`notif.equipe.lead_relance`, e-mail `lead_recontact` modifiable, commercial en copie).
+- **API** : `GET /api/admin/crm/leads` renvoie désormais `{ items, total }` (total avec les mêmes filtres et les mêmes
+  droits ; `items` inchangé, ajout rétrocompatible) et un ordre stable (date puis identifiant) pour la pagination par
+  `offset`. Chaque lead (liste et fiche) expose `recontactAt` (date de relance programmée ou `null`).
+- **Admin** : le pipeline affiche le total réel et charge la suite par pages de 100 (« Charger plus ») ; la liste CRM
+  utilise le vrai total ; la fiche d'un lead perdu affiche la date de relance.
+
+## 22/12/2026 — Recherche PostgreSQL : plein texte, trigrammes, pertinence et suggestions (roadmap L8, migration 0054)
+- **Sans moteur externe** (option F du registre open source, § P4) : extensions standard `pg_trgm` et `unaccent`
+  (contrib PostgreSQL, présentes dans `postgis/postgis:16-3.5-alpine`, « trusted » : créables par le propriétaire de la
+  base). Typesense, Meilisearch et ParadeDB restent écartés tant que PostgreSQL suffit (service en plus, licences).
+- **`wisal_unaccent(text)`** : enveloppe `IMMUTABLE` de `unaccent` (dictionnaire et schéma `public` explicites), seule
+  forme admise dans une colonne générée ou un index. Normalisation commune : `wisal_unaccent(lower(...))`.
+- **Colonnes générées stockées** (jamais écrites ni lues par l'application ; type Drizzle qui les masque des réponses
+  JSON) et **index GIN** :
+  - `listings.search_vector` (tsvector `french` sans accents : titre A, quartier + ville B, description C) et
+    `listings.search_text` (titre, quartier, ville) en `gin_trgm_ops` ;
+  - `cms_pages.search_vector` (titre A, chapô B, blocs D) et `cms_pages.search_text` (titre) pour les Actualités ;
+  - `products.search_text` (Équipement : nom, marque, modèle, description) ; `supply_products.search_text` (nom,
+    marque) et `supply_variants.sku` en trigrammes.
+  Colonnes générées plutôt qu'index d'expression : la requête n'a pas à reproduire l'expression exacte de l'index.
+- **Correspondance** (`src/modules/search/search.sql.ts`) : plein texte (`websearch_to_tsquery('french', …)`) OU
+  sous-chaîne sans accents (`LIKE`, saisie échappée) OU mot proche (`<%`, `word_similarity` ≥ 0,6, fautes de frappe).
+  **Pertinence** : `ts_rank_cd` (normalisé par la longueur) + `word_similarity`. Annonces Immo et Cession, Actualités.
+  Équipement et Fournitures : même périmètre qu'avant (sous-chaîne), désormais sans accents et indexé ; pas de
+  tolérance aux fautes ni de tri par pertinence (le tri de l'Équipement se fait sur le prix affiché, calculé en mémoire).
+- **Tri** : sans `sort`, une recherche avec `q` est triée par pertinence, sinon par date (comme avant). Nouveau choix
+  `sort=relevance` ; tout tri explicite (`recent`, prix, surface, distance) reste prioritaire. Alertes et Emploi passent
+  `sort=recent` : ordre inchangé, correspondance plus tolérante. Filtres et PostGIS inchangés, même requête.
+- **Suggestions** : `GET /api/search/suggest?q=&rubric=immo|transfer&limit=` (Zod : 2 à 60 caractères, limite ≤ 10),
+  60 requêtes par minute et par IP (rendu serveur du site exempté), `Cache-Control: public, max-age=60`. Uniquement des
+  annonces publiées et non expirées, champs déjà publics des cartes (titre, adresse, rubrique, ville) et villes avec
+  leur nombre d'annonces publiées. Aucune donnée privée ni personnelle.
+- **Contrat** : réponses de `/api/immo/listings`, `/api/transfer/listings`, `/api/media/articles` inchangées ; seul
+  l'ordre par défaut d'une recherche avec `q` change. Description : un fragment au milieu d'un mot n'est plus trouvé
+  (plein texte sur la description, trigrammes sur titre, quartier, ville).
+- **Site** : champ de recherche avec suggestions (Immobilier, Cession), pastilles des filtres actifs retirables et
+  « Tout réinitialiser », tri « Pertinence » quand un texte est saisi, état vide qui propose de relancer sans le texte,
+  sans la ville ou sans filtre. Textes dans le dictionnaire (`content.registry.recherche.ts`).
+- **À surveiller** : coût d'écriture des index GIN (`fastupdate` par défaut) ; seuil `pg_trgm.word_similarity_threshold`
+  réglable si les suggestions sont trop larges ; mots vides français non reconnus une fois les accents retirés (« été »).
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.

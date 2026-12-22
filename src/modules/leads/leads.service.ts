@@ -4,7 +4,7 @@ import { and, asc, desc, eq, gte, ilike, inArray, isNull, lt, lte, or, sql, type
 import type { Db, DbOrTx } from '../../db/client.js';
 import { leadEvents, leadLostReasons, leadRoutingRules, leads, leadStages, staffGrants, users, type Lead } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
-import { guestLeadAckEmail, leadAckEmail, leadAlertEmail, leadEscalationEmail } from './leads.emails.js';
+import { guestLeadAckEmail, leadAckEmail, leadAlertEmail, leadEscalationEmail, leadRecontactEmail } from './leads.emails.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { addBusinessMinutes } from '../../shared/utils/businessHours.js';
 import { notifyTeam } from '../team-notifications/team-notifications.service.js';
@@ -187,6 +187,13 @@ export async function attachGuestLeads(tx: DbOrTx, user: { id: string; email: st
   return attached.length;
 }
 
+const DAY_MS = 24 * 3600_000;
+
+/** Date de relance d'un lead perdu : maintenant + N jours, ou null si le motif ne prévoit pas de relance. */
+export function recontactDate(from: Date, days: number | null): Date | null {
+  return days && days > 0 ? new Date(from.getTime() + days * DAY_MS) : null;
+}
+
 /** Changement d'étape (glisser-déposer du pipeline). « Perdu » exige un motif. */
 export async function changeStage(
   db: Db,
@@ -197,13 +204,17 @@ export async function changeStage(
     if (!lead) throw AppError.notFound('Lead introuvable.');
     const stage = await stageByKey(tx, input.stage);
     let lostReasonId: string | null = null;
+    let recontactAfterDays: number | null = null;
     if (stage.kind === 'lost') {
       if (!input.lostReason) throw AppError.badRequest('LOST_REASON_REQUIRED', 'Indiquez le motif de perte.');
       const [reason] = await tx.select().from(leadLostReasons).where(and(eq(leadLostReasons.key, input.lostReason), eq(leadLostReasons.active, true)));
       if (!reason) throw AppError.badRequest('UNKNOWN_LOST_REASON', 'Motif de perte inconnu.');
       lostReasonId = reason.id;
+      recontactAfterDays = reason.recontactAfterDays;
     }
     const now = new Date();
+    // Relance programmée : J+N pour un motif « Relancer après N jours » ; tout autre changement d'étape l'annule
+    const recontactAt = recontactDate(now, recontactAfterDays);
     const [updated] = await tx
       .update(leads)
       .set({
@@ -211,6 +222,7 @@ export async function changeStage(
         lostReasonId,
         firstContactAt: lead.firstContactAt ?? (stage.countsAsContact ? now : null),
         closedAt: stage.kind === 'open' ? null : now,
+        recontactAt,
       })
       .where(eq(leads.id, lead.id))
       .returning();
@@ -219,7 +231,7 @@ export async function changeStage(
       type: 'stage_changed',
       actorId: input.actorId,
       body: input.note ?? null,
-      meta: { from: lead.stageId, to: stage.id, stage: stage.key, lostReason: input.lostReason ?? null },
+      meta: { from: lead.stageId, to: stage.id, stage: stage.key, lostReason: input.lostReason ?? null, ...(recontactAt ? { recontactAt: recontactAt.toISOString() } : {}) },
     });
     return updated!;
   });
@@ -312,6 +324,8 @@ const leadColumns = {
   firstContactAt: leads.firstContactAt,
   closedAt: leads.closedAt,
   invoicedAt: leads.invoicedAt,
+  /** Relance programmée d'un lead perdu (null sinon). */
+  recontactAt: leads.recontactAt,
   createdAt: leads.createdAt,
   requester: { id: users.id, firstName: users.firstName, lastName: users.lastName, email: users.email, phone: users.phone },
   guest: { name: leads.guestName, email: leads.guestEmail, phone: leads.guestPhone },
@@ -334,16 +348,25 @@ export async function listLeads(
     const like = `%${f.q.replace(/[%_]/g, '')}%`;
     where.push(or(ilike(leads.reference, like), ilike(users.lastName, like), ilike(users.email, like), ilike(users.phone, like), ilike(leads.guestName, like), ilike(leads.guestEmail, like), ilike(leads.guestPhone, like))!);
   }
+  const cond = where.length ? and(...where) : undefined;
   const rows = await db
     .select(leadColumns)
     .from(leads)
     .innerJoin(leadStages, eq(leadStages.id, leads.stageId))
     .leftJoin(users, eq(users.id, leads.requesterId))
-    .where(where.length ? and(...where) : undefined)
-    .orderBy(desc(leads.createdAt))
+    .where(cond)
+    // Identifiant en second critère : ordre stable d'une page à l'autre (« Charger plus » sans doublon ni trou)
+    .orderBy(desc(leads.createdAt), desc(leads.id))
     .limit(f.limit)
     .offset(f.offset);
-  return rows;
+  // Total avec les mêmes filtres (mêmes jointures : le filtre d'étape et la recherche portent sur les tables jointes)
+  const [count] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(leads)
+    .innerJoin(leadStages, eq(leadStages.id, leads.stageId))
+    .leftJoin(users, eq(users.id, leads.requesterId))
+    .where(cond);
+  return { items: rows, total: count?.n ?? 0 };
 }
 
 export async function getLead(db: Db, leadId: string) {
@@ -503,6 +526,84 @@ export async function checkSla(db: Db, leadId: string): Promise<boolean> {
     email: { ...(await leadEscalationEmail(db, { reference: escalated.reference, leadId: escalated.id, rubric: escalated.rubric })), tag: 'lead_sla' },
   });
   return true;
+}
+
+/** Étape où revient un lead relancé : « Contacté », ou à défaut la première étape ouverte active. */
+async function recontactStage(tx: DbOrTx) {
+  const [contacted] = await tx.select().from(leadStages).where(and(eq(leadStages.key, 'contacted'), eq(leadStages.active, true), eq(leadStages.kind, 'open')));
+  if (contacted) return contacted;
+  const [first] = await tx.select().from(leadStages).where(and(eq(leadStages.kind, 'open'), eq(leadStages.active, true))).orderBy(asc(leadStages.position)).limit(1);
+  return first ?? null;
+}
+
+/**
+ * Relance d'un lead perdu arrivée à échéance (décision du 22/12/2026) : le lead revient à l'étape « Contacté »
+ * (rouvert, motif de perte effacé), un événement `recontact_due` est ajouté à son historique, son commercial est
+ * notifié (cloche) et l'équipe aussi (centre de notifications, catégorie « Rappels en retard »).
+ * Idempotent : ligne verrouillée, échéance relue et effacée dans la même transaction ; un lead qui a changé d'étape
+ * entre-temps n'a plus d'échéance (changeStage l'efface) et n'est donc jamais relancé.
+ */
+export async function recontactLead(db: Db, leadId: string, now = new Date()): Promise<boolean> {
+  const done = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select({ lead: leads, kind: leadStages.kind, reason: leadLostReasons.label })
+      .from(leads)
+      .innerJoin(leadStages, eq(leadStages.id, leads.stageId))
+      .leftJoin(leadLostReasons, eq(leadLostReasons.id, leads.lostReasonId))
+      .where(eq(leads.id, leadId))
+      .for('update', { of: leads });
+    const dueAt = row?.lead.recontactAt;
+    if (!row || !dueAt || dueAt > now) return null;
+    const lead = row.lead;
+    const stage = row.kind === 'lost' ? await recontactStage(tx) : null;
+    if (!stage) {
+      // Lead sorti de « Perdu » sans passer par le CRM (ou aucune étape ouverte) : l'échéance n'a plus d'objet
+      await tx.update(leads).set({ recontactAt: null }).where(eq(leads.id, lead.id));
+      return null;
+    }
+    await tx.update(leads).set({ stageId: stage.id, lostReasonId: null, closedAt: null, recontactAt: null }).where(eq(leads.id, lead.id));
+    const reason = row.reason ?? '';
+    await tx.insert(leadEvents).values({
+      leadId: lead.id,
+      type: 'recontact_due',
+      actorId: null,
+      meta: { from: lead.stageId, to: stage.id, stage: stage.key, lostReasonId: lead.lostReasonId, reason, dueAt: dueAt.toISOString() },
+    });
+    if (lead.assigneeId) {
+      await notify(tx, { userId: lead.assigneeId, type: 'lead.recontact', ...(await notifText(tx, 'lead_relance', { reference: lead.reference, motif: reason })), link: `/crm/leads/${lead.id}` });
+    }
+    return { lead, reason };
+  });
+  if (!done) return false;
+  const { lead, reason } = done;
+  const extra: string[] = [];
+  if (lead.assigneeId) {
+    const [a] = await db.select({ email: users.email }).from(users).where(eq(users.id, lead.assigneeId));
+    if (a) extra.push(a.email);
+  }
+  await notifyTeam(db, 'overdue_callback', {
+    ...(await teamText(db, 'equipe.lead_relance', { reference: lead.reference, rubrique: RUBRIC_LABELS[lead.rubric], motif: reason })),
+    link: `/crm/leads/${lead.id}`,
+    payload: { leadId: lead.id, reference: lead.reference, rubric: lead.rubric, recontact: true },
+    email: { ...(await leadRecontactEmail(db, { reference: lead.reference, rubric: lead.rubric, leadId: lead.id, reason })), tag: 'lead_recontact' },
+    extraRecipients: extra,
+  });
+  return true;
+}
+
+/** Balayage des relances échues (tâche BullMQ `leads-recontact`, toutes les heures). Renvoie le nombre de leads rouverts. */
+export async function runDueRecontacts(db: Db, now = new Date()): Promise<number> {
+  const due = await db.select({ id: leads.id }).from(leads).where(lte(leads.recontactAt, now)).orderBy(asc(leads.recontactAt)).limit(200);
+  let n = 0;
+  for (const { id } of due) {
+    try {
+      if (await recontactLead(db, id, now)) n++;
+    } catch (err) {
+      // Un lead en erreur ne bloque pas les autres ; son échéance reste en place pour le prochain passage
+      logger.error({ err, leadId: id }, 'Relance d’un lead perdu');
+    }
+  }
+  return n;
 }
 
 /** Leads ouverts en retard (filet de sécurité si un job planifié a été perdu). */

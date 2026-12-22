@@ -87,7 +87,8 @@ export const searchImmoFields = z.object({
   elevator: z.enum(['true']).optional(),
   parking: z.enum(['true']).optional(),
   q: z.string().trim().max(100).optional(),
-  sort: z.enum(['recent', 'price_asc', 'price_desc', 'surface_desc', 'distance']).default('recent'),
+  /** Absent : pertinence si `q` est fourni, sinon les plus récentes (recherche L8). */
+  sort: z.enum(['relevance', 'recent', 'price_asc', 'price_desc', 'surface_desc', 'distance']).optional(),
   page: z.coerce.number().int().min(1).max(500).default(1),
   perPage: z.coerce.number().int().min(1).max(48).default(24),
   /** Graine de rotation de l'encart « À la une » (par défaut : change chaque minute). */

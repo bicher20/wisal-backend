@@ -65,7 +65,8 @@ export const searchTransferQuery = z.object({
   revenueRange: z.enum(Object.keys(REVENUE_RANGES) as [keyof typeof REVENUE_RANGES]).optional(),
   minChairs: z.coerce.number().int().min(1).max(100).optional(),
   maxPrice: z.coerce.number().int().min(0).max(1_000_000_000).optional(),
-  sort: z.enum(['recent', 'price_asc', 'price_desc']).default('recent'),
+  /** Absent : pertinence si `q` est fourni, sinon les plus récentes (recherche L8). */
+  sort: z.enum(['relevance', 'recent', 'price_asc', 'price_desc']).optional(),
   page: z.coerce.number().int().min(1).max(500).default(1),
   perPage: z.coerce.number().int().min(1).max(48).default(24),
 });
