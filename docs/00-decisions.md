@@ -744,7 +744,49 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - `deploy/` est supprimé comme prévu (déploiement dans wisal-deploy). La seule modification faite entre-temps sur `main`
   dans `deploy/` (correctif `systemd-analyze` de `tester-runner.sh`, commit 045ad8f) existait déjà dans wisal-deploy.
 
-## 22/12/2026 — Vidéos courtes de marque dans les pages (lot L-VIDEO, migration 0056)
+## 22/12/2026 — Studio visuel : génération d'images avec validation humaine (lot L-MEDIA)
+
+- **Principe** : un module `src/modules/visuels/` génère des illustrations éditoriales derrière une interface
+  `ImageGenerationProvider` indépendante du fournisseur. Rien n'est publié sans validation humaine : une image validée
+  entre dans la médiathèque existante (`media_assets`, même pipeline `uploadAsset` → `processImage`), il n'y a pas de
+  second système de médias.
+- **Fournisseurs** (`VISUELS_FOURNISSEUR`, défaut `factice`) :
+  - `factice` : image déterministe produite par sharp (aplat marine, bande sarcelle, format). Défaut en développement,
+    en test et en CI : **aucun appel réseau en CI** ;
+  - `sdcpp` : serveur stable-diffusion.cpp (MIT) **séparé**, appelé en HTTP (`POST {SDCPP_URL}/sdapi/v1/txt2img`, clé
+    facultative `SDCPP_API_KEY` en Bearer), avec FLUX.1-schnell (Apache-2.0) : 4 étapes, guidage 1. Jamais embarqué ;
+  - `openai` : appel côté serveur seulement. Clé `OPENAI_API_KEY` (secrets Dokploy) jamais journalisée ni renvoyée ;
+    modèle `VISUELS_OPENAI_MODELE` sans valeur par défaut. Aucun modèle ni prix n'est codé : à vérifier sur la
+    documentation officielle le jour de l'intégration.
+- **Migration** : tables `visuel_generations` (demandeur, fournisseur, modèle, modèle de prompt versionné, prompt final,
+  paramètres, format, nombre de variantes, statut `en_attente` → `en_cours` → `proposee` / `echec`, puis `validee` ou
+  `rejetee`, motif, coût estimé) et `visuel_variantes` (clé de stockage **privée** `visuels/brouillons/…`, dimensions,
+  octets). Sur `media_assets` : `origine` (`televerse` par défaut, `ia`, `capture`), `fournisseur`, `modele`, `prompt`,
+  `parametres`, `droits`.
+- **API** `/api/admin/visuels` (permission `can_edit_content`, comme la médiathèque) : `GET /modeles` (modèles de prompt,
+  formats, fournisseur, budget du mois), `POST /` (202, limite de 20 lancements par heure et par membre), `GET /`,
+  `GET /:id` (suivi par polling), `GET /:id/variantes/:numero/apercu` (aperçu privé, `Cache-Control: private, no-store`),
+  `POST /:id/valider` (texte alternatif obligatoire, crée le média `origine = ia`), `POST /:id/rejeter` (motif obligatoire).
+- **Garde-fous** :
+  - prompt construit à partir de **modèles versionnés** côté serveur (`modeles.ts`), plus de courtes précisions (300
+    caractères) ; jamais de prompt libre ;
+  - **termes interdits** (réglage `visuels.termesInterdits` : patient, avant/après, logo, marque, témoignage,
+    certification…) refusés en mots entiers, sans accents ni casse ;
+  - **budget mensuel** (réglage `visuels.budget` : plafond, devise, coût par image et par fournisseur) contrôlé sous verrou
+    transactionnel, refus net au-delà. Le coût OpenAI est vide par défaut : toute génération OpenAI est refusée tant que
+    l'équipe ne l'a pas saisi ;
+  - **délai maximal** par appel (`VISUELS_DELAI_MS`, 120 s par défaut) et **2 essais** ;
+  - **contrôles automatiques** : type réel (PNG, JPEG, WebP), dimensions conformes au format, 20 Mo au plus, image non
+    uniforme (écart-type des pixels), puis recadrage au rapport exact et réencodage WebP.
+- **File BullMQ `visuels`** (worker, une génération à la fois). Journal : `visuels.generation`, `visuels.validee`,
+  `visuels.rejetee`, `visuels.echec`.
+- **Admin** : onglet « Studio visuel » de la médiathèque (modèle, format, variantes, suivi, comparaison, validation avec
+  texte alternatif ou rejet, budget consommé).
+- **Limites connues** : variantes des brouillons conservées (pas encore de ménage automatique) ; serveur
+  stable-diffusion.cpp absent du compose de wisal-deploy (variables facultatives, déclarées dans env.schema.json) ; lot
+  de démonstration non généré (aucune clé ni GPU disponible, voir ARCHITECTURE_MEDIA § 6).
+
+## 22/12/2026 — Vidéos courtes de marque dans les pages (lot L-VIDEO, migration 0057)
 - **Pas de nouveau bloc ni de second lecteur** : le bloc « Vidéo » existant (source « Vidéo de la médiathèque ») sert les
   vidéos de marque (~17 s, 16:9 ou 9:16, voix off). YouTube et Vimeo gardent leur façade (lecteur chargé au clic) ; la
   vidéo de la médiathèque est lue par le `<video>` natif du navigateur (composant `VideoCourte` du site).

@@ -77,6 +77,10 @@ export const EXCEPTIONS_FICHIERS: Record<string, string> = {
   'documents/files.routes.ts': 'En-tête de sécurité HTTP.',
   'transfer/transfer.nda.ts': 'Texte juridique versionné de l’engagement de confidentialité (empreinte enregistrée à chaque acceptation : toute modification = nouvelle version validée par le conseil).',
   'equip/equip.import.ts': 'Modèle d’import CSV (outil de l’équipe).',
+  'visuels/modeles.ts': 'Modèles de prompt versionnés (texte technique envoyé au fournisseur d’images, version consignée) et libellés de l’écran Studio visuel (équipe).',
+  'visuels/provider.ts': 'Messages techniques des fournisseurs d’images (motif d’échec affiché à l’équipe dans le Studio visuel).',
+  'visuels/fournisseurs.ts': 'Messages techniques des fournisseurs d’images (motif d’échec affiché à l’équipe) ; texte de l’image factice.',
+  'visuels/visuels.service.ts': 'Studio visuel (équipe) : motifs d’échec techniques et mention des droits enregistrée avec le média généré.',
 };
 
 const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(path.join(dir, e.name)) : e.name.endsWith('.ts') ? [path.join(dir, e.name)] : []));

@@ -41,6 +41,8 @@ export const contentEntryVersions = pgTable(
  * Fichiers : image → <clé>-lg.webp / <clé>-sm.webp ; vidéo → <clé>.mp4 (H.264, muette) + <clé>-poster.webp.
  */
 export const mediaKind = pgEnum('media_kind', ['image', 'video']);
+/** Provenance d'un média (lot L-MEDIA, 22/12/2026) : envoyé par l'équipe, généré par IA puis validé, ou capture d'écran. */
+export const mediaOrigine = pgEnum('media_origine', ['televerse', 'ia', 'capture']);
 export const mediaAssets = pgTable(
   'media_assets',
   {
@@ -60,6 +62,14 @@ export const mediaAssets = pgTable(
     version: integer('version').notNull().default(1),
     /** Sous-titres WebVTT d'une vidéo (`<clé>.vtt`) : version du fichier, null = aucun sous-titre. */
     captionsVersion: integer('captions_version'),
+    /** Provenance : « ia » = image générée puis validée par un membre de l'équipe (studio visuel). */
+    origine: mediaOrigine('origine').notNull().default('televerse'),
+    /** Image générée : fournisseur, modèle, prompt final et paramètres (traçabilité) ; droits ou licence d'usage. */
+    fournisseur: text('fournisseur'),
+    modele: text('modele'),
+    prompt: text('prompt'),
+    parametres: jsonb('parametres').$type<Record<string, unknown>>(),
+    droits: text('droits'),
     createdById: uuid('created_by_id'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),

@@ -50,15 +50,18 @@ async function storeFiles(key: string, kind: 'image' | 'video', buffer: Buffer) 
   return { width: img.width, height: img.height, bytes: img.large.length, durationS: null };
 }
 
+/** Provenance d'un média généré (studio visuel) : enregistrée avec le média pour la traçabilité. */
+export type Provenance = Pick<typeof mediaAssets.$inferInsert, 'origine' | 'fournisseur' | 'modele' | 'prompt' | 'parametres' | 'droits'>;
+
 /** Envoi d'une image ou d'une vidéo : traitée (réencodée), enregistrée dans la médiathèque. */
-export async function uploadAsset(db: Db, buffer: Buffer, kind: 'image' | 'video', meta: { title?: string | undefined; alt?: string | undefined }, actorId: string) {
+export async function uploadAsset(db: Db, buffer: Buffer, kind: 'image' | 'video', meta: { title?: string | undefined; alt?: string | undefined }, actorId: string, provenance?: Provenance) {
   const key = `cms/${randomUUID()}`;
   const info = await storeFiles(key, kind, buffer);
   const [a] = await db
     .insert(mediaAssets)
-    .values({ key, kind, title: meta.title?.trim() ?? '', alt: meta.alt?.trim() ?? '', ...info, createdById: actorId })
+    .values({ key, kind, title: meta.title?.trim() ?? '', alt: meta.alt?.trim() ?? '', ...info, ...provenance, createdById: actorId })
     .returning();
-  await audit(db, { actorId, action: 'media.uploaded', targetType: 'media', targetId: a!.id, meta: { kind, key } });
+  await audit(db, { actorId, action: 'media.uploaded', targetType: 'media', targetId: a!.id, meta: { kind, key, origine: a!.origine } });
   return { id: a!.id, ...publicView(a!) };
 }
 
@@ -96,7 +99,7 @@ export async function listAssets(db: Db, f: { key?: string | undefined; q?: stri
   if (f.q) where.push(or(ilike(mediaAssets.title, `%${f.q}%`), ilike(mediaAssets.alt, `%${f.q}%`))!);
   const rows = await db.select().from(mediaAssets).where(where.length ? and(...where) : undefined).orderBy(desc(mediaAssets.createdAt)).limit(1000);
   const counts = await usageCounts(db, rows.map((r) => r.key));
-  const items = rows.map((r) => ({ id: r.id, title: r.title, bytes: r.bytes, createdAt: r.createdAt, usages: counts.get(r.key) ?? 0, ...publicView(r) })).filter((r) => f.unused === undefined || (r.usages === 0) === f.unused);
+  const items = rows.map((r) => ({ id: r.id, title: r.title, bytes: r.bytes, createdAt: r.createdAt, origine: r.origine, usages: counts.get(r.key) ?? 0, ...publicView(r) })).filter((r) => f.unused === undefined || (r.usages === 0) === f.unused);
   return { total: items.length, items: items.slice((f.page - 1) * f.perPage, f.page * f.perPage) };
 }
 
@@ -108,7 +111,7 @@ async function getAsset(db: DbOrTx, id: string) {
 
 export async function assetDetail(db: Db, id: string) {
   const a = await getAsset(db, id);
-  return { id: a.id, title: a.title, bytes: a.bytes, createdAt: a.createdAt, createdById: a.createdById, ...publicView(a), usages: await usagesOf(db, a.key) };
+  return { id: a.id, title: a.title, bytes: a.bytes, createdAt: a.createdAt, createdById: a.createdById, origine: a.origine, fournisseur: a.fournisseur, modele: a.modele, prompt: a.prompt, droits: a.droits, ...publicView(a), usages: await usagesOf(db, a.key) };
 }
 
 /** Le site sert aussitôt la nouvelle version des pages qui utilisent ce média. */
