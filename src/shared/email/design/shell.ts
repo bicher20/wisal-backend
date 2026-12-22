@@ -2,7 +2,7 @@ import { escapeHtml } from './components.js';
 import { styleBody } from './body.js';
 import { LOGO_HEIGHT, LOGO_WIDTH } from './logo.generated.js';
 import { EMAIL_COLORS as C, EMAIL_IDENTITY as ID, EMAIL_WIDTH, FONT_STACK } from './theme.js';
-import { EMAIL_FOOTER_DEFAULTS, type EmailFooterTexts } from './footer.constants.js';
+import { footerFallback, type EmailFooterTexts } from './footer.constants.js';
 
 /** Identifiant de la pièce jointe en ligne du logo : remplacé par l'URL publique quand elle est joignable (voir assets.ts). */
 export const LOGO_CID = 'wisal-logo';
@@ -130,7 +130,7 @@ export type FooterOptions = {
 const FP = `margin:0 0 8px 0;font-family:${FONT_STACK};font-size:13px;line-height:20px;color:${C.muted};`;
 const FA = `color:${C.blue};text-decoration:underline;`;
 
-export function renderFooter(f: FooterOptions, t: EmailFooterTexts = EMAIL_FOOTER_DEFAULTS): string {
+export function renderFooter(f: FooterOptions, t: EmailFooterTexts = footerFallback()): string {
   const why = f.audience === 'team' ? t.raison_equipe : f.unsubscribeUrl ? t.raison_inscription : t.raison_action;
   const links = [
     `<a href="${escapeHtml(f.preferencesUrl)}" target="_blank" style="${FA}">${escapeHtml(f.audience === 'team' ? t.preferences_equipe : t.preferences)}</a>`,

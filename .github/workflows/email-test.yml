@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   envoi:
-    # Runner auto-hébergé (deploy/installer-runner-github.sh) si la variable de dépôt RUNNER vaut « self-hosted » ;
+    # Runner auto-hébergé (wisal-deploy : scripts/installer-runner-github.sh) si la variable de dépôt RUNNER vaut « self-hosted » ;
     # sinon machines GitHub. Une PR venant d'un fork ne tourne jamais sur le serveur.
     runs-on: ${{ vars.RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","wisal"]') || 'ubuntu-latest' }}
     timeout-minutes: 5

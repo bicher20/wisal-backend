@@ -81,4 +81,4 @@ Toutes les requêtes qui modifient des données envoient l'en-tête `X-CSRF-Toke
 Erreurs : toujours `{ code, message, details? }`, message en français.
 
 ## Déploiement
-Voir [deploy/README.md](deploy/README.md).
+Dépôt séparé **[bicher20/wisal-deploy](https://github.com/bicher20/wisal-deploy)** (guide de mise en ligne, compose Dokploy, sauvegardes, versions déployées). Ce dépôt fournit le `Dockerfile` de l'API et le contrat des variables d'environnement `env.schema.json` (`npx tsx scripts/env-schema.ts --write` après tout changement de `src/config/env.schema.ts`).
