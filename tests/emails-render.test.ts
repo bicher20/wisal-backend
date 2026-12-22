@@ -112,11 +112,15 @@ describe('finalisation et pied de page', () => {
     const m = await prepareMail({ to: 'a@exemple.ma', ...(await loginCodeEmail({ firstName: 'A', code: '111222' })), tag: 'login_code' });
     expect(m.priority).toBe('critical');
     expect(m.html).not.toContain(FOOTER_SLOT);
-    expect(m.html).toContain('Édité par ALL MEDICAL SARL AU, Meknès');
+    // Ligne légale construite depuis Paramètres › Société et contact (21/12/2026) ; ICE et IF absents tant qu'ils sont vides
+    expect(m.html).toContain('Édité par ALL MEDICAL, société à responsabilité limitée à associé unique (SARL AU)');
+    expect(m.html).toContain('RC Meknès n° 39985');
+    expect(m.html).not.toMatch(/ICE|\{societe\}/);
     expect(m.html).toContain('Préférences de notification');
     expect(m.html).not.toContain('Se désinscrire');
     expect(m.headers?.['List-Unsubscribe']).toBeUndefined();
-    expect(m.text).toContain('Édité par ALL MEDICAL SARL AU, Meknès'); // texte du dictionnaire email.pied.editeur (admin-14)
+    expect(m.text).toContain('Édité par ALL MEDICAL, société'); // texte du dictionnaire email.pied.editeur (admin-14)
+    expect(m.text).toContain('Siège : Rue 13 n° C4, Hay Moulay Ismail RCD, Meknès');
   });
 
   it('non transactionnel (engagement, marketing) : lien et en-têtes de désinscription en un clic', async () => {

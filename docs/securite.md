@@ -33,13 +33,10 @@ Le rapport détaillé (scénarios, preuves, commandes) est conservé par l'équi
 - Jamais de mot de passe, code, jeton, cookie, jeton interne du site, adresse e-mail de suivi de commande ni lien signé dans les journaux.
 - Export des données personnelles et suppression du compte en libre-service (loi 09-08) : profil candidat, CV, alertes, newsletter et liaison Google effacés ; les pièces comptables et candidatures déjà envoyées restent rattachées à un compte anonymisé.
 
-### Serveur (deploy/)
-- Seuls les ports 22/80/443 sont ouverts (pare-feu netcup + ufw) ; PostgreSQL, Redis et OpenFGA sur un réseau Docker interne sans accès Internet ; mots de passe obligatoires (Redis compris).
-- Conteneurs sans gain de privilèges (`no-new-privileges`), API, worker, serveur statique et sauvegarde sans capacité Linux et en lecture seule.
-- Traefik (Dokploy, `deploy/dokploy/traefik/wisal.yml`) : HTTPS automatique, en-têtes de sécurité, taille des envois vers l'API limitée, **limite de débit par IP devant le site**, route interne de revalidation non exposée, **liste d'adresses IP autorisées pour l'admin** (facultative, admin.* et `/api/admin/*`). Panneau Dokploy sur sous-domaine dédié, 2FA, port 3000 fermé.
-- Modèle d'autorisation OpenFGA publié automatiquement à chaque démarrage (pas de version oubliée en production).
-- VPS : SSH par clé uniquement (utilisateur de déploiement seul, 3 essais), pare-feu ufw, fail2ban, mises à jour de sécurité automatiques.
-- Sauvegardes quotidiennes **incrémentales chiffrées (restic, AES-256 authentifié)**, mot de passe du dépôt gardé hors ligne par Marouane ; aucune copie distante en clair. Différence avec l’ancien modèle age (le serveur peut relire l’historique) : docs/09-deploiement.md 13.0.
+### Serveur
+Partie infrastructure (ports, réseaux Docker, durcissement des conteneurs, Traefik, panneau Dokploy, VPS, sauvegardes
+chiffrées restic, versions déployées) : dépôt **wisal-deploy**, `docs/securite-serveur.md` (déplacée le 21/12/2026).
+Côté API : modèle d'autorisation OpenFGA publié automatiquement à chaque démarrage (pas de version oubliée en production).
 
 ## Contrôles automatiques
 - `tests/securite.test.ts` : non-régression des attaques corrigées (force brute répartie, rejeu, pré-détournement de compte, journaux, suppression de compte, droits de l'équipe).

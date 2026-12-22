@@ -65,14 +65,8 @@ describe('parcours : favoris et espace personnel', () => {
     expect((await salma.post('/api/immo/listings/00000000-0000-4000-8000-000000000000/favorite')).status).toBe(404);
   });
 
-  /*
-   * BUG (constaté en CI sur la PR #50, run 51057045785) : POST /api/immo/listings/:id/favorite répond 204 pour le brouillon
-   * d'un autre annonceur, alors que sa fiche répond 404. toggleFavorite (src/modules/listings/listings.service.ts) ne vérifie
-   * que l'existence de l'annonce (getListingOr404), pas son statut, contrairement à contactListing. Conséquence d'après le code :
-   * GET /api/favorites renvoie ensuite la carte publique (titre, prix, ville, photo) d'une annonce non publiée à qui connaît
-   * son identifiant. Test désactivé tant que le bug n'est pas corrigé (ne pas corriger dans cette PR : code applicatif).
-   */
-  it.skip('une annonce non publiée d’un autre ne peut pas être mise en favori (sa fiche n’est pas exposée)', async () => {
+  // Corrigé le 22/12/2026 : toggleFavorite refuse (404) l'ajout d'une annonce non publiée, comme la fiche et le contact.
+  it('une annonce non publiée d’un autre ne peut pas être mise en favori (sa fiche n’est pas exposée)', async () => {
     const owner = await registeredAgent({ accountType: 'owner', organizationName: undefined, email: 'proprietaire@example.ma' });
     const brouillon = await owner.post('/api/immo/my-listings', annonceImmo());
     expect(brouillon.status).toBe(201);

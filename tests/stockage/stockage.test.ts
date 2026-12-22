@@ -15,7 +15,7 @@ import sharp from 'sharp';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { env } from '../../src/config/env.js';
 import { db } from '../../src/db/client.js';
-import { candidateProfiles, contentTrash, documents, jobApplications, listings, mediaAssets, users } from '../../src/db/schema.js';
+import { candidateProfiles, contentTrash, documents, jobApplications, listings, mediaAssets, settings, users } from '../../src/db/schema.js';
 import { putInTrash } from '../../src/modules/admin-content/admin-content.trash.js';
 import { purgeFromTrash } from '../../src/modules/admin-content/admin-content.service.js';
 import { deleteDocument, readDocument, signedLink, storeDocument } from '../../src/modules/documents/documents.service.js';
@@ -296,7 +296,7 @@ describe('cycle de vie : orphelins, corbeille, candidatures, temporaires', () =>
     expect(await db.select().from(contentTrash)).toHaveLength(0);
   });
 
-  it('durée des candidatures (09-08) : désactivée par défaut ; réglée → candidatures anciennes et CV non réutilisés effacés', async () => {
+  it('durée des candidatures (09-08) : 24 mois par défaut (21/12/2026), 0 = désactivée ; candidatures anciennes et CV non réutilisés effacés', async () => {
     const owner = await mkUser();
     const cand = await mkUser();
     const job = await mkListing(owner.id, { rubric: 'career', transaction: 'cdi', category: 'dental_assistant' });
@@ -308,9 +308,11 @@ describe('cycle de vie : orphelins, corbeille, candidatures, temporaires', () =>
       { listingId: job.id, candidateId: cand.id, cvDocumentId: cvOld.id, statusChangedAt: new Date(Date.now() - 800 * D) },
       { listingId: job2.id, candidateId: cand.id, cvDocumentId: cvRecent.id },
     ]);
+    // Désactivée par l'équipe (0) : rien n'est effacé
+    await setSetting(db, 'storage.retention', { cvApplicationMonths: 0, tempHours: 24, unusedMediaDays: 0 }, owner.id);
     expect(await housekeeping(db, { root, graceDays: 7, quarantine: true, now: new Date() })).toMatchObject({ applications: { applications: 0 } });
     expect(await db.select().from(jobApplications)).toHaveLength(2);
-    await setSetting(db, 'storage.retention', { cvApplicationMonths: 24, tempHours: 24, unusedMediaDays: 0 }, owner.id);
+    await db.delete(settings).where(eq(settings.key, 'storage.retention')); // réglage par défaut : 24 mois
     const r = await housekeeping(db, { root, graceDays: 7, quarantine: true, now: new Date() });
     expect(r.applications).toEqual({ applications: 1, documents: 1 });
     expect((await db.select().from(jobApplications)).map((a) => a.cvDocumentId)).toEqual([cvRecent.id]);
@@ -399,7 +401,7 @@ describe('réglages du stockage (admin) et droits', () => {
     const all = (await boss.get('/api/admin/settings')).body;
     expect(all['storage.images']).toEqual({ quality: 80, thumbQuality: 75, maxPx: 1600 });
     expect(all['storage.limits']).toMatchObject({ cvMb: 5, imageMb: 10 });
-    expect(all['storage.retention']).toMatchObject({ cvApplicationMonths: 0 });
+    expect(all['storage.retention']).toMatchObject({ cvApplicationMonths: 24 });
     expect((await boss.a.put('/api/admin/settings/storage.limits').set('X-CSRF-Token', boss.csrf).send({ value: { imageMb: 50, documentMb: 25, cvMb: 5, labFileMb: 50, videoMb: 80 } })).status).toBe(400);
     expect((await boss.a.put('/api/admin/settings/storage.images').set('X-CSRF-Token', boss.csrf).send({ value: { quality: 82, thumbQuality: 75, maxPx: 2000 } })).status).toBe(200);
     const usage = await boss.get('/api/admin/stockage/usage?refresh=1');
