@@ -246,7 +246,7 @@ Classement par impact utilisateur, impact commercial, risque technique et diffic
 | 9 | Stockage S3 promis absent | 1 | 1 | 2 | 2 | **P3** (au seuil prévu par la décision) |
 | 10 | Academy sans LMS | 2 | 2 | 1 | 3 | **P3 — décision** |
 
-**Déjà réalisé le 22/12/2026 (faible risque, branches locales, non poussées)** :
+**Déjà réalisé le 22/12/2026 (faible risque ; branches poussées et PR ouvertes avec l'accord de Marouane, aucune fusion)** — en plus des trois branches ci-dessous, lot L2 en PR : CI « Sécurité » (gitleaks, osv-scanner) dans les quatre dépôts, CI de `wisal-Deploy` rendue verte :
 - `wisal-front`, branche `fix/portabilite-tests-et-dependances` : test noindex portable sous Windows ; retrait des deux paquets de polices inutilisés ; `.gitignore` réparé et `.env.example` versionné (build vérifié avec ses seules valeurs) ; README complété (`NEXT_PUBLIC_TILES_*`). Lint, typecheck, 168/168 tests et build réussis.
 - `wisal-admin`, branche `fix/test-mfa-et-dependances` : test 2FA fiabilisé (import préchargé) ; retrait de `@fontsource/figtree` ; `/credits` et `/quartiers` ajoutés à `SECTION_PERMISSIONS` avec les mêmes droits que l'API (anomalie 8 ; test ajouté, vérifié en échec sans le correctif). Lint, typecheck et 45/45 tests réussis.
 - `wisal-backend`, branche `docs/audit-v4` : ce rapport, le registre open source et la roadmap.

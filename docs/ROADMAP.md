@@ -49,6 +49,9 @@ Ordre conseillé : **L1 et L2 immédiatement** (en parallèle), puis L3, L4 et L
 
 | Date | Lot | État |
 |---|---|---|
-| 22/12/2026 | Audit, registre, roadmap | Branche `docs/audit-v4` (backend), non poussée |
+| 22/12/2026 | Audit, registre, roadmap | Branche `docs/audit-v4` (backend), PR #47 |
 | 22/12/2026 | L3 (préparé) | Branches `fix/portabilite-tests-et-dependances` (site) et `fix/test-mfa-et-dependances` (admin, avec l'alignement des droits `/credits` et `/quartiers` tiré de L7), vertes en local, non poussées ; fusion sans conflit sur `integration-2026-12-21` |
+| 22/12/2026 | Poussée et PR | Autorisées par Marouane : site #32 et #33, admin #28 et #29, backend #47 et #48, wisal-deploy #3 ; aucune fusion faite par l'IA |
+| 22/12/2026 | L2 (en PR) | Décision : dépôts publics. CI « Sécurité » (gitleaks + osv-scanner) verte dans les 4 dépôts ; CI de wisal-deploy enfin verte (jeton de lecture devenu facultatif, filtre `systemd-analyze` corrigé) ; reste : texte de `LICENSE` (ALL MEDICAL) |
+| 22/12/2026 | CI | Les CI de `main` du 20/12 n'avaient pas démarré (facturation GitHub Actions bloquée tant que les dépôts étaient privés) ; sur dépôts publics elles tournent gratuitement. Le job `deploiement` du backend échoue encore sur l'ancien dossier `deploy/` (même filtre `systemd-analyze`) : il disparaît avec L1 |
 | 22/12/2026 | L1 (contrôlé) | `integration-2026-12-21` : lint, typecheck et build réussis dans les trois applications ; seuls échecs de tests = ceux que corrige L3 ; tests d'API à exécuter en CI |
