@@ -60,6 +60,8 @@ export const mediaAssets = pgTable(
     durationS: integer('duration_s'),
     /** Incrémentée à chaque remplacement du fichier : l'adresse change (?v=), les caches se mettent à jour. */
     version: integer('version').notNull().default(1),
+    /** Sous-titres WebVTT d'une vidéo (`<clé>.vtt`) : version du fichier, null = aucun sous-titre. */
+    captionsVersion: integer('captions_version'),
     /** Provenance : « ia » = image générée puis validée par un membre de l'équipe (studio visuel). */
     origine: mediaOrigine('origine').notNull().default('televerse'),
     /** Image générée : fournisseur, modèle, prompt final et paramètres (traçabilité) ; droits ou licence d'usage. */
