@@ -5,7 +5,7 @@
  */
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { agent, login, registeredAgent, resetDb } from '../helpers.js';
-import { annonceImmoPubliee, nettoyerStockage } from './fixtures.js';
+import { annonceImmo, annonceImmoPubliee, nettoyerStockage } from './fixtures.js';
 
 beforeEach(resetDb);
 afterAll(nettoyerStockage);
@@ -63,6 +63,17 @@ describe('parcours : favoris et espace personnel', () => {
     const visiteur = await agent();
     expect((await visiteur.post(`/api/immo/listings/${annonce.id}/favorite`)).status).toBe(401);
     expect((await salma.post('/api/immo/listings/00000000-0000-4000-8000-000000000000/favorite')).status).toBe(404);
+  });
+
+  it('une annonce non publiée d’un autre ne peut pas être mise en favori (sa fiche n’est pas exposée)', async () => {
+    const owner = await registeredAgent({ accountType: 'owner', organizationName: undefined, email: 'proprietaire@example.ma' });
+    const brouillon = await owner.post('/api/immo/my-listings', annonceImmo());
+    expect(brouillon.status).toBe(201);
+    const salma = await registeredAgent({ email: 'dr.salma@example.ma' });
+    // Comme pour la fiche et le contact, une annonce non publiée est introuvable pour un tiers
+    expect((await salma.a.get(`/api/immo/listings/${brouillon.body.slug}`)).status).toBe(404);
+    expect((await salma.post(`/api/immo/listings/${brouillon.body.id}/favorite`)).status).toBe(404);
+    expect((await salma.get('/api/favorites')).body.items).toEqual([]);
   });
 
   it('une annonce retirée de la ligne reste dans les favoris, signalée comme indisponible', async () => {

@@ -48,7 +48,7 @@ export async function brouillonSoumis(owner: Agent, over: Record<string, unknown
   const submitted = await owner.post(`/api/immo/my-listings/${created.body.id}/submit`);
   expect(submitted.status).toBe(200);
   expect(submitted.body.status).toBe('pending_review');
-  return { id: created.body.id as string, slug: created.body.slug as string, title: created.body.title as string };
+  return { id: created.body.id as string, slug: created.body.slug as string, title: annonceImmo(over).title as string };
 }
 
 /** Annonce Immo publiée : propriétaire inscrit, brouillon soumis, approuvé par un modérateur. */

@@ -8,7 +8,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../src/db/client.js';
 import { listings } from '../../src/db/schema.js';
 import { agent, registeredAgent, resetDb, staffAgent } from '../helpers.js';
-import { annonceImmo, brouillonSoumis, nettoyerStockage, photoJpeg } from './fixtures.js';
+import { annonceImmo, brouillonSoumis, nettoyerStockage, photoJpeg, visiteurSansCompte } from './fixtures.js';
 
 beforeEach(resetDb);
 afterAll(nettoyerStockage);
@@ -39,6 +39,8 @@ describe('parcours : publication d’une annonce', () => {
     expect(espace.body.items.find((l: { id: string }) => l.id === brouillon.body.id)?.status).toBe('pending_review');
     // Toujours invisible tant que non modérée
     expect((await visiteur.get('/api/immo/listings?city=Casablanca')).body.total).toBe(0);
+    const contactTropTot = await visiteur.post(`/api/immo/listings/${brouillon.body.id}/contact`, { ...visiteurSansCompte(), message: 'Bonjour, est-ce encore disponible ?' });
+    expect(contactTropTot.status).toBe(404);
 
     // 3. File de modération : l'annonce y est ; l'annonceur, lui, n'y a pas accès
     const file = await moderateur.get('/api/admin/moderation/listings?status=pending_review');
@@ -93,9 +95,11 @@ describe('parcours : publication d’une annonce', () => {
     const [row] = await db.select().from(listings).where(eq(listings.id, annonce.id));
     expect(row?.rejectionReason).toBe(motif);
 
-    // Jamais visible publiquement ; l'annonceur voit le refus et son motif
-    expect((await owner.a.get('/api/immo/listings')).body.total).toBe(0);
-    expect((await owner.a.get(`/api/immo/listings/${annonce.slug}`)).status).toBe(404);
+    // Jamais visible publiquement (l'annonceur garde l'aperçu de sa fiche) ; il voit le refus et son motif
+    const visiteur = await agent();
+    expect((await visiteur.get('/api/immo/listings')).body.total).toBe(0);
+    expect((await visiteur.get(`/api/immo/listings/${annonce.slug}`)).status).toBe(404);
+    expect((await owner.a.get(`/api/immo/listings/${annonce.slug}`)).status).toBe(200);
     const notif = (await owner.get('/api/notifications')).body.items.find((n: { type: string }) => n.type === 'listing.rejected');
     expect(notif?.body).toBe(motif);
     const espace = await owner.get('/api/immo/my-listings');
