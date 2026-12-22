@@ -16,6 +16,7 @@ import { getSetting } from '../settings/settings.service.js';
 import { imageOptions, processImage } from '../uploads/images.js';
 import { fmt } from '../../shared/utils/message.js';
 import { createCatalogCategory, resolveCatalogSlug, updateCatalogCategory } from '../taxonomy/catalog.js';
+import { containsText } from '../search/search.sql.js';
 
 export const MAX_PRODUCT_PHOTOS = 12;
 
@@ -133,10 +134,8 @@ export async function searchCatalog(
   if (f.brand) where.push(sql`lower(${products.brand}) = ${f.brand.toLowerCase()}`);
   if (f.condition) where.push(eq(products.condition, f.condition as Product['condition']));
   if (f.seller) where.push(eq(products.sellerType, f.seller as Product['sellerType']));
-  if (f.q) {
-    const like = `%${f.q.replace(/[%_\\]/g, '')}%`;
-    where.push(or(ilike(products.name, like), ilike(products.brand, like), ilike(products.model, like), ilike(products.description, like)));
-  }
+  // Recherche L8 : même périmètre qu'avant (nom, marque, modèle, description), sans accents, servie par l'index trigramme
+  if (f.q) where.push(containsText(products.searchText, f.q));
   const ctx = await pricingCtx(db);
   // Filtre et tri sur le prix affiché (coefficients compris) : calcul en mémoire sur le lot filtré
   const rows = await db.select().from(products).where(and(...where)).limit(2000);

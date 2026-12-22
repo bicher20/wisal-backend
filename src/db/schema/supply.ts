@@ -6,6 +6,7 @@ import { sql } from 'drizzle-orm';
 import { bigserial, boolean, check, index, integer, jsonb, pgEnum, pgTable, pgView, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { users } from '../schema.js';
 import { taxonomyTerms } from './taxonomy.js';
+import { searchText } from '../search-types.js';
 
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 const updatedAt = () =>
@@ -43,12 +44,15 @@ export const supplyProducts = pgTable(
     vatRateBp: integer('vat_rate_bp').notNull().default(2000),
     /** Donnée d'exemple (démo client) : badge « Exemple », supprimée par `seed:demo -- --supprimer` ou depuis l'admin. */
     isExample: boolean('is_example').notNull().default(false),
+    /** Recherche (L8) : nom et marque en minuscules sans accents, indexés par trigrammes. */
+    searchText: searchText('search_text').generatedAlwaysAs(sql`wisal_unaccent(lower(name || ' ' || coalesce(brand, '')))`),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [
     uniqueIndex('supply_products_slug_uq').on(t.slug),
     index('supply_products_cat_status_idx').on(t.categoryId, t.status),
+    index('supply_products_search_text_trgm').using('gin', t.searchText.op('gin_trgm_ops')),
     check('supply_products_vat_rate', sql`${t.vatRateBp} between 0 and 10000`),
   ],
 );
@@ -90,6 +94,8 @@ export const supplyVariants = pgTable(
   (t) => [
     uniqueIndex('supply_variants_sku_uq').on(t.sku),
     index('supply_variants_product_idx').on(t.productId),
+    /** Recherche par référence (ILIKE) indexée par trigrammes (L8). */
+    index('supply_variants_sku_trgm').using('gin', t.sku.op('gin_trgm_ops')),
     check('supply_variants_stock_nonneg', sql`${t.stock} >= 0`),
     check('supply_variants_price_pos', sql`${t.priceCents} > 0`),
   ],

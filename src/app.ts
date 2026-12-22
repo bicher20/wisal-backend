@@ -56,6 +56,7 @@ import { adminDemoRouter } from './modules/demo/demo.routes.js';
 import { revalidateOnWrite, RUBRIC_WRITE_TAGS } from './shared/revalidate.js';
 import { adminAccountsRouter, adminJournalRouter, adminOpsRouter } from './modules/admin-content/admin-ops.routes.js';
 import { requireTermsForWrites } from './shared/middlewares/terms.js';
+import { searchRouter } from './modules/search/search.routes.js';
 
 export function createApp() {
   const app = express();
@@ -130,6 +131,7 @@ export function createApp() {
   api.use('/admin/settings', adminSettingsRouter);
   api.use('/admin/moderation', moderationRouter);
   api.use('/immo', immoRouter);
+  api.use('/search', searchRouter);
   api.use('/favorites', favoritesRouter);
   api.use('/transfer', transferRouter);
   api.use('/admin/transfer', adminTransferRouter);

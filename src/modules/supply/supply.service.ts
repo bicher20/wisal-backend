@@ -42,6 +42,7 @@ import type { z } from 'zod';
 import type { catalogQuery, checkoutSchema } from './supply.schema.js';
 import { fmt } from '../../shared/utils/message.js';
 import { resolveCatalogSlug } from '../taxonomy/catalog.js';
+import { containsText, likeEscape } from '../search/search.sql.js';
 
 export type Product = typeof supplyProducts.$inferSelect;
 export type Variant = typeof supplyVariants.$inferSelect;
@@ -159,8 +160,10 @@ function card(p: Product, ctx: CardCtx) {
 export async function searchCatalog(db: Db, q: z.infer<typeof catalogQuery>) {
   const conds: (SQL | undefined)[] = [eq(supplyProducts.status, 'active')];
   if (q.q) {
-    const like = `%${q.q.replace(/[%_\\]/g, (m) => `\\${m}`)}%`;
-    conds.push(or(ilike(supplyProducts.name, like), ilike(supplyProducts.brand, like), sql`exists (select 1 from ${supplyVariants} v where v.product_id = ${supplyProducts.id} and v.sku ilike ${like})`));
+    // Recherche L8 : nom et marque sans accents (index trigramme) ; référence (SKU) par ILIKE indexé, évaluée une seule fois
+    // (sous-requête non corrélée) pour que les deux index se combinent (BitmapOr).
+    const like = `%${likeEscape(q.q)}%`;
+    conds.push(or(containsText(supplyProducts.searchText, q.q), sql`${supplyProducts.id} = any(array(select v.product_id from ${supplyVariants} v where v.sku ilike ${like}))`));
   }
   if (q.categorie) {
     // Une ancienne adresse de catégorie fusionnée mène à la catégorie de destination (#50)
