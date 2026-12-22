@@ -42,4 +42,4 @@ Nouvelles relations dans `authz/model.fga` : `can_supervise_lab`, `can_supervise
 
 1. ICE d'ALL MEDICAL à renseigner dans l'admin (Supply > Livraison, vendeur et TVA). TVA : 20 % confirmé.
 2. Prix des formules « À la une » (7 et 30 jours prévues, prix à fixer) et des packs de crédits.
-3. Formations : Wisal encaisse pour le compte de l'organisme — modalités de reversement et de remboursement (aujourd'hui manuels) à contractualiser.
+3. ~~Formations : modalités avec les organismes~~ — réglé le 21/12/2026 : gestion interne de la société, hors plateforme (décision de Marouane).

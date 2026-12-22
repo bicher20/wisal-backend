@@ -53,7 +53,7 @@ dans l'admin (« rien en dur »), en gardant le quota gratuit de Resend (100 e-m
 | Newsletter mensuelle | le 1er du mois : brouillon (articles, nouvelles annonces, formations) ; envoi après validation, en mode Pro | e-mail | marketing | jour, éléments par section, texte du brouillon |
 | Pré-tri des annonces | annonce en attente (nouvelle ou modifiée) : doublon, coordonnées dans le texte, mots interdits → score, file de modération triée par score, alerte à partir de 60 | centre | — | liste de mots interdits, seuil d'alerte, période des doublons |
 | Vérifications en attente | structures, praticiens, fiches pros en attente depuis 48 h (une fois par jour) | centre | — | délai, canal |
-| Comptes inactifs (loi 09-08) | aucune connexion depuis 24 mois → avertissement ; anonymisation 30 jours après sans reconnexion | e-mail | business | **désactivé par défaut** ; délais, nombre max par jour |
+| Comptes inactifs (loi 09-08) | aucune connexion depuis 24 mois → avertissement ; anonymisation 30 jours après sans reconnexion | e-mail | business | **actif depuis le 21/12/2026** (24 mois + 30 j) ; délais, nombre max par jour |
 | Rapport hebdomadaire | lundi 8 h : inscriptions, leads, leads gagnés, commandes, paiements, conversions, e-mails (vs semaine précédente) | e-mail + centre | — | canal, destinataires (Paramètres → Notifications → Rapport hebdomadaire) |
 | Contrôle des sauvegardes | chaque jour : témoin `/sauvegardes/.derniere-reussite` plus vieux que 26 h ou absent | e-mail + centre | — | âge max ; destinataires « Alertes de sauvegarde » |
 | Fichiers orphelins | lundi : fichiers stockés de plus de 7 jours dont aucun identifiant n'apparaît en base (journaux exclus) | centre | — | **rapport seulement par défaut** ; mode quarantaine (`storage/quarantaine/<date>`) puis suppression après 30 jours |
@@ -103,8 +103,8 @@ Modération : `GET /api/admin/moderation/listings` renvoie `prescreen: { score, 
   catégorie × canal ; lien « Préférences de notification » de chaque e-mail mis à jour.
 - Engagement : cloche d'abord, e-mail seulement en mode Pro (décision du 18/12) ; l'écran admin montre « e-mail coupé
   (offre gratuite) » sur ces règles.
-- Comptes inactifs : **désactivé par défaut**, 24 mois + 30 jours de préavis (proposition prudente) ; à faire valider par
-  le conseil juridique (loi 09-08, durée de conservation à déclarer à la CNDP). Les comptes propriétaires d'une structure
+- Comptes inactifs : **actif depuis le 21/12/2026** (durées validées par le client, inscrites dans la politique de
+  confidentialité), 24 mois + 30 jours de préavis (loi 09-08, durée à déclarer à la CNDP). Les comptes propriétaires d'une structure
   avec d'autres membres ne sont pas anonymisés (laissés à l'équipe).
 - Fichiers orphelins : rapport seulement par défaut ; un fichier dont le chemin ne contient aucun identifiant n'est jamais
   considéré orphelin ; une mention dans un journal (e-mails, audit, automatisations) ne compte pas comme référence.
@@ -113,6 +113,6 @@ Modération : `GET /api/admin/moderation/listings` renvoie `prescreen: { score, 
 
 ## 5. Questions
 
-- Comptes inactifs : durée d'inactivité et préavis à confirmer par le conseil juridique avant activation.
+- Comptes inactifs : durées validées et automatisation activée le 21/12/2026 (voir docs/legal/NOTE-VALIDATION.md).
 - Les cessions (Transfer) n'ont pas encore d'écran « mes demandes d'accès » côté site : les notifications de demande
   d'accès mènent à `/espace/annonces?annonce=<id>` en attendant.

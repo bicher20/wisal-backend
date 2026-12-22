@@ -33,7 +33,7 @@ describe('journal de tous les e-mails', () => {
     await sendMail(mail());
     const ack = await lastRow();
     expect(ack).toMatchObject({ template: 'lead_ack', priority: 'business', status: 'sent' });
-    expect(ack.payload?.html).toContain('Édité par ALL MEDICAL SARL AU');
+    expect(ack.payload?.html).toContain('Édité par ALL MEDICAL, société');
     const usage = await db.select().from(emailUsage);
     expect(usage.find((u) => u.kind === 'day')?.count).toBe(2);
   });
@@ -311,7 +311,7 @@ describe('écran admin « E-mails »', () => {
     const sent = devOutbox.find((m) => m.to === 'nouveau@exemple.ma')!;
     expect(sent.html).toContain('cid:wisal-logo');
     expect(sent.html).toContain('class="code"');
-    expect(sent.html).toContain('Édité par ALL MEDICAL SARL AU');
+    expect(sent.html).toContain('Édité par ALL MEDICAL, société');
     expect(sent.attachments?.[0]?.contentId).toBe('wisal-logo');
   });
 });

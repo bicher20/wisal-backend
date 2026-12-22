@@ -1,7 +1,7 @@
 import { and, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/db/client.js';
-import { cmsPages } from '../src/db/schema.js';
+import { cmsPages, cmsPageVersions } from '../src/db/schema.js';
 import { sitemapEntries } from '../src/modules/cms/cms.service.js';
 import { LEGAL_AR } from '../src/modules/cms/legal/ar.js';
 import { LEGAL_FR } from '../src/modules/cms/legal/fr.js';
@@ -69,59 +69,64 @@ describe('CMS multilingue (fr, ar, en)', () => {
   });
 });
 
-describe('projets de textes légaux', () => {
-  it('amorce les 5 textes en français et en arabe, en brouillon, sans jamais écraser une page existante', async () => {
+describe('textes légaux définitifs (v1 du 21/12/2026)', () => {
+  it('seed:legal publie les 5 textes FR + AR sans bandeau ni repère, et n’écrase jamais une page validée par l’équipe', async () => {
     const first = await seedLegalDrafts(db);
     expect(first.created).toHaveLength(10);
     const rows = await db.select().from(cmsPages).where(eq(cmsPages.type, 'legal'));
     expect(rows).toHaveLength(10);
-    expect(rows.every((r) => r.status === 'draft')).toBe(true);
+    expect(rows.every((r) => r.status === 'published')).toBe(true);
     expect(new Set(rows.map((r) => r.slug))).toEqual(new Set(LEGAL_SLUGS));
+    const { a: visitor } = await agent();
+    for (const slug of LEGAL_SLUGS) {
+      for (const q of ['', '?locale=ar']) {
+        const r = await visitor.get(`/api/cms/pages/legal/${slug}${q}`);
+        expect(r.status, slug + q).toBe(200);
+        const body = JSON.stringify(r.body);
+        expect(body).not.toMatch(/provisoire|Projet préliminaire|نسخة مؤقتة|مشروع أولي|À COMPLÉTER|À VALIDER|SI APPLICABLE|يُستكمل|\{\{/);
+      }
+    }
+    const paths = (await sitemapEntries(db)).map((e) => e.path);
+    expect(paths).toEqual(expect.arrayContaining(['/conditions', '/cgv', '/ar/conditions']));
 
     // Une correction de l'équipe n'est pas écrasée par une nouvelle exécution
     await db.update(cmsPages).set({ title: 'Titre corrigé' }).where(and(eq(cmsPages.slug, 'cgv'), eq(cmsPages.locale, 'fr')));
     const again = await seedLegalDrafts(db);
     expect(again.created).toHaveLength(0);
+    expect(again.upgraded).toHaveLength(0);
     expect(again.skipped).toHaveLength(10);
     const [cgv] = await db.select().from(cmsPages).where(and(eq(cmsPages.slug, 'cgv'), eq(cmsPages.locale, 'fr')));
     expect(cgv!.title).toBe('Titre corrigé');
-
-    // Invisibles du public tant qu'ils ne sont pas publiés
-    const { a: visitor } = await agent();
-    for (const slug of LEGAL_SLUGS) {
-      expect((await visitor.get(`/api/cms/pages/legal/${slug}`)).status).toBe(404);
-      expect((await visitor.get(`/api/cms/pages/legal/${slug}?locale=ar`)).status).toBe(404);
-    }
   });
 
-  it('parcours-04 / tech-03 : seed:legal publie les 5 textes FR + AR en version provisoire « en cours de validation juridique »', async () => {
-    const r = await seedLegalDrafts(db, { publish: true });
+  it('une page encore marquée « version provisoire » (19/12) est mise à niveau en nouvelle version, l’ancienne gardée dans l’historique', async () => {
+    const legacy = '<blockquote><p><strong>Version provisoire — en cours de validation juridique.</strong> Ce texte s’applique en attendant sa version définitive, actuellement relue par un conseil juridique ; il pourra être modifié. Toute modification importante vous sera signalée.</p></blockquote>';
+    const [p] = await db.insert(cmsPages).values({ type: 'legal', slug: 'conditions', locale: 'fr', title: 'CGU', blocks: [{ type: 'rich_text', html: legacy }, { type: 'rich_text', html: '<p>Ancien texte</p>' }], seo: {}, status: 'published', publishedAt: new Date(), version: 3 }).returning();
+    const r = await seedLegalDrafts(db);
+    expect(r.upgraded).toEqual(['fr/conditions']);
+    expect(r.created).toHaveLength(9);
+    const [after] = await db.select().from(cmsPages).where(eq(cmsPages.id, p!.id));
+    expect(after!.version).toBe(4);
+    expect(after!.status).toBe('published');
+    expect(JSON.stringify(after!.blocks)).not.toContain('Version provisoire');
+    expect(JSON.stringify(after!.blocks)).toContain('Acceptation et preuve');
+    const versions = await db.select().from(cmsPageVersions).where(eq(cmsPageVersions.pageId, p!.id));
+    expect(versions.map((v) => v.version)).toContain(4);
+  });
+
+  it('brouillon (--brouillon) : pages créées non publiées, invisibles du public', async () => {
+    const r = await seedLegalDrafts(db, { publish: false });
     expect(r.created).toHaveLength(10);
     const { a: visitor } = await agent();
-    for (const slug of ['conditions', 'confidentialite', 'cgv', 'mentions-legales', 'cookies']) {
-      const fr = await visitor.get(`/api/cms/pages/legal/${slug}`);
-      expect(fr.status, slug).toBe(200);
-      expect(JSON.stringify(fr.body)).toContain('en cours de validation juridique');
-      expect(JSON.stringify(fr.body)).not.toContain('Projet préliminaire');
-      const ar = await visitor.get(`/api/cms/pages/legal/${slug}?locale=ar`);
-      expect(ar.status, `ar/${slug}`).toBe(200);
-      expect(JSON.stringify(ar.body)).toContain('قيد المصادقة القانونية');
-    }
-    // Les pages publiées entrent dans le plan du site
-    const paths = (await sitemapEntries(db)).map((e) => e.path);
-    expect(paths).toEqual(expect.arrayContaining(['/conditions', '/cgv', '/ar/conditions']));
-    // Une page corrigée par l'équipe n'est jamais écrasée
-    expect((await seedLegalDrafts(db, { publish: true })).created).toHaveLength(0);
+    for (const slug of LEGAL_SLUGS) expect((await visitor.get(`/api/cms/pages/legal/${slug}`)).status).toBe(404);
   });
 
-  it('chaque projet porte le bandeau « projet préliminaire » et n’invente aucun identifiant légal', () => {
-    for (const [locale, drafts] of [['fr', LEGAL_FR], ['ar', LEGAL_AR]] as const) {
+  it('aucun identifiant légal écrit en dur : la société et le contact passent par les jetons des réglages', () => {
+    for (const drafts of [LEGAL_FR, LEGAL_AR]) {
       expect(drafts.map((d) => d.slug).sort()).toEqual([...LEGAL_SLUGS].sort());
       for (const d of drafts) {
-        // Aucun numéro accolé à RC / ICE / IF / CNDP : seulement des repères à compléter
-        expect(d.html).not.toMatch(/\b(RC|ICE|IF|CNDP)\b[^<[]{0,40}\d{3,}/);
-        // Chaque projet signale ce qui reste à compléter ou à faire valider
-        expect(d.html).toMatch(locale === 'fr' ? /\[(À COMPLÉTER|À VALIDER|SI APPLICABLE)/ : /\[(يُستكمل|يصادق|عند الاقتضاء)/);
+        expect(d.html).not.toMatch(/39985|100 000|Chbiki|661|ALL MEDICAL|contact@|donnees@/);
+        expect(d.html).toContain('{{');
       }
     }
   });
