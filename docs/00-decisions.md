@@ -574,6 +574,17 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - `e2e/seed-supply.mts` idempotent et **non destructif** (l'ancienne version vidait la vue `supply_categories`, donc des
   termes de taxonomie).
 
+## 22/12/2026 — Dépôts publics (Marouane) et audit V4
+- **Les quatre dépôts (`wisal-backend`, `wisal-front`, `wisal-admin`, `wisal-deploy`) sont publics, volontairement**
+  (confirmé par Marouane le 22/12/2026). Remplace la mention « trois dépôts privés » du 17/12. Conséquences :
+  aucun secret ni donnée réelle dans un dépôt (déjà la règle ; historique complet contrôlé le 22/12, aucun secret
+  trouvé) ; minutes GitHub Actions gratuites sur les runners standard ; le runner auto-hébergé n'est plus utile et
+  GitHub le déconseille sur un dépôt public ; détection de secrets et de dépendances vulnérables à ajouter en CI
+  (gitleaks, osv-scanner : roadmap L2). **Reste à décider par ALL MEDICAL** : le texte de `wisal-deploy/LICENSE`
+  (« propriétaire et confidentiel ») et des en-têtes de licence des dépôts publics.
+- Audit du code des quatre dépôts, registre open source et roadmap : `WISAL_PROJECT_AUDIT.md`,
+  `OPEN_SOURCE_REGISTER.md`, `ROADMAP.md`.
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.
