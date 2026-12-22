@@ -45,13 +45,11 @@ export const defaultProbes: HealthProbes = {
 
 export type HealthOptions = { probes?: HealthProbes; timeoutMs?: number; outboxMaxLagS?: number };
 
-class CheckTimeout extends Error {}
-
 /** Rejette si la promesse ne se résout pas dans le délai (la requête sous-jacente n'est pas annulée, seulement ignorée). */
 export function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => reject(new CheckTimeout(`délai de ${ms} ms dépassé`)), ms);
+    timer = setTimeout(() => reject(new Error(`délai de ${ms} ms dépassé`)), ms);
   });
   return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
 }
