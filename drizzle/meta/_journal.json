@@ -407,6 +407,13 @@
       "when": 1797953626238,
       "tag": "0057_sous_titres_videos",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1797954889882,
+      "tag": "0058_variantes_images",
+      "breakpoints": true
     }
   ]
 }

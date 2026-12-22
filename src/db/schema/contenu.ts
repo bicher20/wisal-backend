@@ -60,6 +60,8 @@ export const mediaAssets = pgTable(
     durationS: integer('duration_s'),
     /** Incrémentée à chaque remplacement du fichier : l'adresse change (?v=), les caches se mettent à jour. */
     version: integer('version').notNull().default(1),
+    /** Image : variantes de largeur écrites (22/12/2026, voir listing_photos.variants). Null : image antérieure ou vidéo. */
+    variants: jsonb('variants').$type<{ widths: number[]; avif: boolean }>(),
     /** Sous-titres WebVTT d'une vidéo (`<clé>.vtt`) : version du fichier, null = aucun sous-titre. */
     captionsVersion: integer('captions_version'),
     /** Provenance : « ia » = image générée puis validée par un membre de l'équipe (studio visuel). */

@@ -45,6 +45,7 @@ import { requestSiteRevalidation } from '../../shared/revalidate.js';
 import { storage } from '../../shared/storage/storage.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
+import { imageFileKeys } from '../uploads/images.js';
 
 import { EXAMPLE_EMAIL_DOMAIN } from '../../shared/example-data.js';
 export { EXAMPLE_EMAIL_DOMAIN };
@@ -132,7 +133,8 @@ export async function purgeExamples(db: Db, opts: { actorId?: string | null; ip?
   const before = await exampleCounts(db);
   const files: { visibility: 'public' | 'private'; key: string }[] = [];
   const docKeys: string[] = [];
-  const img = (keys: (string | null)[]) => keys.forEach((k) => k && files.push({ visibility: 'public', key: `${k}-lg.webp` }, { visibility: 'public', key: `${k}-sm.webp` }));
+  // Grande taille, vignette et variantes de largeur éventuelles (WebP, AVIF)
+  const img = (keys: (string | null)[]) => keys.forEach((k) => k && files.push(...imageFileKeys(k).map((key) => ({ visibility: 'public' as const, key }))));
   const tags = new Set<string>(['sitemap', 'immo-listings', 'transfer-listings', 'career-jobs', 'equip-products', 'academy-courses', 'campus-events', 'lab-directory', 'designbuild-pros', 'designbuild-inspirations', 'supply-products', 'supply-meta', 'media-articles', 'media-categories', 'cms-guide', 'cms-article']);
 
   await db.transaction(async (tx) => {

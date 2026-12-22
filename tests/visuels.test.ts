@@ -225,6 +225,11 @@ describe('studio visuel : API', () => {
     expect(m!.parametres).toMatchObject({ modelePrompt: 'salle-soins@1', variante: 2 });
     expect(m!.droits).toContain('Image générée par IA');
     expect(await storage.exists('public', `${m!.key}-lg.webp`)).toBe(true);
+    // Variantes de largeur (L-IMG-VARIANTES) : même pipeline que la médiathèque (uploadAsset → processImage)
+    expect(m!.variants).toMatchObject({ avif: true });
+    expect(await storage.exists('public', `${m!.key}-lg.avif`)).toBe(true);
+    for (const w of m!.variants!.widths) expect(await storage.exists('public', `${m!.key}-w${w}.webp`)).toBe(true);
+    expect(v.body.media.variants.at(-1)).toMatchObject({ type: 'image/webp', url: v.body.media.large });
     const fiche = garder(await ed.get(`/api/admin/mediatheque/${m!.id}`));
     expect(fiche.body.origine).toBe('ia');
     // Un média envoyé à la main reste « televerse »
