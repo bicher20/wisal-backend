@@ -165,6 +165,38 @@ export const SETTINGS = {
     } as { days: Partial<Record<'1' | '2' | '3' | '4' | '5' | '6' | '7', [number, number]>>; holidays: string[]; timeZone: string },
   },
   /**
+   * Délai de première réponse (décision du 22/12/2026) : heures ouvrées qui servent à MESURER la promesse « Réponse sous
+   * 2 h ouvrées » de l'accueil, et objectif en minutes ouvrées. Distinctes des heures du SLA (`leads.businessHours`,
+   * samedi matin compris) : par défaut du lundi au vendredi, 9 h à 18 h, heure du Maroc ; soirs, week-ends et jours
+   * fériés ne comptent pas. Changer ce réglage recalcule tous les délais (rien n'est figé en base).
+   */
+  'leads.responseHours': {
+    schema: z.object({
+      days: z
+        .partialRecord(z.enum(['1', '2', '3', '4', '5', '6', '7']), z.tuple([z.number().min(0).max(24), z.number().min(0).max(24)]).refine(([a, b]) => b > a))
+        .refine((d) => Object.keys(d).length > 0),
+      holidays: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).max(100),
+      timeZone: z.string().refine((tz) => {
+        try {
+          new Intl.DateTimeFormat('fr', { timeZone: tz });
+          return true;
+        } catch {
+          return false;
+        }
+      }),
+      targetMinutes: z.number().int().min(5).max(10_080),
+    }),
+    default: {
+      days: { '1': [9, 18], '2': [9, 18], '3': [9, 18], '4': [9, 18], '5': [9, 18] },
+      holidays: [
+        '2027-01-01', '2027-01-11', '2027-01-14', '2027-05-01', '2027-07-30', '2027-08-14',
+        '2027-08-20', '2027-08-21', '2027-11-06', '2027-11-18',
+      ],
+      timeZone: 'Africa/Casablanca',
+      targetMinutes: 120,
+    } as { days: Partial<Record<'1' | '2' | '3' | '4' | '5' | '6' | '7', [number, number]>>; holidays: string[]; timeZone: string; targetMinutes: number },
+  },
+  /**
    * Ancien réglage unique des adresses de l'équipe (remplacé par « notifications.team »).
    * Conservé en lecture : tant que « notifications.team » n'est pas enregistré, ses adresses servent aux 4 catégories.
    */
@@ -435,6 +467,35 @@ export const SETTINGS = {
    * (modification et suppression refusées par la base en dehors de cette purge).
    */
   'audit.retentionMonths': { schema: z.number().int().min(12).max(120), default: 60 },
+  /**
+   * Studio visuel (lot L-MEDIA) : budget mensuel de génération d'images et coût estimé d'une image par fournisseur, dans la
+   * devise du fournisseur. Aucun prix supposé : le coût OpenAI est vide tant que l'équipe ne l'a pas saisi d'après la grille
+   * du jour, et toute génération OpenAI est alors refusée. Au-delà du plafond du mois, refus net.
+   */
+  'visuels.budget': {
+    schema: z.object({
+      plafondMensuel: z.number().min(0).max(100_000),
+      devise: z.string().trim().min(1).max(10),
+      coutParImage: z.object({
+        factice: z.number().min(0).max(100),
+        sdcpp: z.number().min(0).max(100),
+        openai: z.number().min(0).max(100).nullable(),
+      }),
+    }),
+    default: { plafondMensuel: 0, devise: 'USD', coutParImage: { factice: 0, sdcpp: 0, openai: null } } as {
+      plafondMensuel: number;
+      devise: string;
+      coutParImage: { factice: number; sdcpp: number; openai: number | null };
+    },
+  },
+  /**
+   * Studio visuel : termes refusés dans les précisions et le prompt final (sans accents ni casse). Une image générée
+   * n'illustre jamais un patient, un avant/après, une marque ou un logo, un témoignage ni une certification.
+   */
+  'visuels.termesInterdits': {
+    schema: z.array(z.string().trim().min(2).max(40)).max(200),
+    default: ['patient', 'patiente', 'avant/après', 'avant-après', 'avant après', 'before/after', 'logo', 'marque', 'témoignage', 'certification', 'certifié', 'radiographie', 'prestataire'],
+  },
   /**
    * Mesure d'audience (Umami auto-hébergé, sans cookie) et Search Console — écran Statistiques → Réglages.
    * disabledEvents : événements du plan de marquage coupés (docs/rubriques/statistiques.md) ; hosts : domaines du site
