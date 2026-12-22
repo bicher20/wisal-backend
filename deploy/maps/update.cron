@@ -1,4 +1,0 @@
-# Mise à jour mensuelle de la carte du Maroc (le 3 de chaque mois à 04:15 UTC, hors des sauvegardes de 03:30).
-# Installation (compte wisal) : crontab -e puis coller la ligne ci-dessous.
-# En cas d'échec : code de sortie non nul, la version précédente reste servie ; détails dans /srv/wisal/maps/logs/.
-15 4 3 * * cd /opt/wisal/wisal-backend/deploy/maps && ./build-morocco.sh >> /srv/wisal/maps/logs/cron.log 2>&1 || echo "$(date -u +\%FT\%TZ) ÉCHEC mise à jour carte" >> /srv/wisal/maps/logs/ECHECS.log

@@ -20,8 +20,8 @@
 - Variables : `GEOCODER_PROVIDER` (photon | maptiler | none), `PHOTON_URL`, `GEOCODER_TIMEOUT_MS`, `GEOCODER_CACHE_TTL_S`, `GEOCODER_LANGUAGES`.
 
 ### Déploiement
-- Service `photon` dans `deploy/docker-compose.yml` (profil `geocoding`, **aucun port publié**, volume `photondata`, healthcheck `/status`, limite mémoire réglable). Image construite depuis le jar officiel (aucune image Docker officielle n'existe), version épinglée `PHOTON_VERSION=1.3.0`.
-- Procédure d'import, de mesure, de mise à jour mensuelle et de validation : `deploy/photon/README.md`.
+- Service `photon` dans `docker-compose.yml` (à l'époque dans `deploy/` ; aujourd'hui dépôt wisal-deploy, `dokploy/docker-compose.yml`, profil `secours`) (profil `geocoding`, **aucun port publié**, volume `photondata`, healthcheck `/status`, limite mémoire réglable). Image construite depuis le jar officiel (aucune image Docker officielle n'existe), version épinglée `PHOTON_VERSION=1.3.0`.
+- Procédure d'import, de mesure, de mise à jour mensuelle et de validation : `photon/README.md` du dépôt wisal-deploy.
 
 ### Site (`wisal-front/src/components/geo/`, `src/lib/geo/`)
 - `LocationPicker` : ville → quartier (liste issue de l'API des quartiers PostGIS quand elle existera, sinon saisie libre — drapeau `neighborhoodsEndpoint`) → adresse en autocomplétion (attente 250 ms, annulation des requêtes dépassées, 3 caractères minimum, combobox accessible au clavier) → **repère déplaçable sur la carte** → bouton explicite « Confirmer la position ». Les coordonnées ne sont transmises au formulaire qu'après confirmation ; le placement manuel reste toujours possible, même si la recherche d'adresse échoue.

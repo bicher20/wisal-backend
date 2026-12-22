@@ -16,6 +16,17 @@ const teamCategorySchema = z.object({
     .transform((list) => [...new Set(list)]),
 });
 
+/** Texte en français et en arabe (pages légales arabes). */
+const bilingual = (max: number) => z.object({ fr: z.string().trim().min(1).max(max), ar: z.string().trim().min(1).max(max) });
+/** Numéro international : « + », chiffres, espaces, points ou tirets ; 8 à 15 chiffres. */
+const phoneSchema = z
+  .string()
+  .trim()
+  .regex(/^\+?[0-9 .-]{8,24}$/, 'Numéro au format international, par exemple +212 6 61 94 31 27.')
+  .refine((v) => /^\d{8,15}$/.test(v.replace(/\D/g, '')), 'Numéro au format international, par exemple +212 6 61 94 31 27.');
+/** Préfixe d'adresse du site (« / », « /supply », « /espace/commandes »). */
+const pathPrefix = z.string().trim().regex(/^\/[a-z0-9\-/]{0,80}$/, 'Adresse commençant par « / » (minuscules, chiffres, tirets).');
+
 export const SETTINGS = {
   /**
    * Plafonds d'envoi d'e-mails (offre gratuite Resend : 100/jour, 3 000/mois).
@@ -144,7 +155,8 @@ export const SETTINGS = {
       timeZone: z.string(),
     }),
     default: {
-      days: { '1': [9, 18], '2': [9, 18], '3': [9, 18], '4': [9, 18], '5': [9, 18], '6': [9, 13] },
+      // Décision du 21/12/2026 (Marouane) : l'équipe travaille 7 j/7, de 9 h à 19 h (heures modifiables dans l'admin)
+      days: { '1': [9, 19], '2': [9, 19], '3': [9, 19], '4': [9, 19], '5': [9, 19], '6': [9, 19], '7': [9, 19] },
       holidays: [
         '2027-01-01', '2027-01-11', '2027-01-14', '2027-05-01', '2027-07-30', '2027-08-14',
         '2027-08-20', '2027-08-21', '2027-11-06', '2027-11-18',
@@ -221,11 +233,12 @@ export const SETTINGS = {
   },
   /**
    * Supply : identité du vendeur affichée sur la boutique, les reçus et les devis.
-   * Par défaut ALL MEDICAL SARL AU (éditeur de Wisal.ma, RC Meknès 39985) ; l'ICE est à compléter dans l'admin.
+   * Champs vides (défaut, décision du 21/12/2026) : mentions légales, e-mail et téléphone repris de l'identité de la
+   * société (`company.identity`, ICE et IF seulement s'ils sont renseignés) et du contact public (`contact.public`).
    */
   'supply.seller': {
     schema: z.object({ name: z.string().min(2).max(120), legalMentions: z.string().max(500), contactEmail: z.string().max(200), contactPhone: z.string().max(40) }),
-    default: { name: 'ALL MEDICAL SARL AU', legalMentions: 'RC Meknès 39985 · Siège : Meknès · ICE : [à compléter]', contactEmail: '', contactPhone: '' },
+    default: { name: 'ALL MEDICAL SARL AU', legalMentions: '', contactEmail: '', contactPhone: '' },
   },
   /** Supply : TVA. Prix saisis TTC ; taux par défaut des nouveaux produits et taux appliqué aux frais de livraison (points de base). */
   'supply.vat': {
@@ -247,7 +260,89 @@ export const SETTINGS = {
    * la politique de confidentialité à chaque client à sa prochaine visite de l'espace. À ne changer que pour une
    * modification importante des textes (une correction de forme ne demande pas de nouvelle acceptation).
    */
-  'legal.termsVersion': { schema: z.string().trim().regex(/^[A-Za-z0-9._-]{1,20}$/, 'Lettres, chiffres, point, tiret (20 caractères au plus).'), default: '1' },
+  'legal.termsVersion': { schema: z.string().trim().regex(/^[A-Za-z0-9._-]{1,20}$/, 'Lettres, chiffres, point, tiret (20 caractères au plus).'), default: 'v1' },
+  /**
+   * Identité légale de l'éditeur (décision du 21/12/2026) : mentions légales, CGU, CGV, confidentialité (jetons
+   * {{societe.*}} des pages légales), pied des e-mails, reçus et devis PDF. ICE et IF vides = ligne non affichée.
+   * Jamais de numéro de CIN ni de date de naissance du gérant (extrait du RC) : aucun champ prévu pour cela.
+   */
+  'company.identity': {
+    schema: z.object({
+      name: z.string().trim().min(2).max(120),
+      legalForm: bilingual(160),
+      capitalMad: z.number().int().min(0).max(1_000_000_000_000),
+      rcNumber: z.string().trim().max(40),
+      rcCity: bilingual(80),
+      rcCourt: bilingual(160),
+      address: bilingual(250),
+      publicationDirector: bilingual(160),
+      ice: z.string().trim().regex(/^(\d{15})?$/, 'ICE : 15 chiffres (laisser vide s’il n’est pas encore connu).'),
+      taxId: z.string().trim().regex(/^(\d{4,12})?$/, 'IF : chiffres uniquement (laisser vide s’il n’est pas encore connu).'),
+    }),
+    default: {
+      name: 'ALL MEDICAL',
+      legalForm: { fr: 'société à responsabilité limitée à associé unique (SARL AU)', ar: 'شركة ذات مسؤولية محدودة ذات شريك وحيد' },
+      capitalMad: 100_000,
+      rcNumber: '39985',
+      rcCity: { fr: 'Meknès', ar: 'مكناس' },
+      rcCourt: { fr: 'Tribunal de première instance de Meknès', ar: 'المحكمة الابتدائية بمكناس' },
+      address: { fr: 'Rue 13 n° C4, Hay Moulay Ismail RCD, Meknès, Maroc', ar: 'زنقة 13 رقم C4، حي مولاي إسماعيل RCD، مكناس، المغرب' },
+      publicationDirector: { fr: 'M. Mouhsine Chbiki, gérant', ar: 'السيد محسن شبيكي، المسير' },
+      ice: '',
+      taxId: '',
+    },
+  },
+  /**
+   * Contact public de l'équipe Wisal (décision du 21/12/2026) : téléphone (aussi WhatsApp), e-mails et horaires affichés
+   * sur le site, dans les textes légaux (jetons {{contact.*}}), sur les reçus et dans les mentions de paiement.
+   */
+  'contact.public': {
+    schema: z.object({
+      phone: phoneSchema,
+      email: z.string().trim().toLowerCase().pipe(z.email({ message: 'Adresse e-mail invalide.' })),
+      privacyEmail: z.string().trim().toLowerCase().pipe(z.email({ message: 'Adresse e-mail invalide.' })),
+      hours: bilingual(80),
+    }),
+    default: {
+      phone: '+212 6 61 94 31 27',
+      email: 'contact@wisal.ma',
+      privacyEmail: 'donnees@wisal.ma',
+      hours: { fr: '7 j/7, 9 h – 19 h', ar: 'طيلة أيام الأسبوع، من 9 صباحاً إلى 7 مساءً' },
+    },
+  },
+  /**
+   * Bouton WhatsApp flottant du site et bouton « paiement via WhatsApp » (décision du 21/12/2026) : simple lien wa.me
+   * (aucun script tiers, aucun cookie). Messages préremplis par contexte : page ({lien}), annonce ({titre}, {lien}), commande ({reference}), paiement ({titre} = ce qui est réglé).
+   * Pages : préfixes d'adresses où le bouton s'affiche (« / » = tout le site) puis préfixes exclus.
+   */
+  'whatsapp.widget': {
+    schema: z.object({
+      enabled: z.boolean(),
+      number: phoneSchema,
+      messages: z.object({
+        page: z.string().trim().min(2).max(300),
+        listing: z.string().trim().min(2).max(300),
+        order: z.string().trim().min(2).max(300),
+        payment: z.string().trim().min(2).max(300),
+      }),
+      include: z.array(pathPrefix).min(1).max(30),
+      exclude: z.array(pathPrefix).max(30),
+      paymentButton: z.boolean(),
+    }),
+    default: {
+      enabled: true,
+      number: '+212 6 61 94 31 27',
+      messages: {
+        page: 'Bonjour Wisal.ma, j’ai une question ({lien}).',
+        listing: 'Bonjour Wisal.ma, je vous contacte au sujet de « {titre} » : {lien}',
+        order: 'Bonjour Wisal.ma, j’ai une question sur ma commande {reference}.',
+        payment: 'Bonjour Wisal.ma, je souhaite régler {titre} : pouvez-vous m’envoyer les coordonnées bancaires ou répondre à ma question sur le paiement ?',
+      },
+      include: ['/'],
+      exclude: ['/connexion', '/inscription', '/mot-de-passe-oublie', '/conditions/accepter', '/apercu'],
+      paymentButton: true,
+    },
+  },
   /** Paiements en ligne : délai avant qu'un paiement non abouti soit considéré abandonné (stock rendu). */
   /**
    * Journal des e-mails (tech-07, loi 09-08) : durée de conservation des lignes (adresse, objet, statut), en mois.
@@ -325,7 +420,8 @@ export const SETTINGS = {
       tempHours: z.number().int().min(1).max(168),
       unusedMediaDays: z.number().int().min(0).max(365),
     }),
-    default: { cvApplicationMonths: 0, tempHours: 24, unusedMediaDays: 0 },
+    // Décision du 21/12/2026 : candidatures et CV effacés 24 mois sans nouvelle (usage des référentiels de recrutement)
+    default: { cvApplicationMonths: 24, tempHours: 24, unusedMediaDays: 0 },
   },
   /**
    * Corbeille commune (#66) : nombre de jours pendant lesquels un contenu supprimé reste restaurable avant d'être
@@ -339,6 +435,49 @@ export const SETTINGS = {
    * (modification et suppression refusées par la base en dehors de cette purge).
    */
   'audit.retentionMonths': { schema: z.number().int().min(12).max(120), default: 60 },
+  /**
+   * Mesure d'audience (Umami auto-hébergé, sans cookie) et Search Console — écran Statistiques → Réglages.
+   * disabledEvents : événements du plan de marquage coupés (docs/rubriques/statistiques.md) ; hosts : domaines du site
+   * dont les pages sont mesurées (les autres sont ignorées : recette, copies) ; retentionMonths : purge des données
+   * Umami plus anciennes ; searchConsole.siteUrl : propriété Search Console (« sc-domain:wisal.ma » ou une URL).
+   */
+  'stats.tracking': {
+    schema: z.strictObject({
+      enabled: z.boolean(),
+      pageviews: z.boolean(),
+      webVitals: z.boolean(),
+      /** Part des visites dont les Core Web Vitals sont mesurés (%). */
+      webVitalsSamplePct: z.number().int().min(0).max(100),
+      respectDoNotTrack: z.boolean(),
+      excludeStaff: z.boolean(),
+      excludeExamples: z.boolean(),
+      disabledEvents: z.array(z.string().regex(/^[a-z_]{2,40}$/)).max(50).transform((l) => [...new Set(l)]),
+      hosts: z.array(z.string().trim().toLowerCase().regex(/^[a-z0-9.-]{3,100}$/)).min(1).max(10),
+      retentionMonths: z.number().int().min(1).max(60),
+      cacheMinutes: z.number().int().min(0).max(1440),
+      searchConsole: z.strictObject({
+        siteUrl: z.string().trim().max(200).regex(/^(sc-domain:[a-z0-9.-]+|https?:\/\/[^\s]+)$/),
+        inspectPages: z.number().int().min(0).max(100),
+        cacheMinutes: z.number().int().min(5).max(1440),
+      }),
+      weeklyReport: z.boolean(),
+    }),
+    default: {
+      enabled: true,
+      pageviews: true,
+      webVitals: true,
+      webVitalsSamplePct: 100,
+      respectDoNotTrack: true,
+      excludeStaff: true,
+      excludeExamples: true,
+      disabledEvents: [] as string[],
+      hosts: ['wisal.ma', 'www.wisal.ma'],
+      retentionMonths: 25,
+      cacheMinutes: 5,
+      searchConsole: { siteUrl: 'sc-domain:wisal.ma', inspectPages: 20, cacheMinutes: 360 },
+      weeklyReport: true,
+    },
+  },
 } as const;
 
 export type SettingKey = keyof typeof SETTINGS;

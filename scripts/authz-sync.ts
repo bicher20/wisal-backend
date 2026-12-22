@@ -2,7 +2,7 @@
  * Publie le modèle d'autorisation s'il a changé et affiche les identifiants à utiliser, sous forme de lignes
  * « export OPENFGA_STORE_ID=… » / « export OPENFGA_MODEL_ID=… » (seule sortie standard ; le journal va sur stderr).
  *
- * Production (deploy/dokploy/docker-compose.yml) : l'API et le worker démarrent par
+ * Production (dépôt wisal-deploy, dokploy/docker-compose.yml) : l'API et le worker démarrent par
  *   eval "$(node dist/scripts/authz-sync.js)" && … && exec node dist/src/server.js
  * Idempotent : sans changement de authz/model.json, rien n'est écrit.
  * Variables lues : OPENFGA_API_URL, OPENFGA_API_TOKEN, OPENFGA_STORE_ID (facultatif), OPENFGA_STORE_NAME (défaut wisal).
