@@ -1,4 +1,4 @@
-// Textes légaux : brouillons « en cours de validation » (noindex) puis, après publication, FR et AR (rtl).
+// Textes légaux : brouillons « en cours de validation » (noindex) puis, après publication, FR et AR (rtl), sans bandeau (v1).
 // Usage : node e2e-legal.mjs <url-site> <phase:draft|published|provisional>
 // provisional (J0, 19/12) : textes publiés par `seed-legal` avec le bandeau « Version provisoire — en cours de validation juridique ».
 import puppeteer from 'puppeteer-core';
@@ -56,7 +56,8 @@ for (const vp of [{ width: 390, height: 844, isMobile: true }, { width: 1440, he
         check(/en cours de validation juridique|قيد المصادقة القانونية/.test(info.text) && !/noindex/.test(info.robots), `${tag} publié, bandeau « version provisoire », indexable`);
         check(!/Projet préliminaire|مشروع أولي|Page en cours de validation/.test(info.text), `${tag} ni brouillon ni page d’attente`);
       } else {
-        { const okp = info.version && /Projet préliminaire|مشروع أولي/.test(info.text) && !/noindex/.test(info.robots); if (!okp) console.log('DEBUG', JSON.stringify({ v: info.version, r: info.robots, t: info.text.slice(0, 300) })); check(okp, `${tag} texte publié affiché (bandeau, date, version), indexable`); }
+        // Textes définitifs v1 (21/12/2026) : plus aucun bandeau « projet préliminaire » ni « version provisoire »
+        { const okp = info.version && !/Projet préliminaire|مشروع أولي|Version provisoire|نسخة مؤقتة/.test(info.text) && !/noindex/.test(info.robots); if (!okp) console.log('DEBUG', JSON.stringify({ v: info.version, r: info.robots, t: info.text.slice(0, 300) })); check(okp, `${tag} texte définitif affiché (date, version, sans bandeau), indexable`); }
         await p.screenshot({ path: `/tmp/shots/legal-${ar ? 'ar' : 'fr'}-${vp.width}.png`, fullPage: false });
       }
     }

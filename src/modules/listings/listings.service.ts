@@ -541,7 +541,10 @@ export async function setContactMode(db: Db, listingId: string, mode: 'wisal' | 
 }
 
 export async function toggleFavorite(db: Db, userId: string, listingId: string, on: boolean) {
-  await getListingOr404(db, listingId);
+  const l = await getListingOr404(db, listingId);
+  // Ajout : seulement une annonce en ligne (comme la fiche et le contact), sinon un tiers obtiendrait sa carte via /api/favorites.
+  // Le retrait reste toujours possible (annonce archivée ou expirée depuis l'ajout).
+  if (on && (l.status !== 'published' || !l.expiresAt || l.expiresAt < new Date())) throw AppError.notFound('Annonce introuvable.');
   if (on) await db.insert(favorites).values({ userId, listingId }).onConflictDoNothing();
   else await db.delete(favorites).where(and(eq(favorites.userId, userId), eq(favorites.listingId, listingId)));
 }

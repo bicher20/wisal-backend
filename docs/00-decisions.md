@@ -574,6 +574,56 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - `e2e/seed-supply.mts` idempotent et **non destructif** (l'ancienne version vidait la vue `supply_categories`, donc des
   termes de taxonomie).
 
+## 21/12/2026 — Déploiement séparé dans le dépôt wisal-deploy (Marouane)
+- **Nouveau dépôt `bicher20/wisal-deploy`** : toute l'infrastructure quitte `deploy/` (compose Dokploy prod + recette, Traefik, images PostGIS / statique / sauvegarde restic, scripts serveur et poste, carte de secours, Photon, voie Caddy de secours, guide « 10 étapes » = `docs/09-deploiement.md`, `docs/sauvegardes.md`, `docs/kit-deploiement.md`, partie serveur de `docs/securite.md`). Historique Git importé (git filter-repo). Les chemins `deploy/…` cités plus haut dans ce fichier désignent désormais ces fichiers dans wisal-deploy. Motif : changer d'outil de déploiement (Dokploy → Coolify, Kamal, k3s…) ou le mettre à jour sans toucher aux applications (benchmark : bonnes pratiques Argo CD, dépôt de configuration séparé).
+- **Versions déployées** : `versions.env` (et `versions-recette.env`) de wisal-deploy = commits exacts des 3 applications. `scripts/versions.sh publier` place la branche d'environnement `production` (`recette`) de chaque dépôt sur ces commits après contrôles (fichier poussé, commit sur `main`, CI verte) ; Dokploy construit chaque image depuis cette branche, avec le Dockerfile de l'application. Retour arrière : `versions.sh retour`. Ne jamais committer sur `production` / `recette`.
+- **Contrat d'environnement** : l'API publie `env.schema.json` (généré depuis `src/config/env.schema.ts` par `scripts/env-schema.ts`, testé par `tests/env-schema.test.ts`) ; la CI de wisal-deploy le lit à la version déployée et refuse un compose qui oublie une variable obligatoire ou en passe une inconnue. Le job « deploiement » a quitté la CI de ce dépôt.
+- Jetons à créer par Marouane : `WISAL_GITHUB_TOKEN` (Dokploy, lecture seule de wisal-backend, construction de l'API) et `WISAL_LECTURE_DEPOTS` (secret de dépôt de wisal-deploy, lecture seule des 3 dépôts, CI).
+- Guide CMI : retrait du point « encaissement pour compte de tiers / désactivation du paiement des formations partenaires » (gestion interne de la société, décision du 21/12).
+
+## 21/12/2026 — Juridique et contact (décisions de Marouane, agent JURIDIQUE-CONTACT)
+
+- **Identité légale** partout via le réglage `company.identity` (Paramètres › Société et contact) : ALL MEDICAL, SARL AU,
+  capital 100 000 MAD, RC Meknès n° 39985 (Tribunal de première instance de Meknès), siège Rue 13 n° C4, Hay Moulay
+  Ismail RCD, Meknès ; directeur de la publication M. Mouhsine Chbiki, gérant. **ICE et IF vides** : la ligne n'est
+  affichée nulle part tant qu'ils ne sont pas renseignés (plus aucun « [à compléter] »). Jamais de CIN ni de date de naissance.
+- **Contact** (`contact.public`) : téléphone et WhatsApp +212 6 61 94 31 27, contact@wisal.ma, donnees@wisal.ma (boîtes
+  Capconnect), horaires affichés « 7 j/7, 9 h – 19 h » ; heures ouvrées du CRM passées à 7 j/7, 9 h – 19 h ; la promesse
+  « rappel sous 2 h » reste.
+- **Coordonnées bancaires uniquement sur demande** (e-mail ou téléphone), jamais de RIB affiché ; mention sur les crédits,
+  le panier, les formations payantes, les commandes et l'échec de paiement.
+- **Bouton WhatsApp** flottant (bas à droite, au-dessus des barres d'action mobiles) + bouton « Payer ou poser une
+  question via WhatsApp » ; lien wa.me sans script ni cookie ; numéro, messages par contexte, pages et activation
+  réglables (`whatsapp.widget`).
+- **Textes juridiques définitifs v1** (FR + AR), validés par le client ; bandeau « provisoire » retiré ; CGU réglées en
+  « v1 » (acceptation redemandée) ; note `docs/legal/NOTE-VALIDATION.md` (rédaction IA, validation client, avocat
+  recommandé, déclarations CNDP F-214, F-211, F-113, F-118).
+- **Durées de conservation actives** : comptes inactifs 24 mois + 30 j de préavis, candidatures et CV 24 mois, journal des
+  e-mails 12 mois, audit 5 ans.
+- **Encaissement pour le compte de tiers / validation par la banque** : sujet retiré (gestion interne de la société).
+- Détail : `docs/rubriques/juridique-contact.md`.
+
+## 21/12/2026 — Mesure d'audience et écran Statistiques (demande de Marouane ; détail : docs/rubriques/statistiques.md)
+
+- **Outil : Umami 3 auto-hébergé** (licence MIT, **sans cookie**, base PostgreSQL dédiée `umami` sur le serveur) +
+  **Google Search Console** pour le référencement. Benchmark (Umami, Plausible CE, Matomo, PostHog, GA4) : GA4 écarté
+  (cookies → bandeau obligatoire, données chez Google), Plausible CE (ClickHouse ; entonnoirs, parcours et revenus
+  exclus de l'édition communautaire) et PostHog (16 Go de RAM minimum en auto-hébergé) trop lourds pour le VPS,
+  Matomo (PHP + MySQL : second moteur de base). Umami : API complète, propriétés d'événements, Core Web Vitals natifs.
+- **Collecte par l'API Wisal** (`POST /api/stats/collect`, liste blanche stricte, aucune donnée personnelle, Do Not
+  Track/GPC respectés, équipe et fiches d'exemple exclues) : aucun script ni domaine tiers sur le site, **CSP
+  inchangée** ; le `/api/send` d'Umami est fermé au public, son tableau natif est sur `stats.wisal.ma` derrière
+  Cloudflare Access. Conversions (leads, commandes, paiements, candidatures…) envoyées par l'API après succès.
+- **Plan de marquage** réglable dans l'admin (événements coupables, domaines, échantillon Core Web Vitals, durée de
+  conservation 25 mois, propriété Search Console) ; refus du visiteur par `?mesure=off` (stockage local).
+- **Admin → Statistiques** (droit OpenFGA `can_view_stats` : commerciaux, modération, super admins) : vue d'ensemble,
+  entonnoirs par rubrique (vues → contacts → leads → conversions), contenus, événements, recherche interne (termes sans
+  résultat), Core Web Vitals, Référencement (Search Console par compte de service, clé JSON collée dans Dokploy),
+  réglages ; comparaison de périodes, export CSV. Rapport hebdomadaire enrichi (visiteurs, pages vues, clics Google).
+- Infrastructure : services `umami-init`, `umami`, `umami-admin` dans le compose de bicher20/wisal-deploy (production et
+  recette), base sauvegardée par restic, contrôles wisal-doctor, secrets par generer-secrets.
+- À valider : rotation mensuelle du sel des visites (quotidienne possible), accès des rédacteurs à l'onglet
+  Référencement (non par défaut), texte « Mesure d'audience » des pages légales (fourni à l'agent JURIDIQUE-CONTACT).
 ## 22/12/2026 — Dépôts publics (Marouane) et audit V4
 - **Les quatre dépôts (`wisal-backend`, `wisal-front`, `wisal-admin`, `wisal-deploy`) sont publics, volontairement**
   (confirmé par Marouane le 22/12/2026). Remplace la mention « trois dépôts privés » du 17/12. Conséquences :
@@ -641,7 +691,15 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **À surveiller** : coût d'écriture des index GIN (`fastupdate` par défaut) ; seuil `pg_trgm.word_similarity_threshold`
   réglable si les suggestions sont trop larges ; mots vides français non reconnus une fois les accents retirés (« été »).
 
-## 22/12/2026 — Images à la bonne taille : variantes de largeur WebP + AVIF (L-IMG-VARIANTES, migration 0055)
+## 22/12/2026 — Fusion de la branche `integration-2026-12-21` dans `main` (statistiques, juridique et contact, dépôt wisal-deploy)
+- Vraie fusion (`--no-ff`), pas de rebase. La migration de données `0053_juridique_contact` entrait en collision avec
+  `0053_crm_relances` : elle est **renumérotée `0055_juridique_contact`** (générée par `drizzle-kit generate --custom`,
+  instantané identique à 0054 car le schéma TypeScript ne change pas ; SQL repris à l'identique). Les sections
+  « 21/12/2026 » ci-dessus viennent de la branche.
+- `deploy/` est supprimé comme prévu (déploiement dans wisal-deploy). La seule modification faite entre-temps sur `main`
+  dans `deploy/` (correctif `systemd-analyze` de `tester-runner.sh`, commit 045ad8f) existait déjà dans wisal-deploy.
+
+## 22/12/2026 — Images à la bonne taille : variantes de largeur WebP + AVIF (L-IMG-VARIANTES, migration 0056)
 - **Constat** : chaque photo n'avait que deux fichiers, `-lg.webp` (plus grand côté `maxPx`, 1600 par défaut) et
   `-sm.webp` (480 × 360 recadrée). Un mobile téléchargeait la grande taille ou une vignette coupée.
 - **Variantes** (photos d'annonces `listing_photos` et images de la médiathèque `media_assets`) : largeurs **480, 960 et
