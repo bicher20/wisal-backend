@@ -52,5 +52,6 @@ node e2e-register.mjs    # un parcours ; jeton E2E_<NOM>_OK en fin de sortie, co
 | `e2e-backlog`, `e2e-backlog-final`, `e2e-ux-simple`, `e2e-ux-2` | lots de corrections (paiements CMI, simplifications UX, connexion par code, libellés français) |
 | `e2e-reliquats-4`, `e2e-reliquats-4-admin` | reliquats 4 : pages catégories, correspondance CV ↔ offres, suppression d'annonce et de formation, `?promouvoir=`, acceptation des CGU, épingle non confirmée (admin) |
 | `fake-cmi.mjs` | faux CMI de test (`FAKE_CMI_PORT`, `FAKE_CMI_STORE_KEY` de test) |
+| `e2e-statistiques`, `lcp-statistiques`, `fake-umami.mjs` | mesure d'audience : événements sans donnée personnelle (DNT, refus, exemples), écran Statistiques de l'admin (axe-core, captures), LCP avec/sans mesure ; faux Umami + faux Google Search Console (`FAKE_UMAMI_PORT`, API lancée avec `UMAMI_URL`, `UMAMI_API_KEY=umami_e2e`) |
 | `staff-session.mjs`, `make-staff-at.mts`, `totp.mjs` | comptes et sessions équipe de test |
 | `shot.mjs`, `audit-*.mjs`, `lib-audit.mjs` | captures et audits (axe, clavier, SEO, performances) |
