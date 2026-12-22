@@ -108,7 +108,7 @@ export const NOTIFICATION_DEFS: ContentDef[] = [
 export const EMAIL_FRAGMENT_DEFS: ContentDef[] = [
   // Pied de page de tous les e-mails (admin-14)
   ...(Object.keys(EMAIL_FOOTER_DEFAULTS) as (keyof typeof EMAIL_FOOTER_DEFAULTS)[]).map((k) =>
-    text(`email.pied.${k}`, M, EMAIL_FOOTER_LABELS[k], EMAIL_FOOTER_DEFAULTS[k], { max: 200, public: false }),
+    text(`email.pied.${k}`, M, EMAIL_FOOTER_LABELS[k], EMAIL_FOOTER_DEFAULTS[k], { max: 200, public: false, ...(k === 'editeur' ? { vars: ['societe'] } : {}) }),
   ),
   text('email.formation.elearning', M, 'Formation : lieu d’un e-learning (variable {{where}} des e-mails)', 'E-learning, à votre rythme', { max: 80, public: false }),
   text('email.formation.lieu_en_ligne', M, 'Formation : session en ligne (variable {{where}})', '{date} — en ligne', { max: 120, vars: ['date'], public: false }),

@@ -25,7 +25,7 @@ describe('inscription : acceptation des CGU enregistrée', () => {
     const [u] = await db.select().from(users).where(eq(users.email, EMAIL));
     expect(u?.termsAcceptedAt).toBeInstanceOf(Date);
     expect(Math.abs(u!.termsAcceptedAt!.getTime() - Date.now())).toBeLessThan(60_000);
-    expect(u?.termsVersion).toBe('cgu:1;conditions:absent;confidentialite:absent');
+    expect(u?.termsVersion).toBe('cgu:v1;conditions:absent;confidentialite:absent');
   });
 
   it('enregistre la version publiée des CGU et de la politique de confidentialité', async () => {
@@ -37,7 +37,7 @@ describe('inscription : acceptation des CGU enregistrée', () => {
     const ag = await agent();
     await ag.post('/api/auth/register', validUser()).expect(202);
     const [u] = await db.select().from(users).where(eq(users.email, EMAIL));
-    expect(u?.termsVersion).toBe('cgu:1;conditions:v3;confidentialite:brouillon-v2');
+    expect(u?.termsVersion).toBe('cgu:v1;conditions:v3;confidentialite:brouillon-v2');
   });
 
   it('refuse encore un refus explicite (acceptTerms: false)', async () => {

@@ -29,6 +29,7 @@ import { HISTORY_DEFS } from './content.registry.historiques.js';
 import { SITE_DEFS } from './content.registry.site.js';
 import { API_DEFS } from './content.registry.api.js';
 import { RECHERCHE_DEFS } from './content.registry.recherche.js';
+import { JURIDIQUE_DEFS } from './content.registry.juridique.js';
 
 /** Les 12 rubriques : mêmes libellés que le site (src/lib/rubrics.ts), adresses et clés techniques inchangées. */
 const RUBRICS_DEFAULT = withHints({
@@ -217,6 +218,9 @@ CONTENT_DEFS.push(...MORE_DEFS, ...ESPACE_ANNONCES_DEFS, ...ERROR_DEFS, ...NOTIF
 CONTENT_DEFS.push(...CATEGORY_PAGE_DEFS);
 // Correspondance CV ↔ offres (#52)
 CONTENT_DEFS.push(...MATCHING_DEFS);
+
+// Identité de l'éditeur, contact, WhatsApp et paiement sur demande (21/12/2026)
+CONTENT_DEFS.push(...JURIDIQUE_DEFS);
 
 export const CONTENT_INDEX = new Map(CONTENT_DEFS.map((d) => [d.key, d]));
 /** Message par défaut (gabarit) → clé du dictionnaire. */

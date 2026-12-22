@@ -55,8 +55,11 @@ import { adminEmailsRouter, emailAssetsRouter, resendWebhookRouter, unsubscribeR
 import { adminDemoRouter } from './modules/demo/demo.routes.js';
 import { revalidateOnWrite, RUBRIC_WRITE_TAGS } from './shared/revalidate.js';
 import { adminAccountsRouter, adminJournalRouter, adminOpsRouter } from './modules/admin-content/admin-ops.routes.js';
+import { siteRouter } from './modules/site/site.routes.js';
 import { requireTermsForWrites } from './shared/middlewares/terms.js';
 import { searchRouter } from './modules/search/search.routes.js';
+import { adminStatsRouter, statsPublicRouter } from './modules/stats/stats.routes.js';
+import { serverEventsMiddleware } from './modules/stats/stats.collect.js';
 
 export function createApp() {
   const app = express();
@@ -86,7 +89,7 @@ export function createApp() {
       origin: [env.WEB_URL, env.ADMIN_URL],
       credentials: true,
       methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'],
-      allowedHeaders: ['Content-Type', 'X-CSRF-Token', 'X-Request-Id', 'X-Cart-Token'], // X-Wisal-Internal n'est jamais envoyé par un navigateur
+      allowedHeaders: ['Content-Type', 'X-CSRF-Token', 'X-Request-Id', 'X-Cart-Token', 'X-Wisal-Page'], // X-Wisal-Internal n'est jamais envoyé par un navigateur
       maxAge: 600,
     }),
   );
@@ -121,10 +124,14 @@ export function createApp() {
   // E-mails : logo public (repli CID si injoignable) et désinscription en un clic (RFC 8058, sans cookie ni jeton CSRF)
   app.use('/email-assets', emailAssetsRouter);
   app.use('/api/emails/unsubscribe', unsubscribeRouter);
+  // Mesure d'audience (sendBeacon du site, sans jeton CSRF ni réponse lue) : configuration publique et collecte
+  app.use('/api/stats', helmet.crossOriginResourcePolicy({ policy: 'cross-origin' }), statsPublicRouter);
 
   const api = express.Router();
   // Libellés modifiables (dictionnaire) : cache mémoire rafraîchi toutes les 30 s au plus, jamais bloquant
   api.use(contentCacheMiddleware);
+  // Conversions fiables (lead, commande, candidature…) envoyées à la mesure d'audience après une réponse réussie
+  api.use(serverEventsMiddleware);
   api.use(globalLimiter);
   api.use(csrfProtection);
   // #62 : conditions d'utilisation à (ré)accepter → aucune écriture côté API (hors connexion, compte et suppression)
@@ -206,6 +213,8 @@ export function createApp() {
   api.use('/admin/accounts', adminAccountsRouter);
   api.use('/admin/ops', adminOpsRouter);
   api.use('/admin/journal', adminJournalRouter);
+  api.use('/site', siteRouter);
+  api.use('/admin/stats', adminStatsRouter);
   api.use('/admin', adminRouter);
   app.use('/api', api);
 
