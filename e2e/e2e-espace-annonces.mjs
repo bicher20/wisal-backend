@@ -201,7 +201,7 @@ async function main() {
     await until(() => page.$('input[name="title"]'), 'formulaire de modification');
     await sleep(500);
     const title = await page.$('input[name="title"]');
-    await title.click({ clickCount: 3 });
+    await title.click({ count: 3 });
     await title.type('Cabinet d’omnipratique à céder, centre de Rabat');
     await noOverflow('modification de cession');
     await shot('06-cession-modifier-390');
@@ -237,7 +237,7 @@ async function main() {
     await until(() => page.$('input[name="basePrice"]'), 'formulaire de revente');
     await sleep(500);
     const price = await page.$('input[name="basePrice"]');
-    await price.click({ clickCount: 3 });
+    await price.click({ count: 3 });
     await price.type('19500');
     await noOverflow('modification de revente');
     await shot('08-revente-modifier-390');

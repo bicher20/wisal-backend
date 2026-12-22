@@ -67,7 +67,7 @@ async function typeIn(label, value) {
   if (!el) throw new Error('champ introuvable : ' + label);
   try {
     await el.evaluate((n) => n.scrollIntoView({ block: 'center' }));
-    await el.click({ clickCount: 3 });
+    await el.click({ count: 3 });
     await el.type(value);
   } catch (e) {
     throw new Error(`saisie impossible dans « ${label} » : ${e.message}`);

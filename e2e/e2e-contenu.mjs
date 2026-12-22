@@ -93,7 +93,7 @@ try {
   await waitText('Texte d’origine : Plus');
   await sleep(600);
   const input = await page.waitForSelector('.ant-drawer-open input#fr');
-  await input.click({ clickCount: 3 });
+  await input.click({ count: 3 });
   await input.type('Autres rubriques');
   await shot('1-libelle-edition');
   await clickText('.ant-drawer-open button', 'Enregistrer');

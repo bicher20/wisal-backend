@@ -38,7 +38,7 @@ try {
   ok('faute de frappe dans l’email détectée et corrigée en un toucher (gmial.com → gmail.com)');
   // remet un domaine de test pour recevoir le code dans le journal du worker
   const real = `ux.e2e.${stamp}@wisal.test`;
-  await p.click('input[name=email]', { clickCount: 3 });
+  await p.click('input[name=email]', { count: 3 });
   await p.type('input[name=email]', real);
   await p.type('input[name=phone]', '0612345678');
   await p.type('input[name=password]', 'MotDePasse2026');

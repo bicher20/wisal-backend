@@ -150,7 +150,7 @@ async function typeIn(label, value) {
   const el = h.asElement();
   if (!el) await fail('champ introuvable : ' + label);
   await el.evaluate((n) => n.scrollIntoView({ block: 'center' }));
-  await el.click({ clickCount: 3 });
+  await el.click({ count: 3 });
   await el.type(value);
 }
 

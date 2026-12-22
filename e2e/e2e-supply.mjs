@@ -72,7 +72,7 @@ async function fillCheckout(p, { email, method, promo }) {
   // Panier relu depuis le navigateur puis formulaire hydraté : laisse la mise en page se stabiliser avant de cliquer
   await sleep(800);
   const type = async (name, v) => {
-    await p.click(`input[name="${name}"]`, { clickCount: 3 });
+    await p.click(`input[name="${name}"]`, { count: 3 });
     await p.type(`input[name="${name}"]`, v);
   };
   await type('firstName', 'Salma');
@@ -147,7 +147,7 @@ try {
   await clickText(p2, 'Voir la commande', 'button');
   await waitText(p2, 'Commande introuvable');
   ok('mauvais email : commande refusée');
-  await p2.click('input[name="email"]', { clickCount: 3 });
+  await p2.click('input[name="email"]', { count: 3 });
   await p2.type('input[name="email"]', guestEmail);
   await clickText(p2, 'Voir la commande', 'button');
   await p2.waitForFunction((c) => location.pathname.endsWith(c), { timeout: 30000 }, code);

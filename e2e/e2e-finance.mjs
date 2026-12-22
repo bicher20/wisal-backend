@@ -26,7 +26,7 @@ try {
   await gotoReady(p, `${BASE}/finance`);
   const before = await p.$eval('[data-testid=monthly]', (e) => e.textContent);
   const input = (await p.$$('input[inputmode]'))[0];
-  await input.click({ clickCount: 3 });
+  await input.click({ count: 3 });
   await input.type('800000');
   await p.keyboard.press('Tab');
   await p.waitForFunction((b) => document.querySelector('[data-testid=monthly]')?.textContent !== b, { timeout: 5000 }, before);

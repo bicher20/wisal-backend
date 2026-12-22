@@ -114,7 +114,7 @@ async function formItem(label) {
 async function typeIn(label, value, { clear = true } = {}) {
   const item = await formItem(label);
   const el = await item.$('textarea, input');
-  await el.click({ clickCount: 3 });
+  await el.click({ count: 3 });
   if (clear) {
     await page.keyboard.down('Control');
     await page.keyboard.press('KeyA');
