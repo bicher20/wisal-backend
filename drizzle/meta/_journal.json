@@ -397,8 +397,22 @@
     {
       "idx": 56,
       "version": "7",
-      "when": 1797949915577,
-      "tag": "0056_variantes_images",
+      "when": 1797950139896,
+      "tag": "0056_studio_visuel",
+      "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1797953626238,
+      "tag": "0057_sous_titres_videos",
+      "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1797954889882,
+      "tag": "0058_variantes_images",
       "breakpoints": true
     }
   ]

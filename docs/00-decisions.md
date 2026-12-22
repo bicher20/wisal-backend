@@ -744,7 +744,72 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - `deploy/` est supprimé comme prévu (déploiement dans wisal-deploy). La seule modification faite entre-temps sur `main`
   dans `deploy/` (correctif `systemd-analyze` de `tester-runner.sh`, commit 045ad8f) existait déjà dans wisal-deploy.
 
-## 22/12/2026 — Images à la bonne taille : variantes de largeur WebP + AVIF (L-IMG-VARIANTES, migration 0056)
+## 22/12/2026 — Studio visuel : génération d'images avec validation humaine (lot L-MEDIA)
+
+- **Principe** : un module `src/modules/visuels/` génère des illustrations éditoriales derrière une interface
+  `ImageGenerationProvider` indépendante du fournisseur. Rien n'est publié sans validation humaine : une image validée
+  entre dans la médiathèque existante (`media_assets`, même pipeline `uploadAsset` → `processImage`), il n'y a pas de
+  second système de médias.
+- **Fournisseurs** (`VISUELS_FOURNISSEUR`, défaut `factice`) :
+  - `factice` : image déterministe produite par sharp (aplat marine, bande sarcelle, format). Défaut en développement,
+    en test et en CI : **aucun appel réseau en CI** ;
+  - `sdcpp` : serveur stable-diffusion.cpp (MIT) **séparé**, appelé en HTTP (`POST {SDCPP_URL}/sdapi/v1/txt2img`, clé
+    facultative `SDCPP_API_KEY` en Bearer), avec FLUX.1-schnell (Apache-2.0) : 4 étapes, guidage 1. Jamais embarqué ;
+  - `openai` : appel côté serveur seulement. Clé `OPENAI_API_KEY` (secrets Dokploy) jamais journalisée ni renvoyée ;
+    modèle `VISUELS_OPENAI_MODELE` sans valeur par défaut. Aucun modèle ni prix n'est codé : à vérifier sur la
+    documentation officielle le jour de l'intégration.
+- **Migration** : tables `visuel_generations` (demandeur, fournisseur, modèle, modèle de prompt versionné, prompt final,
+  paramètres, format, nombre de variantes, statut `en_attente` → `en_cours` → `proposee` / `echec`, puis `validee` ou
+  `rejetee`, motif, coût estimé) et `visuel_variantes` (clé de stockage **privée** `visuels/brouillons/…`, dimensions,
+  octets). Sur `media_assets` : `origine` (`televerse` par défaut, `ia`, `capture`), `fournisseur`, `modele`, `prompt`,
+  `parametres`, `droits`.
+- **API** `/api/admin/visuels` (permission `can_edit_content`, comme la médiathèque) : `GET /modeles` (modèles de prompt,
+  formats, fournisseur, budget du mois), `POST /` (202, limite de 20 lancements par heure et par membre), `GET /`,
+  `GET /:id` (suivi par polling), `GET /:id/variantes/:numero/apercu` (aperçu privé, `Cache-Control: private, no-store`),
+  `POST /:id/valider` (texte alternatif obligatoire, crée le média `origine = ia`), `POST /:id/rejeter` (motif obligatoire).
+- **Garde-fous** :
+  - prompt construit à partir de **modèles versionnés** côté serveur (`modeles.ts`), plus de courtes précisions (300
+    caractères) ; jamais de prompt libre ;
+  - **termes interdits** (réglage `visuels.termesInterdits` : patient, avant/après, logo, marque, témoignage,
+    certification…) refusés en mots entiers, sans accents ni casse ;
+  - **budget mensuel** (réglage `visuels.budget` : plafond, devise, coût par image et par fournisseur) contrôlé sous verrou
+    transactionnel, refus net au-delà. Le coût OpenAI est vide par défaut : toute génération OpenAI est refusée tant que
+    l'équipe ne l'a pas saisi ;
+  - **délai maximal** par appel (`VISUELS_DELAI_MS`, 120 s par défaut) et **2 essais** ;
+  - **contrôles automatiques** : type réel (PNG, JPEG, WebP), dimensions conformes au format, 20 Mo au plus, image non
+    uniforme (écart-type des pixels), puis recadrage au rapport exact et réencodage WebP.
+- **File BullMQ `visuels`** (worker, une génération à la fois). Journal : `visuels.generation`, `visuels.validee`,
+  `visuels.rejetee`, `visuels.echec`.
+- **Admin** : onglet « Studio visuel » de la médiathèque (modèle, format, variantes, suivi, comparaison, validation avec
+  texte alternatif ou rejet, budget consommé).
+- **Limites connues** : variantes des brouillons conservées (pas encore de ménage automatique) ; serveur
+  stable-diffusion.cpp absent du compose de wisal-deploy (variables facultatives, déclarées dans env.schema.json) ; lot
+  de démonstration non généré (aucune clé ni GPU disponible, voir ARCHITECTURE_MEDIA § 6).
+
+## 22/12/2026 — Vidéos courtes de marque dans les pages (lot L-VIDEO, migration 0057)
+- **Pas de nouveau bloc ni de second lecteur** : le bloc « Vidéo » existant (source « Vidéo de la médiathèque ») sert les
+  vidéos de marque (~17 s, 16:9 ou 9:16, voix off). YouTube et Vimeo gardent leur façade (lecteur chargé au clic) ; la
+  vidéo de la médiathèque est lue par le `<video>` natif du navigateur (composant `VideoCourte` du site).
+- **Son conservé** : le traitement de la médiathèque gardait seulement l'image (`-an`). La première piste audio est
+  désormais réencodée en AAC 96 kb/s stéréo (voix off) ; une vidéo sans son reste sans son. Mise à l'échelle sur le
+  grand côté (1280 px au plus) : un portrait 9:16 n'est plus envoyé en 1080 × 1920.
+- **Jamais de lecture automatique avec le son** (WCAG 1.4.2, règles des navigateurs) : lecture au clic, `preload="none"`,
+  affiche WebP de la médiathèque. Nouveau champ du bloc `autoplayMuted` (vidéo de la médiathèque seulement, refusé pour
+  YouTube/Vimeo) : lecture muette en boucle tant que la vidéo est visible (IntersectionObserver), jamais si le visiteur
+  demande de réduire les animations ; un bouton « Mettre la vidéo en pause » (WCAG 2.2.2) et un bouton « Lire avec le
+  son » (reprise au début, contrôles natifs).
+- **Sous-titres WebVTT** : envoyés sur la fiche d'une vidéo de la médiathèque (`PUT /api/admin/mediatheque/:id/captions`,
+  fichier `.vtt` UTF-8 de 100 Ko au plus, en-tête `WEBVTT` et au moins un repère horaire ; retirés par `DELETE`).
+  Fichier public `cms/<uuid>.vtt`, version propre `captions_version` (adresse `?v=`), servi avec la page dans `media`
+  (`captions`). Gardés si la vidéo est remplacée.
+- **CORS sur media.<domaine> pour `*.mp4` et `*.vtt`** (serveur statique, dépôt wisal-deploy), origines Wisal seulement (comme les tuiles) : un `<track>` d'un
+  autre domaine n'est lu que si le lecteur est en `crossorigin="anonymous"`, ce qui exige CORS sur la vidéo et ses
+  sous-titres. `Content-Type: text/vtt` explicite (nosniff). En développement, l'API sert `/media` avec CORS pour
+  `http://localhost:*`.
+- **Aucun décalage de mise en page** : le cadre de la vidéo prend le ratio de la vidéo (largeur et hauteur enregistrées
+  par la médiathèque, 16:9 par défaut) ; un portrait est limité en largeur pour rester dans l'écran.
+
+## 22/12/2026 — Images à la bonne taille : variantes de largeur WebP + AVIF (L-IMG-VARIANTES, migration 0058)
 - **Constat** : chaque photo n'avait que deux fichiers, `-lg.webp` (plus grand côté `maxPx`, 1600 par défaut) et
   `-sm.webp` (480 × 360 recadrée). Un mobile téléchargeait la grande taille ou une vignette coupée.
 - **Variantes** (photos d'annonces `listing_photos` et images de la médiathèque `media_assets`) : largeurs **480, 960 et
@@ -796,6 +861,7 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   emplacement, fichiers servis tels quels par le stockage (sans l'optimiseur Next ni son cache disque) ; sans variantes,
   `<Image>` inchangé. Cartes Immobilier et Cession, galerie (toutes mises en page), blocs image du CMS. Plein écran
   (yet-another-react-lightbox) : plus grande variante WebP.
+- **Studio visuel** : une image générée puis validée entre dans la médiathèque par `uploadAsset` → `processImage(…, { widths: true })` : elle reçoit les mêmes variantes. Les propositions en attente de validation restent sans variantes (`processImage` sans option).
 - **Hors périmètre** : Équipement, Fournitures, Labos, Design & Build, couvertures d'articles (`cms.service` sans lecture
   de la médiathèque) gardent leurs deux fichiers ; `processImage` ne produit des variantes que sur demande
   (`{ widths: true }`). La reprise du stockage léger (`stockage.reprise.ts`) ne retouche pas les variantes : si `maxPx`

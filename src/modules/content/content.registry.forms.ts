@@ -456,6 +456,7 @@ export const FORM_DEFS: ContentDef[] = [
   text('form.projet.par_email', 'forms', 'Demande Aménagement / Travaux : « par email »', 'par email', { max: 120, path: '/design' }),
   text('form.projet.pour_joindre_plans_et_photos', 'forms', 'Demande Aménagement / Travaux : « Pour joindre plans et photos, »', 'Pour joindre plans et photos,', { max: 120, path: '/design' }),
   text('form.projet.precisions_facultatif', 'forms', 'Demande Aménagement / Travaux : « Précisions (facultatif) »', 'Précisions (facultatif)', { max: 120, path: '/design' }),
+  text('form.projet.repris_de_l_annonce', 'forms', 'Demande Aménagement / Travaux : « Informations reprises de l’annonce : vous pouvez les… »', 'Informations reprises de l’annonce : vous pouvez les modifier.', { max: 120, path: '/design' }),
   text('form.projet.service_gratuit_pour_les_dentistes_vos', 'forms', 'Demande Aménagement / Travaux : « Service gratuit pour les dentistes. Vos informations sont lues par … »', 'Service gratuit pour les dentistes. Vos informations sont lues par l’équipe Wisal avant toute transmission.', { max: 220, multiline: true, path: '/design' }),
   text('form.projet.site_web', 'forms', 'Demande Aménagement / Travaux : « Site web »', 'Site web', { max: 120, path: '/design' }),
   text('form.projet.style_souhaite_nombre_de_salles', 'forms', 'Demande Aménagement / Travaux : « Style souhaité, nombre de salles, contraintes du local… »', 'Style souhaité, nombre de salles, contraintes du local…', { max: 120, path: '/design' }),

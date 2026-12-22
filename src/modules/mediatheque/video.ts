@@ -26,12 +26,27 @@ export function inputArgs(mime: string, file: string): string[] {
   return ['-protocol_whitelist', 'file', '-f', demuxer, '-i', file];
 }
 
+/**
+ * Réencodage : vidéo H.264 bornée à 1280 px sur le grand côté (dimensions paires), première piste audio facultative
+ * (`0:a:0?`) en AAC 96 kb/s stéréo, aucune autre piste (sous-titres, données) ni métadonnée.
+ */
+export const VIDEO_ENCODE_ARGS = [
+  '-map_metadata', '-1',
+  '-map', '0:v:0', '-map', '0:a:0?',
+  '-vf', "scale='if(gte(iw,ih),min(1280,iw),-2)':'if(gte(iw,ih),-2,min(1280,ih))'",
+  '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28', '-pix_fmt', 'yuv420p',
+  '-c:a', 'aac', '-b:a', '96k', '-ac', '2',
+  '-movflags', '+faststart',
+];
+
 export type ProcessedVideo = { mp4: Buffer; poster: Buffer; width: number; height: number; durationS: number };
 
 /**
  * Traitement obligatoire de toute vidéo envoyée : type détecté par le contenu, durée ≤ 30 s, réencodage complet
- * en MP4 H.264 (preset veryfast, CRF 28, 1280 px de large au plus, sans son, métadonnées retirées, lecture progressive),
- * poids final ≤ 20 Mo, affiche (poster) WebP tirée de la première seconde.
+ * en MP4 H.264 (preset veryfast, CRF 28, 1280 px au plus sur le grand côté : paysage 16:9 comme portrait 9:16,
+ * métadonnées retirées, lecture progressive), poids final ≤ 20 Mo, affiche (poster) WebP tirée de la première seconde.
+ * Son : la première piste audio est gardée (voix off des vidéos de marque, 22/12/2026), réencodée en AAC 96 kb/s
+ * stéréo ; une vidéo sans son reste sans son. Le site ne lance jamais une vidéo avec le son sans clic du visiteur.
  */
 export async function processVideo(buffer: Buffer, maxInputBytes: number = VIDEO_LIMITS.maxInputBytes): Promise<ProcessedVideo> {
   const max = Math.min(maxInputBytes, VIDEO_LIMITS.maxInputBytes);
@@ -56,7 +71,7 @@ export async function processVideo(buffer: Buffer, maxInputBytes: number = VIDEO
     try {
       await run(
         FFMPEG,
-        ['-v', 'error', '-y', ...inputArgs(type.mime, input), '-map_metadata', '-1', '-an', '-vf', "scale='min(1280,iw)':-2", '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', output],
+        ['-v', 'error', '-y', ...inputArgs(type.mime, input), ...VIDEO_ENCODE_ARGS, output],
         { timeout: 180_000 },
       );
       await run(FFMPEG, ['-v', 'error', '-y', '-ss', durationS > 1 ? '0.5' : '0', ...inputArgs('video/mp4', output), '-frames:v', '1', frame], { timeout: 30_000 });

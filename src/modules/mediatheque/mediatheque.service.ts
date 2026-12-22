@@ -16,19 +16,26 @@ type Asset = typeof mediaAssets.$inferSelect;
 export const MEDIA_KEY_RE = /cms\/[0-9a-f-]{36}/g;
 
 /** Fichiers d'un média dans le stockage public. */
-const files = (a: Pick<Asset, 'key' | 'kind'>) => (a.kind === 'video' ? [`${a.key}.mp4`, `${a.key}-poster.webp`] : imageFileKeys(a.key));
+const files = (a: Pick<Asset, 'key' | 'kind'>) => (a.kind === 'video' ? [`${a.key}.mp4`, `${a.key}-poster.webp`, `${a.key}.vtt`] : imageFileKeys(a.key));
 
-/** Adresses publiques d'un média (version en paramètre : un fichier remplacé change d'adresse, les caches suivent). */
-export function mediaUrls(a: Pick<Asset, 'key' | 'kind' | 'version'> & Partial<Pick<Asset, 'variants' | 'width'>>) {
+/**
+ * Adresses publiques d'un média (version en paramètre : un fichier remplacé change d'adresse, les caches suivent).
+ * Vidéo : sous-titres WebVTT (`captions`) seulement s'il y en a, avec leur propre version.
+ * Image : `variants` (champ additif du 22/12/2026), variantes de largeur, vide pour une image antérieure.
+ */
+export function mediaUrls(a: Pick<Asset, 'key' | 'kind' | 'version'> & Partial<Pick<Asset, 'variants' | 'width'>> & { captionsVersion?: number | null }) {
   const v = `?v=${a.version}`;
-  return a.kind === 'video'
-    ? { video: storage.publicUrl(`${a.key}.mp4`) + v, poster: storage.publicUrl(`${a.key}-poster.webp`) + v }
-    : {
-        large: storage.publicUrl(`${a.key}-lg.webp`) + v,
-        small: storage.publicUrl(`${a.key}-sm.webp`) + v,
-        // Champ additif (22/12/2026) : variantes de largeur, vide pour une image antérieure
-        variants: publicVariants(a.key, a.variants, a.width, (k) => storage.publicUrl(k), v),
-      };
+  if (a.kind !== 'video')
+    return {
+      large: storage.publicUrl(`${a.key}-lg.webp`) + v,
+      small: storage.publicUrl(`${a.key}-sm.webp`) + v,
+      variants: publicVariants(a.key, a.variants, a.width, (k) => storage.publicUrl(k), v),
+    };
+  return {
+    video: storage.publicUrl(`${a.key}.mp4`) + v,
+    poster: storage.publicUrl(`${a.key}-poster.webp`) + v,
+    ...(a.captionsVersion ? { captions: `${storage.publicUrl(`${a.key}.vtt`)}?v=${a.captionsVersion}` } : {}),
+  };
 }
 
 function publicView(a: Asset) {
@@ -50,15 +57,18 @@ async function storeFiles(key: string, kind: 'image' | 'video', buffer: Buffer) 
   return { width: img.width, height: img.height, bytes: img.large.length, durationS: null, variants: img.variantInfo };
 }
 
+/** Provenance d'un média généré (studio visuel) : enregistrée avec le média pour la traçabilité. */
+export type Provenance = Pick<typeof mediaAssets.$inferInsert, 'origine' | 'fournisseur' | 'modele' | 'prompt' | 'parametres' | 'droits'>;
+
 /** Envoi d'une image ou d'une vidéo : traitée (réencodée), enregistrée dans la médiathèque. */
-export async function uploadAsset(db: Db, buffer: Buffer, kind: 'image' | 'video', meta: { title?: string | undefined; alt?: string | undefined }, actorId: string) {
+export async function uploadAsset(db: Db, buffer: Buffer, kind: 'image' | 'video', meta: { title?: string | undefined; alt?: string | undefined }, actorId: string, provenance?: Provenance) {
   const key = `cms/${randomUUID()}`;
   const info = await storeFiles(key, kind, buffer);
   const [a] = await db
     .insert(mediaAssets)
-    .values({ key, kind, title: meta.title?.trim() ?? '', alt: meta.alt?.trim() ?? '', ...info, createdById: actorId })
+    .values({ key, kind, title: meta.title?.trim() ?? '', alt: meta.alt?.trim() ?? '', ...info, ...provenance, createdById: actorId })
     .returning();
-  await audit(db, { actorId, action: 'media.uploaded', targetType: 'media', targetId: a!.id, meta: { kind, key } });
+  await audit(db, { actorId, action: 'media.uploaded', targetType: 'media', targetId: a!.id, meta: { kind, key, origine: a!.origine } });
   return { id: a!.id, ...publicView(a!) };
 }
 
@@ -96,7 +106,7 @@ export async function listAssets(db: Db, f: { key?: string | undefined; q?: stri
   if (f.q) where.push(or(ilike(mediaAssets.title, `%${f.q}%`), ilike(mediaAssets.alt, `%${f.q}%`))!);
   const rows = await db.select().from(mediaAssets).where(where.length ? and(...where) : undefined).orderBy(desc(mediaAssets.createdAt)).limit(1000);
   const counts = await usageCounts(db, rows.map((r) => r.key));
-  const items = rows.map((r) => ({ id: r.id, title: r.title, bytes: r.bytes, createdAt: r.createdAt, usages: counts.get(r.key) ?? 0, ...publicView(r) })).filter((r) => f.unused === undefined || (r.usages === 0) === f.unused);
+  const items = rows.map((r) => ({ id: r.id, title: r.title, bytes: r.bytes, createdAt: r.createdAt, origine: r.origine, usages: counts.get(r.key) ?? 0, ...publicView(r) })).filter((r) => f.unused === undefined || (r.usages === 0) === f.unused);
   return { total: items.length, items: items.slice((f.page - 1) * f.perPage, f.page * f.perPage) };
 }
 
@@ -108,7 +118,7 @@ async function getAsset(db: DbOrTx, id: string) {
 
 export async function assetDetail(db: Db, id: string) {
   const a = await getAsset(db, id);
-  return { id: a.id, title: a.title, bytes: a.bytes, createdAt: a.createdAt, createdById: a.createdById, ...publicView(a), usages: await usagesOf(db, a.key) };
+  return { id: a.id, title: a.title, bytes: a.bytes, createdAt: a.createdAt, createdById: a.createdById, origine: a.origine, fournisseur: a.fournisseur, modele: a.modele, prompt: a.prompt, droits: a.droits, ...publicView(a), usages: await usagesOf(db, a.key) };
 }
 
 /** Le site sert aussitôt la nouvelle version des pages qui utilisent ce média. */
@@ -123,6 +133,31 @@ export async function updateAsset(db: Db, id: string, data: { title?: string | u
   const a = await getAsset(db, id);
   const [u] = await db.update(mediaAssets).set(data).where(eq(mediaAssets.id, id)).returning();
   await audit(db, { actorId, action: 'media.updated', targetType: 'media', targetId: id, meta: data });
+  await revalidateUsers(db, a.key);
+  return publicView(u!);
+}
+
+/**
+ * Sous-titres WebVTT d'une vidéo (voix off des vidéos de marque) : fichier `<clé>.vtt` à côté du MP4, version propre
+ * (adresse changée à chaque envoi) ; les pages qui utilisent la vidéo sont revalidées. Les sous-titres restent en
+ * place si la vidéo est remplacée (même texte, nouveau montage) : les retirer ou les renvoyer au besoin.
+ */
+export async function setCaptions(db: Db, id: string, vtt: Buffer, actorId: string) {
+  const a = await getAsset(db, id);
+  if (a.kind !== 'video') throw AppError.badRequest('KIND_MISMATCH', 'Les sous-titres s’ajoutent à une vidéo.');
+  await storage.put('public', `${a.key}.vtt`, vtt, 'text/vtt');
+  const [u] = await db.update(mediaAssets).set({ captionsVersion: (a.captionsVersion ?? 0) + 1 }).where(eq(mediaAssets.id, id)).returning();
+  await audit(db, { actorId, action: 'media.captions_set', targetType: 'media', targetId: id, meta: { version: u!.captionsVersion } });
+  await revalidateUsers(db, a.key);
+  return publicView(u!);
+}
+
+export async function removeCaptions(db: Db, id: string, actorId: string) {
+  const a = await getAsset(db, id);
+  if (!a.captionsVersion) return publicView(a);
+  const [u] = await db.update(mediaAssets).set({ captionsVersion: null }).where(eq(mediaAssets.id, id)).returning();
+  await storage.delete('public', `${a.key}.vtt`).catch(() => undefined);
+  await audit(db, { actorId, action: 'media.captions_removed', targetType: 'media', targetId: id });
   await revalidateUsers(db, a.key);
   return publicView(u!);
 }

@@ -24,6 +24,7 @@ import { accountRouter, adminVerificationsRouter } from './modules/account/accou
 import { adminCmsRouter, cmsRouter } from './modules/cms/cms.routes.js';
 import { adminContentRouter as adminDictionaryRouter, contentCacheMiddleware, contentRouter } from './modules/content/content.routes.js';
 import { adminMediathequeRouter } from './modules/mediatheque/mediatheque.routes.js';
+import { adminVisuelsRouter } from './modules/visuels/visuels.routes.js';
 import { adminStockageRouter, publicUploadsRouter } from './modules/stockage/stockage.routes.js';
 import { adminMediaRouter, mediaRouter } from './modules/media/media.routes.js';
 import { adminRouter } from './modules/admin/admin.routes.js';
@@ -105,6 +106,12 @@ export function createApp() {
     app.use(
       '/media',
       helmet.crossOriginResourcePolicy({ policy: 'cross-origin' }),
+      // Sous-titres d'une vidéo (<track>, lecteur en crossorigin="anonymous") : CORS pour le site local, comme media.<domaine>
+      (req, res, next) => {
+        const o = req.headers.origin;
+        if (o && /^http:\/\/localhost:\d+$/.test(o)) res.setHeader('Access-Control-Allow-Origin', o).setHeader('Vary', 'Origin');
+        next();
+      },
       express.static(path.resolve(env.STORAGE_LOCAL_ROOT, 'public'), { index: false, dotfiles: 'deny', fallthrough: false }),
     );
   }
@@ -201,6 +208,7 @@ export function createApp() {
   // Libellés et listes du site (dictionnaire) ; /admin/content = contenus des rubriques (autre module)
   api.use('/admin/dictionary', adminDictionaryRouter);
   api.use('/admin/mediatheque', adminMediathequeRouter);
+  api.use('/admin/visuels', adminVisuelsRouter);
   api.use('/admin/stockage', adminStockageRouter);
   api.use('/uploads', publicUploadsRouter);
   api.use('/admin/automations', adminAutomationsRouter);

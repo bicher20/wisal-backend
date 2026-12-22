@@ -102,14 +102,26 @@ export const blockSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('notice'), label: text(60).optional(), text: text(1000).min(3) }),
   /**
    * Vidéo : YouTube (lue via youtube-nocookie.com) ou Vimeo (dnt), chargée seulement au clic (façade légère),
-   * ou vidéo courte hébergée par Wisal (médiathèque : MP4 compressé + affiche).
+   * ou vidéo courte hébergée par Wisal (médiathèque : MP4 compressé + affiche, sous-titres WebVTT facultatifs),
+   * lue par le lecteur natif du navigateur. `autoplayMuted` (vidéo de la médiathèque seulement) : lecture muette en
+   * boucle tant que la vidéo est visible, jamais si le visiteur a demandé de réduire les animations ; sinon, lecture
+   * au clic. Jamais de lecture automatique avec le son.
    */
   z
-    .strictObject({ type: z.literal('video'), source: z.enum(['youtube', 'vimeo', 'file']), url: z.string().trim().max(300).optional(), media: mediaKey.optional(), title: text(120).min(3), caption: text(200).optional() })
+    .strictObject({
+      type: z.literal('video'),
+      source: z.enum(['youtube', 'vimeo', 'file']),
+      url: z.string().trim().max(300).optional(),
+      media: mediaKey.optional(),
+      title: text(120).min(3),
+      caption: text(200).optional(),
+      autoplayMuted: z.boolean().default(false),
+    })
     .refine((v) => (v.source === 'file' ? Boolean(v.media) : Boolean(v.url && (v.source === 'youtube' ? YOUTUBE_URL : VIMEO_URL).test(v.url))), {
       path: ['url'],
       message: 'Lien YouTube ou Vimeo invalide (ou vidéo de la médiathèque manquante).',
-    }),
+    })
+    .refine((v) => !v.autoplayMuted || v.source === 'file', { path: ['autoplayMuted'], message: 'La lecture automatique muette concerne seulement les vidéos de la médiathèque.' }),
   /** Emplacement du contenu propre à la rubrique (simulateur, annuaire, résultats) : déplaçable, jamais supprimé */
   z.strictObject({ type: z.literal('main') }),
 ]);

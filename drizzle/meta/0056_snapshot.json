@@ -1,5 +1,5 @@
 {
-  "id": "6c95ea97-0721-4e0c-b155-333b9f506088",
+  "id": "cf7def6a-6523-429d-8630-8e92dc21510b",
   "prevId": "7fa5eb6b-6f5c-41df-9247-4a8a97ecde1e",
   "version": "7",
   "dialect": "postgresql",
@@ -2301,12 +2301,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": 0
-        },
-        "variants": {
-          "name": "variants",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
         },
         "created_at": {
           "name": "created_at",
@@ -13041,9 +13035,41 @@
           "notNull": true,
           "default": 1
         },
-        "variants": {
-          "name": "variants",
+        "origine": {
+          "name": "origine",
+          "type": "media_origine",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'televerse'"
+        },
+        "fournisseur": {
+          "name": "fournisseur",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "modele": {
+          "name": "modele",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "prompt": {
+          "name": "prompt",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "parametres": {
+          "name": "parametres",
           "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "droits": {
+          "name": "droits",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         },
@@ -13670,6 +13696,265 @@
           ]
         }
       },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.visuel_generations": {
+      "name": "visuel_generations",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "demandeur_id": {
+          "name": "demandeur_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "fournisseur": {
+          "name": "fournisseur",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "modele": {
+          "name": "modele",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "modele_prompt": {
+          "name": "modele_prompt",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "prompt_final": {
+          "name": "prompt_final",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "parametres": {
+          "name": "parametres",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "format": {
+          "name": "format",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "nb_variantes": {
+          "name": "nb_variantes",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "statut": {
+          "name": "statut",
+          "type": "visuel_statut",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'en_attente'"
+        },
+        "motif": {
+          "name": "motif",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cout_estime": {
+          "name": "cout_estime",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "variante_validee": {
+          "name": "variante_validee",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "media_asset_id": {
+          "name": "media_asset_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "visuel_generations_created_idx": {
+          "name": "visuel_generations_created_idx",
+          "columns": [
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "visuel_generations_statut_idx": {
+          "name": "visuel_generations_statut_idx",
+          "columns": [
+            {
+              "expression": "statut",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "visuel_generations_demandeur_id_users_id_fk": {
+          "name": "visuel_generations_demandeur_id_users_id_fk",
+          "tableFrom": "visuel_generations",
+          "tableTo": "users",
+          "columnsFrom": [
+            "demandeur_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.visuel_variantes": {
+      "name": "visuel_variantes",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "generation_id": {
+          "name": "generation_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "numero": {
+          "name": "numero",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "cle_stockage": {
+          "name": "cle_stockage",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "largeur": {
+          "name": "largeur",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "hauteur": {
+          "name": "hauteur",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "octets": {
+          "name": "octets",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "visuel_variantes_gen_numero_uq": {
+          "name": "visuel_variantes_gen_numero_uq",
+          "columns": [
+            {
+              "expression": "generation_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "numero",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "visuel_variantes_generation_id_visuel_generations_id_fk": {
+          "name": "visuel_variantes_generation_id_visuel_generations_id_fk",
+          "tableFrom": "visuel_variantes",
+          "tableTo": "visuel_generations",
+          "columnsFrom": [
+            "generation_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
@@ -14310,6 +14595,27 @@
       "values": [
         "image",
         "video"
+      ]
+    },
+    "public.media_origine": {
+      "name": "media_origine",
+      "schema": "public",
+      "values": [
+        "televerse",
+        "ia",
+        "capture"
+      ]
+    },
+    "public.visuel_statut": {
+      "name": "visuel_statut",
+      "schema": "public",
+      "values": [
+        "en_attente",
+        "en_cours",
+        "proposee",
+        "validee",
+        "rejetee",
+        "echec"
       ]
     }
   },
