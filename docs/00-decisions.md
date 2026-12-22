@@ -809,6 +809,65 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Aucun décalage de mise en page** : le cadre de la vidéo prend le ratio de la vidéo (largeur et hauteur enregistrées
   par la médiathèque, 16:9 par défaut) ; un portrait est limité en largeur pour rester dans l'écran.
 
+## 22/12/2026 — Images à la bonne taille : variantes de largeur WebP + AVIF (L-IMG-VARIANTES, migration 0058)
+- **Constat** : chaque photo n'avait que deux fichiers, `-lg.webp` (plus grand côté `maxPx`, 1600 par défaut) et
+  `-sm.webp` (480 × 360 recadrée). Un mobile téléchargeait la grande taille ou une vignette coupée.
+- **Variantes** (photos d'annonces `listing_photos` et images de la médiathèque `media_assets`) : largeurs **480, 960 et
+  1600**, sans agrandissement — une largeur n'est écrite que si elle est **strictement inférieure** à celle de la grande
+  taille, qui sert alors de plus grande variante (avec `maxPx` = 1600, une photo paysage reçoit donc 480 et 960 ; la
+  variante 1600 n'existe en fichier propre que si `maxPx` est réglé au-dessus). Fichiers : `<clé>-w480.webp`,
+  `<clé>-w480.avif`, `-w960.*`, `-w1600.*` et **`<clé>-lg.avif`** (AVIF de la grande taille). `-lg.webp` et `-sm.webp`
+  sont inchangés (mêmes clés, même encodage) : aperçus de liens, admin et anciennes photos continuent de fonctionner.
+  Décodage une seule fois (pixels de la grande taille réutilisés), aucune métadonnée (EXIF, XMP, ICC) dans les variantes.
+- **AVIF retenu, à l'effort 0** (qualité 55) — banc d'essai du 22/12/2026 sur une photo réelle 4000 × 3000 JPEG
+  (1 232 838 o, Intel Core Ultra 7 265U, libvips limité à un fil, médiane de 3 passages) :
+
+  | fichier | dimensions | WebP q80 | AVIF e0 | AVIF e2 | AVIF e4 |
+  |---|---|---|---|---|---|
+  | w480 | 480 × 360 | 21 424 o · 173 ms | 14 112 o · 165 ms | 13 713 o · 399 ms | 12 929 o · 5 548 ms |
+  | w960 | 960 × 720 | 73 210 o · 492 ms | 47 126 o · 433 ms | 45 557 o · 1 270 ms | 43 177 o · 14 263 ms |
+  | 1600 | 1600 × 1200 | 188 452 o · 1 688 ms | 117 473 o · 850 ms | 114 716 o · 2 998 ms | — |
+
+  L'effort 0 coûte autant que le WebP pour 35 à 38 % d'octets en moins ; l'effort par défaut (4) reste 10 à 30 × trop lent
+  (ce qui avait fait écarter l'AVIF dans `docs/rubriques/stockage.md`). La grande taille reste en WebP (aperçus de liens
+  WhatsApp, Facebook, LinkedIn qui ne lisent pas l'AVIF).
+- **Coût mesuré avec le code du lot** (`processImage`, même photo, un fil) : **1 891 ms → 3 609 ms** par photo envoyée
+  (+1,7 s). Stockage par photo : **205 932 o** (lg 188 452 + sm 17 480) → **479 277 o** (+ w480 21 424 / 14 112,
+  w960 73 210 / 47 126, lg.avif 117 473) : × 2,3. Octets reçus par le visiteur : carte mobile (112 px, écran ×3) → w480
+  AVIF 14 112 o au lieu de la vignette recadrée ou de la grande taille (188 452 o) ; galerie mobile (88 vw) → w960 ou
+  lg.avif (47 126 / 117 473 o) au lieu de 188 452 o.
+- **Base** : colonne `variants` (jsonb, `{ widths, avif }`) sur `listing_photos` et `media_assets` ; **null = photo
+  antérieure** (seulement `-lg` et `-sm`). Pas d'autre changement de schéma.
+- **API (contrat additif, aucun champ retiré)** : chaque photo d'annonce (`photos[]` des fiches Immobilier et Cession)
+  et chaque image de la médiathèque (`media` des pages du CMS, médiathèque de l'admin) gagnent
+  `variants: [{ w, url, type }]` — de la plus petite à la plus grande, AVIF avant WebP à largeur égale, la dernière
+  étant `-lg.webp` (adresse identique à `large`) ; médiathèque : même paramètre `?v=` que `large`. Les cartes de
+  résultats gagnent `photoVariants` (variantes de la première photo) à côté de `photo`. Photo antérieure : `[]`.
+- **Suppression** : `imageFileKeys(clé)` liste tous les fichiers possibles d'une photo (lg, sm, lg.avif, w480/w960/w1600
+  en WebP et AVIF) ; utilisé par la suppression d'une photo, d'une annonce (espace et corbeille de l'admin), d'un média,
+  le ménage des médias inutilisés et la purge des données d'exemple. Remplacement d'un média (même clé) : les variantes de
+  l'ancienne image sont effacées avant l'écriture des nouvelles. Le balayage des fichiers orphelins (UUID dans le chemin)
+  couvre les variantes sans changement. **Sauvegardes** : les variantes restent sauvegardées (contrairement aux
+  vignettes `-sm`) — la colonne `variants` les déclare présentes, une restauration sans elles casserait les `srcset`.
+- **Photos déjà stockées** : `scripts/images-variantes.ts` (module `src/modules/uploads/variantes.reprise.ts`),
+  **lancé à la main uniquement**, jamais planifié. Simulation par défaut (encode sans rien écrire et compte),
+  `--appliquer` pour écrire, `--max N` pour avancer par lots. Idempotent : seules les lignes à `variants` null sont
+  traitées ; la ligne n'est renseignée qu'après l'écriture de ses fichiers (une interruption est reprise au passage
+  suivant) ; `-lg.webp` et `-sm.webp` ne sont jamais modifiés ; `-lg` absent → compté « manquant », ligne laissée à null.
+  Source : la grande taille WebP (l'original n'est pas conservé). En production : sauvegarde, puis
+  `node dist/scripts/images-variantes.js` (simulation), puis `--appliquer`, hors des heures d'envoi.
+- **Site** : composant `VariantImage` (wisal-front) — avec variantes, `<picture>` construit par `getImageProps` de
+  next/image : `<source type="image/avif">` puis `<img>` WebP, `srcset` en largeurs réelles et `sizes` de chaque
+  emplacement, fichiers servis tels quels par le stockage (sans l'optimiseur Next ni son cache disque) ; sans variantes,
+  `<Image>` inchangé. Cartes Immobilier et Cession, galerie (toutes mises en page), blocs image du CMS. Plein écran
+  (yet-another-react-lightbox) : plus grande variante WebP.
+- **Studio visuel** : une image générée puis validée entre dans la médiathèque par `uploadAsset` → `processImage(…, { widths: true })` : elle reçoit les mêmes variantes. Les propositions en attente de validation restent sans variantes (`processImage` sans option).
+- **Hors périmètre** : Équipement, Fournitures, Labos, Design & Build, couvertures d'articles (`cms.service` sans lecture
+  de la médiathèque) gardent leurs deux fichiers ; `processImage` ne produit des variantes que sur demande
+  (`{ widths: true }`). La reprise du stockage léger (`stockage.reprise.ts`) ne retouche pas les variantes : si `maxPx`
+  est abaissé puis la reprise lancée, remettre `variants` à null pour les photos concernées et relancer
+  `images-variantes.ts`.
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.

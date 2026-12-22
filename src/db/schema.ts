@@ -582,11 +582,16 @@ export const listingPhotos = pgTable(
     listingId: uuid('listing_id')
       .notNull()
       .references(() => listings.id, { onDelete: 'cascade' }),
-    /** Clé de stockage sans suffixe : <clé>-lg.webp et <clé>-sm.webp. */
+    /** Clé de stockage sans suffixe : <clé>-lg.webp et <clé>-sm.webp (+ variantes, voir `variants`). */
     storageKey: text('storage_key').notNull(),
     width: integer('width').notNull(),
     height: integer('height').notNull(),
     position: integer('position').notNull().default(0),
+    /**
+     * Variantes de largeur écrites (22/12/2026) : <clé>-w480.webp/.avif, -w960…, -lg.avif. Null : photo antérieure
+     * (seulement -lg et -sm), complétée à la demande par scripts/images-variantes.ts.
+     */
+    variants: jsonb('variants').$type<{ widths: number[]; avif: boolean }>(),
     createdAt: createdAt(),
   },
   (t) => [index('listing_photos_listing_idx').on(t.listingId, t.position)],

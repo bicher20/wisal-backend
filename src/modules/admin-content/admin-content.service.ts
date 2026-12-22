@@ -40,6 +40,7 @@ import { createListing, LISTING_TTL_DAYS } from '../listings/listings.service.js
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { uniqueSlug } from '../../shared/utils/slug.js';
 import { resolveUserTags, setContentTags, tagsOfOne } from '../tags/tags.service.js';
+import { imageFileKeys } from '../uploads/images.js';
 import { auditChange } from './admin-content.audit.js';
 import { MORE_TRASH_TYPES } from './admin-content.trash-types.js';
 import { putInTrash, trashDays, trashOf } from './admin-content.trash.js';
@@ -413,10 +414,8 @@ async function purgeListing(db: Db, t: typeof contentTrash.$inferSelect, actorId
     return docs.map((d) => d.key);
   });
   await releaseDocumentFiles(db, docKeys);
-  for (const p of photos) {
-    await storage.delete('public', `${p.storageKey}-lg.webp`).catch(() => undefined);
-    await storage.delete('public', `${p.storageKey}-sm.webp`).catch(() => undefined);
-  }
+  // Grande taille, vignette et variantes de largeur (WebP, AVIF)
+  for (const p of photos) for (const k of imageFileKeys(p.storageKey)) await storage.delete('public', k).catch(() => undefined);
 }
 
 // ======================================================================= Formations (Academy)

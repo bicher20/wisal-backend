@@ -34,6 +34,7 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { fmt } from '../../shared/utils/message.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
+import { imageFileKeys } from '../uploads/images.js';
 import { cancelPendingPayments } from '../payments/payments.service.js';
 import { check, enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
 import { revalidateListings } from './listings.revalidate.js';
@@ -200,7 +201,8 @@ export async function deleteListing(db: Db, listingId: string, actorId: string, 
     return {
       removed: l,
       files: [
-        ...photos.flatMap((p) => [`${p.key}-lg.webp`, `${p.key}-sm.webp`].map((key) => ({ bucket: 'public' as const, key }))),
+        // Grande taille, vignette et variantes de largeur (WebP, AVIF)
+        ...photos.flatMap((p) => imageFileKeys(p.key).map((key) => ({ bucket: 'public' as const, key }))),
       ],
       docKeys: docs.map((x) => x.key),
     };
