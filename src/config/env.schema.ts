@@ -103,6 +103,12 @@ export const envObjet = z.object({
    * aucun appel réseau), « sdcpp » (serveur stable-diffusion.cpp séparé, appelé en HTTP) ou « openai » (API d'images).
    */
   VISUELS_FOURNISSEUR: z.enum(['factice', 'sdcpp', 'openai']).default('factice'),
+  /**
+   * « factice » en production (NODE_ENV=production, recette comprise) : refusé par défaut, le studio se déclare indisponible
+   * (des images factices ne doivent jamais pouvoir être validées puis publiées). « true » seulement pour essayer le studio
+   * en recette, en connaissance de cause. Sans effet hors production.
+   */
+  VISUELS_FACTICE_AUTORISE: z.stringbool().default(false),
   /** Délai maximal d'un appel au fournisseur (millisecondes) ; 2 essais au plus. */
   VISUELS_DELAI_MS: z.coerce.number().int().min(1000).max(600_000).default(120_000),
   /** URL du serveur stable-diffusion.cpp (réseau interne, jamais public) et sa clé facultative (en-tête Bearer). */
