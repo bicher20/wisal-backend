@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { sql } from 'drizzle-orm';
@@ -108,6 +108,11 @@ describe('médiathèque', () => {
     const mute = await send(ed, '/api/admin/mediatheque', ffmpegVideo(1), 'muette.mp4').expect(201);
     const muteStreams = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', path.resolve(env.STORAGE_LOCAL_ROOT, 'public', `${mute.body.key}.mp4`)]).toString();
     expect(muteStreams).not.toMatch(/audio/);
+    // Dimension impaire sous 1280 px (capture d'écran 853×480) : arrondie au pair, sinon libx264 refuse l'encodage
+    const impaire = path.join(dir, 'impaire.mp4');
+    execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=853x480:rate=10:duration=1', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv444p', impaire]);
+    const vi = await send(ed, '/api/admin/mediatheque', readFileSync(impaire), 'impaire.mp4').expect(201);
+    expect(vi.body).toMatchObject({ kind: 'video', width: 852, height: 480 });
   }, 60_000);
 
   it('sous-titres WebVTT d’une vidéo : envoyés, servis avec la page, versionnés, retirés ; fichier invalide refusé', async () => {
@@ -140,6 +145,10 @@ describe('médiathèque', () => {
 
     const del = await ed.a.delete(`/api/admin/mediatheque/${v.body.id}/captions`).set('X-CSRF-Token', ed.csrf).expect(200);
     expect(del.body.captions).toBeUndefined();
+    expect(existsSync(path.resolve(env.STORAGE_LOCAL_ROOT, 'public', `${v.body.key}.vtt`))).toBe(false);
+    // Retirer deux fois ne change rien ; renvoyer ensuite ne réutilise jamais une adresse déjà servie (cache immutable d'un an)
+    expect((await ed.a.delete(`/api/admin/mediatheque/${v.body.id}/captions`).set('X-CSRF-Token', ed.csrf).expect(200)).body.captions).toBeUndefined();
+    expect((await put(vtt).expect(200)).body.captions).toMatch(/\.vtt\?v=3$/);
     const { a: a2 } = await agent();
     expect((await a2.put(`/api/admin/mediatheque/${v.body.id}/captions`).attach('file', vtt, 'voix.vtt')).status).toBeGreaterThanOrEqual(401);
   }, 60_000);
