@@ -8,6 +8,7 @@ import { audit } from '../audit/audit.service.js';
 import { mediaFor, uploadAsset } from '../mediatheque/mediatheque.service.js';
 import { articlePath, listCategories as mediaCategories } from '../media/media.service.js';
 import { RUBRIC_PAGE_PREFIX, type Locale } from './cms.schema.js';
+import { legalTokensFor, resolveLegalHtml } from '../site/site.service.js';
 
 const MAX_VERSIONS = 30;
 type Page = typeof cmsPages.$inferSelect;
@@ -205,8 +206,12 @@ export async function getPublishedPage(db: Db, type: Page['type'], slug: string,
   const order: Locale[] = fallback && locale !== 'fr' ? [locale, 'fr'] : [locale];
   const p = order.map((l) => visible.find((r) => r.locale === l)).find(Boolean);
   if (!p) throw AppError.notFound('Page introuvable.');
+  // Textes légaux : jetons {{societe.*}} / {{contact.*}} remplacés par les réglages (ICE, IF vides = ligne retirée)
+  const legal = p.type === 'legal' ? await legalTokensFor(db, p.locale === 'ar' ? 'ar' : 'fr') : null;
+  const blocks = legal ? (p.blocks as { type: string; html?: unknown }[]).map((b) => (b.type === 'rich_text' && typeof b.html === 'string' ? { ...b, html: resolveLegalHtml(b.html, legal) } : b)) : null;
   return {
     ...publicPage(p),
+    ...(blocks ? { blocks } : {}),
     // Texte alternatif, point focal, version et adresses des images et vidéos citées (médiathèque)
     media: await mediaFor(db, p.blocks, p.coverKey, p.seo),
     availableLocales: visible.map((r) => r.locale).sort(),

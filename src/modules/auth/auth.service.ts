@@ -368,7 +368,7 @@ export const STAFF_PERMISSIONS = [
   'can_access_admin', 'can_manage_users', 'can_manage_settings', 'can_moderate', 'can_manage_leads', 'can_edit_content', 'can_manage_catalog',
   'can_manage_notifications', 'can_manage_promotions', 'can_manage_orders', 'can_manage_payments', 'can_supervise_lab', 'can_supervise_career',
   'can_manage_tags', 'can_manage_taxonomy', 'can_manage_content', 'can_manage_wisal_content', 'can_purge_content', 'can_manage_accounts',
-  'can_erase_accounts', 'can_view_audit',
+  'can_erase_accounts', 'can_view_audit', 'can_view_stats',
 ] as const;
 
 export async function staffPermissions(userId: string): Promise<string[]> {

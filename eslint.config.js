@@ -17,10 +17,4 @@ export default tseslint.config(
     languageOptions: { globals: { process: 'readonly', console: 'readonly', setTimeout: 'readonly', clearTimeout: 'readonly' } },
     rules: { 'no-console': 'off' },
   },
-  {
-    // Outils d'exploitation de la carte (Node + navigateur via Playwright) : sorties console voulues
-    files: ['deploy/**/*.mjs'],
-    languageOptions: { globals: { process: 'readonly', console: 'readonly', window: 'readonly' } },
-    rules: { 'no-console': 'off' },
-  },
 );

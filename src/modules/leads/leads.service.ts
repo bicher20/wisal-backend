@@ -18,6 +18,7 @@ import { LEAD_TYPE_LABELS, RUBRIC_LABELS, type CreateLeadInput, type LeadRubric 
 import { listDocuments } from '../documents/documents.service.js';
 import { env } from '../../config/env.js';
 import { businessMinutesSql, firstResponses, RESPONSE_MIN_SAMPLE, summarizeResponses, toDate } from './leads.response.js';
+import { trackServerEventInScope } from '../stats/stats.collect.js';
 
 const leadRef = (id: string) => `lead:${id}`;
 
@@ -144,6 +145,8 @@ export async function createLead(db: Db, who: string | GuestContact, input: Omit
   // Après validation de la transaction : emails et contrôle SLA planifié
   const contact = { name: displayName, email: requester?.email ?? guest!.email, phone: guest?.phone ?? null };
   await afterLeadCreated(db, lead, requester, contact, opts.silentAck ?? false).catch((err) => logger.error({ err, leadId: lead.id }, 'Suites de création du lead'));
+  // Mesure d'audience : toute demande (toutes rubriques et routes), sans aucune donnée du demandeur
+  trackServerEventInScope('demande_envoyee', { rubrique: lead.rubric, type: lead.type, invite: !requesterId });
   return lead;
 }
 

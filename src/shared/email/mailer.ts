@@ -6,7 +6,7 @@ import { getEmailQueue } from '../jobs/queues.js';
 import { logger } from '../utils/logger.js';
 import { resolveLogo, type InlineAttachment } from './design/assets.js';
 import { FOOTER_SLOT, renderFooter } from './design/shell.js';
-import { EMAIL_FOOTER_DEFAULTS, type EmailFooterTexts } from './design/footer.constants.js';
+import { EMAIL_FOOTER_DEFAULTS, footerFallback, withPublisher, type EmailFooterTexts } from './design/footer.constants.js';
 import { frameText } from './design/text.js';
 import { redirectMail } from './redirect.js';
 import { audienceFor, isBulk, isCodeTag, journalSubject, normalizePriority, priorityFor, type EmailAudience, type EmailPriority } from './policy.js';
@@ -116,10 +116,13 @@ async function footerTexts(): Promise<EmailFooterTexts> {
     await content.refreshContentCache(db);
     const out = { ...EMAIL_FOOTER_DEFAULTS };
     for (const k of Object.keys(out) as (keyof EmailFooterTexts)[]) out[k] = content.textOf(`email.pied.${k}`);
-    return out;
+    // Ligne légale de l'éditeur depuis les réglages (décision du 21/12/2026 : ICE et IF seulement s'ils sont renseignés)
+    const { getSetting } = await import('../../modules/settings/settings.service.js');
+    const { companyLegalLine } = await import('../../modules/site/site.service.js');
+    return withPublisher(out, companyLegalLine(await getSetting(db, 'company.identity')));
   } catch (err) {
     logger.warn({ err }, 'Pied des e-mails : textes du dictionnaire indisponibles, textes par défaut');
-    return EMAIL_FOOTER_DEFAULTS;
+    return footerFallback();
   }
 }
 
