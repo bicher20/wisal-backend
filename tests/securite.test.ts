@@ -136,6 +136,20 @@ describe('journaux', () => {
     expect(safeLogUrl('/api/payments/status/WP1?email=a%40b.ma')).toBe('/api/payments/status/WP1?email=[masqué]');
   });
 
+  it('masquent le jeton de désinscription (adresse email encodée) dans l’adresse et dans les paramètres', () => {
+    // Jeton réel : base64url de l'adresse + signature (emails.unsubscribe.ts)
+    const t = `${Buffer.from('client@example.ma').toString('base64url')}.c2lnbmF0dXJlLWZhY3RpY2U`;
+    let out = '';
+    const sink = new Writable({ write(chunk, _enc, cb) { out += String(chunk); cb(); } });
+    const log = pino({ redact: { paths: REDACT_PATHS, censor: '[masqué]' } }, sink);
+    log.info({ req: { query: { t }, url: safeLogUrl(`/api/emails/unsubscribe?t=${t}`) } });
+    expect(out).not.toContain(t);
+    expect(out).not.toContain(t.split('.')[0]);
+    expect(safeLogUrl(`/api/emails/unsubscribe?t=${t}`)).toBe('/api/emails/unsubscribe?t=[masqué]');
+    // Paramètre dont le nom commence par « t » (tri, type…) : inchangé
+    expect(safeLogUrl('/api/immo/listings?type=cabinet&tri=recent')).toBe('/api/immo/listings?type=cabinet&tri=recent');
+  });
+
   it('refusent un X-Request-Id forgé (faux journal, longueur) : un identifiant neuf est utilisé', async () => {
     expect(safeRequestId('abc\u2028{"faux":"journal"}')).toBeUndefined();
     expect(safeRequestId('x'.repeat(300))).toBeUndefined();

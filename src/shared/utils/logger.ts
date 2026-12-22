@@ -10,6 +10,9 @@ export const REDACT_PATHS = [
   'req.headers["x-wisal-internal"]',
   'req.headers["x-cart-token"]',
   'req.query.email',
+  // Lien de désinscription (/api/emails/unsubscribe?t=…) : le jeton contient l'adresse email encodée en base64url
+  'req.query.t',
+  'req.query.token',
   'res.headers["set-cookie"]',
   '*.password',
   '*.passwordHash',
@@ -30,13 +33,14 @@ export const logger = pino({
 
 /**
  * Adresse de la requête pour les journaux, sans données personnelles ni jetons :
- * adresse email en paramètre (suivi de commande ou de paiement sans compte) et lien signé de téléchargement (/api/files/<jeton>).
+ * adresse email en paramètre (suivi de commande ou de paiement sans compte), lien signé de téléchargement (/api/files/<jeton>)
+ * et jeton de désinscription (`t`, adresse email encodée).
  */
 export function safeLogUrl(url: string | undefined): string | undefined {
   if (!url) return url;
   return url
     .replace(/^(\/api\/files\/)[^/?#]+/, '$1[masqué]')
-    .replace(/([?&](?:email|token)=)[^&#]*/gi, '$1[masqué]');
+    .replace(/([?&](?:email|token|t)=)[^&#]*/gi, '$1[masqué]');
 }
 
 /** Identifiant de requête fourni par le client (X-Request-Id) : accepté seulement s'il est court et sans caractère spécial. */
