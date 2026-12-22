@@ -143,7 +143,14 @@ Tests e2e : environ 45 scripts dans `wisal-backend/e2e/` (Playwright/HTTP, faux 
 
 ### 6.3 Branche `integration-2026-12-21`
 
-Résultats reportés dans le registre de suivi `ROADMAP.md` (lot L1), mesurés dans des copies séparées après `npm ci`.
+Mesuré le 22/12/2026 dans des copies séparées (worktrees) après `npm ci`, avec les variables du modèle `.env.example` pour le site et l'admin :
+
+- **wisal-backend** : lint, typecheck et build réussis ; tests non exécutables ici (mêmes services manquants que sur `main`). 133 fichiers modifiés par rapport à `main`, dont la suppression de `deploy/` et l'ajout de `env.schema.json`.
+- **wisal-front** : lint, typecheck et build réussis ; tests 179/180, seul échec = le même test non portable que sur `main` (corrigé par la branche de l'étape F). Nouvelle dépendance `web-vitals`.
+- **wisal-admin** : lint, typecheck et build réussis ; tests 49/51, seuls échecs = les deux tests de double authentification déjà fragiles sur `main` (corrigés par la branche de l'étape F).
+- Les trois branches de l'étape F (§ 12) se fusionnent **sans conflit** par-dessus `integration-2026-12-21` (`git merge-tree`).
+
+Aucune régression propre à l'intégration n'a été détectée par ces contrôles ; les tests d'API restent à exécuter en CI avant fusion (lot L1 de la roadmap).
 
 ## 7. Risques
 
@@ -241,7 +248,7 @@ Classement par impact utilisateur, impact commercial, risque technique et diffic
 
 **Déjà réalisé le 22/12/2026 (faible risque, branches locales, non poussées)** :
 - `wisal-front`, branche `fix/portabilite-tests-et-dependances` : test noindex portable sous Windows ; retrait des deux paquets de polices inutilisés ; `.gitignore` réparé et `.env.example` versionné (build vérifié avec ses seules valeurs) ; README complété (`NEXT_PUBLIC_TILES_*`). Lint, typecheck, 168/168 tests et build réussis.
-- `wisal-admin`, branche `fix/test-mfa-et-dependances` : test 2FA fiabilisé (import préchargé) ; retrait de `@fontsource/figtree`. Lint, typecheck et 44/44 tests réussis.
+- `wisal-admin`, branche `fix/test-mfa-et-dependances` : test 2FA fiabilisé (import préchargé) ; retrait de `@fontsource/figtree` ; `/credits` et `/quartiers` ajoutés à `SECTION_PERMISSIONS` avec les mêmes droits que l'API (anomalie 8 ; test ajouté, vérifié en échec sans le correctif). Lint, typecheck et 45/45 tests réussis.
 - `wisal-backend`, branche `docs/audit-v4` : ce rapport, le registre open source et la roadmap.
 
 La suite, lot par lot avec dépendances : [`ROADMAP.md`](ROADMAP.md).
