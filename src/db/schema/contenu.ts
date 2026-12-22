@@ -58,6 +58,8 @@ export const mediaAssets = pgTable(
     durationS: integer('duration_s'),
     /** Incrémentée à chaque remplacement du fichier : l'adresse change (?v=), les caches se mettent à jour. */
     version: integer('version').notNull().default(1),
+    /** Sous-titres WebVTT d'une vidéo (`<clé>.vtt`) : version du fichier, null = aucun sous-titre. */
+    captionsVersion: integer('captions_version'),
     createdById: uuid('created_by_id'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),

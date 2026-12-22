@@ -70,7 +70,18 @@ media.{$WISAL_DOMAIN} {
 		Cache-Control "public, max-age=31536000, immutable"
 		Content-Security-Policy "default-src 'none'; img-src 'self'; style-src 'none'; sandbox"
 		Cross-Origin-Resource-Policy cross-origin
+		Vary Origin
 	}
+	# Vidéos et sous-titres : lecteur du site en crossorigin="anonymous" (<track> d'un autre domaine), origines Wisal seulement
+	@cors_video {
+		path *.mp4 *.vtt
+		header Origin https://{$WISAL_DOMAIN}
+		header Origin https://www.{$WISAL_DOMAIN}
+		header Origin https://admin.{$WISAL_DOMAIN}
+	}
+	header @cors_video Access-Control-Allow-Origin {http.request.header.Origin}
+	@vtt path *.vtt
+	header @vtt Content-Type "text/vtt; charset=utf-8"
 }
 
 # Carte du Maroc (PMTiles statiques, voir docs/10-cartes.md) : fichiers construits par deploy/maps/build-morocco.sh

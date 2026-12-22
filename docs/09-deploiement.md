@@ -247,7 +247,7 @@ Le routage public (quel nom va vers quel service, en-têtes de sécurité, liste
 
 ### Vidéos de la médiathèque (ffmpeg)
 L'image de l'API (Dockerfile) installe **ffmpeg** : les vidéos courtes envoyées dans Contenus > Médiathèque y sont compressées
-(MP4 H.264, 30 s et 20 Mo au plus, sans son, affiche WebP). Rien à installer sur le serveur. Le dossier temporaire de l'API
+(MP4 H.264 + son AAC, 30 s et 20 Mo au plus, affiche WebP, sous-titres WebVTT facultatifs). Rien à installer sur le serveur. Le dossier temporaire de l'API
 (`tmpfs /tmp`) est porté à 256 Mo pour contenir le fichier reçu et sa version compressée ; la mémoire n'est prise que pendant un envoi.
 Vérification après déploiement : `docker compose exec api ffmpeg -version`.
 

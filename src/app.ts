@@ -102,6 +102,12 @@ export function createApp() {
     app.use(
       '/media',
       helmet.crossOriginResourcePolicy({ policy: 'cross-origin' }),
+      // Sous-titres d'une vidéo (<track>, lecteur en crossorigin="anonymous") : CORS pour le site local, comme media.<domaine>
+      (req, res, next) => {
+        const o = req.headers.origin;
+        if (o && /^http:\/\/localhost:\d+$/.test(o)) res.setHeader('Access-Control-Allow-Origin', o).setHeader('Vary', 'Origin');
+        next();
+      },
       express.static(path.resolve(env.STORAGE_LOCAL_ROOT, 'public'), { index: false, dotfiles: 'deny', fallthrough: false }),
     );
   }

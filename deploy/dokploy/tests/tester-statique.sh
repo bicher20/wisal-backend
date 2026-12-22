@@ -14,6 +14,7 @@ ko() { printf '  KO  %s\n' "$*" >&2; exit 1; }
 
 mkdir -p "$T/storage/public/immo" "$T/storage/private" "$T/maps"
 echo "photo" > "$T/storage/public/immo/a.webp"
+mkdir -p "$T/storage/public/cms"; printf 'WEBVTT\n' > "$T/storage/public/cms/v.vtt"; echo "video" > "$T/storage/public/cms/v.mp4"
 echo "secret" > "$T/storage/private/cv.pdf"
 head -c 4096 /dev/urandom > "$T/maps/morocco-20261201.pmtiles"
 ln -s morocco-20261201.pmtiles "$T/maps/current.pmtiles"
@@ -40,6 +41,11 @@ grep -qi '^server:' <<<"$H" && ko "en-tête Server présent" || ok "pas d'en-tê
 [ "$(code http://127.0.0.1:18080/private/cv.pdf)" = 404 ] && ok "zone privée inaccessible (chemin direct)" || ko "zone privée exposée"
 [ "$(code -X POST http://127.0.0.1:18080/immo/a.webp)" = 405 ] && ok "POST refusé (405)" || ko "POST accepté"
 [ "$(code http://127.0.0.1:18080/immo/a.webp.tmp-12-1700000000000)" = 404 ] && ok "écriture interrompue jamais servie" || ko "fichier .tmp- servi"
+H="$(entete -H 'Origin: https://wisal.ma' http://127.0.0.1:18080/cms/v.vtt)"
+grep -qi '^access-control-allow-origin: https://wisal.ma' <<<"$H" && ok "sous-titres : CORS pour https://wisal.ma" || ko "CORS sous-titres"
+grep -qi '^content-type: text/vtt' <<<"$H" && ok "sous-titres en text/vtt" || ko "type des sous-titres"
+grep -qi '^access-control-allow-origin' <<<"$(entete -H 'Origin: https://pirate.example' http://127.0.0.1:18080/cms/v.mp4)" && ko "CORS vidéo accordé à une origine tierce" || ok "pas de CORS vidéo pour une origine tierce"
+grep -qi '^access-control-allow-origin' <<<"$(entete -H 'Origin: https://wisal.ma' http://127.0.0.1:18080/immo/a.webp)" && ko "CORS sur les photos" || ok "pas de CORS sur les photos"
 
 echo "Tuiles"
 [ "$(code -H 'Range: bytes=0-99' http://127.0.0.1:18081/current.pmtiles)" = 206 ] && ok "Range → 206 via current.pmtiles" || ko "Range"

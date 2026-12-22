@@ -8,6 +8,7 @@ import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { PLATFORM, requireRelation } from '../authz/authz.service.js';
 import * as svc from './mediatheque.service.js';
+import { parseVtt } from './captions.js';
 import { VIDEO_LIMITS } from './video.js';
 
 /** Médiathèque de l'équipe (rédacteurs) : images et vidéos courtes réutilisables dans toutes les pages. */
@@ -15,6 +16,8 @@ export const adminMediathequeRouter = Router();
 adminMediathequeRouter.use(requireAuth, requireRelation('can_edit_content', () => PLATFORM));
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: VIDEO_LIMITS.maxInputBytes, files: 1, fields: 5 } });
+// Sous-titres : multer coupe à 1 Mo ; la limite des sous-titres, plus basse, est vérifiée par parseVtt avec un message précis
+const captionsUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 1024 * 1024, files: 1, fields: 0 } });
 const idParams = z.object({ id: z.uuid() });
 const text = (max: number) => z.string().trim().max(max);
 
@@ -63,6 +66,16 @@ adminMediathequeRouter.post('/:id/replace', validate({ params: idParams }), uplo
   const detail = await svc.assetDetail(db, String(req.params.id));
   if ((await kindOf(req.file.buffer)) !== detail.kind) throw AppError.badRequest('KIND_MISMATCH', detail.kind === 'image' ? 'Remplacez une image par une image.' : 'Remplacez une vidéo par une vidéo.');
   res.json(await svc.replaceAsset(db, String(req.params.id), req.file.buffer, req.auth!.userId));
+});
+
+/** Sous-titres WebVTT d'une vidéo (fichier .vtt, UTF-8) : remplacés à chaque envoi, retirés par DELETE. */
+adminMediathequeRouter.put('/:id/captions', validate({ params: idParams }), captionsUpload.single('file'), async (req, res) => {
+  if (!req.file) throw AppError.badRequest('NO_FILE', 'Aucun fichier reçu.');
+  res.json(await svc.setCaptions(db, String(req.params.id), parseVtt(req.file.buffer), req.auth!.userId));
+});
+
+adminMediathequeRouter.delete('/:id/captions', validate({ params: idParams }), async (req, res) => {
+  res.json(await svc.removeCaptions(db, String(req.params.id), req.auth!.userId));
 });
 
 adminMediathequeRouter.delete('/:id', validate({ params: idParams }), async (req, res) => {
