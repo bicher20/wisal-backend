@@ -108,7 +108,7 @@ Infrastructure : sauvegardes restic incrémentales chiffrées avec contrôle d'i
 
 ### 6.1 Code et configuration
 
-1. **Dépôts publics documentés comme privés et confidentiels.** `wisal-Deploy/LICENSE:1-8` (« logiciel propriétaire et confidentiel »), `wisal-Deploy/README.md:14` (« dépôt privé »), `wisal-backend/AGENTS.md:8` et `docs/00-decisions.md:22` (« trois dépôts privés ») ; or les quatre dépôts répondent publiquement. Contrôle fait : **aucun secret réel** dans l'historique complet (503 commits, toutes branches, recherche des formats Resend, GitHub, AWS, Google, age, clés privées ; seules des valeurs `FACTICE` trouvées, par ex. `wisal-Deploy/dokploy/env.exemple:14`) et aucun fichier `.env` réel jamais commité. Restent publics : la topologie du serveur, les règles Traefik, les listes de contrôle de sécurité et la logique métier.
+1. **Dépôts publics documentés comme privés et confidentiels.** `wisal-Deploy/LICENSE:1-8` (« logiciel propriétaire et confidentiel »), `wisal-Deploy/README.md:14` (« dépôt privé »), `wisal-backend/AGENTS.md:8` et `docs/00-decisions.md:22` (« trois dépôts privés ») ; or les quatre dépôts répondent publiquement. Contrôle fait : **aucun secret réel** dans l'historique complet (503 commits, toutes branches, recherche des formats Resend, GitHub, AWS, Google, age, clés privées ; seules des valeurs `FACTICE` trouvées, par ex. `wisal-Deploy/dokploy/env.exemple:14`) et aucun fichier `.env` réel jamais commité. Restent publics : la topologie du serveur, les règles Traefik, les listes de contrôle de sécurité et la logique métier. **Le 22/12/2026, Marouane a confirmé que les quatre dépôts sont publics volontairement** (décision consignée dans `00-decisions.md`) : l'anomalie porte désormais sur la documentation et la licence à mettre en conformité, pas sur la visibilité.
 2. **`.env.example` du site ignoré par Git** : le tri alphabétique du `.gitignore` a placé `!.env.example` avant `.env*` (`wisal-front/.gitignore:2,22-23`), la dernière règle l'emporte. Le README demande pourtant `cp .env.example .env.local`. Conséquence mesurée : `npm run build` échoue sur un clone neuf (ZodError sur `NEXT_PUBLIC_API_URL`, `src/lib/env.ts:7-22`). Corrigé (§ 12).
 3. **Doublon `deploy/` dans `wisal-backend`** : 44 fichiers figés au 20/12, alors que `wisal-Deploy` (59 fichiers) est la version à jour ; la CI du backend teste encore ce doublon (`wisal-backend/.github/workflows/ci.yml:83-100`). La branche `chore/depot-deploiement` le supprime mais n'est pas fusionnée ; en attendant, `env.schema.json` manque sur `main` et le contrôle croisé de `wisal-Deploy/tests/verifier-env-api.py:111-114` tourne en mode dégradé (variables inconnues non contrôlées).
 4. **Planificateur mal nommé** : `automations-monthly` s'exécute chaque jour (`src/modules/automations/automations.jobs.ts:20`) — voulu d'après le commentaire, trompeur pour la maintenance.
@@ -156,7 +156,7 @@ Aucune régression propre à l'intégration n'a été détectée par ces contrô
 
 | Risque | Gravité | Probabilité | Commentaire |
 |---|---|---|---|
-| Exposition publique du code et de l'infrastructure, contraire à la licence et aux décisions | Élevée (juridique, concurrence, surface d'attaque) | Certaine (constatée) | Aucun secret exposé ; décision à prendre par Marouane : repasser en privé (perte des minutes Actions gratuites) ou assumer le public (mettre à jour LICENSE et documents, activer l'analyse de secrets de GitHub). |
+| Exposition publique du code et de l'infrastructure, contraire à la licence et aux décisions | Élevée (juridique, concurrence, surface d'attaque) | Certaine (constatée) | Aucun secret exposé. Décision du 22/12 : dépôts publics assumés. Reste : licence et documents à mettre en conformité, analyse de secrets et de dépendances en CI, runner auto-hébergé à retirer. |
 | Régression d'un tunnel de leads non détectée | Élevée (cœur du modèle économique) | Moyenne | Aucun test de parcours en CI (§ 6.2). |
 | Photos inaccessibles et galeries pauvres | Moyenne à élevée (conversion) | Certaine | § 5. |
 | Coût Google Maps | Moyenne | Moyenne | Google est le fournisseur par défaut (`wisal-front/src/lib/maps/provider.ts:34`) ; le quota est compté à partir des signalements du navigateur (`wisal-front/src/lib/maps/provider.ts:45`, contournables par un bloqueur), avec bascule MapLibre à 80 % (`src/config/env.ts:81-88`). La carte PMTiles de secours n'est servie que si l'intégrateur la construit (`wisal-Deploy/docs/09-deploiement.md:743`). |
@@ -235,7 +235,7 @@ Classement par impact utilisateur, impact commercial, risque technique et diffic
 
 | # | Problème | Utilisateur | Commercial | Risque technique | Difficulté | Priorité |
 |---|---|---|---|---|---|---|
-| 1 | Dépôts publics documentés comme confidentiels | 1 | 3 | 3 | 1 | **P0 — décision** |
+| 1 | Dépôts publics (décision du 22/12) documentés comme confidentiels | 1 | 3 | 3 | 1 | **P0 — mise en conformité** |
 | 2 | Branche `integration-2026-12-21` non fusionnée, `deploy/` en double, `env.schema.json` absent de main | 1 | 2 | 3 | 1 | **P0** |
 | 3 | Aucun test de parcours des tunnels de leads en CI | 2 | 3 | 3 | 2 | **P1** |
 | 4 | Galeries : photos inaccessibles, pas de plein écran ni d'avant/après | 3 | 3 | 1 | 1 | **P1** |
