@@ -1,0 +1,325 @@
+import { readdirSync, existsSync } from 'node:fs';
+import { createServer, type IncomingMessage, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import path from 'node:path';
+import { eq, like, sql } from 'drizzle-orm';
+import sharp from 'sharp';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { env } from '../src/config/env.js';
+import { db } from '../src/db/client.js';
+import { auditLogs, mediaAssets, visuelGenerations } from '../src/db/schema.js';
+import { setSetting } from '../src/modules/settings/settings.service.js';
+import { construirePrompt, MODELES_PROMPT, termeInterdit } from '../src/modules/visuels/modeles.js';
+import { executerGeneration } from '../src/modules/visuels/visuels.service.js';
+import { SETTINGS } from '../src/modules/settings/settings.service.js';
+import { storage } from '../src/shared/storage/storage.js';
+import { agent, resetDb, staffAgent } from './helpers.js';
+
+/**
+ * Studio visuel (lot L-MEDIA). Fournisseur « factice » (sharp, aucun appel réseau) et faux serveur stable-diffusion.cpp
+ * monté dans le test (échec, délai, mauvais format). Aucune API externe n'est appelée.
+ */
+
+// Valeurs sentinelles (pas de vraies clés) : elles ne doivent apparaître dans aucune réponse de l'API.
+const CLE_SDCPP = 'sentinelle-sdcpp-0123456789abcdef';
+const CLE_OPENAI = 'sentinelle-openai-0123456789abcdef';
+type EnvMutable = Record<string, unknown>;
+const e = env as unknown as EnvMutable;
+const sauvegarde = { ...e };
+const reponses: string[] = [];
+
+// ------------------------------------------------------------------ Faux serveur stable-diffusion.cpp
+type Mode = 'ok' | 'erreur' | 'lent' | 'mauvaise-taille' | 'uniforme' | 'pas-image';
+let mode: Mode = 'ok';
+const appels: { auth: string | undefined; corps: Record<string, unknown> }[] = [];
+let serveur: Server;
+
+const bruit = (width: number, height: number) => sharp({ create: { width, height, channels: 3, background: '#808080', noise: { type: 'gaussian', mean: 128, sigma: 40 } } }).png().toBuffer();
+const lire = (req: IncomingMessage) =>
+  new Promise<string>((ok) => {
+    let s = '';
+    req.on('data', (c: Buffer) => (s += c.toString()));
+    req.on('end', () => ok(s));
+  });
+
+beforeAll(async () => {
+  serveur = createServer(async (req, res) => {
+    const corps = JSON.parse(await lire(req)) as { width: number; height: number; batch_size: number };
+    appels.push({ auth: req.headers.authorization, corps });
+    const envoyer = (images: string[]) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ images }));
+    };
+    const n = corps.batch_size;
+    if (mode === 'erreur') {
+      res.writeHead(500);
+      res.end('panne');
+    } else if (mode === 'lent') {
+      setTimeout(async () => {
+        if (!res.destroyed) envoyer([(await bruit(corps.width, corps.height)).toString('base64')]);
+      }, 3000);
+    } else if (mode === 'mauvaise-taille') {
+      envoyer(await Promise.all(Array.from({ length: n }, async () => (await bruit(512, 512)).toString('base64'))));
+    } else if (mode === 'uniforme') {
+      const plat = await sharp({ create: { width: corps.width, height: corps.height, channels: 3, background: '#000000' } }).png().toBuffer();
+      envoyer(Array.from({ length: n }, () => plat.toString('base64')));
+    } else if (mode === 'pas-image') {
+      envoyer(Array.from({ length: n }, () => Buffer.from('<html>pas une image</html>').toString('base64')));
+    } else {
+      envoyer(await Promise.all(Array.from({ length: n }, async () => `data:image/png;base64,${(await bruit(corps.width, corps.height)).toString('base64')}`)));
+    }
+  });
+  await new Promise<void>((ok) => serveur.listen(0, '127.0.0.1', ok));
+  e.SDCPP_API_KEY = CLE_SDCPP;
+  e.OPENAI_API_KEY = CLE_OPENAI;
+});
+afterAll(async () => {
+  for (const k of ['VISUELS_FOURNISSEUR', 'SDCPP_URL', 'SDCPP_API_KEY', 'OPENAI_API_KEY', 'VISUELS_OPENAI_MODELE']) e[k] = sauvegarde[k];
+  serveur.closeAllConnections();
+  await new Promise((ok) => serveur.close(ok));
+  // Aucune réponse de l'API ne contient une clé de fournisseur
+  const tout = reponses.join('\n');
+  expect(tout.length).toBeGreaterThan(1000);
+  expect(tout).not.toContain(CLE_SDCPP);
+  expect(tout).not.toContain(CLE_OPENAI);
+});
+beforeEach(async () => {
+  await resetDb();
+  await db.execute(sql`truncate table media_assets, visuel_generations cascade`);
+  e.VISUELS_FOURNISSEUR = 'factice';
+  e.SDCPP_URL = `http://127.0.0.1:${(serveur.address() as AddressInfo).port}`;
+  e.VISUELS_OPENAI_MODELE = undefined;
+  mode = 'ok';
+  appels.length = 0;
+});
+
+type Ed = Awaited<ReturnType<typeof staffAgent>>;
+type Rep = { status: number; body: unknown; text: string };
+/** Garde le texte de chaque réponse pour le contrôle final des clés. */
+const garder = <T extends Rep>(r: T): T => {
+  reponses.push(r.text ?? JSON.stringify(r.body));
+  return r;
+};
+const lancer = async (ed: Ed, body: Record<string, unknown>) => garder(await ed.post('/api/admin/visuels', body));
+const lireGen = async (ed: Ed, id: string) => garder(await ed.get(`/api/admin/visuels/${id}`));
+
+describe('studio visuel : modèles de prompt et termes interdits', () => {
+  it('aucun modèle de prompt ne contient de terme interdit ; mots entiers, accents et pluriels', () => {
+    const termes = SETTINGS['visuels.termesInterdits'].default;
+    for (const m of MODELES_PROMPT) expect(termeInterdit(construirePrompt(m), termes)).toBeNull();
+    expect(termeInterdit('Un PATIENT souriant', termes)).toBe('patient');
+    expect(termeInterdit('photos avant/après du sourire', termes)).toBe('avant/après');
+    expect(termeInterdit('avec des logos', termes)).toBe('logo');
+    expect(termeInterdit('une marque connue', termes)).toBe('marque');
+    expect(termeInterdit('un fauteuil remarquable', termes)).toBeNull();
+    expect(termeInterdit('témoignage client', termes)).toBe('témoignage');
+  });
+});
+
+describe('studio visuel : API', () => {
+  it('droits : sans session 401, sans can_edit_content 403 (lancer, lire, aperçu, valider)', async () => {
+    const { a } = await agent();
+    expect((await a.get('/api/admin/visuels/modeles')).status).toBe(401);
+    const commercial = await staffAgent('commercial@wisal.ma', 'sales');
+    expect((await commercial.get('/api/admin/visuels/modeles')).status).toBe(403);
+    expect((await commercial.post('/api/admin/visuels', { modele: 'accueil', format: '16:9', variantes: 1 })).status).toBe(403);
+    const ed = await staffAgent('redaction@wisal.ma', 'editor');
+    const g = await lancer(ed, { modele: 'accueil', format: '16:9', variantes: 1 });
+    expect(g.status).toBe(202);
+    await executerGeneration(db, g.body.id);
+    expect((await commercial.get(`/api/admin/visuels/${g.body.id}`)).status).toBe(403);
+    expect((await commercial.get(`/api/admin/visuels/${g.body.id}/variantes/1/apercu`)).status).toBe(403);
+    expect((await a.get(`/api/admin/visuels/${g.body.id}/variantes/1/apercu`)).status).toBe(401);
+    expect((await commercial.post(`/api/admin/visuels/${g.body.id}/valider`, { numero: 1, alt: 'Accueil lumineux' })).status).toBe(403);
+    expect((await commercial.post(`/api/admin/visuels/${g.body.id}/rejeter`, { motif: 'Pas adapté' })).status).toBe(403);
+  });
+
+  it('validation des entrées : modèle de la liste, format, 1 à 4 variantes, précisions bornées, champs inconnus refusés', async () => {
+    const ed = await staffAgent('redaction@wisal.ma', 'editor');
+    const cat = garder(await ed.get('/api/admin/visuels/modeles'));
+    expect(cat.status).toBe(200);
+    expect(cat.body).toMatchObject({ formats: ['16:9', '4:3', '1:1', '9:16'], variantesMax: 4, fournisseur: 'factice', disponible: true });
+    expect(cat.body.modeles.length).toBeGreaterThanOrEqual(5);
+    expect(cat.body.modeles[0]).toEqual(expect.objectContaining({ id: expect.any(String), version: expect.any(Number), libelle: expect.any(String) }));
+    for (const body of [
+      { modele: 'inconnu', format: '16:9', variantes: 1 },
+      { modele: 'accueil', format: '3:2', variantes: 1 },
+      { modele: 'accueil', format: '16:9', variantes: 0 },
+      { modele: 'accueil', format: '16:9', variantes: 5 },
+      { modele: 'accueil', format: '16:9', variantes: 1, precisions: 'x'.repeat(301) },
+      { modele: 'accueil', format: '16:9', variantes: 1, prompt: 'prompt libre' },
+    ]) expect((await lancer(ed, body)).status).toBe(400);
+    expect(await db.select().from(visuelGenerations)).toHaveLength(0);
+  });
+
+  it('termes interdits : refus net, rien n’est généré', async () => {
+    const ed = await staffAgent('redaction@wisal.ma', 'editor');
+    for (const precisions of ['un patient dans le fauteuil', 'résultat avant/après', 'avec le logo du fournisseur']) {
+      const r = await lancer(ed, { modele: 'salle-soins', format: '4:3', variantes: 1, precisions });
+      expect(r.status).toBe(400);
+      expect(r.body.code).toBe('VISUELS_TERME_INTERDIT');
+    }
+    expect(await db.select().from(visuelGenerations)).toHaveLength(0);
+    expect((await lancer(ed, { modele: 'salle-soins', format: '4:3', variantes: 1, precisions: 'plante verte remarquable près de la fenêtre' })).status).toBe(202);
+  });
+
+  it('budget mensuel : refus au-delà du plafond ; coût OpenAI non renseigné = refus, sans appel', async () => {
+    const ed = await staffAgent('redaction@wisal.ma', 'editor');
+    await setSetting(db, 'visuels.budget', { plafondMensuel: 3, devise: 'USD', coutParImage: { factice: 1, sdcpp: 0, openai: null } }, ed.id);
+    expect((await lancer(ed, { modele: 'accueil', format: '1:1', variantes: 2 })).status).toBe(202);
+    const refus = await lancer(ed, { modele: 'accueil', format: '1:1', variantes: 2 });
+    expect(refus.status).toBe(409);
+    expect(refus.body.code).toBe('VISUELS_BUDGET_EPUISE');
+    expect((await lancer(ed, { modele: 'accueil', format: '1:1', variantes: 1 })).status).toBe(202);
+    const cat = garder(await ed.get('/api/admin/visuels/modeles'));
+    expect(cat.body.budget).toMatchObject({ plafond: 3, consomme: 3, restant: 0, devise: 'USD' });
+    expect((await lancer(ed, { modele: 'accueil', format: '1:1', variantes: 1 })).body.code).toBe('VISUELS_BUDGET_EPUISE');
+
+    // OpenAI : clé présente (sentinelle) mais modèle absent → fournisseur indisponible ; modèle présent mais coût non renseigné → refus
+    e.VISUELS_FOURNISSEUR = 'openai';
+    expect((await lancer(ed, { modele: 'accueil', format: '1:1', variantes: 1 })).body.code).toBe('VISUELS_FOURNISSEUR_INDISPONIBLE');
+    e.VISUELS_OPENAI_MODELE = 'modele-de-test';
+    const cout = await lancer(ed, { modele: 'accueil', format: '1:1', variantes: 1 });
+    expect(cout.status).toBe(409);
+    expect(cout.body.code).toBe('VISUELS_COUT_NON_CONFIGURE');
+  });
+
+  it('parcours factice : file, variantes privées, aperçu réservé, validation → media_asset origine ia avec texte alternatif', async () => {
+    const ed = await staffAgent('redaction@wisal.ma', 'editor');
+    const g = await lancer(ed, { modele: 'salle-soins', format: '16:9', variantes: 2, precisions: 'plante verte' });
+    expect(g.status).toBe(202);
+    expect(g.body).toMatchObject({ statut: 'en_attente', fournisseur: 'factice', modelePrompt: 'salle-soins@1', format: '16:9', nbVariantes: 2, variantes: [] });
+    expect(g.body.prompt).toContain('plante verte');
+    expect(await executerGeneration(db, g.body.id)).toBe('proposee');
+    const d = await lireGen(ed, g.body.id);
+    expect(d.body.statut).toBe('proposee');
+    expect(d.body.modele).toBe('factice-1');
+    expect(d.body.variantes).toHaveLength(2);
+    expect(d.body.variantes[0]).toMatchObject({ numero: 1, largeur: 1024, hauteur: 576 });
+
+    // Brouillon : zone privée uniquement, jamais d'adresse publique ni de fichier public
+    const cle = `visuels/brouillons/${g.body.id}/1.webp`;
+    expect(await storage.exists('private', cle)).toBe(true);
+    expect(await storage.exists('public', cle)).toBe(false);
+    expect(existsSync(path.resolve(env.STORAGE_LOCAL_ROOT, 'public', 'visuels'))).toBe(false);
+    expect(JSON.stringify(d.body)).not.toContain(env.MEDIA_PUBLIC_URL);
+    const { a } = await agent();
+    expect((await a.get(`/media/${cle}`)).status).toBe(404);
+    const apercu = await ed.a.get(`/api/admin/visuels/${g.body.id}/variantes/2/apercu`).buffer(true);
+    expect(apercu.status).toBe(200);
+    expect(apercu.headers['content-type']).toBe('image/webp');
+    expect(apercu.headers['cache-control']).toBe('private, no-store');
+    expect((await sharp(apercu.body as Buffer).metadata()).format).toBe('webp');
+    expect((await ed.get(`/api/admin/visuels/${g.body.id}/variantes/3/apercu`)).status).toBe(404);
+
+    // Validation : texte alternatif obligatoire
+    expect((await ed.post(`/api/admin/visuels/${g.body.id}/valider`, { numero: 2 })).status).toBe(400);
+    expect((await ed.post(`/api/admin/visuels/${g.body.id}/valider`, { numero: 2, alt: '' })).status).toBe(400);
+    const v = garder(await ed.post(`/api/admin/visuels/${g.body.id}/valider`, { numero: 2, alt: 'Salle de soins lumineuse, fauteuil près de la fenêtre' }));
+    expect(v.status).toBe(201);
+    expect(v.body.generation).toMatchObject({ statut: 'validee', varianteValidee: 2, mediaAssetId: v.body.media.id });
+    expect(v.body.media).toMatchObject({ kind: 'image', alt: 'Salle de soins lumineuse, fauteuil près de la fenêtre' });
+    const [m] = await db.select().from(mediaAssets).where(eq(mediaAssets.id, v.body.media.id));
+    expect(m).toMatchObject({ origine: 'ia', fournisseur: 'factice', modele: 'factice-1', alt: 'Salle de soins lumineuse, fauteuil près de la fenêtre' });
+    expect(m!.prompt).toContain('dental treatment room');
+    expect(m!.parametres).toMatchObject({ modelePrompt: 'salle-soins@1', variante: 2 });
+    expect(m!.droits).toContain('Image générée par IA');
+    expect(await storage.exists('public', `${m!.key}-lg.webp`)).toBe(true);
+    const fiche = garder(await ed.get(`/api/admin/mediatheque/${m!.id}`));
+    expect(fiche.body.origine).toBe('ia');
+    // Un média envoyé à la main reste « televerse »
+    const png = await sharp({ create: { width: 800, height: 600, channels: 3, background: '#0b5fa5' } }).png().toBuffer();
+    const up = await ed.a.post('/api/admin/mediatheque').set('X-CSRF-Token', ed.csrf).attach('file', png, 'bleu.png').expect(201);
+    expect((await db.select().from(mediaAssets).where(eq(mediaAssets.id, up.body.id)))[0]!.origine).toBe('televerse');
+
+    // Une seule validation ; rejet impossible ensuite
+    expect((await ed.post(`/api/admin/visuels/${g.body.id}/valider`, { numero: 1, alt: 'Autre variante' })).body.code).toBe('VISUELS_STATUT');
+    expect((await ed.post(`/api/admin/visuels/${g.body.id}/rejeter`, { motif: 'Trop tard' })).status).toBe(409);
+    const actions = (await db.select().from(auditLogs).where(like(auditLogs.action, 'visuels.%'))).map((x) => x.action);
+    expect(actions).toEqual(expect.arrayContaining(['visuels.generation', 'visuels.validee']));
+    const liste = garder(await ed.get('/api/admin/visuels?statut=validee'));
+    expect(liste.body).toMatchObject({ total: 1 });
+  });
+
+  it('rejet avec motif obligatoire, journalisé ; une génération rejetée ne peut plus être validée', async () => {
+    const ed = await staffAgent('redaction@wisal.ma', 'editor');
+    const g = await lancer(ed, { modele: 'mains-gantees', format: '9:16', variantes: 1 });
+    expect((await ed.post(`/api/admin/visuels/${g.body.id}/rejeter`, { motif: 'Encore en attente' })).status).toBe(409);
+    await executerGeneration(db, g.body.id);
+    expect((await lireGen(ed, g.body.id)).body.variantes[0]).toMatchObject({ largeur: 576, hauteur: 1024 });
+    expect((await ed.post(`/api/admin/visuels/${g.body.id}/rejeter`, {})).status).toBe(400);
+    expect((await ed.post(`/api/admin/visuels/${g.body.id}/rejeter`, { motif: 'x' })).status).toBe(400);
+    const r = garder(await ed.post(`/api/admin/visuels/${g.body.id}/rejeter`, { motif: 'Mains déformées' }));
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ statut: 'rejetee', motif: 'Mains déformées' });
+    expect((await ed.post(`/api/admin/visuels/${g.body.id}/valider`, { numero: 1, alt: 'Mains gantées' })).status).toBe(409);
+    expect((await db.select().from(auditLogs).where(eq(auditLogs.action, 'visuels.rejetee')))).toHaveLength(1);
+    expect(await db.select().from(mediaAssets)).toHaveLength(0);
+  });
+
+  it('stable-diffusion.cpp (faux serveur local) : appel conforme avec clé Bearer, puis variantes proposées', async () => {
+    e.VISUELS_FOURNISSEUR = 'sdcpp';
+    const ed = await staffAgent('redaction@wisal.ma', 'editor');
+    const g = await lancer(ed, { modele: 'laboratoire', format: '4:3', variantes: 2 });
+    expect(g.body.fournisseur).toBe('sdcpp');
+    expect(await executerGeneration(db, g.body.id, { delaiMs: 10_000 })).toBe('proposee');
+    expect(appels).toHaveLength(1);
+    expect(appels[0]!.auth).toBe(`Bearer ${CLE_SDCPP}`);
+    expect(appels[0]!.corps).toMatchObject({ width: 1024, height: 768, batch_size: 2, steps: 4, cfg_scale: 1, sampler_name: 'euler', seed: expect.any(Number) });
+    expect(String(appels[0]!.corps.prompt)).toContain('prosthesis laboratory');
+    expect(String(appels[0]!.corps.negative_prompt)).toContain('logos');
+    const d = await lireGen(ed, g.body.id);
+    expect(d.body).toMatchObject({ statut: 'proposee', modele: 'stable-diffusion.cpp' });
+    expect(d.body.variantes).toHaveLength(2);
+    expect(JSON.stringify(d.body)).not.toContain(CLE_SDCPP);
+  });
+
+  it('échec du fournisseur (500) : 2 essais puis statut echec avec motif ; non compté dans le budget', async () => {
+    e.VISUELS_FOURNISSEUR = 'sdcpp';
+    const ed = await staffAgent('redaction@wisal.ma', 'editor');
+    await setSetting(db, 'visuels.budget', { plafondMensuel: 1, devise: 'USD', coutParImage: { factice: 0, sdcpp: 1, openai: null } }, ed.id);
+    mode = 'erreur';
+    const g = await lancer(ed, { modele: 'bureau', format: '16:9', variantes: 1 });
+    expect(await executerGeneration(db, g.body.id, { delaiMs: 5000 })).toBe('echec');
+    expect(appels).toHaveLength(2);
+    const d = await lireGen(ed, g.body.id);
+    expect(d.body).toMatchObject({ statut: 'echec', variantes: [] });
+    expect(d.body.motif).toContain('500');
+    expect((await db.select().from(auditLogs).where(eq(auditLogs.action, 'visuels.echec')))).toHaveLength(1);
+    // Le budget n'est pas consommé par un échec : une nouvelle demande passe
+    mode = 'ok';
+    expect((await lancer(ed, { modele: 'bureau', format: '16:9', variantes: 1 })).status).toBe(202);
+  });
+
+  it('délai dépassé : appel interrompu à chaque essai, statut echec', async () => {
+    e.VISUELS_FOURNISSEUR = 'sdcpp';
+    const ed = await staffAgent('redaction@wisal.ma', 'editor');
+    mode = 'lent';
+    const g = await lancer(ed, { modele: 'accueil', format: '1:1', variantes: 1 });
+    const debut = Date.now();
+    expect(await executerGeneration(db, g.body.id, { delaiMs: 300 })).toBe('echec');
+    expect(Date.now() - debut).toBeLessThan(2500);
+    expect(appels).toHaveLength(2);
+    expect((await lireGen(ed, g.body.id)).body.motif).toContain('Délai dépassé');
+  }, 15_000);
+
+  it('mauvais format : taille non conforme, image uniforme ou fichier non image → echec, rien en stockage', async () => {
+    e.VISUELS_FOURNISSEUR = 'sdcpp';
+    const ed = await staffAgent('redaction@wisal.ma', 'editor');
+    const attendus: [Mode, string][] = [
+      ['mauvaise-taille', 'non conformes'],
+      ['uniforme', 'uniforme'],
+      ['pas-image', 'pas une image'],
+    ];
+    for (const [m, motif] of attendus) {
+      mode = m;
+      const g = await lancer(ed, { modele: 'accueil', format: '16:9', variantes: 1 });
+      expect(await executerGeneration(db, g.body.id, { delaiMs: 5000 })).toBe('echec');
+      const d = await lireGen(ed, g.body.id);
+      expect(d.body.motif).toContain(motif);
+      expect(await storage.exists('private', `visuels/brouillons/${g.body.id}/1.webp`)).toBe(false);
+    }
+    const dossier = path.resolve(env.STORAGE_LOCAL_ROOT, 'public');
+    expect(existsSync(dossier) ? readdirSync(dossier).includes('visuels') : false).toBe(false);
+  });
+});

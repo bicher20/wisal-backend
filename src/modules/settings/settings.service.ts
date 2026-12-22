@@ -339,6 +339,35 @@ export const SETTINGS = {
    * (modification et suppression refusées par la base en dehors de cette purge).
    */
   'audit.retentionMonths': { schema: z.number().int().min(12).max(120), default: 60 },
+  /**
+   * Studio visuel (lot L-MEDIA) : budget mensuel de génération d'images et coût estimé d'une image par fournisseur, dans la
+   * devise du fournisseur. Aucun prix supposé : le coût OpenAI est vide tant que l'équipe ne l'a pas saisi d'après la grille
+   * du jour, et toute génération OpenAI est alors refusée. Au-delà du plafond du mois, refus net.
+   */
+  'visuels.budget': {
+    schema: z.object({
+      plafondMensuel: z.number().min(0).max(100_000),
+      devise: z.string().trim().min(1).max(10),
+      coutParImage: z.object({
+        factice: z.number().min(0).max(100),
+        sdcpp: z.number().min(0).max(100),
+        openai: z.number().min(0).max(100).nullable(),
+      }),
+    }),
+    default: { plafondMensuel: 0, devise: 'USD', coutParImage: { factice: 0, sdcpp: 0, openai: null } } as {
+      plafondMensuel: number;
+      devise: string;
+      coutParImage: { factice: number; sdcpp: number; openai: number | null };
+    },
+  },
+  /**
+   * Studio visuel : termes refusés dans les précisions et le prompt final (sans accents ni casse). Une image générée
+   * n'illustre jamais un patient, un avant/après, une marque ou un logo, un témoignage ni une certification.
+   */
+  'visuels.termesInterdits': {
+    schema: z.array(z.string().trim().min(2).max(40)).max(200),
+    default: ['patient', 'patiente', 'avant/après', 'avant-après', 'avant après', 'before/after', 'logo', 'marque', 'témoignage', 'certification', 'certifié', 'radiographie', 'prestataire'],
+  },
 } as const;
 
 export type SettingKey = keyof typeof SETTINGS;

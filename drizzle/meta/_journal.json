@@ -386,6 +386,13 @@
       "when": 1797941854386,
       "tag": "0054_recherche_postgres",
       "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1797949005100,
+      "tag": "0055_studio_visuel",
+      "breakpoints": true
     }
   ]
 }

@@ -30,6 +30,8 @@ import { AUTOMATION_JOBS, registerAutomationJobs } from './modules/automations/a
 import { runCadence } from './modules/automations/automations.service.js';
 import { AUDIT_RETENTION_JOB, DB_VACUUM_JOB, registerMaintenanceJobs } from './modules/maintenance/maintenance.jobs.js';
 import { purgeExpiredAudit, vacuumAnalyze } from './modules/maintenance/maintenance.service.js';
+import { VISUELS_QUEUE } from './modules/visuels/visuels.jobs.js';
+import { executerGeneration } from './modules/visuels/visuels.service.js';
 
 /**
  * Processus séparé du serveur web : emails, outbox (droits OpenFGA), et plus tard
@@ -81,6 +83,9 @@ const leadsWorker = new Worker<{ leadId?: string }>(
   },
   { connection: bullConnection, concurrency: 5 },
 );
+// Studio visuel : une génération à la fois (un serveur stable-diffusion.cpp sur CPU ne traite qu'une image à la fois)
+const visuelsWorker = new Worker<{ generationId: string }>(VISUELS_QUEUE, async (job) => executerGeneration(db, job.data.generationId), { connection: bullConnection, concurrency: 1, lockDuration: 15 * 60 * 1000 });
+visuelsWorker.on('failed', (job, err) => logger.error({ err, jobId: job?.id }, 'Échec tâche studio visuel'));
 // Revalidation du site après publication (reprises exponentielles en cas d'échec)
 const siteWorker = new Worker<{ tags: string[] }>(SITE_QUEUE, async (job) => callSiteRevalidate(job.data.tags), { connection: bullConnection, concurrency: 2 });
 siteWorker.on('failed', (job, err) => logger.warn({ err, jobId: job?.id }, 'Échec revalidation du site'));
@@ -109,7 +114,7 @@ logger.info('Worker Wisal démarré');
 
 async function shutdown() {
   stopping = true;
-  await Promise.allSettled([emailWorker.close(), leadsWorker.close(), siteWorker.close()]);
+  await Promise.allSettled([emailWorker.close(), leadsWorker.close(), siteWorker.close(), visuelsWorker.close()]);
   await pool.end();
   process.exit(0);
 }

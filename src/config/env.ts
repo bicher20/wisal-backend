@@ -94,6 +94,22 @@ const schema = z
     GOOGLE_TIMEOUT_MS: z.coerce.number().int().min(200).max(10_000).default(3000),
     /** Archive PMTiles de la carte hébergée (ex. https://tiles.wisal.ma/morocco/current.pmtiles) ; vide = pas de carte de secours. */
     TILES_PUBLIC_URL: z.url().optional().or(z.literal('').transform(() => undefined)),
+    /**
+     * Studio visuel (génération d'images, docs/00-decisions.md du 22/12/2026) : « factice » (image sharp déterministe, défaut,
+     * aucun appel réseau), « sdcpp » (serveur stable-diffusion.cpp séparé, appelé en HTTP) ou « openai » (API d'images).
+     */
+    VISUELS_FOURNISSEUR: z.enum(['factice', 'sdcpp', 'openai']).default('factice'),
+    /** Délai maximal d'un appel au fournisseur (millisecondes) ; 2 essais au plus. */
+    VISUELS_DELAI_MS: z.coerce.number().int().min(1000).max(600_000).default(120_000),
+    /** URL du serveur stable-diffusion.cpp (réseau interne, jamais public) et sa clé facultative (en-tête Bearer). */
+    SDCPP_URL: z.url().optional().or(z.literal('').transform(() => undefined)),
+    SDCPP_API_KEY: z.string().optional().transform((v) => (v ? v : undefined)),
+    /** Nom du modèle stable-diffusion.cpp consigné avec l'image (traçabilité), ex. « flux1-schnell-q4 ». */
+    SDCPP_MODELE: z.string().trim().max(100).optional().or(z.literal('').transform(() => undefined)),
+    /** API d'images OpenAI : clé serveur (jamais journalisée ni renvoyée) et modèle, à vérifier sur la documentation officielle. */
+    OPENAI_API_KEY: z.string().optional().transform((v) => (v ? v : undefined)),
+    VISUELS_OPENAI_MODELE: z.string().trim().max(100).optional().or(z.literal('').transform(() => undefined)),
+    OPENAI_BASE_URL: z.url().default('https://api.openai.com/v1'),
   })
   .superRefine((v, ctx) => {
     if (v.NODE_ENV === 'production' && !v.RESEND_API_KEY) {
