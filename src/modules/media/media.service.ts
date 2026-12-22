@@ -8,6 +8,7 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
 import { createCatalogCategory, deleteCatalogCategory, resolveCatalogSlug, updateCatalogCategory } from '../taxonomy/catalog.js';
 import type { ArticleType } from './media.schema.js';
+import { textMatch, textRank } from '../search/search.sql.js';
 
 type Page = typeof cmsPages.$inferSelect;
 type Block = { type: string; [k: string]: unknown };
@@ -88,13 +89,14 @@ export async function listArticles(db: Db, f: { type: ArticleType | 'all'; categ
   if (f.category) where.push(eq(mediaCategories.slug, (await resolveCatalogSlug(db, 'media.category', f.category))?.slug ?? f.category));
   if (f.tag?.length) where.push(...(await tagFilterConditions(db, 'page', f.tag, sql`${cmsPages.id}`)));
   if (f.featured) where.push(f.featured === 'true' ? eq(mediaArticleMeta.featured, true) : sql`coalesce(${mediaArticleMeta.featured}, false) = false`);
-  if (f.q) {
-    const doc = sql`to_tsvector('french', coalesce(${cmsPages.title}, '') || ' ' || coalesce(${cmsPages.excerpt}, '') || ' ' || ${cmsPages.blocks}::text)`;
-    where.push(sql`(${doc} @@ websearch_to_tsquery('french', ${f.q}) or ${cmsPages.title} ilike ${`%${f.q.replace(/[%_\\]/g, '\\$&')}%`} or ${f.q.toLowerCase()} = any(coalesce(${mediaArticleMeta.tags}, '{}')))`);
-  }
+  // Recherche L8 : plein texte indexé (titre, chapô, blocs ; français sans accents), titre par trigrammes (fautes de frappe), mot-clé exact
+  const searchCols = { vector: cmsPages.searchVector, text: cmsPages.searchText };
+  if (f.q) where.push(sql`(${textMatch(searchCols, f.q)} or ${f.q.toLowerCase()} = any(coalesce(${mediaArticleMeta.tags}, '{}')))`);
   const cond = and(...where);
+  // Avec une recherche : les plus pertinents d'abord, puis les plus récents
+  const order = f.q ? [sql`${textRank(searchCols, f.q)} desc`, desc(cmsPages.publishedAt), desc(cmsPages.id)] : [desc(cmsPages.publishedAt), desc(cmsPages.id)];
   const [rows, [count]] = await Promise.all([
-    baseQuery(db).where(cond).orderBy(desc(cmsPages.publishedAt), desc(cmsPages.id)).limit(f.perPage).offset((f.page - 1) * f.perPage),
+    baseQuery(db).where(cond).orderBy(...order).limit(f.perPage).offset((f.page - 1) * f.perPage),
     db.select({ n: sql<number>`count(*)::int` }).from(cmsPages).leftJoin(mediaArticleMeta, eq(mediaArticleMeta.pageId, cmsPages.id)).leftJoin(mediaCategories, eq(mediaCategories.id, mediaArticleMeta.categoryId)).where(cond),
   ]);
   const total = count?.n ?? 0;
