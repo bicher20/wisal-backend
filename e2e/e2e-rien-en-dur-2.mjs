@@ -57,7 +57,7 @@ const shot = (n) => page.screenshot({ path: `${SHOTS}/${n}.png` });
 /** Remplace le contenu d'un champ (sélection complète puis frappe). */
 async function fill(selector, value) {
   const el = await page.waitForSelector(selector);
-  await el.click({ clickCount: 3 });
+  await el.click({ count: 3 });
   await page.keyboard.press('Backspace');
   await el.type(value);
 }
@@ -197,7 +197,7 @@ try {
   await waitText('Enregistrer le brouillon');
   await sleep(800);
   const actionLabels = await page.$$('input[id$="_label"]');
-  await actionLabels[0].click({ clickCount: 3 });
+  await actionLabels[0].click({ count: 3 });
   await page.keyboard.press('Backspace');
   await actionLabels[0].type('Candidats');
   await clickText('button', 'Enregistrer le brouillon');

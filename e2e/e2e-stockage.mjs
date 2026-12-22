@@ -207,7 +207,7 @@ const box = await adm.evaluate(() => {
   const r = input.getBoundingClientRect();
   return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
 });
-await adm.mouse.click(box.x, box.y, { clickCount: 3 });
+await adm.mouse.click(box.x, box.y, { count: 3 });
 await adm.keyboard.press('End');
 for (let i = 0; i < 4; i++) await adm.keyboard.press('Backspace');
 await adm.keyboard.type('4');

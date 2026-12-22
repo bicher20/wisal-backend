@@ -49,7 +49,7 @@ ok('conversation créée et message envoyé');
 await p.screenshot({ path: '/tmp/shots/espace-chat.png' });
 await go(`${SITE}/espace/profil`);
 await waitText('Cet appareil');
-const fn = await p.$('input[name=firstName]'); await fn.click({ clickCount: 3 }); await fn.type('Omar-Amine');
+const fn = await p.$('input[name=firstName]'); await fn.click({ count: 3 }); await fn.type('Omar-Amine');
 await clickText('Enregistrer');
 await waitText('Profil enregistré');
 ok('profil modifié, appareil courant listé');

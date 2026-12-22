@@ -54,7 +54,7 @@ const clickText = async (sel, t) => {
 const shot = (n) => page.screenshot({ path: `${SHOTS}/${n}.png` });
 async function fill(selector, value) {
   const el = await page.waitForSelector(selector);
-  await el.click({ clickCount: 3 });
+  await el.click({ count: 3 });
   await page.keyboard.press('Backspace');
   await el.type(value);
 }

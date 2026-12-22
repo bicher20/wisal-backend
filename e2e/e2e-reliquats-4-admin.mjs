@@ -120,7 +120,7 @@ try {
   await waitText('/career/metier/');
   const before = psql("select coalesce((select value::text from settings where key='seo.categoryMinItems'), '3')");
   await page.waitForSelector('input[data-testid=category-min-items], [data-testid=category-min-items] input');
-  await page.click('input[data-testid=category-min-items], [data-testid=category-min-items] input', { clickCount: 3 });
+  await page.click('input[data-testid=category-min-items], [data-testid=category-min-items] input', { count: 3 });
   await page.keyboard.type('5');
   await sleep(300);
   await page.evaluate(() => document.querySelector('[data-testid=category-min-items]').closest('form').querySelector('button[type=submit]').click());

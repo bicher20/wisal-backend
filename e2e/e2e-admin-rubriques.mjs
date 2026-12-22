@@ -127,7 +127,7 @@ const fieldFor = async (label) => {
 };
 const typeIn = async (label, value) => {
   const el = await fieldFor(label);
-  await el.click({ clickCount: 3 });
+  await el.click({ count: 3 });
   await el.type(String(value));
 };
 
