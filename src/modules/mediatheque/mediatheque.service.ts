@@ -6,7 +6,7 @@ import { cmsTags, requestSiteRevalidation } from '../../shared/revalidate.js';
 import { storage } from '../../shared/storage/storage.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
-import { processImage } from '../uploads/images.js';
+import { imageFileKeys, processImage, publicVariants, putImage, variantFileKeys } from '../uploads/images.js';
 import { processVideo } from './video.js';
 import { db } from '../../db/client.js';
 import { getSetting } from '../settings/settings.service.js';
@@ -16,14 +16,19 @@ type Asset = typeof mediaAssets.$inferSelect;
 export const MEDIA_KEY_RE = /cms\/[0-9a-f-]{36}/g;
 
 /** Fichiers d'un média dans le stockage public. */
-const files = (a: Pick<Asset, 'key' | 'kind'>) => (a.kind === 'video' ? [`${a.key}.mp4`, `${a.key}-poster.webp`] : [`${a.key}-lg.webp`, `${a.key}-sm.webp`]);
+const files = (a: Pick<Asset, 'key' | 'kind'>) => (a.kind === 'video' ? [`${a.key}.mp4`, `${a.key}-poster.webp`] : imageFileKeys(a.key));
 
 /** Adresses publiques d'un média (version en paramètre : un fichier remplacé change d'adresse, les caches suivent). */
-export function mediaUrls(a: Pick<Asset, 'key' | 'kind' | 'version'>) {
+export function mediaUrls(a: Pick<Asset, 'key' | 'kind' | 'version'> & Partial<Pick<Asset, 'variants' | 'width'>>) {
   const v = `?v=${a.version}`;
   return a.kind === 'video'
     ? { video: storage.publicUrl(`${a.key}.mp4`) + v, poster: storage.publicUrl(`${a.key}-poster.webp`) + v }
-    : { large: storage.publicUrl(`${a.key}-lg.webp`) + v, small: storage.publicUrl(`${a.key}-sm.webp`) + v };
+    : {
+        large: storage.publicUrl(`${a.key}-lg.webp`) + v,
+        small: storage.publicUrl(`${a.key}-sm.webp`) + v,
+        // Champ additif (22/12/2026) : variantes de largeur, vide pour une image antérieure
+        variants: publicVariants(a.key, a.variants, a.width, (k) => storage.publicUrl(k), v),
+      };
 }
 
 function publicView(a: Asset) {
@@ -36,12 +41,13 @@ async function storeFiles(key: string, kind: 'image' | 'video', buffer: Buffer) 
     const v = await processVideo(buffer, (await getSetting(db, 'storage.limits')).videoMb * 1024 * 1024);
     await storage.put('public', `${key}.mp4`, v.mp4, 'video/mp4');
     await storage.put('public', `${key}-poster.webp`, v.poster, 'image/webp');
-    return { width: v.width, height: v.height, bytes: v.mp4.length, durationS: v.durationS };
+    return { width: v.width, height: v.height, bytes: v.mp4.length, durationS: v.durationS, variants: null };
   }
-  const img = await processImage(buffer);
-  await storage.put('public', `${key}-lg.webp`, img.large, 'image/webp');
-  await storage.put('public', `${key}-sm.webp`, img.small, 'image/webp');
-  return { width: img.width, height: img.height, bytes: img.large.length, durationS: null };
+  const img = await processImage(buffer, undefined, { widths: true });
+  // Remplacement à clé identique : les variantes de l'ancienne image (largeurs plus grandes) ne doivent pas survivre
+  for (const k of variantFileKeys(key)) await storage.delete('public', k).catch(() => undefined);
+  await putImage(storage, key, img);
+  return { width: img.width, height: img.height, bytes: img.large.length, durationS: null, variants: img.variantInfo };
 }
 
 /** Envoi d'une image ou d'une vidéo : traitée (réencodée), enregistrée dans la médiathèque. */

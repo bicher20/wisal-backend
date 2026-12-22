@@ -14,7 +14,7 @@ import { createLead, type GuestContact } from '../leads/leads.service.js';
 import type { Rubric } from '../leads/leads.schema.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
-import { imageOptions, processImage } from '../uploads/images.js';
+import { imageFileKeys, imageOptions, processImage, publicVariants, putImage, type PublicVariant } from '../uploads/images.js';
 import { revalidateListings } from './listings.revalidate.js';
 import { listingDeletability } from './listings.delete.js';
 import { defaultSeed, pickFeatured, type PromotionKind } from '../promotions/promotions.service.js';
@@ -237,13 +237,12 @@ export async function addPhotos(db: Db, listing: Listing, files: Buffer[]) {
   const [{ n }] = (await db.select({ n: count() }).from(listingPhotos).where(eq(listingPhotos.listingId, listing.id))) as [{ n: number }];
   if (n + files.length > MAX_PHOTOS) throw AppError.badRequest('TOO_MANY_PHOTOS', fmt('{max} photos maximum par annonce.', { max: MAX_PHOTOS }));
   const imgOpts = await imageOptions();
-  const processed = await Promise.all(files.map((f) => processImage(f, imgOpts))); // tout ou rien : une image refusée annule l'envoi
+  const processed = await Promise.all(files.map((f) => processImage(f, imgOpts, { widths: true }))); // tout ou rien : une image refusée annule l'envoi
   const rows = [];
   for (const [i, img] of processed.entries()) {
     const key = `listings/${listing.id}/${randomUUID()}`;
-    await storage.put('public', `${key}-lg.webp`, img.large, 'image/webp');
-    await storage.put('public', `${key}-sm.webp`, img.small, 'image/webp');
-    rows.push({ listingId: listing.id, storageKey: key, width: img.width, height: img.height, position: n + i });
+    await putImage(storage, key, img);
+    rows.push({ listingId: listing.id, storageKey: key, width: img.width, height: img.height, position: n + i, variants: img.variantInfo });
   }
   return db.insert(listingPhotos).values(rows).returning();
 }
@@ -251,8 +250,8 @@ export async function addPhotos(db: Db, listing: Listing, files: Buffer[]) {
 export async function deletePhoto(db: Db, listing: Listing, photoId: string) {
   const [p] = await db.delete(listingPhotos).where(and(eq(listingPhotos.id, photoId), eq(listingPhotos.listingId, listing.id))).returning();
   if (!p) throw AppError.notFound('Photo introuvable.');
-  await storage.delete('public', `${p.storageKey}-lg.webp`);
-  await storage.delete('public', `${p.storageKey}-sm.webp`);
+  // Grande taille, vignette et toutes les variantes (WebP, AVIF)
+  for (const k of imageFileKeys(p.storageKey)) await storage.delete('public', k);
 }
 
 export async function reorderPhotos(db: Db, listing: Listing, ids: string[]) {
@@ -263,13 +262,17 @@ export async function reorderPhotos(db: Db, listing: Listing, ids: string[]) {
   });
 }
 
+export type PublicPhoto = { id: string; large: string; small: string; width: number; height: number; variants: PublicVariant[] };
+
 export async function photosFor(db: DbOrTx, ids: string[]) {
-  if (ids.length === 0) return new Map<string, { id: string; large: string; small: string; width: number; height: number }[]>();
+  if (ids.length === 0) return new Map<string, PublicPhoto[]>();
   const rows = await db.select().from(listingPhotos).where(inArray(listingPhotos.listingId, ids)).orderBy(asc(listingPhotos.position));
-  const map = new Map<string, { id: string; large: string; small: string; width: number; height: number }[]>();
+  const map = new Map<string, PublicPhoto[]>();
   for (const r of rows) {
     const list = map.get(r.listingId) ?? [];
-    list.push({ id: r.id, large: storage.publicUrl(`${r.storageKey}-lg.webp`), small: storage.publicUrl(`${r.storageKey}-sm.webp`), width: r.width, height: r.height });
+    // `variants` (22/12/2026) : champ additif, vide pour les photos antérieures (large et small inchangés)
+    const variants = publicVariants(r.storageKey, r.variants, r.width, (k) => storage.publicUrl(k));
+    list.push({ id: r.id, large: storage.publicUrl(`${r.storageKey}-lg.webp`), small: storage.publicUrl(`${r.storageKey}-sm.webp`), width: r.width, height: r.height, variants });
     map.set(r.listingId, list);
   }
   return map;
@@ -279,7 +282,7 @@ export async function photosFor(db: DbOrTx, ids: string[]) {
 
 export const isLive = () => and(eq(listings.status, 'published'), sql`${listings.expiresAt} > now()`);
 
-export function publicCard(l: Listing & { orgName?: string | null; orgVerified?: string | null }, photos: { small: string }[] = []) {
+export function publicCard(l: Listing & { orgName?: string | null; orgVerified?: string | null }, photos: { small: string; variants?: PublicVariant[] }[] = []) {
   // Cession : annonce anonyme (jamais le nom de la structure), prix affiché seulement si le cédant l'a choisi
   const anonymous = l.rubric === 'transfer';
   const d = l.details as { priceVisible?: boolean; salaryVisible?: boolean; salaryMax?: number; salaryPeriod?: string; experienceLevel?: string; schedule?: string; startDate?: string };
@@ -305,6 +308,8 @@ export function publicCard(l: Listing & { orgName?: string | null; orgVerified?:
     publisher: anonymous ? null : (l.orgName ?? null),
     publishedAt: l.publishedAt,
     photo: photos[0]?.small ?? null,
+    /** Variantes de largeur de la première photo (champ additif du 22/12/2026) ; vide : le site garde `photo`. */
+    photoVariants: photos[0]?.variants ?? [],
     photosCount: photos.length,
     // Position arrondie (~500 m) pour la carte ; jamais pour une cession
     lat: anonymous ? null : roundCoord(l.lat),
