@@ -33,7 +33,7 @@ export function inputArgs(mime: string, file: string): string[] {
 export const VIDEO_ENCODE_ARGS = [
   '-map_metadata', '-1',
   '-map', '0:v:0', '-map', '0:a:0?',
-  '-vf', "scale='if(gte(iw,ih),min(1280,iw),-2)':'if(gte(iw,ih),-2,min(1280,ih))'",
+  '-vf', "scale='if(gte(iw,ih),min(1280,trunc(iw/2)*2),-2)':'if(gte(iw,ih),-2,min(1280,trunc(ih/2)*2))'",
   '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28', '-pix_fmt', 'yuv420p',
   '-c:a', 'aac', '-b:a', '96k', '-ac', '2',
   '-movflags', '+faststart',

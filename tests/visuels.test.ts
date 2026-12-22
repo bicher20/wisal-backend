@@ -10,7 +10,7 @@ import { db } from '../src/db/client.js';
 import { auditLogs, mediaAssets, visuelGenerations } from '../src/db/schema.js';
 import { setSetting } from '../src/modules/settings/settings.service.js';
 import { construirePrompt, MODELES_PROMPT, termeInterdit } from '../src/modules/visuels/modeles.js';
-import { executerGeneration } from '../src/modules/visuels/visuels.service.js';
+import { catalogue, executerGeneration, lancerGeneration, rejeterGeneration, validerGeneration } from '../src/modules/visuels/visuels.service.js';
 import { SETTINGS } from '../src/modules/settings/settings.service.js';
 import { storage } from '../src/shared/storage/storage.js';
 import { agent, resetDb, staffAgent } from './helpers.js';
@@ -260,6 +260,48 @@ describe('studio visuel : API', () => {
     expect((await ed.post(`/api/admin/visuels/${g.body.id}/valider`, { numero: 1, alt: 'Mains gantées' })).status).toBe(409);
     expect((await db.select().from(auditLogs).where(eq(auditLogs.action, 'visuels.rejetee')))).toHaveLength(1);
     expect(await db.select().from(mediaAssets)).toHaveLength(0);
+  });
+
+  it('production : fournisseur factice interdit sans activation explicite (indisponible, aucun lancement, aucune validation)', async () => {
+    const ed = await staffAgent('redaction@wisal.ma', 'editor');
+    // Une proposition factice préparée avant le passage en production (ex. données copiées de la recette)
+    const avant = await lancer(ed, { modele: 'accueil', format: '1:1', variantes: 1 });
+    expect(await executerGeneration(db, avant.body.id)).toBe('proposee');
+    const enAttente = await lancer(ed, { modele: 'bureau', format: '16:9', variantes: 1 });
+    const nodeEnv = e.NODE_ENV;
+    const autorise = e.VISUELS_FACTICE_AUTORISE;
+    try {
+      // Appels directs au service : NODE_ENV=production ne doit pas changer les cookies de session du test
+      e.NODE_ENV = 'production';
+      e.VISUELS_FACTICE_AUTORISE = false;
+      expect(await catalogue(db)).toMatchObject({ fournisseur: 'factice', disponible: false });
+      await expect(lancerGeneration(db, ed.id, { modele: 'accueil', format: '1:1', variantes: 1 })).rejects.toMatchObject({ status: 503, code: 'VISUELS_FOURNISSEUR_INDISPONIBLE' });
+      // Une génération déjà en file n'est pas exécutée par le worker : échec avec motif
+      expect(await executerGeneration(db, enAttente.body.id)).toBe('echec');
+      // Une proposition factice ne peut pas être validée, donc jamais publiée
+      await expect(validerGeneration(db, avant.body.id, { numero: 1, alt: 'Accueil lumineux' }, ed.id)).rejects.toMatchObject({ status: 409, code: 'VISUELS_FACTICE_INTERDIT' });
+      expect(await db.select().from(mediaAssets)).toHaveLength(0);
+      const [g] = await db.select().from(visuelGenerations).where(eq(visuelGenerations.id, avant.body.id));
+      expect(g).toMatchObject({ statut: 'proposee', varianteValidee: null, mediaAssetId: null });
+      // Le rejet reste possible pour faire le ménage
+      expect(await rejeterGeneration(db, avant.body.id, 'Image factice', ed.id)).toMatchObject({ statut: 'rejetee' });
+
+      // Activation explicite (recette) : le studio factice redevient disponible
+      e.VISUELS_FACTICE_AUTORISE = true;
+      expect(await catalogue(db)).toMatchObject({ fournisseur: 'factice', disponible: true });
+      // Un fournisseur réel configuré reste disponible en production, sans activation
+      e.VISUELS_FACTICE_AUTORISE = false;
+      e.VISUELS_FOURNISSEUR = 'sdcpp';
+      expect(await catalogue(db)).toMatchObject({ fournisseur: 'sdcpp', disponible: true });
+      e.SDCPP_URL = undefined;
+      expect(await catalogue(db)).toMatchObject({ fournisseur: 'sdcpp', disponible: false });
+    } finally {
+      e.NODE_ENV = nodeEnv;
+      e.VISUELS_FACTICE_AUTORISE = autorise;
+    }
+    // Hors production, le factice reste le défaut de développement et de CI
+    e.VISUELS_FOURNISSEUR = 'factice';
+    expect(await catalogue(db)).toMatchObject({ fournisseur: 'factice', disponible: true });
   });
 
   it('stable-diffusion.cpp (faux serveur local) : appel conforme avec clé Bearer, puis variantes proposées', async () => {

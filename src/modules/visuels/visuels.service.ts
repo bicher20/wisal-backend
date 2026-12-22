@@ -14,7 +14,7 @@ import { audit } from '../audit/audit.service.js';
 import { uploadAsset } from '../mediatheque/mediatheque.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { processImage } from '../uploads/images.js';
-import { fournisseur } from './fournisseurs.js';
+import { facticeInterdit, fournisseur } from './fournisseurs.js';
 import { construirePrompt, MODELES_PROMPT, modelePrompt, NEGATIF_COMMUN, termeInterdit } from './modeles.js';
 import { ErreurFournisseur, FORMATS, RATIOS, type FormatVisuel, type FournisseurId, type ImageGenerationProvider } from './provider.js';
 import { planifierGeneration } from './visuels.jobs.js';
@@ -279,6 +279,8 @@ export async function apercuVariante(db: DbOrTx, generationId: string, numero: n
 export async function validerGeneration(db: Db, id: string, d: { numero: number; alt: string; titre?: string | undefined }, actorId: string, ip?: string) {
   const g = await getGeneration(db, id);
   if (g.statut !== 'proposee') throw AppError.conflict('VISUELS_STATUT', 'Seule une génération proposée peut être validée ou rejetée.');
+  // Une image factice (aplat de test) n'entre jamais dans la médiathèque quand le fournisseur factice est interdit (production)
+  if (g.fournisseur === 'factice' && facticeInterdit()) throw AppError.conflict('VISUELS_FACTICE_INTERDIT', 'Image factice (essai sans IA) : elle ne peut pas être validée sur ce serveur. Rejetez-la.');
   const v = await getVariante(db, id, d.numero);
   // Réservation : une seule validation possible, même en cas de double clic
   const [pris] = await db

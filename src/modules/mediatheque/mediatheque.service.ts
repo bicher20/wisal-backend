@@ -34,7 +34,7 @@ export function mediaUrls(a: Pick<Asset, 'key' | 'kind' | 'version'> & Partial<P
   return {
     video: storage.publicUrl(`${a.key}.mp4`) + v,
     poster: storage.publicUrl(`${a.key}-poster.webp`) + v,
-    ...(a.captionsVersion ? { captions: `${storage.publicUrl(`${a.key}.vtt`)}?v=${a.captionsVersion}` } : {}),
+    ...(a.captionsVersion && a.captionsVersion > 0 ? { captions: `${storage.publicUrl(`${a.key}.vtt`)}?v=${a.captionsVersion}` } : {}),
   };
 }
 
@@ -141,12 +141,15 @@ export async function updateAsset(db: Db, id: string, data: { title?: string | u
  * Sous-titres WebVTT d'une vidéo (voix off des vidéos de marque) : fichier `<clé>.vtt` à côté du MP4, version propre
  * (adresse changée à chaque envoi) ; les pages qui utilisent la vidéo sont revalidées. Les sous-titres restent en
  * place si la vidéo est remplacée (même texte, nouveau montage) : les retirer ou les renvoyer au besoin.
+ * `captions_version` : > 0 = sous-titres publiés ; < 0 = retirés (dernière version gardée en négatif, pour qu'un nouvel
+ * envoi ne réutilise jamais une adresse `?v=` déjà servie avec un cache d'un an) ; null = jamais envoyés.
+ * Incrément fait par la base (deux envois simultanés n'obtiennent pas la même version).
  */
 export async function setCaptions(db: Db, id: string, vtt: Buffer, actorId: string) {
   const a = await getAsset(db, id);
   if (a.kind !== 'video') throw AppError.badRequest('KIND_MISMATCH', 'Les sous-titres s’ajoutent à une vidéo.');
   await storage.put('public', `${a.key}.vtt`, vtt, 'text/vtt');
-  const [u] = await db.update(mediaAssets).set({ captionsVersion: (a.captionsVersion ?? 0) + 1 }).where(eq(mediaAssets.id, id)).returning();
+  const [u] = await db.update(mediaAssets).set({ captionsVersion: sql`abs(coalesce(${mediaAssets.captionsVersion}, 0)) + 1` }).where(eq(mediaAssets.id, id)).returning();
   await audit(db, { actorId, action: 'media.captions_set', targetType: 'media', targetId: id, meta: { version: u!.captionsVersion } });
   await revalidateUsers(db, a.key);
   return publicView(u!);
@@ -154,8 +157,8 @@ export async function setCaptions(db: Db, id: string, vtt: Buffer, actorId: stri
 
 export async function removeCaptions(db: Db, id: string, actorId: string) {
   const a = await getAsset(db, id);
-  if (!a.captionsVersion) return publicView(a);
-  const [u] = await db.update(mediaAssets).set({ captionsVersion: null }).where(eq(mediaAssets.id, id)).returning();
+  if (!a.captionsVersion || a.captionsVersion < 0) return publicView(a);
+  const [u] = await db.update(mediaAssets).set({ captionsVersion: -a.captionsVersion }).where(eq(mediaAssets.id, id)).returning();
   await storage.delete('public', `${a.key}.vtt`).catch(() => undefined);
   await audit(db, { actorId, action: 'media.captions_removed', targetType: 'media', targetId: id });
   await revalidateUsers(db, a.key);

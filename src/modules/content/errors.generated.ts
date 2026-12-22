@@ -464,6 +464,7 @@ export const ERROR_MESSAGES: GeneratedError[] = [
   {"key":"erreur.a9c8244f40","codes":["VISUELS_BUDGET_EPUISE"],"message":"Budget mensuel de génération atteint ({consomme} sur {plafond} {devise}).","vars":["consomme","plafond","devise"],"modules":["visuels"]},
   {"key":"erreur.592e85b3f5","codes":["VISUELS_COUT_NON_CONFIGURE"],"message":"Coût par image du fournisseur non renseigné : saisissez-le dans les réglages (visuels.budget) avant de générer.","vars":[],"modules":["visuels"]},
   {"key":"erreur.406117f4ba","codes":["NOT_FOUND"],"message":"Génération introuvable.","vars":[],"modules":["visuels"]},
+  {"key":"erreur.9d8066d002","codes":["VISUELS_FACTICE_INTERDIT"],"message":"Image factice (essai sans IA) : elle ne peut pas être validée sur ce serveur. Rejetez-la.","vars":[],"modules":["visuels"]},
   {"key":"erreur.1483df742e","codes":["VISUELS_FOURNISSEUR_INDISPONIBLE"],"message":"Le fournisseur d’images n’est pas configuré sur ce serveur.","vars":[],"modules":["visuels"]},
   {"key":"erreur.c406110929","codes":["VISUELS_MODELE_INCONNU"],"message":"Modèle de prompt inconnu.","vars":[],"modules":["visuels"]},
   {"key":"erreur.7b4ff41125","codes":["VISUELS_STATUT"],"message":"Seule une génération proposée peut être validée ou rejetée.","vars":[],"modules":["visuels"]},

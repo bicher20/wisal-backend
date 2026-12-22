@@ -19,6 +19,17 @@ const MARINE = '#02315F';
 const SARCELLE = '#067C77';
 
 /**
+ * Raison pour laquelle le fournisseur factice est refusé, ou null. En production (recette comprise : NODE_ENV=production),
+ * il est interdit sauf activation explicite (VISUELS_FACTICE_AUTORISE=true) : sinon un aplat factice pourrait être validé
+ * puis publié comme illustration. Lu à chaque appel (pas de constante figée au chargement).
+ */
+export function facticeInterdit(): string | null {
+  return env.NODE_ENV === 'production' && !env.VISUELS_FACTICE_AUTORISE
+    ? 'Aucun fournisseur d’images réel configuré (VISUELS_FOURNISSEUR) : le fournisseur factice est désactivé en production.'
+    : null;
+}
+
+/**
  * Image déterministe produite par sharp : aplat marine, bande sarcelle et texte du format. Aucun appel réseau.
  * Même demande = mêmes octets (empreinte du prompt et de la graine dans la position de la bande).
  */
@@ -26,7 +37,7 @@ export const facticeProvider: ImageGenerationProvider = {
   id: 'factice',
   tailleExacte: true,
   taille: (format) => TAILLES_DIFFUSION[format],
-  indisponible: () => null,
+  indisponible: facticeInterdit,
   async generer(d: DemandeGeneration) {
     const { largeur, hauteur } = TAILLES_DIFFUSION[d.format];
     const empreinte = createHash('sha256').update(`${d.prompt}|${d.graine}`).digest();

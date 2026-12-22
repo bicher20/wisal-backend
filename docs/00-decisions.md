@@ -824,6 +824,24 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   stable-diffusion.cpp absent du compose de wisal-deploy (variables facultatives, déclarées dans env.schema.json) ; lot
   de démonstration non généré (aucune clé ni GPU disponible, voir ARCHITECTURE_MEDIA § 6).
 
+## 22/12/2026 — Stabilisation des médias : factice interdit en production, sous-titres, dimensions impaires
+- **Studio visuel, fournisseur `factice` en production** : constaté que le compose de production ne transmettait aucune
+  variable `VISUELS_*` à l'API, donc `VISUELS_FOURNISSEUR=factice` par défaut, studio « disponible » et images factices
+  validables puis publiables. Désormais, quand `NODE_ENV=production` (recette comprise), `factice` est **indisponible**
+  sauf `VISUELS_FACTICE_AUTORISE=true` (défaut `false`, réservé aux essais en recette) : `GET /modeles` répond
+  `disponible: false`, `POST /` répond 503, le worker passe en échec une génération factice en file, et une proposition
+  factice existante ne peut plus être validée (409 `VISUELS_FACTICE_INTERDIT`, le rejet reste possible). Hors production,
+  rien ne change (défaut de développement, de test et de CI).
+- **Contrat stable-diffusion.cpp vérifié sur un vrai `sd-server`** (master-96eeca1, FLUX.1-schnell Q4_0, 256×256, 1 étape) :
+  `POST /sdapi/v1/txt2img` accepte le corps actuel (`prompt`, `negative_prompt`, `width`, `height`, `steps`, `cfg_scale`,
+  `sampler_name`, `seed`, `batch_size`), renvoie `{ images: [base64 PNG sans préfixe], info, parameters }` avec autant
+  d'images que `batch_size` (graines n, n+1), et refuse sans `Authorization: Bearer` (401). Corps inchangé.
+- **Sous-titres** : `captions_version` n'est plus remis à null au retrait mais gardé en négatif ; un nouvel envoi repart de
+  la valeur absolue + 1, incrémentée par la base. Une adresse `.vtt?v=N` (servie en cache `immutable` d'un an) n'est donc
+  jamais réutilisée pour un autre texte. Pas de migration (colonne entière nullable inchangée).
+- **Vidéos** : le redimensionnement arrondit aussi au pair le côté borné (`trunc(x/2)*2`) : une source de largeur ou de
+  hauteur impaire sous 1280 px (capture d'écran 853×480) n'est plus refusée par libx264 (`yuv420p`).
+
 ## 22/12/2026 — Vidéos courtes de marque dans les pages (lot L-VIDEO, migration 0057)
 - **Pas de nouveau bloc ni de second lecteur** : le bloc « Vidéo » existant (source « Vidéo de la médiathèque ») sert les
   vidéos de marque (~17 s, 16:9 ou 9:16, voix off). YouTube et Vimeo gardent leur façade (lecteur chargé au clic) ; la
