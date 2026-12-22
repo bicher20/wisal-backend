@@ -641,6 +641,51 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **À surveiller** : coût d'écriture des index GIN (`fastupdate` par défaut) ; seuil `pg_trgm.word_similarity_threshold`
   réglable si les suggestions sont trop larges ; mots vides français non reconnus une fois les accents retirés (« été »).
 
+## 22/12/2026 — CRM : délai de première réponse en heures ouvrées (lot L-CRM-DELAI, sans migration)
+- **But** : mesurer la promesse de l'accueil « Réponse sous 2 h ouvrées ». CRM des demandes adressées à Wisal.
+- **Ce qui compte comme « réponse »** : le premier événement `call`, `email` ou `whatsapp` du lead enregistré par un
+  membre de l'équipe (`lead_events.actor_id` renseigné, saisi dans l'historique du CRM). Ne comptent pas : la note
+  interne (`note`), la transmission à un partenaire (`transferred_to_partner` : le demandeur n'a pas reçu de réponse),
+  le changement d'étape, même vers une étape « compte comme contact » (déclaration sans trace d'échange),
+  l'attribution, l'escalade SLA, la facturation, la relance automatique, et tout événement sans auteur. Si un appel est
+  saisi après coup avec une date antérieure, c'est la date la plus ancienne qui compte (`min(created_at)`).
+  **Différent de `leads.first_contact_at`** (chrono SLA, inchangé), qui s'arrête aussi sur une transmission ou une étape
+  « contact » : les deux notions restent distinctes et cohabitent dans la fiche.
+- **Délai** = minutes ouvrées entre la création du lead et cette réponse. **Heures ouvrées : nouveau réglage
+  `leads.responseHours`** (Paramètres → CRM) : par défaut lundi-vendredi 9 h-18 h, fuseau `Africa/Casablanca`, mêmes
+  jours fériés par défaut que le SLA (liste propre, à tenir à jour aussi), objectif `targetMinutes` = 120. Soirs, week-ends et jours fériés ne comptent pas. Réglage
+  distinct de `leads.businessHours` (heures du SLA, samedi matin compris, réponse F4 du questionnaire) pour ne pas
+  changer le SLA en place ; à fusionner si Marouane le souhaite. Validation : au moins un jour, fin après le début,
+  fuseau reconnu.
+- **Calcul en SQL à la lecture, rien n'est stocké** (donc pas de migration) : sous-requête « première réponse par lead »
+  (index `lead_events (lead_id, created_at)`), puis intersection, jour local par jour local (`generate_series`), de
+  l'intervalle [création, réponse] avec la plage ouverte du jour, au fuseau du réglage (changements d'heure gérés par
+  PostgreSQL), jours fériés exclus (`src/modules/leads/leads.response.ts`). Avantages : un changement d'horaires
+  recalcule tout l'historique, et la liste peut trier sur le délai côté serveur. À surveiller : coût proportionnel au
+  nombre de jours entre création et réponse (ou maintenant pour un lead ouvert sans réponse) ; si le CRM grossit
+  beaucoup, dénormaliser `first_response_at` par migration.
+- **API (ajouts rétrocompatibles)** :
+  - `GET /api/admin/crm/leads` et `GET /api/admin/crm/leads/:id` : chaque lead expose `firstResponseAt`,
+    `firstResponseMinutes` (minutes ouvrées) et `firstResponseOnTime` (≤ objectif), `null` sans réponse. Nouveau
+    paramètre `sort` de la liste : `created_desc` (défaut, ordre inchangé), `first_response_asc`,
+    `first_response_desc` (leads sans réponse toujours en dernier, puis date de création).
+  - `GET /api/admin/crm/stats?from=&to=` : nouveau bloc `firstResponse` sur les leads **créés** dans la période :
+    `medianMinutes`, `p90Minutes` (interpolation linéaire, comme `percentile_cont`), `withinTargetRate` (% des leads
+    répondus en `targetMinutes` au plus, sur la base « répondus + ouverts sans réponse dont l'objectif est déjà
+    dépassé »), et les effectifs `leads`, `responded`, `missed`, `pending` (ouverts sans réponse encore dans
+    l'objectif : exclus), `closedWithoutResponse` (clos sans réponse, doublon ou spam par exemple : exclus),
+    `withinTarget`, `rateBase` ; mêmes indicateurs `byRubric` et `bySource` (source = `utmSource`, sinon « direct »,
+    comme `bySource` existant). **Échantillon minimal 10** (`minSample`) : en dessous, valeurs `null` et
+    `sufficient: false`, pour la médiane comme pour la part.
+- **Droits inchangés** : statistiques réservées à `can_manage_leads` (403 pour un commercial sans rôle `sales`) ; liste
+  et fiche suivent les règles existantes (un commercial sans `sales` ne voit que ses leads, donc que leurs délais).
+  Réglage des horaires : `can_manage_settings`.
+- **Admin** : colonne « 1re réponse » triable dans la liste, bloc « Première réponse » dans la fiche, carte « Délai de
+  première réponse » (7, 30 ou 90 jours, détail par rubrique et par source) dans le tableau de bord, sans chiffre et
+  avec un message sous 10 demandes ; formulaire des heures ouvrées et de l'objectif dans Paramètres → CRM.
+- **Tests** : `tests/parcours/delai-reponse.test.ts` (soir, week-end, réglage modifié, première réponse seulement,
+  statistiques et seuil, droits).
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.

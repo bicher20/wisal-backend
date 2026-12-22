@@ -17,6 +17,7 @@ import { scheduleSlaCheck } from './leads.jobs.js';
 import { LEAD_TYPE_LABELS, RUBRIC_LABELS, type CreateLeadInput, type LeadRubric as Rubric } from './leads.schema.js';
 import { listDocuments } from '../documents/documents.service.js';
 import { env } from '../../config/env.js';
+import { businessMinutesSql, firstResponses, RESPONSE_MIN_SAMPLE, summarizeResponses, toDate } from './leads.response.js';
 
 const leadRef = (id: string) => `lead:${id}`;
 
@@ -331,11 +332,30 @@ const leadColumns = {
   guest: { name: leads.guestName, email: leads.guestEmail, phone: leads.guestPhone },
 };
 
+/**
+ * Champs additifs du délai de première réponse (décision du 22/12/2026, voir leads.response.ts) :
+ * `firstResponseAt` (première réponse appel / e-mail / WhatsApp de l'équipe), `firstResponseMinutes` (minutes ouvrées
+ * depuis la création) et `firstResponseOnTime` (dans l'objectif du réglage `leads.responseHours`), null sans réponse.
+ */
+function withResponse<T extends { firstResponseAt: Date | string | null; firstResponseMinutes: number | null }>(row: T, targetMinutes: number) {
+  return {
+    ...row,
+    firstResponseAt: toDate(row.firstResponseAt),
+    firstResponseOnTime: row.firstResponseMinutes == null ? null : row.firstResponseMinutes <= targetMinutes,
+  };
+}
+
+/** Tri de la liste du CRM : par date de création (défaut) ou par délai de première réponse (leads sans réponse en dernier). */
+export type LeadSort = 'created_desc' | 'first_response_asc' | 'first_response_desc';
+
 export async function listLeads(
   db: Db,
-  f: { stage?: string; rubric?: Rubric; assignee?: string; overdue?: boolean; q?: string; label?: string; limit: number; offset: number },
+  f: { stage?: string; rubric?: Rubric; assignee?: string; overdue?: boolean; q?: string; label?: string; sort?: LeadSort; limit: number; offset: number },
   restrictToAssignee?: string,
 ) {
+  const hours = await getSetting(db, 'leads.responseHours');
+  const fr = firstResponses(db);
+  const minutes = businessMinutesSql(leads.createdAt, fr.at, hours);
   const where: SQL[] = [];
   if (restrictToAssignee) where.push(eq(leads.assigneeId, restrictToAssignee));
   if (f.stage) where.push(eq(leadStages.key, f.stage));
@@ -349,14 +369,19 @@ export async function listLeads(
     where.push(or(ilike(leads.reference, like), ilike(users.lastName, like), ilike(users.email, like), ilike(users.phone, like), ilike(leads.guestName, like), ilike(leads.guestEmail, like), ilike(leads.guestPhone, like))!);
   }
   const cond = where.length ? and(...where) : undefined;
+  const bySort =
+    f.sort === 'first_response_asc' ? [sql`${minutes} asc nulls last`]
+    : f.sort === 'first_response_desc' ? [sql`${minutes} desc nulls last`]
+    : [];
   const rows = await db
-    .select(leadColumns)
+    .select({ ...leadColumns, firstResponseAt: fr.at, firstResponseMinutes: minutes })
     .from(leads)
     .innerJoin(leadStages, eq(leadStages.id, leads.stageId))
     .leftJoin(users, eq(users.id, leads.requesterId))
+    .leftJoin(fr, eq(fr.leadId, leads.id))
     .where(cond)
-    // Identifiant en second critère : ordre stable d'une page à l'autre (« Charger plus » sans doublon ni trou)
-    .orderBy(desc(leads.createdAt), desc(leads.id))
+    // Identifiant en dernier critère : ordre stable d'une page à l'autre (« Charger plus » sans doublon ni trou)
+    .orderBy(...bySort, desc(leads.createdAt), desc(leads.id))
     .limit(f.limit)
     .offset(f.offset);
   // Total avec les mêmes filtres (mêmes jointures : le filtre d'étape et la recherche portent sur les tables jointes)
@@ -366,19 +391,31 @@ export async function listLeads(
     .innerJoin(leadStages, eq(leadStages.id, leads.stageId))
     .leftJoin(users, eq(users.id, leads.requesterId))
     .where(cond);
-  return { items: rows, total: count?.n ?? 0 };
+  return { items: rows.map((r) => withResponse(r, hours.targetMinutes)), total: count?.n ?? 0 };
 }
 
 export async function getLead(db: Db, leadId: string) {
+  const hours = await getSetting(db, 'leads.responseHours');
+  const fr = firstResponses(db);
   const [row] = await db
-    .select({ ...leadColumns, message: leads.message, data: leads.data, source: leads.source, partnerConsentAt: leads.partnerConsentAt, lostReasonId: leads.lostReasonId })
+    .select({
+      ...leadColumns,
+      message: leads.message,
+      data: leads.data,
+      source: leads.source,
+      partnerConsentAt: leads.partnerConsentAt,
+      lostReasonId: leads.lostReasonId,
+      firstResponseAt: fr.at,
+      firstResponseMinutes: businessMinutesSql(leads.createdAt, fr.at, hours),
+    })
     .from(leads)
     .innerJoin(leadStages, eq(leadStages.id, leads.stageId))
     .leftJoin(users, eq(users.id, leads.requesterId))
+    .leftJoin(fr, eq(fr.leadId, leads.id))
     .where(eq(leads.id, leadId));
   if (!row) throw AppError.notFound('Lead introuvable.');
   const events = await db.select().from(leadEvents).where(eq(leadEvents.leadId, leadId)).orderBy(asc(leadEvents.createdAt));
-  return { ...row, events };
+  return { ...withResponse(row, hours.targetMinutes), events };
 }
 
 /** Vue praticien : ses demandes avec un statut simple. */
@@ -501,6 +538,42 @@ export async function leadStats(db: Db, from: Date, to: Date) {
     byRubric,
     bySource,
     byAssignee,
+    // Délai de première réponse en heures ouvrées (ajout rétrocompatible du 22/12/2026)
+    firstResponse: await firstResponseStats(db, from, to),
+  };
+}
+
+/**
+ * Délai de première réponse des leads créés sur la période : global, par rubrique et par source (même source que
+ * `bySource` : `utmSource`, sinon « direct »). Calcul des délais en SQL, médiane / centile / part en mémoire
+ * (voir summarizeResponses).
+ */
+export async function firstResponseStats(db: Db, from: Date, to: Date) {
+  const hours = await getSetting(db, 'leads.responseHours');
+  const fr = firstResponses(db);
+  const rows = await db
+    .select({
+      rubric: leads.rubric,
+      source: sql<string>`coalesce(${leads.source}->>'utmSource', 'direct')`,
+      minutes: businessMinutesSql(leads.createdAt, fr.at, hours),
+      // Temps ouvré déjà écoulé, seulement pour un lead encore ouvert et sans réponse
+      elapsed: businessMinutesSql(leads.createdAt, sql`(case when ${fr.at} is null and ${leads.closedAt} is null then now() end)`, hours),
+    })
+    .from(leads)
+    .leftJoin(fr, eq(fr.leadId, leads.id))
+    .where(and(gte(leads.createdAt, from), lte(leads.createdAt, to)));
+  const group = <K extends string>(key: (r: (typeof rows)[number]) => K) => {
+    const m = new Map<K, typeof rows>();
+    for (const r of rows) m.set(key(r), [...(m.get(key(r)) ?? []), r]);
+    return [...m.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
+  };
+  return {
+    targetMinutes: hours.targetMinutes,
+    minSample: RESPONSE_MIN_SAMPLE,
+    hours: { days: hours.days, timeZone: hours.timeZone },
+    ...summarizeResponses(rows, hours.targetMinutes),
+    byRubric: group((r) => r.rubric).map(([rubric, rs]) => ({ rubric, ...summarizeResponses(rs, hours.targetMinutes) })),
+    bySource: group((r) => r.source).map(([source, rs]) => ({ source, ...summarizeResponses(rs, hours.targetMinutes) })),
   };
 }
 

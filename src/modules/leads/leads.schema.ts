@@ -83,6 +83,8 @@ export const adminListQuery = z.object({
   q: z.string().trim().max(100).optional(),
   /** Étiquette interne du CRM. */
   label: z.uuid().optional(),
+  /** Tri : création (défaut) ou délai de première réponse en heures ouvrées, leads sans réponse en dernier (22/12/2026). */
+  sort: z.enum(['created_desc', 'first_response_asc', 'first_response_desc']).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
   offset: z.coerce.number().int().min(0).default(0),
 });
@@ -100,6 +102,7 @@ export const activitySchema = z.strictObject({
   body: z.string().trim().min(1).max(5000),
 });
 
+/** Période des statistiques (défaut : 30 derniers jours). */
 export const statsQuery = z.object({
   from: z.coerce.date().optional(),
   to: z.coerce.date().optional(),

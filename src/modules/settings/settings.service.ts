@@ -153,6 +153,38 @@ export const SETTINGS = {
     } as { days: Partial<Record<'1' | '2' | '3' | '4' | '5' | '6' | '7', [number, number]>>; holidays: string[]; timeZone: string },
   },
   /**
+   * Délai de première réponse (décision du 22/12/2026) : heures ouvrées qui servent à MESURER la promesse « Réponse sous
+   * 2 h ouvrées » de l'accueil, et objectif en minutes ouvrées. Distinctes des heures du SLA (`leads.businessHours`,
+   * samedi matin compris) : par défaut du lundi au vendredi, 9 h à 18 h, heure du Maroc ; soirs, week-ends et jours
+   * fériés ne comptent pas. Changer ce réglage recalcule tous les délais (rien n'est figé en base).
+   */
+  'leads.responseHours': {
+    schema: z.object({
+      days: z
+        .partialRecord(z.enum(['1', '2', '3', '4', '5', '6', '7']), z.tuple([z.number().min(0).max(24), z.number().min(0).max(24)]).refine(([a, b]) => b > a))
+        .refine((d) => Object.keys(d).length > 0),
+      holidays: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).max(100),
+      timeZone: z.string().refine((tz) => {
+        try {
+          new Intl.DateTimeFormat('fr', { timeZone: tz });
+          return true;
+        } catch {
+          return false;
+        }
+      }),
+      targetMinutes: z.number().int().min(5).max(10_080),
+    }),
+    default: {
+      days: { '1': [9, 18], '2': [9, 18], '3': [9, 18], '4': [9, 18], '5': [9, 18] },
+      holidays: [
+        '2027-01-01', '2027-01-11', '2027-01-14', '2027-05-01', '2027-07-30', '2027-08-14',
+        '2027-08-20', '2027-08-21', '2027-11-06', '2027-11-18',
+      ],
+      timeZone: 'Africa/Casablanca',
+      targetMinutes: 120,
+    } as { days: Partial<Record<'1' | '2' | '3' | '4' | '5' | '6' | '7', [number, number]>>; holidays: string[]; timeZone: string; targetMinutes: number },
+  },
+  /**
    * Ancien réglage unique des adresses de l'équipe (remplacé par « notifications.team »).
    * Conservé en lecture : tant que « notifications.team » n'est pas enregistré, ses adresses servent aux 4 catégories.
    */
