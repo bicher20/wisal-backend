@@ -69,6 +69,15 @@ async function pret(delaiMs: number): Promise<void> {
   });
 }
 
+/** Attend `p` au plus le délai commun des mises en file (service qui reçoit sa mise en file en paramètre compris). */
+export async function avantDelai<T>(p: Promise<T>, ms = DELAI_FILE_MS): Promise<T> {
+  let minuterie: NodeJS.Timeout | undefined;
+  const limite = new Promise<never>((_r, reject) => {
+    minuterie = setTimeout(() => reject(new DelaiDepasse(`Mise en file : pas de réponse en ${ms} ms`)), ms);
+  });
+  return Promise.race([p, limite]).finally(() => clearTimeout(minuterie));
+}
+
 /** Redis répond, mais refuse tout travail (démarrage, mémoire pleine, lecture seule…). */
 const REFUS_GENERAL = /^(LOADING|MASTERDOWN|CLUSTERDOWN|READONLY|OOM|MISCONF|BUSY|NOAUTH|WRONGPASS)\b/;
 const PANNE_CONNEXION = /Command timed out|Connection is closed|Stream isn't writeable|max retries per request|ECONN|EPIPE|ETIMEDOUT|ENOTFOUND|EAI_AGAIN/i;
@@ -87,21 +96,13 @@ function redisEnPanne(err: unknown): boolean {
 export async function borner<T>(action: () => Promise<T>, delaiMs = DELAI_FILE_MS): Promise<T> {
   if (Date.now() < coupeJusqua) throw new FileIndisponible();
   const fin = Date.now() + delaiMs;
-  let minuterie: NodeJS.Timeout | undefined;
   try {
     await pret(delaiMs);
-    return await Promise.race([
-      action(),
-      new Promise<never>((_r, reject) => {
-        minuterie = setTimeout(() => reject(new DelaiDepasse(`délai de ${delaiMs} ms dépassé`)), Math.max(1, fin - Date.now()));
-      }),
-    ]);
+    return await avantDelai(action(), Math.max(1, fin - Date.now()));
   } catch (err) {
     if (!redisEnPanne(err)) throw err;
     coupeJusqua = Date.now() + COUPURE_MS;
     throw new FileIndisponible(err);
-  } finally {
-    clearTimeout(minuterie);
   }
 }
 

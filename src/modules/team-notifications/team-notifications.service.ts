@@ -174,8 +174,8 @@ const CATEGORY_RIGHT: Record<string, string | null> = {
 const rightOf = (c: TeamCategory) => (c in CATEGORY_RIGHT ? CATEGORY_RIGHT[c]! : 'can_manage_settings');
 
 /**
- * Condition de lecture du centre de notifications. Les remboursements à examiner sont encore rangés dans la file de modération
- * (payments.refunds.ts, en attendant la catégorie `payment_refund`) : ils suivent le droit sur les commandes, pas la modération seule.
+ * Condition de lecture du centre de notifications. Les remboursements signalés avant la catégorie `payment_refund` sont restés
+ * dans la file de modération : ils suivent le droit sur les commandes, pas la modération seule.
  */
 async function readableEvents(userId: string): Promise<SQL> {
   const allowed = inArray(staffNotifications.category, await readableCategories(userId));

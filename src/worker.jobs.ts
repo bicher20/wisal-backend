@@ -26,6 +26,7 @@ import { purgeExpiredAudit, vacuumAnalyze } from './modules/maintenance/maintena
 import { expireAbandonedPayments } from './modules/payments/payments.service.js';
 import { endStalePromotions } from './modules/promotions/promotions.service.js';
 import { purgeAudience, registerStatsJobs, STATS_RETENTION_JOB } from './modules/stats/stats.jobs.js';
+import { balayerGenerations, registerVisuelsJobs, VISUELS_BALAYAGE_JOB } from './modules/visuels/visuels.reprise.js';
 import { getEmailQueue } from './shared/jobs/queues.js';
 import { logger } from './shared/utils/logger.js';
 
@@ -71,6 +72,7 @@ export const TACHES: Record<string, Traitement> = {
   [AUDIT_RETENTION_JOB]: (db) => purgeExpiredAudit(db),
   [DB_VACUUM_JOB]: (db) => vacuumAnalyze(db),
   [STATS_RETENTION_JOB]: () => purgeAudience(),
+  [VISUELS_BALAYAGE_JOB]: (db) => balayerGenerations(db),
   // Paiements abandonnés d'abord, puis inscriptions Academy restées sans paiement après leur délai : une erreur sur les
   // premiers n'empêche pas de rendre les places
   'payments-expire': (db) => toutes('payments-expire', [() => expireAbandonedPayments(db), () => expireUnpaidRegistrations(db)]),
@@ -94,6 +96,7 @@ export async function planifier(): Promise<void> {
   await registerAutomationJobs();
   await registerMaintenanceJobs();
   await registerStatsJobs();
+  await registerVisuelsJobs();
 }
 
 /**
