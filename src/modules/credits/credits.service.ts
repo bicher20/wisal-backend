@@ -1,4 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { desc, eq, sql } from 'drizzle-orm';
+import { redis } from '../../shared/jobs/redis.js';
+import { logger } from '../../shared/utils/logger.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { creditTransactions } from '../../db/schema.js';
@@ -51,6 +54,41 @@ export async function spendCredits(db: Db, input: { userId: string; amount: numb
     if (!inserted) throw AppError.conflict('ALREADY_SPENT', 'Déjà débloqué.');
     return balance - input.amount;
   });
+}
+
+/**
+ * Attribution ou retrait par l'équipe : même verrou que `spendCredits`, pour qu'un retrait et une dépense simultanés ne
+ * rendent jamais le solde négatif. Renvoie le nouveau solde.
+ */
+export async function adjustCredits(db: Db, input: Parameters<typeof addCredits>[1]): Promise<number> {
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select id from users where id = ${input.userId} for update`);
+    const next = (await getBalance(tx, input.userId)) + input.amount;
+    if (input.amount < 0 && next < 0) throw AppError.badRequest('NEGATIVE_BALANCE', 'Le solde ne peut pas devenir négatif.');
+    await addCredits(tx, input);
+    return next;
+  });
+}
+
+/**
+ * Une seule demande de crédits à la fois par compte : les envois simultanés sont départagés par un verrou Redis court.
+ * Pas de verrou en base ici : la création du lead ouvre ses propres transactions (elle s'attendrait elle-même).
+ * Redis en panne : on garde le contrôle en base de l'appelant plutôt que de bloquer la demande.
+ */
+export async function withCreditRequestLock<T>(userId: string, fn: () => Promise<T>): Promise<T | null> {
+  const key = `credits:request:${userId}`;
+  const token = randomUUID();
+  const got = await redis.set(key, token, 'PX', 30_000, 'NX').catch((err: unknown) => {
+    logger.warn({ err }, 'Verrou de demande de crédits indisponible');
+    return 'OK';
+  });
+  if (got !== 'OK') return null;
+  try {
+    return await fn();
+  } finally {
+    // Libéré seulement par son détenteur (le délai a pu expirer entre-temps)
+    await redis.eval(`if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0`, 1, key, token).catch(() => undefined);
+  }
 }
 
 export async function ledger(db: DbOrTx, userId: string, limit = 100) {
