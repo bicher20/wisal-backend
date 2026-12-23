@@ -110,7 +110,7 @@ describe('Contenus → E-mails automatiques', () => {
     expect(row.buttonLabel).toBe('Voir ma demande');
     await del(ed, '/api/admin/cms/email-templates/lead_ack').expect(204);
     devOutbox.length = 0;
-    await dr.post('/api/leads', { rubric: 'immo', type: 'contact_annonce' }).expect(201);
+    await dr.post('/api/leads', { rubric: 'immo', type: 'contact_annonce', message: 'Autre demande' }).expect(201);
     expect(devOutbox.find((x) => x.tag === 'lead_ack')!.subject).toMatch(/^Votre demande WSL-.* est bien reçue$/);
   });
 

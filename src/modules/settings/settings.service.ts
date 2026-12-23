@@ -129,6 +129,8 @@ export const SETTINGS = {
   },
   /** Catalogue All Medical Dental : prévu techniquement, désactivé par défaut. */
   'equip.allMedicalDental': { schema: z.object({ enabled: z.boolean() }), default: { enabled: false } },
+  /** Demande identique renvoyée dans ce délai (heures) : rattachée à la première (A06-6). 0 : jamais. */
+  'leads.duplicateWindowHours': { schema: z.number().int().min(0).max(720), default: 24 },
   /** Délai de premier contact (minutes ouvrées) par rubrique. */
   'leads.slaMinutes': {
     schema: z.record(z.string(), z.number().int().min(5).max(10_080)),

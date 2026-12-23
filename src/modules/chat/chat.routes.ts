@@ -47,9 +47,9 @@ async function loadForStaff(id: string, staffId: string) {
 
 const listQuery = z.object({
   status: z.enum(['open', 'closed']).optional(),
-  mine: z.coerce.boolean().optional(),
-  unassigned: z.coerce.boolean().optional(),
-  unread: z.coerce.boolean().optional(),
+  mine: z.stringbool().optional(),
+  unassigned: z.stringbool().optional(),
+  unread: z.stringbool().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
   offset: z.coerce.number().int().min(0).default(0),
 });

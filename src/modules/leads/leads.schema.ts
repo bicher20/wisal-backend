@@ -79,7 +79,7 @@ export const adminListQuery = z.object({
   stage: z.string().max(40).optional(),
   rubric: z.enum(LEAD_RUBRICS).optional(),
   assignee: z.union([z.uuid(), z.literal('none'), z.literal('me')]).optional(),
-  overdue: z.coerce.boolean().optional(),
+  overdue: z.stringbool().optional(),
   q: z.string().trim().max(100).optional(),
   /** Étiquette interne du CRM. */
   label: z.uuid().optional(),
@@ -91,6 +91,8 @@ export const adminListQuery = z.object({
 
 export const stageChangeSchema = z.strictObject({
   stage: z.string().trim().max(40),
+  /** Étape affichée au moment du geste : 409 STAGE_CHANGED si elle a changé entre-temps. */
+  seenStage: z.string().trim().max(40).optional(),
   lostReason: z.string().trim().max(40).optional(),
   note: z.string().trim().max(3000).optional(),
 });
@@ -116,6 +118,8 @@ export const stageUpsertSchema = z.strictObject({
   countsAsContact: z.boolean().default(false),
   active: z.boolean().default(true),
 });
+
+export type StageInput = z.infer<typeof stageUpsertSchema>;
 
 export const lostReasonUpsertSchema = z.strictObject({
   key: z.string().trim().regex(/^[a-z_]{2,40}$/),

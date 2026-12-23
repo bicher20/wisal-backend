@@ -25,6 +25,7 @@ import { enqueueTuples, PLATFORM, userRef } from '../authz/authz.service.js';
 import { hashPassword } from '../auth/password.js';
 import { issueOtp } from '../auth/otp.service.js';
 import { revokeAllSessions } from '../auth/session.service.js';
+import { releaseLeads } from '../leads/leads.service.js';
 import { resetTotp } from '../mfa/mfa.service.js';
 
 /** Relations de la plateforme attribuables (voir authz/model.fga). */
@@ -184,7 +185,10 @@ export async function setUserStatus(db: Db, userId: string, status: 'active' | '
   await db.transaction(async (tx) => {
     const [u] = await tx.update(users).set({ status }).where(and(eq(users.id, userId), sql`${users.status} <> 'pending_email'`)).returning({ id: users.id });
     if (!u) throw AppError.notFound('Compte introuvable ou non confirmé.');
-    if (status === 'disabled') await revokeAllSessions(tx, userId);
+    if (status === 'disabled') {
+      await revokeAllSessions(tx, userId);
+      await releaseLeads(tx, userId, actorId);
+    }
     await audit(tx, { actorId, action: `user.${status === 'disabled' ? 'disabled' : 'enabled'}`, targetType: 'user', targetId: userId, meta: reason ? { reason } : undefined });
   });
 }

@@ -8,8 +8,10 @@ import {
   academySessions,
   candidateProfiles,
   creditTransactions,
+  documents,
   emailDeliveries,
   jobApplications,
+  labProfiles,
   newsletterSubscribers,
   savedSearches,
   favorites,
@@ -18,10 +20,12 @@ import {
   memberships,
   notifications,
   organizations,
+  proProfiles,
   sessions,
   trustedDevices,
   users,
 } from '../../db/schema.js';
+import { requestSiteRevalidation, RUBRIC_WRITE_TAGS } from '../../shared/revalidate.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
@@ -33,8 +37,10 @@ import { getBalance } from '../credits/credits.service.js';
 import { publicLeadData } from '../leads/leads.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { setRegistrationStatus } from '../academy/academy.service.js';
-import { myUnlocks, removeProfileCv, withdraw } from '../career/career.service.js';
+import { myUnlocks, withdraw } from '../career/career.service.js';
 import { detachMember } from '../organizations/organizations.members.js';
+import { closeAllAccess } from '../transfer/transfer.access.js';
+import { releaseDocumentFiles, supprimerDocuments } from '../documents/documents.service.js';
 
 export async function updateProfile(db: Db, userId: string, data: { firstName?: string; lastName?: string; phone?: string }) {
   const [u] = await db.update(users).set(data).where(eq(users.id, userId)).returning();
@@ -324,8 +330,6 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
     const others = await db.select({ n: sql<number>`count(*)::int` }).from(memberships).where(and(inArray(memberships.organizationId, owned.map((o) => o.orgId)), ne(memberships.userId, userId)));
     if ((others[0]?.n ?? 0) > 0) throw AppError.conflict('TRANSFER_OWNERSHIP', 'Transférez d’abord la propriété de vos structures aux autres membres.');
   }
-  // CV du profil candidat (fichier privé) : supprimé, sauf s'il est joint à une candidature déjà envoyée (gardée par le recruteur)
-  await removeProfileCv(db, userId);
   const removed = await db.transaction(async (tx) => {
     await tx
       .update(users)
@@ -347,10 +351,29 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
     await tx.delete(trustedDevices).where(eq(trustedDevices.userId, userId));
     await tx.delete(favorites).where(eq(favorites.userId, userId));
     await tx.delete(notifications).where(eq(notifications.userId, userId));
+    // Structures dont il était simple membre ou administrateur : même départ qu'un retrait, ses annonces de structure passent au
+    // responsable et restent en ligne (décision du 23/12/2026)
+    const left = await tx.select({ orgId: memberships.organizationId }).from(memberships).where(and(eq(memberships.userId, userId), ne(memberships.role, 'owner'))).orderBy(memberships.organizationId);
+    for (const { orgId } of left) {
+      const gone = await detachMember(tx, orgId, userId);
+      await audit(tx, { actorId, action: 'organization.member_account_deleted', targetType: 'organization', targetId: orgId, meta: { memberId: userId, listings: gone.listings, kept: gone.kept } });
+    }
+    // Structures dont il était le seul membre : plus personne pour répondre, leurs fiches quittent les annuaires (A04-4)
+    const orgIds = owned.map((o) => o.orgId);
+    const labs = orgIds.length ? await tx.update(labProfiles).set({ published: false }).where(and(inArray(labProfiles.organizationId, orgIds), eq(labProfiles.published, true))).returning({ id: labProfiles.organizationId }) : [];
+    const pros = orgIds.length ? await tx.update(proProfiles).set({ status: 'suspended', rejectionReason: 'Compte supprimé : fiche retirée de l’annuaire.' }).where(and(inArray(proProfiles.organizationId, orgIds), inArray(proProfiles.status, ['published', 'pending']))).returning({ id: proProfiles.id }) : [];
     const live = await tx.select({ rubric: listings.rubric, slug: listings.slug }).from(listings).where(and(eq(listings.ownerId, userId), eq(listings.status, 'published')));
-    await tx.update(listings).set({ status: 'archived', addressPrivate: null }).where(eq(listings.ownerId, userId));
+    const archived = await tx.update(listings).set({ status: 'archived', addressPrivate: null }).where(eq(listings.ownerId, userId)).returning({ id: listings.id, rubric: listings.rubric, title: listings.title });
+    // Cessions : plus aucun repreneur n'ouvre le dossier d'un compte supprimé
+    for (const l of archived) await closeAllAccess(tx, l, actorId);
     // Profil candidat (CVthèque), alertes et inscription à la newsletter : effacés (loi 09-08, minimisation)
-    await tx.delete(candidateProfiles).where(eq(candidateProfiles.userId, userId));
+    const [profile] = await tx.delete(candidateProfiles).where(eq(candidateProfiles.userId, userId)).returning({ cv: candidateProfiles.cvDocumentId });
+    // CV du profil (fichier privé) : supprimé, sauf s'il est joint à une candidature déjà envoyée (gardée par le recruteur)
+    const cv = profile?.cv ? await supprimerDocuments(tx, and(eq(documents.id, profile.cv), sql`not exists (select 1 from job_applications a where a.cv_document_id = ${documents.id})`), actorId) : [];
+    // Coordonnées saisies sans connexion (R2) : demandes rattachées au compte, et celles restées à la même adresse vérifiée. Une
+    // demande garde toujours un compte ou une adresse (contrainte) : celle du compte anonymisé
+    await tx.update(leads).set({ guestName: null, guestEmail: null, guestPhone: null }).where(eq(leads.requesterId, userId));
+    if (u.emailVerifiedAt) await tx.update(leads).set({ guestName: null, guestPhone: null, guestEmail: `supprime-${userId}@wisal.invalid` }).where(and(isNull(leads.requesterId), sql`lower(${leads.guestEmail}) = ${u.email.toLowerCase()}`));
     await tx.delete(savedSearches).where(eq(savedSearches.userId, userId));
     await tx.delete(newsletterSubscribers).where(sql`lower(${newsletterSubscribers.email}) = ${u.email.toLowerCase()}`);
     // Journal des e-mails (tech-07) : l'adresse est remplacée par celle du compte anonymisé (ligne gardée pour les
@@ -374,9 +397,12 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
         .set({ verificationStatus: 'rejected', rejectionReason: 'Compte supprimé : structure retirée de la file de validation.' })
         .where(inArray(organizations.id, alone.map((o) => o.id)));
     await audit(tx, { actorId, action: actorId === null ? 'account.anonymized_inactive' : 'account.deleted', targetType: 'user', targetId: userId, ...(actorId !== null && actorId !== userId ? { meta: { byStaff: true, ...(meta ?? {}) } } : {}) });
-    return live;
+    return { live, cv, tags: [...(labs.length ? RUBRIC_WRITE_TAGS.lab : []), ...(pros.length ? RUBRIC_WRITE_TAGS.designbuild : [])] };
   });
+  // Fichier effacé seulement une fois la suppression validée (R9)
+  await releaseDocumentFiles(db, removed.cv.map((d) => d.storageKey)).catch((err: unknown) => logger.error({ err, userId }, 'Compte supprimé : CV à reprendre par le ménage'));
   await cancelCommitments(db, userId, actorId);
   // Annonces retirées avec le compte : le site les retire tout de suite
-  await revalidateListings(removed);
+  await revalidateListings(removed.live);
+  if (removed.tags.length) await requestSiteRevalidation([...new Set(removed.tags)]);
 }

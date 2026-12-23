@@ -33,6 +33,7 @@ import {
 import { releaseDocumentFiles, supprimerDocuments } from '../documents/documents.service.js';
 import { storage } from '../../shared/storage/storage.js';
 import { cmsTags, requestSiteRevalidation } from '../../shared/revalidate.js';
+import { fusionnerDetails } from '../../shared/validation/effacable.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { orgRef, PLATFORM, userRef, enqueueTuples } from '../authz/authz.service.js';
 import { revalidateListings } from '../listings/listings.revalidate.js';
@@ -41,6 +42,7 @@ import { notifText, notify } from '../notifications/notifications.service.js';
 import { uniqueSlug } from '../../shared/utils/slug.js';
 import { resolveUserTags, setContentTags, tagsOfOne } from '../tags/tags.service.js';
 import { imageFileKeys } from '../uploads/images.js';
+import { assertNoAttendees } from '../academy/academy.service.js';
 import { auditChange } from './admin-content.audit.js';
 import { MORE_TRASH_TYPES } from './admin-content.trash-types.js';
 import { closeAllAccess } from '../transfer/transfer.access.js';
@@ -252,12 +254,13 @@ export async function getListing(db: Db, id: string) {
 
 /** Position : épingle confirmée obligatoire avec des coordonnées ; seul le place_id Google est conservé. */
 function locationPatch(data: Record<string, unknown>) {
-  const { locationConfirmed, placeId, lat, lng, ...rest } = data as { locationConfirmed?: boolean; placeId?: string; lat?: number; lng?: number } & Record<string, unknown>;
+  const { locationConfirmed, placeId, lat, lng, ...rest } = data as { locationConfirmed?: boolean; placeId?: string; lat?: number | null; lng?: number | null } & Record<string, unknown>;
   if (lat === undefined && lng === undefined) {
     if (placeId !== undefined) throw AppError.badRequest('LOCATION_NOT_CONFIRMED', 'Confirmez la position sur la carte.');
     return { rest, location: {} };
   }
-  if (lat === undefined || lng === undefined) throw AppError.badRequest('INVALID_LOCATION', 'Latitude et longitude vont ensemble.');
+  if (lat === null && lng === null) return { rest, location: { lat: null, lng: null, placeId: null, locationSource: null } };
+  if (lat == null || lng == null) throw AppError.badRequest('INVALID_LOCATION', 'Latitude et longitude vont ensemble.');
   if (locationConfirmed !== true) throw AppError.badRequest('LOCATION_NOT_CONFIRMED', 'Confirmez la position sur la carte.');
   return { rest, location: { lat, lng, placeId: placeId ?? null, locationSource: 'pin_confirmed' } };
 }
@@ -303,7 +306,7 @@ export async function updateListingByStaff(db: Db, id: string, raw: Record<strin
   const schemas = rubricSchemas[before.rubric as ListingRubric];
   const { tags: tagSlugs, ...patch } = schemas.update.parse(raw) as Record<string, unknown> & { tags?: string[] };
   const { rest, location } = locationPatch(patch);
-  const details = rest.details ? { details: { ...(before.details as object), ...(rest.details as object) } } : {};
+  const details = rest.details ? { details: fusionnerDetails(before.details, rest.details as Record<string, unknown>) } : {};
   if (organizationId) await checkOrganization(db, before.ownerId, organizationId);
   const [after] = await db
     .update(listings)
@@ -568,7 +571,11 @@ export async function setCourseStatus(db: Db, id: string, action: ListingAction,
   } else {
     values = { status: 'archived' };
   }
-  const [after] = await db.update(academyCourses).set(values).where(eq(academyCourses.id, id)).returning();
+  const after = await db.transaction(async (tx) => {
+    if (action === 'archive') await assertNoAttendees(tx, id);
+    const [row] = await tx.update(academyCourses).set(values).where(eq(academyCourses.id, id)).returning();
+    return row;
+  });
   await auditChange(db, { actorId, action: `academy.course_${action}_by_staff`, targetType: 'academy_course', targetId: id, before: before as unknown as Record<string, unknown>, after: after as unknown as Record<string, unknown>, ip, extra: reason ? { reason } : undefined });
   if (before.createdById !== actorId) {
     await notify(db, { userId: before.createdById, type: 'academy.moderation', title: (await notifText(db, `formation_${action}`)).title, body: reason ?? before.title, link: `/espace/academy/organisateur/${id}` });
@@ -580,6 +587,7 @@ export async function setCourseStatus(db: Db, id: string, action: ListingAction,
 export async function trashCourse(db: Db, id: string, reason: string | undefined, actorId: string, ip?: string) {
   const before = await courseOr404(db, id);
   const after = await db.transaction(async (tx) => {
+    await assertNoAttendees(tx, id);
     await putInTrash(tx, { targetType: 'academy_course', targetId: id, rubric: 'academy', title: before.title, previousStatus: before.status, reason, snapshot: before, actorId });
     const [u] = await tx.update(academyCourses).set({ status: 'archived' }).where(eq(academyCourses.id, id)).returning();
     await auditChange(tx, { actorId, action: 'academy.course_trashed', targetType: 'academy_course', targetId: id, before: { status: before.status }, after: { status: 'archived' }, ip, extra: { reason: reason ?? null } });

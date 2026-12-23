@@ -133,7 +133,7 @@ describe('GET /api/admin/crm/leads : total', () => {
   it('renvoie { items, total } avec les mêmes filtres, pages stables', async () => {
     const sales = await staffAgent('karim@wisal.ma', 'sales');
     const dr = await registeredAgent();
-    for (let i = 0; i < 3; i++) await dr.post('/api/leads', leadBody()).expect(201);
+    for (let i = 0; i < 3; i++) await dr.post('/api/leads', leadBody({ message: `Demande ${i}` })).expect(201);
     await dr.post('/api/leads', leadBody({ rubric: 'immo', type: 'contact_annonce' })).expect(201);
     await flushOutbox();
 
@@ -158,7 +158,7 @@ describe('GET /api/admin/crm/leads : total', () => {
     const junior = await staffAgent('junior@wisal.ma', 'staff');
     const dr = await registeredAgent();
     const a = await dr.post('/api/leads', leadBody()).expect(201);
-    await dr.post('/api/leads', leadBody()).expect(201);
+    await dr.post('/api/leads', leadBody({ message: 'Autre demande' })).expect(201);
     await sales.post(`/api/admin/crm/leads/${a.body.id}/assign`, { assigneeId: junior.id }).expect(200);
     await flushOutbox();
     const list = await junior.get('/api/admin/crm/leads');

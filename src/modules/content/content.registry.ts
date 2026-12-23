@@ -27,6 +27,7 @@ import { MATCHING_DEFS } from './content.registry.matching.js';
 import { LISTES_DEFS } from './content.registry.listes.js';
 import { HISTORY_DEFS } from './content.registry.historiques.js';
 import { SITE_DEFS } from './content.registry.site.js';
+import { SITE_SUITE_DEFS } from './content.registry.site-suite.js';
 import { API_DEFS } from './content.registry.api.js';
 import { RECHERCHE_DEFS } from './content.registry.recherche.js';
 import { JURIDIQUE_DEFS } from './content.registry.juridique.js';
@@ -213,7 +214,7 @@ export const ERROR_DEFS: TextDef[] = ERROR_MESSAGES.map((e) =>
     help: `Message montré à l’utilisateur quand l’API refuse l’action (code technique ${e.codes.join(', ')}, inchangé).${e.vars.length ? ' Les variables {…} sont remplacées par les valeurs du moment.' : ''}`,
   }),
 );
-CONTENT_DEFS.push(...MORE_DEFS, ...ESPACE_ANNONCES_DEFS, ...ERROR_DEFS, ...NOTIFICATION_DEFS, ...EMAIL_FRAGMENT_DEFS, ...FORM_DEFS, ...LISTES_DEFS, ...HISTORY_DEFS, ...SITE_DEFS, ...API_DEFS, ...RECHERCHE_DEFS);
+CONTENT_DEFS.push(...MORE_DEFS, ...ESPACE_ANNONCES_DEFS, ...ERROR_DEFS, ...NOTIFICATION_DEFS, ...EMAIL_FRAGMENT_DEFS, ...FORM_DEFS, ...LISTES_DEFS, ...HISTORY_DEFS, ...SITE_DEFS, ...SITE_SUITE_DEFS, ...API_DEFS, ...RECHERCHE_DEFS);
 // Pages catégories (#51)
 CONTENT_DEFS.push(...CATEGORY_PAGE_DEFS);
 // Correspondance CV ↔ offres (#52)

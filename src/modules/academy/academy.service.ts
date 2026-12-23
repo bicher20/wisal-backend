@@ -126,18 +126,23 @@ export async function submitCourse(db: Db, userId: string, id: string) {
   return u!;
 }
 
+/** Retrait d'une formation (organisateur ou équipe Wisal) : refusé tant que des inscrits attendent une session. À appeler dans la transaction du retrait. */
+export async function assertNoAttendees(tx: DbOrTx, courseId: string): Promise<void> {
+  // Verrou : une inscription simultanée attend, puis trouve la formation archivée (registerToSession)
+  await tx.select({ id: academyCourses.id }).from(academyCourses).where(eq(academyCourses.id, courseId)).for('update');
+  const [active] = await tx
+    .select({ id: academyRegistrations.id })
+    .from(academyRegistrations)
+    .innerJoin(academySessions, eq(academySessions.id, academyRegistrations.sessionId))
+    .where(and(eq(academySessions.courseId, courseId), eq(academySessions.status, 'scheduled'), gt(academySessions.endsAt, new Date()), inArray(academyRegistrations.status, ['confirmed', 'waitlisted', 'pending_payment'])))
+    .limit(1);
+  if (active) throw AppError.conflict('COURSE_HAS_ATTENDEES', 'Des personnes sont inscrites à une session à venir : annulez d’abord cette session (elles seront prévenues), puis archivez la formation.');
+}
+
 export async function archiveCourse(db: Db, userId: string, id: string) {
   await managedCourse(db, userId, id);
   const u = await db.transaction(async (tx) => {
-    // Verrou : une inscription simultanée attend, puis trouve la formation archivée (registerToSession)
-    await tx.select({ id: academyCourses.id }).from(academyCourses).where(eq(academyCourses.id, id)).for('update');
-    const [active] = await tx
-      .select({ id: academyRegistrations.id })
-      .from(academyRegistrations)
-      .innerJoin(academySessions, eq(academySessions.id, academyRegistrations.sessionId))
-      .where(and(eq(academySessions.courseId, id), eq(academySessions.status, 'scheduled'), gt(academySessions.endsAt, new Date()), inArray(academyRegistrations.status, ['confirmed', 'waitlisted', 'pending_payment'])))
-      .limit(1);
-    if (active) throw AppError.conflict('COURSE_HAS_ATTENDEES', 'Des personnes sont inscrites à une session à venir : annulez d’abord cette session (elles seront prévenues), puis archivez la formation.');
+    await assertNoAttendees(tx, id);
     const [row] = await tx.update(academyCourses).set({ status: 'archived' }).where(eq(academyCourses.id, id)).returning();
     return row;
   });

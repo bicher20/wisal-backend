@@ -21,6 +21,7 @@ import {
   PRICE_MODES,
   quoteSchema,
   resaleSchema,
+  updateResaleSchema,
   SERVICES,
   updateProductSchema,
 } from './equip.schema.js';
@@ -125,9 +126,9 @@ equipRouter.get('/my-resales/:id', requireAuth, validate({ params: idParams }), 
   res.json(await svc.resaleDetail(db, await loadResale(String(req.params.id), req.auth!.userId)));
 });
 
-equipRouter.patch('/my-resales/:id', requireAuth, validate({ params: idParams, body: resaleSchema.partial() }), async (req, res) => {
+equipRouter.patch('/my-resales/:id', requireAuth, validate({ params: idParams, body: updateResaleSchema }), async (req, res) => {
   const p = await loadResale(String(req.params.id), req.auth!.userId);
-  const u = await svc.updateResale(db, p, req.body as Partial<z.infer<typeof resaleSchema>>, req.auth!.userId);
+  const u = await svc.updateResale(db, p, req.body as z.infer<typeof updateResaleSchema>, req.auth!.userId);
   res.json({ id: u.id, status: u.status });
 });
 
@@ -184,8 +185,13 @@ const adminList = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),
   offset: z.coerce.number().int().min(0).default(0),
 });
-adminEquipRouter.get('/products', catalog, validate({ query: adminList }), async (req, res) => {
-  res.json({ items: await svc.adminListProducts(db, req.validatedQuery as z.infer<typeof adminList>) });
+/** Catalogue : liste entière. Modération, qui vérifie les reventes : les produits des praticiens seulement (A10-4). */
+adminEquipRouter.get('/products', requireRelation('can_access_admin', () => PLATFORM), validate({ query: adminList }), async (req, res) => {
+  const [all, review] = await Promise.all((['can_manage_catalog', 'can_moderate'] as const).map((r) => check(req.auth!.userId, r, PLATFORM)));
+  if (!all && !review) throw AppError.forbidden();
+  const query = req.validatedQuery as z.infer<typeof adminList>;
+  if (!all && query.seller === 'wisal') throw AppError.forbidden();
+  res.json({ items: await svc.adminListProducts(db, all ? query : { ...query, seller: 'practitioner' }) });
 });
 adminEquipRouter.post('/products', catalog, validate({ body: createProductSchema }), async (req, res) => {
   const p = await svc.createProduct(db, { ...req.body, sellerType: 'wisal', status: 'draft' }, req.auth!.userId);

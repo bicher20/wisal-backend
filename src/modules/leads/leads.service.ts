@@ -1,20 +1,20 @@
 import { randomInt } from 'node:crypto';
 import { listLabels, textOf } from '../content/content.service.js';
-import { and, asc, desc, eq, gte, ilike, inArray, isNull, lt, lte, or, sql, type SQL } from 'drizzle-orm';
+import { and, arrayOverlaps, asc, desc, eq, exists, gt, gte, ilike, inArray, isNull, lt, lte, or, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
-import { leadEvents, leadLostReasons, leadRoutingRules, leads, leadStages, staffGrants, users, type Lead } from '../../db/schema.js';
+import { leadEvents, leadLostReasons, leadRoutingRules, leads, leadStages, staffGrants, staffRoleMembers, staffRoles, users, type Lead } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
 import { guestLeadAckEmail, leadAckEmail, leadAlertEmail, leadEscalationEmail, leadRecontactEmail } from './leads.emails.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { addBusinessMinutes } from '../../shared/utils/businessHours.js';
-import { notifyTeam } from '../team-notifications/team-notifications.service.js';
+import { mailTeam, notifyTeam, recordTeamEvent } from '../team-notifications/team-notifications.service.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
 import { check, enqueueTuples, PLATFORM, userRef } from '../authz/authz.service.js';
 import { notifText, notify, teamText } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { scheduleSlaCheck } from './leads.jobs.js';
-import { LEAD_TYPE_LABELS, RUBRIC_LABELS, type CreateLeadInput, type LeadRubric as Rubric } from './leads.schema.js';
+import { LEAD_TYPE_LABELS, RUBRIC_LABELS, type CreateLeadInput, type LeadRubric as Rubric, type StageInput } from './leads.schema.js';
 import { listDocuments } from '../documents/documents.service.js';
 import { env } from '../../config/env.js';
 import { businessMinutesSql, firstResponses, RESPONSE_MIN_SAMPLE, summarizeResponses, toDate } from './leads.response.js';
@@ -29,13 +29,43 @@ function newReference(): string {
   return `WSL-${new Date().getFullYear()}-${s}`;
 }
 
+/** Étape d'arrivée des demandes, même masquée du pipeline : une demande n'est jamais refusée pour un réglage (A10-1). */
+async function firstStage(db: DbOrTx) {
+  const [stage] = await db.select().from(leadStages).where(eq(leadStages.key, 'new'));
+  if (!stage) throw new Error('Étape « new » absente (migration 0002)');
+  return stage;
+}
+
 async function stageByKey(db: DbOrTx, key: string) {
   const [stage] = await db.select().from(leadStages).where(and(eq(leadStages.key, key), eq(leadStages.active, true)));
   if (!stage) throw AppError.badRequest('UNKNOWN_STAGE', 'Étape inconnue.');
   return stage;
 }
 
-/** Attribution automatique : règle la plus prioritaire (ville exacte avant règle générale), tour de rôle. */
+/** Relations qui donnent `can_manage_leads` (authz/model.fga). */
+const SALES_RELATIONS = ['sales', 'super_admin'];
+
+/**
+ * Parmi `ids`, ceux qui peuvent recevoir une demande : comptes de l'équipe actifs, commerciaux (droit direct ou rôle
+ * personnalisé). Lu en base, miroir des droits OpenFGA : aucun appel réseau dans la transaction de création.
+ * Comptes verrouillés en partage : une désactivation simultanée attend l'attribution, puis libère la demande (R8).
+ */
+async function activeSales(tx: DbOrTx, ids: string[]): Promise<Set<string>> {
+  if (!ids.length) return new Set();
+  const direct = tx.select({ x: sql`1` }).from(staffGrants).where(and(eq(staffGrants.userId, users.id), inArray(staffGrants.relation, SALES_RELATIONS)));
+  const byRole = tx
+    .select({ x: sql`1` })
+    .from(staffRoleMembers)
+    .innerJoin(staffRoles, eq(staffRoles.id, staffRoleMembers.roleId))
+    .where(and(eq(staffRoleMembers.userId, users.id), arrayOverlaps(staffRoles.relations, SALES_RELATIONS)));
+  const rows = await tx.select({ id: users.id }).from(users).where(and(inArray(users.id, ids), eq(users.kind, 'staff'), eq(users.status, 'active'), or(exists(direct), exists(byRole)))).orderBy(asc(users.id)).for('share');
+  return new Set(rows.map((r) => r.id));
+}
+
+/**
+ * Attribution automatique : tour de rôle dans la première règle qui a une personne valable (ville exacte avant règle
+ * générale, puis priorité). Aucune : null, la demande reste à attribuer (A06-2).
+ */
 async function routeAssignee(tx: DbOrTx, rubric: Rubric, city?: string): Promise<string | null> {
   const rules = await tx
     .select()
@@ -47,18 +77,91 @@ async function routeAssignee(tx: DbOrTx, rubric: Rubric, city?: string): Promise
         city ? or(isNull(leadRoutingRules.city), sql`lower(${leadRoutingRules.city}) = ${city.toLowerCase()}`) : isNull(leadRoutingRules.city),
       ),
     )
-    .orderBy(sql`(${leadRoutingRules.city} is null)`, asc(leadRoutingRules.priority))
-    .limit(1)
+    .orderBy(sql`(${leadRoutingRules.city} is null)`, asc(leadRoutingRules.priority), asc(leadRoutingRules.id))
     .for('update');
-  const rule = rules[0];
-  if (!rule || rule.assigneeIds.length === 0) return null;
-  const assignee = rule.assigneeIds[rule.cursor % rule.assigneeIds.length]!;
-  await tx.update(leadRoutingRules).set({ cursor: rule.cursor + 1 }).where(eq(leadRoutingRules.id, rule.id));
-  return assignee;
+  const valid = await activeSales(tx, [...new Set(rules.flatMap((r) => r.assigneeIds))]);
+  for (const rule of rules) {
+    for (let i = 0; i < rule.assigneeIds.length; i++) {
+      const assignee = rule.assigneeIds[(rule.cursor + i) % rule.assigneeIds.length]!;
+      if (!valid.has(assignee)) continue;
+      await tx.update(leadRoutingRules).set({ cursor: rule.cursor + i + 1 }).where(eq(leadRoutingRules.id, rule.id));
+      return assignee;
+    }
+  }
+  return null;
+}
+
+/** Compte de l'équipe désactivé : ses demandes ouvertes reviennent « à attribuer » (reprises par l'automatisation lead_routing). */
+export async function releaseLeads(tx: DbOrTx, userId: string, actorId: string): Promise<number> {
+  const released = await tx.update(leads).set({ assigneeId: null }).where(and(eq(leads.assigneeId, userId), isNull(leads.closedAt))).returning({ id: leads.id });
+  if (!released.length) return 0;
+  await tx.insert(leadEvents).values(released.map((l) => ({ leadId: l.id, type: 'assigned' as const, actorId, meta: { from: userId, to: null, reason: 'account_disabled' } })));
+  // OpenFGA refuse plus de 100 droits par écriture
+  for (let i = 0; i < released.length; i += 100) await enqueueTuples(tx, { deletes: released.slice(i, i + 100).map((l) => ({ user: userRef(userId), relation: 'assignee', object: leadRef(l.id) })) });
+  return released.length;
 }
 
 /** Coordonnées d'un visiteur sans compte. */
 export type GuestContact = { name: string; email: string; phone: string };
+
+type LeadInput = Omit<CreateLeadInput, 'rubric'> & { rubric: Rubric };
+type LeadOptions = {
+  ownerId?: string;
+  silentAck?: boolean;
+  /**
+   * Doublons (A06-6) : `false` pour un parcours qui a sa propre règle d'unicité ; ou une condition sur la demande retrouvée.
+   * Sans objet avec `silentAck` (commande, inscription : chacune est un fait distinct).
+   */
+  repeat?: false | ((tx: DbOrTx, previous: Lead) => Promise<boolean>);
+  /** Dossier lié à la demande, écrit dans la même transaction : s'il échoue, ni demande ni e-mail (A06-9). Pas appelé pour un doublon. */
+  within?: (tx: DbOrTx, lead: Lead) => Promise<void>;
+};
+
+/**
+ * Demande identique encore ouverte et récente (réglage `leads.duplicateWindowHours`, 24 h) : la nouvelle la rejoint, avec un
+ * événement et une notification au responsable, au lieu d'ouvrir un second dossier. Même personne, rubrique, type, objet,
+ * ville et données ; sans objet désigné, même message aussi. Un visiteur ne rejoint que ce qui a été envoyé sans compte avec
+ * exactement les mêmes coordonnées, jamais la demande du titulaire de l'adresse.
+ *
+ * Consentement au partage (R5) : le dernier choix compte. Case décochée au nouvel envoi : l'accord donné avant est retiré, avec une
+ * trace, et chacun est prévenu. Case cochée : l'accord s'ajoute pour un compte connecté ; un visiteur, dont l'identité n'est pas
+ * vérifiée, ne peut pas en ajouter un à une demande existante : une nouvelle s'ouvre.
+ */
+async function joinRepeated(tx: DbOrTx, who: string | GuestContact, input: LeadInput, hours: number, accept?: (tx: DbOrTx, previous: Lead) => Promise<boolean>): Promise<Lead | null> {
+  // Deux envois simultanés : le second attend la validation du premier, puis le retrouve
+  const key = JSON.stringify([who, input.rubric, input.type, input.subjectType, input.subjectId]);
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`wisal.lead:${key}`}, 0))`);
+  const same = (column: SQLWrapper, value: string | undefined) => sql`${column} is not distinct from ${value ?? null}`;
+  const [previous] = await tx
+    .select()
+    .from(leads)
+    .where(
+      and(
+        typeof who === 'string' ? and(eq(leads.requesterId, who), isNull(leads.guestEmail)) : and(eq(leads.guestEmail, who.email), eq(leads.guestName, who.name), eq(leads.guestPhone, who.phone)),
+        eq(leads.rubric, input.rubric),
+        eq(leads.type, input.type),
+        same(leads.subjectType, input.subjectType),
+        input.subjectId ? eq(leads.subjectId, input.subjectId) : same(leads.message, input.message),
+        same(leads.city, input.city),
+        sql`${leads.data} = ${JSON.stringify(input.data ?? {})}::jsonb`,
+        isNull(leads.closedAt),
+        gt(leads.createdAt, new Date(Date.now() - hours * 3600_000)),
+      ),
+    )
+    .orderBy(desc(leads.createdAt))
+    .limit(1)
+    .for('update');
+  if (!previous || (accept && !(await accept(tx, previous)))) return null;
+  if (typeof who !== 'string' && input.partnerConsent && !previous.partnerConsentAt) return null;
+  const consentAt = input.partnerConsent ? (previous.partnerConsentAt ?? new Date()) : null;
+  const withdrawn = input.partnerConsent ? null : previous.partnerConsentAt;
+  if (consentAt !== previous.partnerConsentAt) await tx.update(leads).set({ partnerConsentAt: consentAt }).where(eq(leads.id, previous.id));
+  await tx.insert(leadEvents).values({ leadId: previous.id, type: 'note', actorId: typeof who === 'string' ? who : null, body: input.message ?? null, meta: { kind: 'repeated_request', partnerConsent: input.partnerConsent, ...(withdrawn ? { consentWithdrawn: withdrawn.toISOString() } : {}) } });
+  const { reference } = previous;
+  if (previous.assigneeId) await notify(tx, { userId: previous.assigneeId, type: withdrawn ? 'lead.consent_withdrawn' : 'lead.repeated', ...(await notifText(tx, withdrawn ? 'lead_accord_retire' : 'lead_repete', { reference })), link: `/crm/leads/${previous.id}` });
+  if (withdrawn && previous.requesterId) await notify(tx, { userId: previous.requesterId, type: 'lead.consent_withdrawn', ...(await notifText(tx, 'demande_accord_retire', { reference })), link: '/espace/demandes' });
+  return { ...previous, partnerConsentAt: consentAt };
+}
 
 /**
  * Création d'un lead. Le demandeur est soit un compte (identifiant), soit un visiteur sans compte.
@@ -69,7 +172,7 @@ export type GuestContact = { name: string; email: string; phone: string };
  * `opts.silentAck` : pas d'accusé de réception « demande reçue » au demandeur, quand le parcours d'origine envoie déjà
  * son propre e-mail (commande Fournitures, inscription Academy) : un seul e-mail par action (admin-13).
  */
-export async function createLead(db: Db, who: string | GuestContact, input: Omit<CreateLeadInput, 'rubric'> & { rubric: Rubric }, opts: { ownerId?: string; silentAck?: boolean } = {}): Promise<Lead> {
+export async function createLead(db: Db, who: string | GuestContact, input: LeadInput, opts: LeadOptions = {}): Promise<Lead> {
   const guest = typeof who === 'string' ? null : { ...who, email: who.email.trim().toLowerCase() };
   let requester: { id: string; email: string; firstName: string; lastName: string } | null = null;
   if (typeof who === 'string') {
@@ -88,8 +191,12 @@ export async function createLead(db: Db, who: string | GuestContact, input: Omit
   const hours = await getSetting(db, 'leads.businessHours');
   const slaDueAt = addBusinessMinutes(new Date(), slaMinutes, hours);
 
-  const lead = await db.transaction(async (tx) => {
-    const stage = await stageByKey(tx, 'new');
+  const repeatHours = opts.silentAck || opts.repeat === false ? 0 : await getSetting(db, 'leads.duplicateWindowHours');
+
+  const { lead, repeated } = await db.transaction(async (tx) => {
+    const previous = repeatHours ? await joinRepeated(tx, guest ?? requesterId!, input, repeatHours, opts.repeat || undefined) : null;
+    if (previous) return { lead: previous, repeated: true };
+    const stage = await firstStage(tx);
     const assigneeId = await routeAssignee(tx, input.rubric, input.city);
     const [created] = await tx
       .insert(leads)
@@ -139,8 +246,11 @@ export async function createLead(db: Db, who: string | GuestContact, input: Omit
         ...(assigneeId ? [{ user: userRef(assigneeId), relation: 'assignee', object: leadRef(l.id) }] : []),
       ],
     });
-    return l;
+    await opts.within?.(tx, l);
+    return { lead: l, repeated: false };
   });
+  // Déjà accusée, signalée à l'équipe et comptée la première fois
+  if (repeated) return lead;
 
   // Après validation de la transaction : emails et contrôle SLA planifié
   const contact = { name: displayName, email: requester?.email ?? guest!.email, phone: guest?.phone ?? null };
@@ -198,15 +308,46 @@ export function recontactDate(from: Date, days: number | null): Date | null {
   return days && days > 0 ? new Date(from.getTime() + days * DAY_MS) : null;
 }
 
+/** Aucune transmission à un partenaire, ni l'étape qui l'annonce au demandeur, sans son consentement (A01-14). */
+function assertPartnerConsent(lead: Lead) {
+  if (!lead.partnerConsentAt) throw AppError.badRequest('NO_PARTNER_CONSENT', 'Le praticien n’a pas consenti au partage avec les partenaires.');
+}
+
+/**
+ * Étape du pipeline créée ou modifiée. Une étape dont le code dépend (`is_system`) ou qui contient des demandes ouvertes ne se
+ * désactive pas : les demandes seraient refusées ou disparaîtraient du pipeline (A10-1). Le type (ouverte, gagnée, perdue)
+ * d'une étape existante ne change jamais.
+ */
+export async function upsertStage(db: Db, input: StageInput, actorId: string) {
+  return db.transaction(async (tx) => {
+    const [current] = await tx.select().from(leadStages).where(eq(leadStages.key, input.key)).for('update');
+    if (current?.active && !input.active) {
+      if (current.isSystem) throw AppError.conflict('STAGE_REQUIRED', 'Cette étape est indispensable au fonctionnement du CRM : elle ne peut pas être désactivée. Vous pouvez la renommer.');
+      const [busy] = await tx.select({ id: leads.id }).from(leads).where(and(eq(leads.stageId, current.id), isNull(leads.closedAt))).limit(1);
+      if (busy) throw AppError.conflict('STAGE_IN_USE', 'Des demandes ouvertes sont à cette étape : déplacez-les avant de la désactiver.');
+    }
+    const { label, position, active, countsAsContact } = input;
+    const [row] = await tx.insert(leadStages).values(input).onConflictDoUpdate({ target: leadStages.key, set: { label, position, active, countsAsContact } }).returning();
+    await audit(tx, { actorId, action: 'crm.stage_upserted', targetType: 'lead_stage', targetId: row!.id, meta: input });
+    return row!;
+  });
+}
+
 /** Changement d'étape (glisser-déposer du pipeline). « Perdu » exige un motif. */
 export async function changeStage(
   db: Db,
-  input: { leadId: string; stage: string; lostReason?: string | undefined; note?: string | undefined; actorId: string },
+  input: { leadId: string; stage: string; seenStage?: string | undefined; lostReason?: string | undefined; note?: string | undefined; actorId: string },
 ) {
   return db.transaction(async (tx) => {
     const [lead] = await tx.select().from(leads).where(eq(leads.id, input.leadId)).for('update');
     if (!lead) throw AppError.notFound('Lead introuvable.');
+    // Étape affichée à l'écran au moment du geste (facultative) : une autre personne a pu déplacer la demande depuis (A10-9)
+    if (input.seenStage) {
+      const [current] = await tx.select({ key: leadStages.key }).from(leadStages).where(eq(leadStages.id, lead.stageId));
+      if (current?.key !== input.seenStage) throw AppError.conflict('STAGE_CHANGED', 'Cette demande a changé d’étape depuis son affichage : rechargez la page.');
+    }
     const stage = await stageByKey(tx, input.stage);
+    if (stage.key === 'transferred') assertPartnerConsent(lead);
     let lostReasonId: string | null = null;
     let recontactAfterDays: number | null = null;
     if (stage.kind === 'lost') {
@@ -246,8 +387,8 @@ export async function assignLead(db: Db, input: { leadId: string; assigneeId: st
     const [lead] = await tx.select().from(leads).where(eq(leads.id, input.leadId)).for('update');
     if (!lead) throw AppError.notFound('Lead introuvable.');
     if (input.assigneeId) {
-      const [a] = await tx.select({ id: users.id, kind: users.kind }).from(users).where(eq(users.id, input.assigneeId));
-      if (!a || a.kind !== 'staff') throw AppError.badRequest('INVALID_ASSIGNEE', 'Le lead doit être attribué à un membre de l’équipe Wisal.');
+      const [a] = await tx.select({ kind: users.kind, status: users.status }).from(users).where(eq(users.id, input.assigneeId));
+      if (!a || a.kind !== 'staff' || a.status !== 'active') throw AppError.badRequest('INVALID_ASSIGNEE', 'Le lead doit être attribué à un membre de l’équipe Wisal.');
     }
     const [updated] = await tx.update(leads).set({ assigneeId: input.assigneeId }).where(eq(leads.id, lead.id)).returning();
     await tx.insert(leadEvents).values({ leadId: lead.id, type: 'assigned', actorId: input.actorId, meta: { from: lead.assigneeId, to: input.assigneeId } });
@@ -288,9 +429,7 @@ export async function addActivity(db: Db, input: { leadId: string; type: 'note' 
   return db.transaction(async (tx) => {
     const [lead] = await tx.select().from(leads).where(eq(leads.id, input.leadId)).for('update');
     if (!lead) throw AppError.notFound('Lead introuvable.');
-    if (input.type === 'transferred_to_partner' && !lead.partnerConsentAt) {
-      throw AppError.badRequest('NO_PARTNER_CONSENT', 'Le praticien n’a pas consenti au partage avec les partenaires.');
-    }
+    if (input.type === 'transferred_to_partner') assertPartnerConsent(lead);
     const [event] = await tx.insert(leadEvents).values({ leadId: lead.id, type: input.type, actorId: input.actorId, body: input.body }).returning();
     if (input.type !== 'note' && !lead.firstContactAt) {
       await tx.update(leads).set({ firstContactAt: new Date() }).where(eq(leads.id, lead.id));
@@ -598,16 +737,27 @@ export async function checkSla(db: Db, leadId: string): Promise<boolean> {
     if (lead.assigneeId) {
       await notify(tx, { userId: lead.assigneeId, type: 'lead.sla', ...(await notifText(tx, 'lead_delai', { reference: lead.reference })), link: `/crm/leads/${lead.id}` });
     }
-    return lead;
+    // Alerte interne et marquage ensemble : jamais de demande « escaladée » que l'équipe n'a pas vue (A06-16)
+    const alert = await recordTeamEvent(tx, 'overdue_callback', {
+      ...(await teamText(tx, 'equipe.lead_delai', { reference: lead.reference, rubrique: RUBRIC_LABELS[lead.rubric] })),
+      link: `/crm/leads/${lead.id}`,
+      payload: { leadId: lead.id, reference: lead.reference, rubric: lead.rubric },
+    });
+    return { lead, alert };
   });
   if (!escalated) return false;
-  await notifyTeam(db, 'overdue_callback', {
-    ...(await teamText(db, 'equipe.lead_delai', { reference: escalated.reference, rubrique: RUBRIC_LABELS[escalated.rubric] })),
-    link: `/crm/leads/${escalated.id}`,
-    payload: { leadId: escalated.id, reference: escalated.reference, rubric: escalated.rubric },
-    email: { ...(await leadEscalationEmail(db, { reference: escalated.reference, leadId: escalated.id, rubric: escalated.rubric })), tag: 'lead_sla' },
-  });
-  return true;
+  const { lead, alert } = escalated;
+  // L'alerte est au centre de notifications ; la tâche ne reviendra pas pour l'e-mail, l'essai est donc répété ici (A09-7)
+  for (let essai = 1; ; essai++) {
+    try {
+      await mailTeam(db, 'overdue_callback', alert, { email: { ...(await leadEscalationEmail(db, { reference: lead.reference, leadId: lead.id, rubric: lead.rubric })), tag: 'lead_sla' } });
+      return true;
+    } catch (err) {
+      if (essai >= 3) throw err;
+      logger.warn({ err, leadId: lead.id, essai }, 'Alerte de délai dépassé : nouvel essai');
+      await new Promise((r) => setTimeout(r, essai * 1000));
+    }
+  }
 }
 
 /** Étape où revient un lead relancé : « Contacté », ou à défaut la première étape ouverte active. */
@@ -660,7 +810,7 @@ export async function recontactLead(db: Db, leadId: string, now = new Date()): P
   const { lead, reason } = done;
   const extra: string[] = [];
   if (lead.assigneeId) {
-    const [a] = await db.select({ email: users.email }).from(users).where(eq(users.id, lead.assigneeId));
+    const [a] = await db.select({ email: users.email }).from(users).where(and(eq(users.id, lead.assigneeId), eq(users.status, 'active')));
     if (a) extra.push(a.email);
   }
   await notifyTeam(db, 'overdue_callback', {
