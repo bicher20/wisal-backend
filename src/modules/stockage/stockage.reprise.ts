@@ -1,49 +1,29 @@
 /**
  * Reprise des fichiers existants (stockage léger) : script idempotent et relançable (scripts/stockage-reprise.ts).
  * Un fichier n'est retraité que si une règle actuelle n'est pas respectée ; un second passage ne change donc rien.
- * - Photos (*-lg.webp) : plus grand côté au-dessus du réglage → réduites ; métadonnées EXIF/XMP/ICC → retirées SANS
+ * - Photos (*-lg.webp) : plus grand côté au-dessus du réglage → réduites, avec leurs variantes et leur ligne en base ; une
+ *   ligne dont la largeur ne correspond plus au fichier (passage interrompu) est réparée ; métadonnées EXIF/XMP/ICC → retirées SANS
  *   réencodage (suppression des blocs du conteneur WebP) ; vignette (*-sm.webp) absente → régénérée depuis la grande taille
  *   (restauration d'une sauvegarde qui exclut les vignettes).
  * - Documents d'avant le stockage léger (stored_bytes vide) : optimisés comme un nouvel envoi (PDF, scans, 3D), puis
  *   marqués traités ; documents identiques (même empreinte) regroupés sur un seul fichier.
  * Les originaux ne sont jamais perdus en cas d'échec : écriture atomique, ancien fichier effacé seulement après la mise à jour.
  */
+import { randomUUID } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import sharp from 'sharp';
 import type { Db } from '../../db/client.js';
-import { documents } from '../../db/schema.js';
+import { documents, labProfilePhotos, listingPhotos, mediaAssets, productPhotos, proPhotos, supplyProductImages } from '../../db/schema.js';
 import { LocalStorageDriver } from '../../shared/storage/storage.js';
 import { logger } from '../../shared/utils/logger.js';
+import { stripWebpMetadata } from '../../shared/utils/metadonnees-image.js';
 import { optimizeDocument } from '../documents/optimize.js';
 import { getSetting } from '../settings/settings.service.js';
-import { encodeVariants } from '../uploads/images.js';
+import { encodeVariants, putImage, variantFileKeys } from '../uploads/images.js';
 
-const META_CHUNKS = new Set(['EXIF', 'XMP ', 'ICCP']);
-
-/** Retire les blocs EXIF, XMP et ICC d'un WebP sans toucher à l'image (aucune perte). Null si rien à retirer. */
-export function stripWebpMetadata(buf: Buffer): Buffer | null {
-  if (buf.length < 12 || buf.toString('latin1', 0, 4) !== 'RIFF' || buf.toString('latin1', 8, 12) !== 'WEBP') return null;
-  const kept: Buffer[] = [];
-  let removed = false;
-  let i = 12;
-  while (i + 8 <= buf.length) {
-    const id = buf.toString('latin1', i, i + 4);
-    const size = buf.readUInt32LE(i + 4);
-    const end = Math.min(buf.length, i + 8 + size + (size % 2));
-    if (META_CHUNKS.has(id)) removed = true;
-    else kept.push(buf.subarray(i, end));
-    i = end;
-  }
-  if (!removed) return null;
-  const body = Buffer.concat(kept.map((c) => (c.toString('latin1', 0, 4) === 'VP8X' ? Buffer.concat([c.subarray(0, 8), Buffer.from([c[8]! & ~(0x20 | 0x08 | 0x04)]), c.subarray(9)]) : c)));
-  const head = Buffer.alloc(12);
-  head.write('RIFF', 0, 'latin1');
-  head.writeUInt32LE(body.length + 4, 4);
-  head.write('WEBP', 8, 'latin1');
-  return Buffer.concat([head, body]);
-}
+export { stripWebpMetadata };
 
 async function listFiles(dir: string, base: string, out: string[]) {
   for (const e of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
@@ -51,6 +31,31 @@ async function listFiles(dir: string, base: string, out: string[]) {
     if (e.isDirectory()) await listFiles(full, base, out);
     else if (e.isFile()) out.push(path.relative(base, full).split(path.sep).join('/'));
   }
+}
+
+/** Ligne en base d'une photo : table, dimensions et variantes annoncées au site. */
+type LignePhoto = { width: number | null; variants?: { widths: number[]; avif: boolean } | null; table: 'variantes' | 'simple' };
+
+const TABLES_SIMPLES = [productPhotos, proPhotos, labProfilePhotos, supplyProductImages] as const;
+
+async function lignePhoto(db: Db, key: string): Promise<LignePhoto | null> {
+  const [l] = await db.select({ width: listingPhotos.width, variants: listingPhotos.variants }).from(listingPhotos).where(eq(listingPhotos.storageKey, key)).limit(1);
+  if (l) return { ...l, table: 'variantes' };
+  const [m] = await db.select({ width: mediaAssets.width, variants: mediaAssets.variants }).from(mediaAssets).where(eq(mediaAssets.key, key)).limit(1);
+  if (m) return { ...m, table: 'variantes' };
+  for (const t of TABLES_SIMPLES) {
+    const [r] = await db.select({ width: t.width }).from(t).where(eq(t.storageKey, key)).limit(1);
+    if (r) return { ...r, table: 'simple' };
+  }
+  return null;
+}
+
+async function majLignePhoto(db: Db, key: string, v: { width: number; height: number; variants: { widths: number[]; avif: boolean } | null; bytes: number }) {
+  const dims = { width: v.width, height: v.height };
+  await db.update(listingPhotos).set({ ...dims, variants: v.variants }).where(eq(listingPhotos.storageKey, key));
+  // Version augmentée : l'adresse change, les caches d'un an ne gardent pas l'ancien fichier
+  await db.update(mediaAssets).set({ ...dims, variants: v.variants, bytes: v.bytes, version: sql`${mediaAssets.version} + 1` }).where(eq(mediaAssets.key, key));
+  for (const t of TABLES_SIMPLES) await db.update(t).set(dims).where(eq(t.storageKey, key));
 }
 
 export type RepriseReport = {
@@ -84,13 +89,19 @@ export async function reprise(db: Db, opts: { root: string; apply: boolean }): P
     try {
       const meta = await sharp(buf).metadata();
       const tooBig = Math.max(meta.width ?? 0, meta.height ?? 0) > imgOpts.maxPx;
-      if (tooBig) {
-        const v = await encodeVariants(sharp(buf), imgOpts);
+      const ligne = await lignePhoto(db, key);
+      // Passage précédent interrompu entre les fichiers et la base : tout est refait à partir de la grande taille
+      const decalee = ligne !== null && ligne.width !== null && ligne.width !== meta.width;
+      if (tooBig || decalee) {
+        const v = await encodeVariants(sharp(buf), imgOpts, { widths: Boolean(ligne?.variants) });
         large = v.large;
         rep.images.resized++;
         if (opts.apply) {
-          await storage.put('public', `${key}-lg.webp`, v.large, 'image/webp');
-          await storage.put('public', `${key}-sm.webp`, v.small, 'image/webp');
+          await putImage(storage, key, v);
+          await majLignePhoto(db, key, { width: v.width, height: v.height, variants: ligne?.variants ? v.variantInfo : null, bytes: v.large.length });
+          // Variantes de l'ancienne taille, plus annoncées par la base
+          const ecrits = new Set(v.variants.map((x) => `${key}${x.file}`));
+          for (const k of variantFileKeys(key)) if (!ecrits.has(k)) await storage.delete('public', k);
         }
       } else {
         const stripped = stripWebpMetadata(buf);
@@ -133,16 +144,20 @@ export async function reprise(db: Db, opts: { root: string; apply: boolean }): P
     rep.changes++; // ligne marquée traitée (stored_bytes renseigné), même sans gain
     if (!opts.apply) continue;
     if (!opt.changed) {
-      await db.update(documents).set({ storedBytes: d.sizeBytes, originalBytes: d.sizeBytes }).where(eq(documents.storageKey, d.storageKey));
+      // Taille réelle du fichier, pas celle de la ligne : elle a pu rester fausse après une interruption de l'ancien script
+      const poids = d.encoding === 'br' ? { storedBytes: original.length } : { storedBytes: original.length, sizeBytes: original.length };
+      await db.update(documents).set({ ...poids, originalBytes: d.sizeBytes }).where(eq(documents.storageKey, d.storageKey));
       continue;
     }
-    const newKey = opt.encoding === 'br' ? `${d.storageKey}.br` : d.storageKey;
+    // Nouvelle clé, puis base, puis ancien fichier : une interruption laisse toujours la ligne et son fichier d'accord
+    // (le fichier en trop éventuel est repris par le ménage des orphelins)
+    const newKey = `${d.storageKey.slice(0, d.storageKey.lastIndexOf('/') + 1)}${randomUUID()}.${ext}${opt.encoding === 'br' ? '.br' : ''}`;
     await storage.put('private', newKey, opt.data, d.mime);
     await db
       .update(documents)
       .set({ storageKey: newKey, encoding: opt.encoding, storedBytes: opt.data.length, originalBytes: original.length, sizeBytes: opt.encoding === 'br' ? original.length : opt.data.length })
       .where(eq(documents.storageKey, d.storageKey));
-    if (newKey !== d.storageKey) await storage.delete('private', d.storageKey);
+    await storage.delete('private', d.storageKey);
   }
 
   // ---------------------------------------------------------------- Doublons : même fichier stocké plusieurs fois
