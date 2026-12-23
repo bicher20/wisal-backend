@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/db/client.js';
 import { emailDeliveries } from '../src/db/schema.js';
 import { reconcilierEmails } from '../src/modules/emails/emails.reprise.js';
-import { devOutbox, optionsEnvoi, sendMail } from '../src/shared/email/mailer.js';
+import { deliverMail, devOutbox, optionsEnvoi, sendMail } from '../src/shared/email/mailer.js';
 import { resetDb } from './helpers.js';
 import { jusqua, redisReserve } from './tools/processus.js';
 
@@ -89,6 +89,14 @@ describe('rapprochement du journal et de la file (A09-9)', () => {
     const id = await ligne({ status: 'deferred', deferredUntil: new Date(Date.now() - h) }, 100 * h);
     await reconcilierEmails(db, queue);
     expect(await queue.getJob(id)).toBeTruthy();
+  });
+
+  it('compte supprimé pendant l’attente : la tâche restée dans la file n’écrit plus à la personne', async () => {
+    const id = await ligne({ recipients: ['supprime-1@wisal.invalid'], payload: null });
+    devOutbox.length = 0;
+    expect(await deliverMail({ to: 'a@example.ma', subject: 'S', html: '<p>x</p>', text: 'x', tag: 'lead_ack', deliveryId: id })).toEqual({ status: 'suppressed' });
+    expect(devOutbox).toHaveLength(0);
+    expect((await lire(id)).status).toBe('suppressed');
   });
 
   it('plus de lignes qu’une page : toutes sont traitées', async () => {

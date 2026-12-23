@@ -178,7 +178,16 @@ export async function deliverMail(input: Mail, attempt = { attempt: 1, maxAttemp
   const mail = await prepareMail(input);
   const priority = mail.priority!;
   const quota = await import('../../modules/emails/emails.service.js');
-  const { db } = await dbModules();
+  const { db, emailDeliveries } = await dbModules();
+
+  // Compte supprimé pendant l'attente (report, panne) : le journal est anonymisé, mais la tâche garde l'ancien contenu
+  if (mail.deliveryId) {
+    const [ligne] = await db.select({ recipients: emailDeliveries.recipients }).from(emailDeliveries).where(eq(emailDeliveries.id, mail.deliveryId));
+    if (ligne?.recipients.length && ligne.recipients.every(isDeletedEmail)) {
+      await recordAttempt(mail.deliveryId, { suppressed: 'Compte supprimé avant l’envoi' });
+      return { status: 'suppressed' };
+    }
+  }
 
   const blocked = await quota.suppressionFor(db, mail.to, priority);
   if (blocked) {
