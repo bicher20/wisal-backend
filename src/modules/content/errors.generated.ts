@@ -440,6 +440,7 @@ export const ERROR_MESSAGES: GeneratedError[] = [
   {"key":"erreur.c3386f93ac","codes":["UNKNOWN_PRODUCT"],"message":"Un produit de la liste n’existe pas.","vars":[],"modules":["supply"]},
   {"key":"erreur.18be2ff0d1","codes":["INVALID_PARENT"],"message":"Une catégorie ne peut pas être son propre parent.","vars":[],"modules":["supply"]},
   {"key":"erreur.6b80b1d0dc","codes":["SKU_TAKEN"],"message":"Une référence (SKU) existe déjà.","vars":[],"modules":["supply"]},
+  {"key":"erreur.650af4c8d5","codes":["INVALID_PROMO"],"message":"Une valeur de ce code promo n’est pas acceptée : vérifiez la remise, le montant minimum et les dates.","vars":[],"modules":["supply"]},
   {"key":"erreur.a25cf013fa","codes":["NOT_FOUND"],"message":"Variante introuvable.","vars":[],"modules":["supply","visuels"]},
   {"key":"erreur.8023572feb","codes":["NOT_FOUND"],"message":"Vente flash introuvable.","vars":[],"modules":["supply"]},
   {"key":"erreur.7159a93a09","codes":["NOT_FOUND"],"message":"Ville introuvable.","vars":[],"modules":["supply"]},
