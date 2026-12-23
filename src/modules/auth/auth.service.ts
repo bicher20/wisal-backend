@@ -3,6 +3,7 @@ import { textOf } from '../content/content.service.js';
 import { attachGuestLeads } from '../leads/leads.service.js';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { memberships, organizations, users, type User } from '../../db/schema.js';
+import { env } from '../../config/env.js';
 import { sendMail } from '../../shared/email/mailer.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { generateReferralCode, generateToken } from '../../shared/utils/crypto.js';
@@ -15,7 +16,7 @@ import { getSetting } from '../settings/settings.service.js';
 import { renderMail } from '../emails/emails.templates.js';
 import { db } from '../../db/client.js';
 import { ORG_FOR_ACCOUNT, type RegisterInput } from './auth.schema.js';
-import { consumeOtp, issueOtp } from './otp.service.js';
+import { consumeOtp, issueOtp, otpBlocked, type Purpose } from './otp.service.js';
 import { hashPassword, verifyPassword } from './password.js';
 import { createSession, revokeAllSessions, type LoginStep, type Tokens } from './session.service.js';
 import { forgetDevices, isTrustedDevice, trustDevice } from './devices.service.js';
@@ -44,10 +45,15 @@ async function findByEmail(db: Db, email: string): Promise<User | undefined> {
   return u;
 }
 
-async function sendOtpMail(user: Pick<User, 'email' | 'firstName'>, code: string, purpose: 'verify_email' | 'reset_password') {
-  // Modèle modifiable dans l'admin (Contenus → E-mails automatiques), texte par défaut sinon
-  const mail = await renderMail(db, purpose, { firstName: user.firstName, code });
-  await sendMail({ to: user.email, ...mail, tag: purpose });
+/**
+ * Envoie un code tout juste créé. Plafond quotidien d'essais atteint : le code serait refusé, l'e-mail l'explique à sa place. Seul
+ * le titulaire le lit ; la réponse à l'écran ne change pas (B5, E5).
+ */
+async function mailCode(db: Db, user: Pick<User, 'id' | 'email' | 'firstName'>, purpose: Purpose, code: string) {
+  const template = purpose === 'login' ? 'login_otp' : purpose;
+  const key = (await otpBlocked(db, user.id, purpose)) ? 'otp_blocked' : template;
+  const mail = await renderMail(db, key, { firstName: user.firstName, ...(key === 'otp_blocked' ? { link: `${env.WEB_URL}/contact` } : { code }) });
+  await sendMail({ to: user.email, ...mail, tag: key, ...(key === 'otp_blocked' ? { priority: 'critical' as const } : {}) });
 }
 
 type NewAccount = {
@@ -141,7 +147,7 @@ export async function register(db: Db, input: RegisterInput, ctx: Ctx) {
     return { user: u, code: await issueOtp(tx, u.id, 'verify_email') };
   });
 
-  await sendOtpMail(code.user, code.code, 'verify_email');
+  await mailCode(db, code.user, 'verify_email', code.code);
   return GENERIC_SENT;
 }
 
@@ -150,7 +156,7 @@ export async function resendVerification(db: Db, email: string) {
   if (!user || user.status !== 'pending_email') return GENERIC_SENT;
   try {
     const code = await issueOtp(db, user.id, 'verify_email');
-    await sendOtpMail(user, code, 'verify_email');
+    await mailCode(db, user, 'verify_email', code);
   } catch (err) {
     // Délai entre deux codes non écoulé : même réponse générique
     if (!(err instanceof AppError && err.status === 429)) throw err;
@@ -207,7 +213,7 @@ export async function login(db: Db, email: string, password: string, ctx: Ctx & 
   if (!(await isTrustedDevice(db, user.id, ctx.deviceToken))) {
     try {
       const code = await issueOtp(db, user.id, 'login');
-      await sendMail({ to: user.email, ...(await renderMail(db, 'login_otp', { firstName: user.firstName, code })), tag: 'login_otp' });
+      await mailCode(db, user, 'login', code);
     } catch (err) {
       // Un code vient d'être envoyé : on poursuit avec celui-ci
       if (!(err instanceof AppError && err.status === 429)) throw err;
@@ -244,7 +250,7 @@ export async function resendLoginOtp(db: Db, userId: string) {
   const [user] = await db.select().from(users).where(eq(users.id, userId));
   if (!user || user.status !== 'active') throw AppError.unauthorized();
   const code = await issueOtp(db, user.id, 'login');
-  await sendMail({ to: user.email, ...(await renderMail(db, 'login_otp', { firstName: user.firstName, code })), tag: 'login_otp' });
+  await mailCode(db, user, 'login', code);
   return GENERIC_SENT;
 }
 
@@ -268,7 +274,7 @@ export async function requestLoginCode(db: Db, email: string, ctx: Ctx) {
   }
   try {
     const code = await issueOtp(db, user.id, 'login_code');
-    await sendMail({ to: user.email, ...(await renderMail(db, 'login_code', { firstName: user.firstName, code })), tag: 'login_code' });
+    await mailCode(db, user, 'login_code', code);
     await audit(db, { actorId: user.id, action: 'auth.login_code_requested', targetType: 'user', targetId: user.id, ip: ctx.ip, meta: { sent: true } });
   } catch (err) {
     // Délai entre deux codes non écoulé : même réponse (le site affiche son propre compte à rebours)
@@ -323,7 +329,7 @@ export async function forgotPassword(db: Db, email: string) {
   if (!user || user.status !== 'active') return GENERIC_SENT;
   try {
     const code = await issueOtp(db, user.id, 'reset_password');
-    await sendOtpMail(user, code, 'reset_password');
+    await mailCode(db, user, 'reset_password', code);
   } catch (err) {
     // Délai entre deux codes : même réponse générique
     if (!(err instanceof AppError && err.status === 429)) throw err;

@@ -133,6 +133,17 @@ const DEFS: EmailDef[] = [
 <p class="note">Vous n’avez rien demandé ? Ignorez cet e-mail : personne ne peut se connecter sans ce code.</p>`,
   },
   {
+    key: 'otp_blocked',
+    group: 'account',
+    label: 'Codes bloqués pour la journée',
+    when: 'À la place d’un code, après 20 codes erronés en 24 heures pour le même usage.',
+    audience: 'user',
+    vars: [FIRST, v('link', 'Lien de la page Contact (fixé par le code)', 'https://wisal.ma/contact')],
+    subject: 'Vos codes Wisal sont bloqués pour quelques heures',
+    body: '<p>Bonjour {{firstName}},</p><p>Un code vient d’être demandé pour votre compte. Trop de codes erronés ont été saisis depuis 24 heures : par sécurité, aucun code n’est accepté pour le moment.</p><p>Réessayez demain, ou écrivez à l’équipe Wisal si c’est urgent.</p><p>{{bouton}}</p><p>Si ces demandes ne viennent pas de vous, votre compte reste protégé : vous n’avez rien à faire.</p>',
+    button: { label: 'Contacter l’équipe Wisal', url: '{{link}}' },
+  },
+  {
     key: 'staff_invite',
     group: 'account',
     label: 'Invitation d’un membre de l’équipe',

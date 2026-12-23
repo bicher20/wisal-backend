@@ -1051,6 +1051,9 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Suppression d'un compte** (contrôle B5, E4). Les engagements sont annulés après la suppression validée, un par un ; un échec n'arrête rien et
   reste au journal (`account.commitment_failed`) pour être repris à la main. Un e-learning confirmé et accessible est gardé : service
   rendu, aucun remboursement signalé. Sans adresse d'accès, il est annulé et l'équipe voit le remboursement à examiner.
+- **Codes bloqués pour la journée** (contrôle B5, E5). L'e-mail l'explique à la place du code (modèle `otp_blocked`) ; l'écran ne change pas.
+- **Durée des réponses** (E6). Mot de passe oublié, code de connexion, renvoi et vérification d'un code répondent en 700 ms au moins, adresse
+  connue ou non ; un code juste n'attend pas.
 
 ## Liens et ressources du projet
 
