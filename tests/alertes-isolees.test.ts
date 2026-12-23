@@ -1,9 +1,10 @@
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../src/db/client.js';
-import { savedSearches, users } from '../src/db/schema.js';
+import { documents, jobApplications, savedSearches, users } from '../src/db/schema.js';
 import { runAlerts } from '../src/modules/alerts/alerts.service.js';
-import { devOutbox } from '../src/shared/email/mailer.js';
+import { runApplicationReminders } from '../src/modules/career/career.service.js';
+import { devOutbox, setMailTransport } from '../src/shared/email/mailer.js';
 import { logger } from '../src/shared/utils/logger.js';
 import { account, DAY, makeListing } from './annonces.helpers.js';
 import { resetDb } from './helpers.js';
@@ -67,5 +68,42 @@ describe('alertes de recherche', () => {
     expect(await runAlerts(db)).toBe(0);
     await db.update(savedSearches).set({ lastNotifiedAt: ago(8) }).where(eq(savedSearches.id, a!.id));
     expect(await runAlerts(db)).toBe(1);
+  });
+});
+
+describe('relance des recruteurs', () => {
+  it('un envoi en échec n’empêche pas les suivants : erreur journalisée sans adresse, relance gardée pour le prochain passage', async () => {
+    const cand = await account('candidate@example.ma', { accountType: 'candidate', organizationName: undefined });
+    for (const email of ['cabinet-a@example.ma', 'cabinet-b@example.ma']) {
+      const job = await makeListing((await account(email)).id, { rubric: 'career' });
+      const [doc] = await db.insert(documents).values({ contextType: 'career_application', contextId: job.id, storageKey: 'x', filename: 'cv.pdf', mime: 'application/pdf', sizeBytes: 1, sha256: 'x', uploadedById: cand.id }).returning();
+      await db.insert(jobApplications).values({ listingId: job.id, candidateId: cand.id, cvDocumentId: doc!.id, createdAt: ago(10) });
+    }
+    const log = vi.spyOn(logger, 'error');
+    devOutbox.length = 0;
+    let refused = false;
+    setMailTransport(async (m) => {
+      if (!refused) {
+        refused = true;
+        throw new Error('envoi refusé');
+      }
+      devOutbox.push(m);
+      return { id: null };
+    });
+    try {
+      expect(await runApplicationReminders(db)).toBe(1);
+      const reminders = () => devOutbox.filter((m) => m.tag === 'career_application_reminder');
+      expect(reminders()).toHaveLength(1);
+      const failed = log.mock.calls.filter(([, m]) => m === 'Relance de candidatures non envoyée');
+      expect(failed).toHaveLength(1);
+      expect(JSON.stringify(failed[0]![0])).not.toContain('@example.ma');
+      expect((await db.select().from(jobApplications)).filter((a) => a.reminderSentAt)).toHaveLength(1);
+      // Passage suivant : seule la relance manquée part
+      expect(await runApplicationReminders(db)).toBe(1);
+      expect(new Set(reminders().map((m) => m.to)).size).toBe(2);
+    } finally {
+      setMailTransport();
+      log.mockRestore();
+    }
   });
 });

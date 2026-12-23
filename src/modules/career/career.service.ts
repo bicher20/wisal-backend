@@ -20,6 +20,7 @@ import {
 import { sendMail } from '../../shared/email/mailer.js';
 import { escape } from '../../shared/email/templates.js';
 import { AppError } from '../../shared/utils/AppError.js';
+import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
 import { check, enqueueTuples, orgRef, userRef } from '../authz/authz.service.js';
 import { renderMail } from '../emails/emails.templates.js';
@@ -579,7 +580,9 @@ export async function revokeRecruiter(db: Db, actorId: string, orgId: string, us
 
 // ------------------------------------------------------------------ Tâche quotidienne
 
-/** Relance les recruteurs dont des candidatures attendent une réponse depuis N jours (une relance par candidature). */
+type PendingReminders = { firstName: string; jobs: Map<string, { title: string; n: number }>; appIds: string[] };
+
+/** Relance les recruteurs dont des candidatures attendent une réponse depuis N jours (une relance par candidature). Un envoi en échec est journalisé et repris au passage suivant, sans priver les autres recruteurs. Renvoie le nombre d'e-mails envoyés. */
 export async function runApplicationReminders(db: Db): Promise<number> {
   const days = await getSetting(db, 'career.applicationReminderDays');
   const before = new Date(Date.now() - days * 24 * 3600_000);
@@ -590,26 +593,35 @@ export async function runApplicationReminders(db: Db): Promise<number> {
     .innerJoin(users, eq(users.id, listings.ownerId))
     .where(and(eq(jobApplications.status, 'submitted'), lt(jobApplications.createdAt, before), isNull(jobApplications.reminderSentAt), eq(listings.status, 'published')))
     .limit(2000);
-  type Pending = { firstName: string; jobs: Map<string, { title: string; n: number }>; appIds: string[] };
-  const byOwner = new Map<string, Pending>();
+  const byOwner = new Map<string, PendingReminders>();
   for (const r of rows) {
-    const o: Pending = byOwner.get(r.ownerEmail) ?? { firstName: r.ownerFirstName, jobs: new Map(), appIds: [] };
+    const o: PendingReminders = byOwner.get(r.ownerEmail) ?? { firstName: r.ownerFirstName, jobs: new Map(), appIds: [] };
     const j = o.jobs.get(r.listingId) ?? { title: r.title, n: 0 };
     j.n++;
     o.jobs.set(r.listingId, j);
     o.appIds.push(r.appId);
     byOwner.set(r.ownerEmail, o);
   }
+  let sent = 0;
   for (const [email, o] of byOwner) {
-    const total = o.appIds.length;
-    const link = `${env.WEB_URL}/espace/career/offres`;
-    const list = [...o.jobs.values()].map((j) => `<li>${escape(j.title)} : ${j.n}</li>`).join('');
-    await sendMail({
-      to: email,
-      ...(await renderMail(db, 'career_application_reminder', { firstName: o.firstName, total, plural: total > 1 ? '1' : '', jobsHtml: list, link })),
-      tag: 'career_application_reminder',
-    });
-    await db.update(jobApplications).set({ reminderSentAt: new Date() }).where(inArray(jobApplications.id, o.appIds));
+    try {
+      await remindOwner(db, email, o);
+      sent++;
+    } catch (err) {
+      logger.error({ err, listingIds: [...o.jobs.keys()] }, 'Relance de candidatures non envoyée');
+    }
   }
-  return byOwner.size;
+  return sent;
+}
+
+async function remindOwner(db: Db, email: string, o: PendingReminders) {
+  const total = o.appIds.length;
+  const link = `${env.WEB_URL}/espace/career/offres`;
+  const list = [...o.jobs.values()].map((j) => `<li>${escape(j.title)} : ${j.n}</li>`).join('');
+  await sendMail({
+    to: email,
+    ...(await renderMail(db, 'career_application_reminder', { firstName: o.firstName, total, plural: total > 1 ? '1' : '', jobsHtml: list, link })),
+    tag: 'career_application_reminder',
+  });
+  await db.update(jobApplications).set({ reminderSentAt: new Date() }).where(inArray(jobApplications.id, o.appIds));
 }
