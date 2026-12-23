@@ -14,7 +14,7 @@ import { check, enqueueTuples, PLATFORM, userRef } from '../authz/authz.service.
 import { notifText, notify, teamText } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { scheduleSlaCheck } from './leads.jobs.js';
-import { LEAD_TYPE_LABELS, RUBRIC_LABELS, type CreateLeadInput, type LeadRubric as Rubric } from './leads.schema.js';
+import { LEAD_TYPE_LABELS, RUBRIC_LABELS, type CreateLeadInput, type LeadRubric as Rubric, type StageInput } from './leads.schema.js';
 import { listDocuments } from '../documents/documents.service.js';
 import { env } from '../../config/env.js';
 import { businessMinutesSql, firstResponses, RESPONSE_MIN_SAMPLE, summarizeResponses, toDate } from './leads.response.js';
@@ -27,6 +27,13 @@ function newReference(): string {
   let s = '';
   for (let i = 0; i < 6; i++) s += alphabet[randomInt(0, alphabet.length)];
   return `WSL-${new Date().getFullYear()}-${s}`;
+}
+
+/** Étape d'arrivée des demandes, même masquée du pipeline : une demande n'est jamais refusée pour un réglage (A10-1). */
+async function firstStage(db: DbOrTx) {
+  const [stage] = await db.select().from(leadStages).where(eq(leadStages.key, 'new'));
+  if (!stage) throw new Error('Étape « new » absente (migration 0002)');
+  return stage;
 }
 
 async function stageByKey(db: DbOrTx, key: string) {
@@ -180,7 +187,7 @@ export async function createLead(db: Db, who: string | GuestContact, input: Lead
   const { lead, repeated } = await db.transaction(async (tx) => {
     const previous = repeatHours ? await joinRepeated(tx, guest ?? requesterId!, input, repeatHours, opts.repeat || undefined) : null;
     if (previous) return { lead: previous, repeated: true };
-    const stage = await stageByKey(tx, 'new');
+    const stage = await firstStage(tx);
     const assigneeId = await routeAssignee(tx, input.rubric, input.city);
     const [created] = await tx
       .insert(leads)
@@ -292,15 +299,46 @@ export function recontactDate(from: Date, days: number | null): Date | null {
   return days && days > 0 ? new Date(from.getTime() + days * DAY_MS) : null;
 }
 
+/** Aucune transmission à un partenaire, ni l'étape qui l'annonce au demandeur, sans son consentement (A01-14). */
+function assertPartnerConsent(lead: Lead) {
+  if (!lead.partnerConsentAt) throw AppError.badRequest('NO_PARTNER_CONSENT', 'Le praticien n’a pas consenti au partage avec les partenaires.');
+}
+
+/**
+ * Étape du pipeline créée ou modifiée. Une étape dont le code dépend (`is_system`) ou qui contient des demandes ouvertes ne se
+ * désactive pas : les demandes seraient refusées ou disparaîtraient du pipeline (A10-1). Le type (ouverte, gagnée, perdue)
+ * d'une étape existante ne change jamais.
+ */
+export async function upsertStage(db: Db, input: StageInput, actorId: string) {
+  return db.transaction(async (tx) => {
+    const [current] = await tx.select().from(leadStages).where(eq(leadStages.key, input.key)).for('update');
+    if (current?.active && !input.active) {
+      if (current.isSystem) throw AppError.conflict('STAGE_REQUIRED', 'Cette étape est indispensable au fonctionnement du CRM : elle ne peut pas être désactivée. Vous pouvez la renommer.');
+      const [busy] = await tx.select({ id: leads.id }).from(leads).where(and(eq(leads.stageId, current.id), isNull(leads.closedAt))).limit(1);
+      if (busy) throw AppError.conflict('STAGE_IN_USE', 'Des demandes ouvertes sont à cette étape : déplacez-les avant de la désactiver.');
+    }
+    const { label, position, active, countsAsContact } = input;
+    const [row] = await tx.insert(leadStages).values(input).onConflictDoUpdate({ target: leadStages.key, set: { label, position, active, countsAsContact } }).returning();
+    await audit(tx, { actorId, action: 'crm.stage_upserted', targetType: 'lead_stage', targetId: row!.id, meta: input });
+    return row!;
+  });
+}
+
 /** Changement d'étape (glisser-déposer du pipeline). « Perdu » exige un motif. */
 export async function changeStage(
   db: Db,
-  input: { leadId: string; stage: string; lostReason?: string | undefined; note?: string | undefined; actorId: string },
+  input: { leadId: string; stage: string; seenStage?: string | undefined; lostReason?: string | undefined; note?: string | undefined; actorId: string },
 ) {
   return db.transaction(async (tx) => {
     const [lead] = await tx.select().from(leads).where(eq(leads.id, input.leadId)).for('update');
     if (!lead) throw AppError.notFound('Lead introuvable.');
+    // Étape affichée à l'écran au moment du geste (facultative) : une autre personne a pu déplacer la demande depuis (A10-9)
+    if (input.seenStage) {
+      const [current] = await tx.select({ key: leadStages.key }).from(leadStages).where(eq(leadStages.id, lead.stageId));
+      if (current?.key !== input.seenStage) throw AppError.conflict('STAGE_CHANGED', 'Cette demande a changé d’étape depuis son affichage : rechargez la page.');
+    }
     const stage = await stageByKey(tx, input.stage);
+    if (stage.key === 'transferred') assertPartnerConsent(lead);
     let lostReasonId: string | null = null;
     let recontactAfterDays: number | null = null;
     if (stage.kind === 'lost') {
@@ -382,9 +420,7 @@ export async function addActivity(db: Db, input: { leadId: string; type: 'note' 
   return db.transaction(async (tx) => {
     const [lead] = await tx.select().from(leads).where(eq(leads.id, input.leadId)).for('update');
     if (!lead) throw AppError.notFound('Lead introuvable.');
-    if (input.type === 'transferred_to_partner' && !lead.partnerConsentAt) {
-      throw AppError.badRequest('NO_PARTNER_CONSENT', 'Le praticien n’a pas consenti au partage avec les partenaires.');
-    }
+    if (input.type === 'transferred_to_partner') assertPartnerConsent(lead);
     const [event] = await tx.insert(leadEvents).values({ leadId: lead.id, type: input.type, actorId: input.actorId, body: input.body }).returning();
     if (input.type !== 'note' && !lead.firstContactAt) {
       await tx.update(leads).set({ firstContactAt: new Date() }).where(eq(leads.id, lead.id));
