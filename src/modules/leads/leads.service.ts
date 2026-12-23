@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto';
 import { listLabels, textOf } from '../content/content.service.js';
-import { and, arrayOverlaps, asc, desc, eq, exists, gt, gte, ilike, inArray, isNull, lt, lte, or, sql, type SQL } from 'drizzle-orm';
+import { and, arrayOverlaps, asc, desc, eq, exists, gt, gte, ilike, inArray, isNull, lt, lte, or, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { leadEvents, leadLostReasons, leadRoutingRules, leads, leadStages, staffGrants, staffRoleMembers, staffRoles, users, type Lead } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
@@ -96,6 +96,57 @@ export async function releaseLeads(tx: DbOrTx, userId: string, actorId: string):
 /** Coordonnées d'un visiteur sans compte. */
 export type GuestContact = { name: string; email: string; phone: string };
 
+type LeadInput = Omit<CreateLeadInput, 'rubric'> & { rubric: Rubric };
+type LeadOptions = {
+  ownerId?: string;
+  silentAck?: boolean;
+  /**
+   * Doublons (A06-6) : `false` pour un parcours qui a sa propre règle d'unicité ; ou une condition sur la demande retrouvée.
+   * Sans objet avec `silentAck` (commande, inscription : chacune est un fait distinct).
+   */
+  repeat?: false | ((tx: DbOrTx, previous: Lead) => Promise<boolean>);
+  /** Dossier lié à la demande, écrit dans la même transaction : s'il échoue, ni demande ni e-mail (A06-9). Pas appelé pour un doublon. */
+  within?: (tx: DbOrTx, lead: Lead) => Promise<void>;
+};
+
+/**
+ * Demande identique encore ouverte et récente (réglage `leads.duplicateWindowHours`, 24 h) : la nouvelle la rejoint, avec un
+ * événement et une notification au responsable, au lieu d'ouvrir un second dossier. Même personne, rubrique, type, objet,
+ * ville et données ; sans objet désigné, même message aussi. Un visiteur ne rejoint que ce qui a été envoyé sans compte avec
+ * exactement les mêmes coordonnées, jamais la demande du titulaire de l'adresse.
+ */
+async function joinRepeated(tx: DbOrTx, who: string | GuestContact, input: LeadInput, hours: number, accept?: (tx: DbOrTx, previous: Lead) => Promise<boolean>): Promise<Lead | null> {
+  // Deux envois simultanés : le second attend la validation du premier, puis le retrouve
+  const key = JSON.stringify([who, input.rubric, input.type, input.subjectType, input.subjectId]);
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`wisal.lead:${key}`}, 0))`);
+  const same = (column: SQLWrapper, value: string | undefined) => sql`${column} is not distinct from ${value ?? null}`;
+  const [previous] = await tx
+    .select()
+    .from(leads)
+    .where(
+      and(
+        typeof who === 'string' ? and(eq(leads.requesterId, who), isNull(leads.guestEmail)) : and(eq(leads.guestEmail, who.email), eq(leads.guestName, who.name), eq(leads.guestPhone, who.phone)),
+        eq(leads.rubric, input.rubric),
+        eq(leads.type, input.type),
+        same(leads.subjectType, input.subjectType),
+        input.subjectId ? eq(leads.subjectId, input.subjectId) : same(leads.message, input.message),
+        same(leads.city, input.city),
+        sql`${leads.data} = ${JSON.stringify(input.data)}::jsonb`,
+        isNull(leads.closedAt),
+        gt(leads.createdAt, new Date(Date.now() - hours * 3600_000)),
+      ),
+    )
+    .orderBy(desc(leads.createdAt))
+    .limit(1)
+    .for('update');
+  if (!previous || (accept && !(await accept(tx, previous)))) return null;
+  const consentAt = previous.partnerConsentAt ?? (input.partnerConsent ? new Date() : null);
+  if (consentAt !== previous.partnerConsentAt) await tx.update(leads).set({ partnerConsentAt: consentAt }).where(eq(leads.id, previous.id));
+  await tx.insert(leadEvents).values({ leadId: previous.id, type: 'note', actorId: typeof who === 'string' ? who : null, body: input.message ?? null, meta: { kind: 'repeated_request', partnerConsent: input.partnerConsent } });
+  if (previous.assigneeId) await notify(tx, { userId: previous.assigneeId, type: 'lead.repeated', ...(await notifText(tx, 'lead_repete', { reference: previous.reference })), link: `/crm/leads/${previous.id}` });
+  return { ...previous, partnerConsentAt: consentAt };
+}
+
 /**
  * Création d'un lead. Le demandeur est soit un compte (identifiant), soit un visiteur sans compte.
  * Un visiteur dont l'email correspond à un compte existant est rattaché à ce compte (sans connexion
@@ -105,7 +156,7 @@ export type GuestContact = { name: string; email: string; phone: string };
  * `opts.silentAck` : pas d'accusé de réception « demande reçue » au demandeur, quand le parcours d'origine envoie déjà
  * son propre e-mail (commande Fournitures, inscription Academy) : un seul e-mail par action (admin-13).
  */
-export async function createLead(db: Db, who: string | GuestContact, input: Omit<CreateLeadInput, 'rubric'> & { rubric: Rubric }, opts: { ownerId?: string; silentAck?: boolean } = {}): Promise<Lead> {
+export async function createLead(db: Db, who: string | GuestContact, input: LeadInput, opts: LeadOptions = {}): Promise<Lead> {
   const guest = typeof who === 'string' ? null : { ...who, email: who.email.trim().toLowerCase() };
   let requester: { id: string; email: string; firstName: string; lastName: string } | null = null;
   if (typeof who === 'string') {
@@ -124,7 +175,11 @@ export async function createLead(db: Db, who: string | GuestContact, input: Omit
   const hours = await getSetting(db, 'leads.businessHours');
   const slaDueAt = addBusinessMinutes(new Date(), slaMinutes, hours);
 
-  const lead = await db.transaction(async (tx) => {
+  const repeatHours = opts.silentAck || opts.repeat === false ? 0 : await getSetting(db, 'leads.duplicateWindowHours');
+
+  const { lead, repeated } = await db.transaction(async (tx) => {
+    const previous = repeatHours ? await joinRepeated(tx, guest ?? requesterId!, input, repeatHours, opts.repeat || undefined) : null;
+    if (previous) return { lead: previous, repeated: true };
     const stage = await stageByKey(tx, 'new');
     const assigneeId = await routeAssignee(tx, input.rubric, input.city);
     const [created] = await tx
@@ -175,8 +230,11 @@ export async function createLead(db: Db, who: string | GuestContact, input: Omit
         ...(assigneeId ? [{ user: userRef(assigneeId), relation: 'assignee', object: leadRef(l.id) }] : []),
       ],
     });
-    return l;
+    await opts.within?.(tx, l);
+    return { lead: l, repeated: false };
   });
+  // Déjà accusée, signalée à l'équipe et comptée la première fois
+  if (repeated) return lead;
 
   // Après validation de la transaction : emails et contrôle SLA planifié
   const contact = { name: displayName, email: requester?.email ?? guest!.email, phone: guest?.phone ?? null };

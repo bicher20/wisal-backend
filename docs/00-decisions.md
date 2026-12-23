@@ -1173,6 +1173,10 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Attribution automatique** (A06-2). Seulement un compte de l'équipe actif et commercial (droit direct ou rôle) ; sinon la règle suivante, sinon la
   demande reste à attribuer. Désactiver un compte libère ses demandes ouvertes (événement `account_disabled`), reprises par
   l'automatisation de répartition. Perdre seulement le droit commercial ne retire pas les demandes déjà attribuées.
+- **Doublons de demandes** (A06-6). Même personne, rubrique, type, objet, ville et données, demande encore ouverte de moins de 24 h (réglage
+  `leads.duplicateWindowHours`, 0 pour désactiver) : la nouvelle rejoint la première, avec un événement (`repeated_request`) et
+  une notification au responsable ; même référence en réponse, pas de second accusé. Sans objet désigné, le message doit être
+  le même. Un visiteur ne rejoint que ses propres envois sans compte (mêmes nom, e-mail et téléphone). Commandes et inscriptions : exclues.
 
 ## Liens et ressources du projet
 

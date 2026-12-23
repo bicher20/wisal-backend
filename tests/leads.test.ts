@@ -70,7 +70,7 @@ describe('création d’un lead', () => {
     const b = await staffAgent('b@wisal.ma', 'sales');
     await a.post('/api/admin/crm/config/routing-rules', { rubric: 'immo', assigneeIds: [a.id, b.id] }).expect(201);
     const dr = await registeredAgent();
-    for (let i = 0; i < 4; i++) await dr.post('/api/leads', leadBody({ rubric: 'immo', type: 'contact_annonce' })).expect(201);
+    for (let i = 0; i < 4; i++) await dr.post('/api/leads', leadBody({ rubric: 'immo', type: 'contact_annonce', message: `Annonce n° ${i}` })).expect(201);
     const rows = await db.select({ assigneeId: leads.assigneeId }).from(leads);
     expect(rows.filter((r) => r.assigneeId === a.id)).toHaveLength(2);
     expect(rows.filter((r) => r.assigneeId === b.id)).toHaveLength(2);
