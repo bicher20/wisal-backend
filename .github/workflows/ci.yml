@@ -25,7 +25,7 @@ jobs:
     # Runner auto-hébergé (wisal-deploy : scripts/installer-runner-github.sh) si la variable de dépôt RUNNER vaut « self-hosted » ;
     # sinon machines GitHub. Une PR venant d'un fork ne tourne jamais sur le serveur.
     runs-on: ${{ vars.RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","wisal"]') || 'ubuntu-latest' }}
-    timeout-minutes: 40
+    timeout-minutes: 45
     services:
       postgres:
         # PostGIS : même PostgreSQL 16 et même base Alpine que l'ancienne image (voir docs/rubriques/postgis.md)
@@ -76,20 +76,47 @@ jobs:
           test -z "$(git status --porcelain drizzle/)"
         env:
           DATABASE_URL: postgresql://postgres@127.0.0.1:5432/wisal_test
+      # Paquets système gardés d'une exécution à l'autre : apt vérifie toujours leur empreinte et ne télécharge que ce qui a changé
+      - name: Mois en cours (clé du cache des paquets)
+        id: mois
+        run: echo "mois=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+      - name: Paquets système déjà téléchargés
+        id: paquets
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/paquets-apt
+          key: apt-${{ runner.os }}-${{ runner.arch }}-v1-${{ steps.mois.outputs.mois }}
+          restore-keys: apt-${{ runner.os }}-${{ runner.arch }}-v1-
       - name: ffmpeg et qpdf (vidéos de la médiathèque, PDF ; présents aussi dans l'image Docker) + pdftotext (tests de lisibilité)
         # Sur le runner auto-hébergé (sans sudo), ces outils sont préinstallés par installer-runner-github.sh
         if: runner.environment == 'github-hosted'
-        # Un miroir de paquets lent a bloqué cette étape près de 30 minutes (23/12/2026) : délai par essai, trois essais
-        timeout-minutes: 15
+        # Miroir de paquets lent le 23/12/2026 (253 Ko/s pour 69 Mo) : délai par essai, trois essais, téléchargements repris
+        timeout-minutes: 20
         run: |
+          paquets="$HOME/paquets-apt"
+          mkdir -p "$paquets/partial"
+          options=(-o "Dir::Cache::archives=$paquets" -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o DPkg::Lock::Timeout=30)
           for essai in 1 2 3; do
-            if sudo timeout -k 10 90 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o DPkg::Lock::Timeout=30 update -q \
-              && sudo timeout -k 10 140 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o DPkg::Lock::Timeout=30 install -y -q --no-install-recommends ffmpeg qpdf poppler-utils; then exit 0; fi
+            if sudo timeout -k 10 120 apt-get "${options[@]}" update -q \
+              && sudo timeout -k 10 240 apt-get "${options[@]}" install -y -q --no-install-recommends ffmpeg qpdf poppler-utils; then
+              # Gardés pour la prochaine exécution, lisibles par l'étape de cache
+              sudo rm -rf "$paquets/partial" "$paquets/lock"
+              sudo chown -R "$(id -u):$(id -g)" "$paquets"
+              exit 0
+            fi
             echo "::warning::Installation des paquets système : essai $essai en échec"
             sudo dpkg --configure -a || true
           done
           echo "::error::ffmpeg, qpdf ou poppler-utils n'ont pas pu être installés après trois essais"
           exit 1
+      - name: Garder les paquets système
+        if: runner.environment == 'github-hosted' && steps.paquets.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/paquets-apt
+          key: apt-${{ runner.os }}-${{ runner.arch }}-v1-${{ steps.mois.outputs.mois }}
       - name: Tests
         run: npm test
         env:
