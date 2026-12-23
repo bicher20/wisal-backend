@@ -1040,6 +1040,14 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   premier double renouvellement).
 - **Révocation pendant un renouvellement** (E9). Renouveler et révoquer verrouillent le compte, puis la session : la session créée au même
   instant est révoquée aussi (déconnexion, toutes les sessions, mot de passe changé).
+- **Structure d'une annonce** (contrôle B5, E2). `organizationId` facultatif à la création (Immobilier, Cession, Emploi) : une structure que
+  l'on administre, ou `null` pour publier en son nom. Sans choix : sa propre structure, sinon l'unique qu'on administre, sinon
+  aucune. Le choix explicite est tracé (`listing.organization_chosen`).
+- **Départ d'un membre, règle corrigée**. Seules les annonces vraiment publiées pour la structure passent à son responsable : choix
+  explicite, ou, à défaut, ni cession ni personne possédant une autre structure. Les autres lui restent et sont détachées de la
+  structure. Le responsable est un compte **actif** (propriétaire, sinon plus ancien administrateur, E8) ; sans responsable, l'annonce
+  est détachée. `structures-reprise` liste chaque annonce, ancien et nouveau titulaire ; les cas douteux (`aDecider`) ne sont jamais modifiés.
+- **Pendant un retrait** (E3), nommer un recruteur ou créer une annonce attend la fin du retrait, puis voit que la personne est partie.
 
 ## Liens et ressources du projet
 

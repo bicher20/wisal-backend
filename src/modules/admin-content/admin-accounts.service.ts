@@ -21,6 +21,7 @@ import { hashPassword } from '../auth/password.js';
 import { revokeAllSessions } from '../auth/session.service.js';
 import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
 import { renderMail } from '../emails/emails.templates.js';
+import { revalidateListings } from '../listings/listings.revalidate.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { detachMember, lockMembers } from '../organizations/organizations.members.js';
 import { auditChange } from './admin-content.audit.js';
@@ -403,8 +404,10 @@ export async function removeMember(db: Db, orgId: string, userId: string, actorI
   const [m] = await db.select().from(memberships).where(and(eq(memberships.organizationId, orgId), eq(memberships.userId, userId)));
   if (!m) throw AppError.notFound('Membre introuvable.');
   if (m.role === 'owner') throw AppError.badRequest('OWNER_REMOVAL', 'Le propriétaire ne peut pas être retiré : transférez d’abord la propriété.');
-  await db.transaction(async (tx) => {
+  const site = await db.transaction(async (tx) => {
     const left = await detachMember(tx, orgId, userId);
-    await auditChange(tx, { actorId, action: 'organization.member_removed_by_staff', targetType: 'organization', targetId: orgId, before: { role: left.role }, after: { role: null }, ip, extra: { memberId: userId, listings: left.listings } });
+    await auditChange(tx, { actorId, action: 'organization.member_removed_by_staff', targetType: 'organization', targetId: orgId, before: { role: left.role }, after: { role: null }, ip, extra: { memberId: userId, listings: left.listings, kept: left.kept } });
+    return left.site;
   });
+  await revalidateListings(site);
 }

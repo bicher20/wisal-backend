@@ -146,12 +146,14 @@ export async function removeMember(db: Db, actorId: string, orgId: string, membe
   if (!target) throw AppError.notFound('Membre introuvable.');
   if (target.role === 'owner') throw AppError.badRequest('OWNER_REMOVAL', 'Le propriétaire ne peut pas être retiré.');
   if (target.role === 'admin' && actor.role !== 'owner') throw AppError.forbidden();
-  await db.transaction(async (tx) => {
+  const site = await db.transaction(async (tx) => {
     const left = await detachMember(tx, orgId, memberId);
     // Rôle relu sous verrou : la personne a pu être nommée administratrice entre-temps
     if (left.role === 'admin' && actor.role !== 'owner') throw AppError.forbidden();
-    await audit(tx, { actorId, action: 'organization.member_removed', targetType: 'organization', targetId: orgId, meta: { memberId, listings: left.listings } });
+    await audit(tx, { actorId, action: 'organization.member_removed', targetType: 'organization', targetId: orgId, meta: { memberId, listings: left.listings, kept: left.kept } });
+    return left.site;
   });
+  await revalidateListings(site);
 }
 
 // ------------------------------------------------------------------ Vérification praticien (badge)

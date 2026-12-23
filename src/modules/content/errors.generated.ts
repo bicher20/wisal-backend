@@ -350,6 +350,7 @@ export const ERROR_MESSAGES: GeneratedError[] = [
   {"key":"erreur.906c6fd2fa","codes":["INVALID_TOKEN"],"message":"Lien de confirmation invalide ou déjà utilisé.","vars":[],"modules":["newsletter"]},
   {"key":"erreur.a42fdb1acc","codes":["INVALID_TOKEN"],"message":"Lien de désinscription invalide.","vars":[],"modules":["newsletter"]},
   {"key":"erreur.be79652360","codes":["ALREADY_DECIDED"],"message":"Cette structure a déjà été traitée.","vars":[],"modules":["organizations"]},
+  {"key":"erreur.c18897f770","codes":["FORBIDDEN"],"message":"Vous n’administrez pas cette structure : vous ne pouvez pas publier en son nom.","vars":[],"modules":["organizations"]},
   {"key":"erreur.c8b97786be","codes":["PACK_NOT_FOR_SALE"],"message":"Ce pack n’est pas vendu en ligne : faites une demande à l’équipe Wisal.","vars":[],"modules":["payments"]},
   {"key":"erreur.8682eeee0d","codes":["PAYMENT_NOT_PENDING"],"message":"Ce paiement n’est plus en attente : relancez le paiement depuis votre commande.","vars":[],"modules":["payments"]},
   {"key":"erreur.11f6ae1a37","codes":["CARD_PAYMENT_UNAVAILABLE"],"message":"Le paiement par carte n’est pas disponible pour le moment.","vars":[],"modules":["payments","promotions","supply"]},

@@ -80,7 +80,12 @@ function checkJob(v: { price?: number | undefined; details?: { salaryMax?: numbe
 }
 
 export const createJobSchema = z
-  .strictObject({ ...jobCore, details: jobDetailsSchema })
+  .strictObject({
+    ...jobCore,
+    details: jobDetailsSchema,
+    /** Structure au nom de laquelle publier (null : en son nom). Absente : voir publishingOrganization. */
+    organizationId: z.uuid().nullable().optional(),
+  })
   .superRefine(checkJob)
   .transform((v) => ({ ...v, priceUnit: v.details.salaryPeriod }));
 
