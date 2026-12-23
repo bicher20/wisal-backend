@@ -262,7 +262,8 @@ async function reserverEssai(db: Db, id: string): Promise<Reservation> {
     const unitaire = coutUnitaire(g);
     const cout = arrondi(unitaire * g.nbVariantes);
     if (faits > 0) {
-      const b = await budgetDuMois(tx);
+      // Mois du lancement : le coût d'un second essai fait après minuit le 1er reste compté avec le premier
+      const b = await budgetDuMois(tx, g.createdAt);
       if (arrondi(b.consomme + cout) > b.plafond) return { refus: 'budget' };
     }
     await tx
@@ -316,6 +317,8 @@ export async function executerGeneration(db: Db, id: string, opts: { delaiMs?: n
       motif = err instanceof ErreurFournisseur || err instanceof AppError ? err.message : 'Erreur interne pendant la génération.';
       logger.warn({ generationId: g.id, essai: r.essai, err: err instanceof Error ? err.message : 'erreur' }, 'Studio visuel : essai de génération échoué');
       await rendreNonFacturees(db, g.id, err);
+      // Images reçues mais panne de ce serveur (disque plein, base) : un second appel serait payé pour échouer de même
+      if (!(err instanceof ErreurFournisseur)) break;
     }
   }
   const [fin] = await db
@@ -335,7 +338,10 @@ async function produire(db: Db, p: ImageGenerationProvider, g: Generation, delai
   for (const [i, img] of r.images.entries()) {
     const encodee = await processImage(img);
     const cle = cleBrouillon(g.id, i + 1);
-    await storage.put('private', cle, encodee.large, 'image/webp');
+    await storage.put('private', cle, encodee.large, 'image/webp').catch((err: unknown) => {
+      logger.error({ err, generationId: g.id }, 'Studio visuel : image reçue mais non enregistrée');
+      throw new AppError(503, 'VISUELS_ENREGISTREMENT', 'L’image reçue n’a pas pu être enregistrée sur ce serveur (disque plein ?).');
+    });
     variantes.push({ generationId: g.id, numero: i + 1, cleStockage: cle, largeur: encodee.width, hauteur: encodee.height, octets: encodee.large.length });
   }
   return db.transaction(async (tx) => {

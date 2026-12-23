@@ -328,6 +328,23 @@ const backupCheck: RuleRunner = {
   },
 };
 
+// ------------------------------------------------------------------ Publications programmées en retard
+
+/** Page programmée qui n'est pas sortie (adresse prise entre-temps, contenu refusé…) : signalée une fois par date prévue. */
+const cmsScheduleLate: RuleRunner = {
+  async run(db, ctx) {
+    const avant = new Date(ctx.now.getTime() - num(ctx.cfg.params.minutes) * 60_000);
+    const pages = await db.select({ id: cmsPages.id, title: cmsPages.title, publishAt: cmsPages.publishAt }).from(cmsPages).where(and(eq(cmsPages.status, 'scheduled'), lt(cmsPages.publishAt, avant))).limit(50);
+    let sent = 0;
+    for (const p of pages) {
+      const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'long', timeStyle: 'short', timeZone: 'Africa/Casablanca' }).format(p.publishAt!);
+      const t: Target = { subjectKey: `page:${p.id}:${p.publishAt!.toISOString()}`, vars: { titre: p.title, date }, path: `/cms/pages/${p.id}` };
+      if ((await dispatch(db, 'cms_schedule_late', t, ctx)) === 'sent') sent++;
+    }
+    return { candidates: pages.length, sent, skipped: 0, converted: 0 };
+  },
+};
+
 // ------------------------------------------------------------------ Espace disque
 
 /** Alerte avant le disque plein (A11-9) : les envois échouent et PostgreSQL peut s'arrêter s'il partage le même disque. */
@@ -504,6 +521,7 @@ export const OPS_RUNNERS: Record<string, RuleRunner> = {
   weekly_report: weeklyReport,
   backup_check: backupCheck,
   disk_space: diskSpace,
+  cms_schedule_late: cmsScheduleLate,
   orphan_files: orphanFiles,
   newsletter_monthly: newsletterMonthly,
 };
