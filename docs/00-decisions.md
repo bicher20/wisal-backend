@@ -929,33 +929,43 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **PDF** : lecture (pdf-lib) et recompression (qpdf) dans des processus séparés de l'API, un PDF à la fois, bornés à 300 Mo
   de mémoire **réelle** et 60 s au total, sans accès aux secrets. Au-delà, le processus est coupé et l'original est gardé tel
   quel. `--max-old-space-size` seul ne suffisait pas (445 Mo mesurés pour 200 demandés).
-- **Images** : PNG et WebP gardent exactement leurs pixels ; EXIF et XMP toujours retirés. Le profil de couleur est gardé
-  (teintes pour le laboratoire).
+  Un PDF signé n'est jamais réécrit, quelle que soit la forme de la signature.
+- **Images** : PNG et WebP gardent exactement leurs pixels. EXIF et XMP sont **toujours** retirés, y compris si le traitement
+  échoue, est désactivé ou si le serveur est occupé : les blocs sont alors enlevés sans décoder l'image. Si la structure du
+  fichier ne le permet pas, il est refusé avec un message clair. Le profil de couleur et l'orientation sont gardés.
 - **Téléchargement** : fichier contrôlé avant toute réponse. Absent : 404 ; illisible : 500. Une consultation n'est
   journalisée que si le fichier est lisible.
-- **Quantités** : 30 pièces par demande de financement, data room, projet ou devis ; par compte, 100 envois par heure et
-  2 Go par jour, comptés en base (la limite tient sans Redis). Sous 1 Go de disque libre, les envois de documents sont refusés ;
+- **Quantités** : 30 pièces par demande de financement, data room, projet ou devis ; par compte client, 100 envois par heure et
+  5 Go par jour, comptés en base (la limite tient sans Redis) ; l'équipe Wisal n'a pas ce quota. Le demandeur d'un financement
+  peut retirer une pièce tant que sa demande n'est pas clôturée. Sous 1 Go de disque libre, les envois de documents sont refusés ;
   automatisation « Espace disque du serveur » : alerte quotidienne à l'équipe sous 10 % libres.
-- **Retrait** : le journal d'audit garde le document retiré et ses consultations (500 au plus, total exact). Le nom d'un CV
-  n'y est pas recopié.
+- **Retrait** [J] : toute suppression, purges automatiques comprises, garde dans le journal d'audit la preuve des
+  consultations, réduite au nécessaire : compte et date (500 au plus, total exact), sans adresse IP. Le nom de la pièce n'est
+  jamais recopié pour un financement, une cession, un laboratoire ou un CV. **Durée** : celle du journal d'audit, 60 mois par
+  défaut (réglage `audit.retentionMonths`), puis effacement automatique. Durée et contenu à relire par un juriste.
 - **Fichiers orphelins** : un fichier privé n'est gardé que si une ligne de `documents` porte son chemin exact.
 
 **Médiathèque**
 - **Usage** d'un média : page en ligne, brouillon, version restaurable, réglage, publicité. Avant tout effacement, le reste
   de la base est aussi contrôlé. Une image citée seulement par une ancienne version se remplace mais ne se supprime pas.
 - **Remplacement** : nouveaux fichiers, puis base, puis retrait des variantes en trop ; un échec remet l'ancienne image.
-- **Encodage** : deux images et une vidéo à la fois par processus. Panne de ffmpeg : 503 et journal, sans accuser le fichier.
+- **Mémoire** : PDF, vidéos, images et empreintes 3D partagent un budget de 440 Mo par processus. API au repos 214 (mesuré) +
+  réserve 114 + travaux 440 = 768 Mo, la taille du conteneur (`/tmp`, en mémoire, est compté). Un PDF (400) ou une vidéo (435)
+  à la fois, ou deux images (120 chacune). Attente : 20 s pour un document, enregistré ensuite sans être allégé ; 90 s pour
+  une photo ou une vidéo, puis 503. Panne de ffmpeg : 503 et journal, sans accuser le fichier.
 
 **Studio visuel**
 - **Budget** : tout essai compte, échec compris, réservé avant l'appel. Seules les images que le fournisseur n'a pas pu
-  facturer (refus HTTP, connexion jamais établie) sont rendues. Le second essai n'est lancé que s'il tient dans le plafond.
+  facturer (refus HTTP, connexion jamais établie) sont rendues. Le second essai n'est lancé que s'il tient dans le plafond, jamais
+  après une panne de notre serveur (disque plein).
   Prudence supplémentaire à la mise en service d'un fournisseur payant : plafond de dépense dans son compte.
 - **Redis arrêté** : la limite horaire du studio passe en « refus » (elle laissait passer) ; les autres limites ne changent
   pas. Mise en file impossible : 503, rien n'est compté. Un balayage reprend les générations interrompues.
 
 **Pages (CMS)**
 - **Programmation** : la page sort avec son dernier brouillon enregistré. Programmer une page déjà en ligne est refusé (elle
-  disparaissait du site jusqu'à la date).
+  disparaissait du site jusqu'à la date). Une page qui n'est pas sortie 15 minutes après l'heure prévue est signalée à l'équipe
+  (automatisation « Publication programmée en retard »).
 - **Date de publication** : celle de la première mise en ligne, jamais remplacée par une republication.
 - **Adresse changée** : l'API répond 404 `PAGE_MOVED` avec `details.redirectTo` ; le site en fait une redirection 301. La
   dernière version publiée sous chaque ancienne adresse n'est jamais effacée de l'historique.
