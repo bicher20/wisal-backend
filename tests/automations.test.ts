@@ -38,6 +38,7 @@ import {
   candidateProfiles,
   tagLinks,
   tags,
+  staffGrants,
   users,
   cmsPages,
 } from '../src/db/schema.js';
@@ -191,6 +192,8 @@ describe('lead_routing — répartition automatique', () => {
   it('attribue en tour de rôle selon la règle rubrique/ville, ignore les leads sans règle', async () => {
     const a = await mkStaff();
     const b = await mkStaff();
+    // Seuls des commerciaux reçoivent des demandes (A06-2)
+    await db.insert(staffGrants).values([a, b].map((u) => ({ userId: u.id, relation: 'sales' })));
     await db.insert(leadRoutingRules).values({ rubric: 'equip', city: 'Rabat', assigneeIds: [a.id, b.id] });
     const l1 = await mkLead({ city: 'Rabat', createdAt: ago(H) });
     const l2 = await mkLead({ city: 'Rabat', createdAt: ago(H) });

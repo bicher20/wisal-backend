@@ -224,7 +224,7 @@ describe('étapes du CRM', () => {
     const sales = await staffAgent('karim@wisal.ma', 'sales');
     const u = await registeredAgent();
     await u.post('/api/chat', { subject: 'Bonjour', body: 'Une question.' }).expect(201);
-    await sales.post(`/api/admin/chat/${(await sales.get('/api/admin/chat')).body.items[0].id}/messages`, { body: 'Bonjour, nous regardons.' }).expect(201);
+    await sales.post(`/api/admin/chat/${(await sales.get('/api/admin/chat')).body.items[0].c.id}/messages`, { body: 'Bonjour, nous regardons.' }).expect(201);
     // Conversation lue et attribuée : visible avec les filtres à false, absente avec true
     expect((await sales.get('/api/admin/chat?unread=false&unassigned=false')).body.items).toHaveLength(1);
     expect((await sales.get('/api/admin/chat?unread=true')).body.items).toHaveLength(0);
