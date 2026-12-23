@@ -1,16 +1,17 @@
-import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import { fileTypeFromBuffer } from 'file-type';
 import sharp from 'sharp';
 import { AppError } from '../../shared/utils/AppError.js';
-import { fileVideos } from '../../shared/utils/file-attente.js';
+import { ATTENTE_ENVOI_MS, AttenteDepassee, MEMOIRE_MO, serveurOccupe, travauxLourds } from '../../shared/utils/file-attente.js';
 import { logger } from '../../shared/utils/logger.js';
 import { fmt } from '../../shared/utils/message.js';
+import { lancerBorne, ProcessusArrete } from '../../shared/utils/processus-borne.js';
 
-const run = promisify(execFile);
+/** Mémoire réelle de ffmpeg et ffprobe, comptée dans MEMOIRE_MO.video. */
+const MEMOIRE_FFMPEG_MO = 250;
+const run = (cmd: string, args: string[], delaiMs: number) => lancerBorne(cmd, args, { memoireMaxMo: MEMOIRE_FFMPEG_MO, delaiMs });
 
 /** Vidéo courte hébergée (fond d'accueil, démonstration) : limites choisies pour rester légère sur mobile. */
 export const VIDEO_LIMITS = { maxInputBytes: 80 * 1024 * 1024, maxSeconds: 30, maxOutputBytes: 20 * 1024 * 1024 };
@@ -48,8 +49,12 @@ const FILS = ['-threads', '2'];
  * Null : ffmpeg a refusé le fichier lui-même.
  */
 function panneServeur(err: unknown): AppError | null {
-  const e = err as { code?: unknown; killed?: boolean; signal?: string | null; stderr?: unknown };
-  const panne = e.code === 'ENOENT' || e.code === 'ENOSPC' || e.code === 'EACCES' || e.killed || e.signal || /No space left on device|Cannot allocate memory/i.test(String(e.stderr ?? ''));
+  const e = err as { code?: unknown; message?: string };
+  if (err instanceof ProcessusArrete && err.motif === 'memoire') {
+    logger.warn({ err }, 'Vidéo : conversion coupée, mémoire dépassée');
+    return AppError.badRequest('VIDEO_TOO_HEAVY', 'Vidéo trop lourde à convertir : enregistrez-la en 1080p ou moins, puis renvoyez-la.');
+  }
+  const panne = err instanceof ProcessusArrete || e.code === 'ENOENT' || e.code === 'ENOSPC' || e.code === 'EACCES' || /code SIG|No space left on device|Cannot allocate memory/i.test(e.message ?? '');
   if (panne) logger.error({ err }, 'Vidéo : conversion impossible sur ce serveur');
   else logger.warn({ err }, 'Vidéo refusée par ffmpeg');
   return panne ? new AppError(503, 'VIDEO_UNAVAILABLE', 'La conversion des vidéos est momentanément indisponible. Réessayez plus tard ; si cela continue, prévenez l’équipe technique.') : null;
@@ -69,7 +74,11 @@ export async function processVideo(buffer: Buffer, maxInputBytes: number = VIDEO
   if (buffer.length > max) throw AppError.badRequest('FILE_TOO_LARGE', fmt('Vidéo trop lourde ({max} Mo maximum avant compression).', { max: Math.round(max / 1024 / 1024) }));
   const type = await fileTypeFromBuffer(buffer);
   if (!type || !ALLOWED.has(type.mime)) throw AppError.badRequest('UNSUPPORTED_FILE', 'Format non accepté : MP4, MOV ou WebM uniquement.');
-  return fileVideos.executer(() => convertir(buffer, type));
+  return travauxLourds
+    .executer(() => convertir(buffer, type), MEMOIRE_MO.video, ATTENTE_ENVOI_MS)
+    .catch((err: unknown) => {
+      throw err instanceof AttenteDepassee ? serveurOccupe() : err;
+    });
 }
 
 async function convertir(buffer: Buffer, type: { mime: string; ext: string }): Promise<ProcessedVideo> {
@@ -83,7 +92,7 @@ async function convertir(buffer: Buffer, type: { mime: string; ext: string }): P
     });
     let durationS: number;
     try {
-      const probe = await run(FFPROBE, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', ...inputArgs(type.mime, input).filter((x) => x !== '-i')], { timeout: 20_000 });
+      const probe = await run(FFPROBE, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', ...inputArgs(type.mime, input).filter((x) => x !== '-i')], 20_000);
       durationS = Number.parseFloat(probe.stdout.trim());
     } catch (err) {
       throw panneServeur(err) ?? AppError.badRequest('INVALID_VIDEO', 'Vidéo illisible ou corrompue.');
@@ -93,10 +102,10 @@ async function convertir(buffer: Buffer, type: { mime: string; ext: string }): P
     try {
       await run(
         FFMPEG,
-        ['-v', 'error', '-y', '-filter_threads', '2', ...FILS, ...inputArgs(type.mime, input), ...VIDEO_ENCODE_ARGS, ...FILS, output],
-        { timeout: 180_000 },
+        ['-v', 'error', '-y', '-filter_threads', '2', ...FILS, ...inputArgs(type.mime, input), ...VIDEO_ENCODE_ARGS, ...FILS, '-fs', String(VIDEO_LIMITS.maxOutputBytes + 2 * 1024 * 1024), output],
+        180_000,
       );
-      await run(FFMPEG, ['-v', 'error', '-y', '-ss', durationS > 1 ? '0.5' : '0', ...FILS, ...inputArgs('video/mp4', output), '-frames:v', '1', frame], { timeout: 30_000 });
+      await run(FFMPEG, ['-v', 'error', '-y', '-ss', durationS > 1 ? '0.5' : '0', ...FILS, ...inputArgs('video/mp4', output), '-frames:v', '1', frame], 30_000);
     } catch (err) {
       throw panneServeur(err) ?? AppError.badRequest('INVALID_VIDEO', 'La vidéo n’a pas pu être convertie. Essayez un fichier MP4.');
     }

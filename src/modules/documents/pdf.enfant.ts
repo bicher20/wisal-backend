@@ -28,7 +28,7 @@ const garde = new Worker(
 await new Promise((ok) => garde.once('online', ok));
 garde.unref();
 
-const { PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream } = await import('pdf-lib');
+const { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream } = await import('pdf-lib');
 
 const nameOf = (d: Dict, key: string) => {
   const v = d.get(PDFName.of(key));
@@ -36,16 +36,26 @@ const nameOf = (d: Dict, key: string) => {
 };
 
 /**
- * PDF chiffré ou signé électroniquement : à laisser intact. Contrôle sur les objets analysés par pdf-lib (y compris ceux
- * rangés dans des flux d'objets compressés, invisibles à une simple recherche de texte) : dictionnaire de signature,
- * champ de formulaire de type signature ou plage d'octets signée.
+ * PDF chiffré ou signé électroniquement : à laisser intact. Contrôle sur tous les objets analysés par pdf-lib, y compris ceux
+ * rangés dans des flux d'objets compressés et ceux écrits directement dans un autre objet (signature décrite dans le
+ * formulaire, sans objet séparé) : dictionnaire ou champ de signature, plage d'octets signée, ou formulaire qui annonce des
+ * signatures (`SigFlags`, bit 1).
  */
 function pdfIsProtected(doc: Doc): boolean {
   if (doc.isEncrypted) return true;
-  for (const [, obj] of doc.context.enumerateIndirectObjects()) {
+  const aVoir: unknown[] = doc.context.enumerateIndirectObjects().map(([, obj]) => obj);
+  while (aVoir.length) {
+    const obj = aVoir.pop();
+    if (obj instanceof PDFArray) {
+      for (const x of obj.asArray()) aVoir.push(x);
+      continue;
+    }
     const d = obj instanceof PDFDict ? obj : obj instanceof PDFRawStream ? obj.dict : null;
     if (!d) continue;
     if (d.get(PDFName.of('ByteRange')) || nameOf(d, 'FT') === 'Sig' || nameOf(d, 'Type') === 'Sig' || nameOf(d, 'Type') === 'DocTimeStamp') return true;
+    const drapeaux = d.get(PDFName.of('SigFlags'));
+    if (drapeaux instanceof PDFNumber && (drapeaux.asNumber() & 1) === 1) return true;
+    for (const [, v] of d.entries()) if (v instanceof PDFDict || v instanceof PDFArray) aVoir.push(v);
   }
   return false;
 }

@@ -5,9 +5,10 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { brotliCompress, brotliDecompress, constants as zc } from 'node:zlib';
 import sharp from 'sharp';
-import { AttenteDepassee, FileAttente, fileImages } from '../../shared/utils/file-attente.js';
+import { AppError } from '../../shared/utils/AppError.js';
+import { AttenteDepassee, MEMOIRE_MO, poidsImage, traiterImage, travauxLourds } from '../../shared/utils/file-attente.js';
 import { logger } from '../../shared/utils/logger.js';
-import { lirePng, stripWebpMetadata } from '../../shared/utils/metadonnees-image.js';
+import { lirePng, nettoyerJpeg, stripWebpMetadata } from '../../shared/utils/metadonnees-image.js';
 import { lancerBorne, MARQUE_MEMOIRE, ProcessusArrete } from '../../shared/utils/processus-borne.js';
 
 const brotli = promisify(brotliCompress);
@@ -23,7 +24,8 @@ const QPDF = process.env.QPDF_PATH || 'qpdf';
  * - Photos et scans JPEG : orientation appliquée, métadonnées retirées (position GPS, appareil), réduits au maximum utile.
  * - PNG : métadonnées retirées, recompression sans perte. WebP : EXIF et XMP retirés sans réencodage. Word/Excel : inchangés.
  * - Empreintes 3D STL/PLY : compression Brotli sans perte au stockage, décompressées au téléchargement.
- * Le résultat n'est gardé que s'il est plus léger (ou s'il retire une position GPS).
+ * Le résultat n'est gardé que s'il est plus léger (ou s'il retire une position GPS). Images : EXIF et XMP sont retirés même
+ * si le traitement échoue, est désactivé ou si le serveur est occupé ; si c'est impossible, le fichier est refusé.
  */
 export type DocOptions = { compressPdf: boolean; pdfImageMaxPx: number; pdfJpegQuality: number; optimizeImages: boolean; compress3d: boolean };
 export type Encoding = 'identity' | 'br';
@@ -31,17 +33,45 @@ export type Optimized = { data: Buffer; encoding: Encoding; changed: boolean; no
 
 const same = (data: Buffer, note: string): Optimized => ({ data, encoding: 'identity', changed: false, note });
 
+type ExtImage = 'jpg' | 'png' | 'webp';
+const estImage = (ext: string): ext is ExtImage => ext === 'jpg' || ext === 'png' || ext === 'webp';
+/** Attente maximale d'une image ou d'une empreinte : ensuite, elle est enregistrée sans être allégée. */
+const ATTENTE_MS = 20_000;
+
+/** @throws AppError si une image ne peut pas être débarrassée de ses métadonnées. */
 export async function optimizeDocument(input: Buffer, ext: string, opts: DocOptions): Promise<Optimized> {
+  if (estImage(ext)) return optimiserImage(input, ext, opts);
   try {
     if (ext === 'pdf') return opts.compressPdf ? await optimizePdf(input, opts) : same(input, 'désactivé');
-    if (ext === 'jpg' || ext === 'png' || ext === 'webp') return opts.optimizeImages ? await fileImages.executer(() => optimizeDocImage(input, ext, opts)) : same(input, 'désactivé');
-    if (ext === 'stl' || ext === 'ply') return opts.compress3d ? await compress3d(input) : same(input, 'désactivé');
+    if (ext === 'stl' || ext === 'ply') return opts.compress3d ? await travauxLourds.executer(() => compress3d(input), MEMOIRE_MO.image, ATTENTE_MS) : same(input, 'désactivé');
     return same(input, 'format déjà compressé');
   } catch (err) {
     // Jamais de perte : en cas d'échec de l'optimisation, l'original est enregistré tel quel
     logger.warn({ err, ext }, 'Optimisation du document impossible : original conservé');
     return same(input, 'échec');
   }
+}
+
+/** Image sans EXIF ni XMP, obtenue sans la décoder ; null si la structure du fichier est illisible. */
+const sansMetadonnees = (input: Buffer, ext: ExtImage): Buffer | null =>
+  ext === 'jpg' ? nettoyerJpeg(input) : ext === 'png' ? (lirePng(input)?.propre ?? null) : (stripWebpMetadata(input, ['EXIF', 'XMP ']) ?? input);
+
+async function optimiserImage(input: Buffer, ext: ExtImage, opts: DocOptions): Promise<Optimized> {
+  let note = 'désactivé';
+  if (opts.optimizeImages) {
+    try {
+      const t = await sharp(input).metadata();
+      const r = await traiterImage(poidsImage(t.width ?? 0, t.height ?? 0), () => optimizeDocImage(input, ext, opts), ATTENTE_MS);
+      if (r.changed) return r; // réencodée ou déjà nettoyée
+      note = r.note;
+    } catch (err) {
+      logger.warn({ err, ext }, 'Optimisation de l’image impossible : métadonnées retirées sans la décoder');
+      note = 'échec';
+    }
+  }
+  const propre = sansMetadonnees(input, ext);
+  if (!propre) throw AppError.badRequest('UNREADABLE_IMAGE', 'Image illisible ou incomplète. Ouvrez-la sur votre appareil, enregistrez-la de nouveau, puis renvoyez-la.');
+  return propre.equals(input) ? same(input, note) : { data: propre, encoding: 'identity', changed: true, note: 'métadonnées retirées' };
 }
 
 /** Contenu servi au téléchargement (décompression des fichiers stockés en Brotli). */
@@ -59,19 +89,6 @@ async function compress3d(input: Buffer): Promise<Optimized> {
 }
 
 // ------------------------------------------------------------------ Photos et scans
-
-/** Vrai si le JPEG contient des métadonnées EXIF/XMP (segment APP1). */
-function jpegHasExif(buf: Buffer): boolean {
-  let i = 2;
-  while (i + 4 < buf.length && buf[i] === 0xff) {
-    const marker = buf[i + 1]!;
-    if (marker === 0xda || marker === 0xd9) break; // début des données d'image
-    const len = buf.readUInt16BE(i + 2);
-    if (marker === 0xe1) return true;
-    i += 2 + len;
-  }
-  return false;
-}
 
 /**
  * PNG et WebP : mêmes pixels, sans position GPS ni appareil. Les blocs de métadonnées sont retirés sans réencodage. Seule
@@ -102,10 +119,11 @@ async function optimiserSansPerte(input: Buffer, ext: 'png' | 'webp'): Promise<O
   return png.retire ? garder(png.propre) : same(input, 'déjà optimal');
 }
 
-async function optimizeDocImage(input: Buffer, ext: 'jpg' | 'png' | 'webp', opts: DocOptions): Promise<Optimized> {
+async function optimizeDocImage(input: Buffer, ext: ExtImage, opts: DocOptions): Promise<Optimized> {
   if (ext !== 'jpg') return optimiserSansPerte(input, ext);
   const img = sharp(input, { limitInputPixels: 80_000_000, failOn: 'error' });
-  const exif = jpegHasExif(input);
+  // Structure illisible mais image décodable : réencodée, donc sans métadonnées
+  const exif = !nettoyerJpeg(input)?.equals(input);
   const meta = await img.metadata();
   const big = Math.max(meta.width ?? 0, meta.height ?? 0) > opts.pdfImageMaxPx;
   // Un scan déjà léger, sans métadonnées, n'est pas réencodé (aucune perte de génération inutile)
@@ -122,10 +140,11 @@ async function optimizeDocImage(input: Buffer, ext: 'jpg' | 'png' | 'webp', opts
 
 // ------------------------------------------------------------------ PDF
 
-/** Bornes du traitement d'un PDF, toutes étapes comprises. Conteneur de l'API : 768 Mo. */
-export const PDF_BORNES = { memoireMaxMo: 300, delaiMs: 60_000, attenteMaxMs: 20_000 };
-/** Un PDF à la fois ; file occupée trop longtemps : l'original est enregistré sans attendre davantage. */
-const filePdf = new FileAttente(1, PDF_BORNES.attenteMaxMs);
+/**
+ * Bornes du traitement d'un PDF, toutes étapes comprises. Un PDF à la fois (budget commun MEMOIRE_MO) ; file occupée trop
+ * longtemps : l'original est enregistré sans attendre davantage.
+ */
+export const PDF_BORNES = { memoireMaxMo: 300, delaiMs: 60_000, attenteMaxMs: ATTENTE_MS };
 
 /** Script enfant : compilé en production, source TypeScript en développement et en test (types ignorés par Node). */
 const enTs = import.meta.url.endsWith('.ts');
@@ -136,7 +155,7 @@ type Analyse = { protege: boolean; pages: number; reduites: number; erreurReduct
 
 async function optimizePdf(input: Buffer, opts: DocOptions, bornes: typeof PDF_BORNES = PDF_BORNES): Promise<Optimized> {
   try {
-    return await filePdf.executer(() => traiterPdf(input, opts, bornes));
+    return await travauxLourds.executer(() => traiterPdf(input, opts, bornes), MEMOIRE_MO.pdf, bornes.attenteMaxMs);
   } catch (err) {
     if (err instanceof ProcessusArrete) {
       logger.warn({ motif: err.motif, picMo: Math.round(err.picMo), octets: input.length }, 'PDF : traitement coupé, original conservé');

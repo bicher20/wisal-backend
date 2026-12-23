@@ -2,7 +2,7 @@ import { fileTypeFromBuffer } from 'file-type';
 import sharp, { type OutputInfo, type Sharp } from 'sharp';
 import { db } from '../../db/client.js';
 import { AppError } from '../../shared/utils/AppError.js';
-import { fileImages } from '../../shared/utils/file-attente.js';
+import { AttenteDepassee, poidsImage, serveurOccupe, traiterImage } from '../../shared/utils/file-attente.js';
 import { fmt } from '../../shared/utils/message.js';
 import { getSetting, type SettingValue } from '../settings/settings.service.js';
 
@@ -123,7 +123,8 @@ export async function encodeVariants(base: Sharp, o: Pick<ImageOptions, 'quality
  * Grande taille et vignette en WebP (banc d'essai docs/rubriques/stockage.md : AVIF à l'effort par défaut 20 × plus lent,
  * et non lu par les aperçus de liens WhatsApp/Facebook/LinkedIn). Avec `widths: true` (annonces, médiathèque), variantes
  * de largeur 480/960/1600 en WebP + AVIF effort 0 (décision du 22/12/2026), à enregistrer avec putImage.
- * Au plus deux images décodées en même temps dans le processus, toutes requêtes confondues (A11-10).
+ * Au plus deux images décodées en même temps dans le processus, toutes requêtes confondues (A11-10), dans le budget de
+ * mémoire commun aux PDF et aux vidéos ; serveur occupé trop longtemps : 503.
  */
 export async function processImage(buffer: Buffer, opts?: ImageOptions, enc: { widths?: boolean } = {}): Promise<ProcessedImage> {
   const o = opts ?? (await imageOptions());
@@ -132,7 +133,11 @@ export async function processImage(buffer: Buffer, opts?: ImageOptions, enc: { w
   if (!type || !ALLOWED.has(type.mime)) {
     throw AppError.badRequest('UNSUPPORTED_FILE', 'Format non accepté : JPEG, PNG, WebP ou AVIF uniquement.');
   }
-  return fileImages.executer(() => encoder(buffer, o, enc));
+  // En-tête seulement : le poids dépend des dimensions (une image illisible est refusée par `encoder`)
+  const taille = await sharp(buffer).metadata().catch(() => null);
+  return traiterImage(poidsImage(taille?.width ?? 0, taille?.height ?? 0), () => encoder(buffer, o, enc)).catch((err: unknown) => {
+    throw err instanceof AttenteDepassee ? serveurOccupe() : err;
+  });
 }
 
 async function encoder(buffer: Buffer, o: ImageOptions, enc: { widths?: boolean }): Promise<ProcessedImage> {
