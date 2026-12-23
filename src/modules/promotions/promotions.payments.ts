@@ -89,14 +89,28 @@ export async function myPromotionOrders(db: Db, userId: string) {
   }));
 }
 
+/**
+ * Annonce qui peut encore être mise en avant : en ligne ou en vérification (modifiée pendant le paiement), et non échue.
+ * Verrou partagé : un retrait en cours est attendu, un retrait suivant attend la fin du paiement.
+ */
+async function canBeFeatured(tx: DbOrTx, listingId: string): Promise<boolean> {
+  const [l] = await tx.select({ status: listings.status, expiresAt: listings.expiresAt }).from(listings).where(eq(listings.id, listingId)).for('share');
+  return !!l && (l.status === 'published' || l.status === 'pending_review') && (!l.expiresAt || l.expiresAt > new Date());
+}
+
 registerPayable('promotion', {
   async canCapture(tx, orderId) {
-    const [o] = await tx.select({ status: promotionOrders.status }).from(promotionOrders).where(eq(promotionOrders.id, orderId)).for('update');
-    return o?.status === 'pending';
+    const [o] = await tx.select({ status: promotionOrders.status, listingId: promotionOrders.listingId }).from(promotionOrders).where(eq(promotionOrders.id, orderId)).for('update');
+    if (o?.status !== 'pending') return false;
+    if (await canBeFeatured(tx, o.listingId)) return true;
+    // Annonce retirée, refusée, échue ou supprimée entre-temps : rien n'est débité et la commande est close
+    await tx.update(promotionOrders).set({ status: 'cancelled' }).where(eq(promotionOrders.id, orderId));
+    return false;
   },
   async onPaid(tx, orderId, payment) {
     const [o] = await tx.select().from(promotionOrders).where(eq(promotionOrders.id, orderId)).for('update');
-    if (!o || o.status !== 'pending') return;
+    // canCapture vient de le vérifier sous les mêmes verrous ; une erreur ici annule tout et la banque ne capture pas
+    if (!o || o.status !== 'pending' || !(await canBeFeatured(tx, o.listingId))) throw new Error(`Mise en avant ${orderId} non payable au moment de la capture`);
     const startsAt = await nextStart(tx, o.listingId);
     const [promo] = await tx
       .insert(listingPromotions)
