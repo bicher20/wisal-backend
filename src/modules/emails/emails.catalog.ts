@@ -633,6 +633,22 @@ const DEFS: EmailDef[] = [
     body: '<h1>Plafond d’e-mails bientôt atteint</h1><p>{{value}} e-mails envoyés sur {{cap}} autorisés {{#day}}du jour{{/day}}{{^day}}du mois{{/day}} ({{period}}) (seuil d’alerte : {{alertPct}} %). Les e-mails « engagement » et « marketing » (alertes de recherche, résumés, newsletter) sont reportés ; les codes, commandes et reçus partent toujours. Si cela se répète : passer en offre Pro chez Resend puis activer le « mode Pro » dans l’admin (E-mails).</p><p>{{bouton}}</p>',
     button: { label: 'Voir la consommation', url: '{{link}}' },
   },
+  {
+    key: 'system_alert',
+    group: 'team',
+    label: 'Équipe : droits d’accès non appliqués',
+    when: 'Des changements de droits ont échoué définitivement (rappel chaque jour tant qu’ils ne sont pas traités).',
+    audience: 'team',
+    vars: [
+      v('total', 'Nombre de changements en échec', '2'),
+      v('critiques', 'Dont retraits d’accès (vide si aucun)', '1'),
+      v('numeros', 'Numéros des messages', '1204, 1207'),
+      v('link', 'Lien du centre de notifications (fixé par le code)', 'https://admin.wisal.ma/notifications'),
+    ],
+    subject: '{{#critiques}}URGENT : {{/critiques}}droits d’accès Wisal non appliqués ({{total}})',
+    body: '<h1>Droits d’accès non appliqués</h1><p>Changements de droits en échec définitif : {{total}} (messages {{numeros}}).</p>{{#critiques}}<p>Dont retraits d’accès : {{critiques}}. Des personnes gardent peut-être un accès qui leur a été retiré.</p>{{/critiques}}<p>À transmettre à l’administrateur technique : les messages se rejouent ou s’acquittent avec l’outil « outbox » du serveur. Rappel chaque jour tant qu’ils ne sont pas traités.</p><p>{{bouton}}</p>',
+    button: { label: 'Ouvrir les notifications', url: '{{link}}' },
+  },
 ];
 
 /** Modèles des automatisations (textes par défaut dans leur catalogue), e-mails supplémentaires compris. */

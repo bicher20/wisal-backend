@@ -414,6 +414,13 @@
       "when": 1797954889882,
       "tag": "0058_variantes_images",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1798029831386,
+      "tag": "0059_outbox_echecs",
+      "breakpoints": true
     }
   ]
 }

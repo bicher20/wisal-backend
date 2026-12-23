@@ -219,6 +219,8 @@ export const SETTINGS = {
       weekly_report: teamCategorySchema.optional(),
       backup_alert: teamCategorySchema.optional(),
       moderation_queue: teamCategorySchema.optional(),
+      /** Droits d'accès non appliqués (outbox). Absent : reprend « Résumé quotidien ». */
+      system_alert: teamCategorySchema.optional(),
     }),
     default: {
       new_lead: { enabled: true, recipients: [] },
@@ -230,7 +232,8 @@ export const SETTINGS = {
       weekly_report: { enabled: true, recipients: [] },
       backup_alert: { enabled: true, recipients: [] },
       moderation_queue: { enabled: true, recipients: [] },
-    } as Record<'new_lead' | 'overdue_callback' | 'chat_message' | 'daily_summary' | 'map_quota' | 'email_quota' | 'weekly_report' | 'backup_alert' | 'moderation_queue', { enabled: boolean; recipients: string[] }>,
+      system_alert: { enabled: true, recipients: [] },
+    } as Record<'new_lead' | 'overdue_callback' | 'chat_message' | 'daily_summary' | 'map_quota' | 'email_quota' | 'weekly_report' | 'backup_alert' | 'moderation_queue' | 'system_alert', { enabled: boolean; recipients: string[] }>,
   },
   /** Nombre d'annonces « À la une » affichées au-dessus des résultats (0 = encart masqué). */
   /** Titre et description SEO par rubrique (pages d'accueil des rubriques), modifiables par la rédaction. */

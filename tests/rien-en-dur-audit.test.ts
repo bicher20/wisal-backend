@@ -23,6 +23,8 @@ export const EXCEPTIONS_FICHIERS: Record<string, string> = {
   'stats/stats.searchconsole.ts': 'Messages techniques internes (journal, état « non connecté » de l’écran Statistiques).',
   'stats/stats.umami.ts': 'Messages techniques internes (journal).',
   'stats/stats.jobs.ts': 'Requête SQL de purge (technique).',
+  'health/worker.temoin.ts': 'Messages techniques internes (journal du worker), jamais renvoyés par l’API.',
+  'emails/emails.reprise.ts': 'Motif d’échec du journal des envois (équipe), comme les erreurs du fournisseur.',
   'content/content.registry.more.ts': 'Déclarations du dictionnaire.',
   'content/content.registry.espace.ts': 'Déclarations du dictionnaire.',
   'content/content.registry.forms.ts': 'Déclarations du dictionnaire (généré depuis le site).',

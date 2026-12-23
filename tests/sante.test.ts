@@ -6,6 +6,8 @@ import { db } from '../src/db/client.js';
 import { outbox } from '../src/db/schema.js';
 import { createHealthRouter } from '../src/modules/health/health.routes.js';
 import { defaultProbes, type HealthProbes } from '../src/modules/health/health.service.js';
+import { CLE_TEMOIN } from '../src/modules/health/worker.temoin.js';
+import { redis } from '../src/shared/jobs/redis.js';
 import { app } from './helpers.js';
 
 /**
@@ -25,11 +27,11 @@ function appWith(probes: Partial<HealthProbes>, opts: { timeoutMs?: number; outb
 }
 const okProbes: HealthProbes = { database: async () => 1, redis: async () => 'PONG', outboxOldestPendingAgeS: async () => null };
 
-/** Aucune information sensible : uniquement status + checks (valeurs ok / ko / en_retard), rien d'autre. */
+/** Aucune information sensible : uniquement status + checks (valeurs ok / ko / en_retard / a_traiter), rien d'autre. */
 function expectNoLeak(res: request.Response) {
   const text = JSON.stringify(res.body);
   expect(Object.keys(res.body).sort()).toEqual(['checks', 'status']);
-  for (const v of Object.values(res.body.checks as Record<string, string>)) expect(['ok', 'ko', 'en_retard']).toContain(v);
+  for (const v of Object.values(res.body.checks as Record<string, string>)) expect(['ok', 'ko', 'en_retard', 'a_traiter']).toContain(v);
   for (const fragment of ['hunter2', 's3cret', '10.0.0.5', 'ECONNREFUSED', 'db-prod', 'postgres://', 'version', 'host', 'uptime', 'stack']) {
     expect(text.toLowerCase()).not.toContain(fragment.toLowerCase());
   }
@@ -39,13 +41,25 @@ function expectNoLeak(res: request.Response) {
 describe('santé : services réels (base et Redis de la CI)', () => {
   beforeEach(async () => {
     await db.delete(outbox);
+    await redis.del(CLE_TEMOIN); // aucun worker ne tourne : `worker: ko`, sans effet sur le reste
   });
 
   it('/health/ready répond 200 quand base, Redis et outbox vont bien', async () => {
     const res = await request(app).get('/health/ready');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ status: 'ok', checks: { database: 'ok', redis: 'ok', outbox: 'ok' } });
+    expect(res.body).toEqual({ status: 'ok', checks: { database: 'ok', redis: 'ok', outbox: 'ok', outbox_echecs: 'ok', worker: 'ko' } });
     expectNoLeak(res);
+  });
+
+  it('worker : sain seulement s’il l’a déclaré récemment', async () => {
+    const etat = async (e: string) => {
+      await redis.set(CLE_TEMOIN, JSON.stringify({ etat: e }), 'EX', 60);
+      const res = await request(app).get('/health/ready');
+      expect(res.status).toBe(200);
+      return res.body.checks.worker as string;
+    };
+    expect([await etat('ok'), await etat('bloque'), await etat('arret')]).toEqual(['ok', 'ko', 'ko']);
+    await redis.del(CLE_TEMOIN);
   });
 
   it('/health (base et Redis) reste inchangé : pas de contrôle de l’outbox', async () => {
@@ -58,7 +72,7 @@ describe('santé : services réels (base et Redis de la CI)', () => {
     await db.insert(outbox).values({ topic: 'authz.tuples', payload: { writes: [], deletes: [] }, createdAt: sql`now() - interval '2 hours'` });
     const ready = await request(app).get('/health/ready');
     expect(ready.status).toBe(503);
-    expect(ready.body).toEqual({ status: 'degraded', checks: { database: 'ok', redis: 'ok', outbox: 'en_retard' } });
+    expect(ready.body).toEqual({ status: 'degraded', checks: { database: 'ok', redis: 'ok', outbox: 'en_retard', outbox_echecs: 'ok', worker: 'ko' } });
     expectNoLeak(ready);
     expect((await request(app).get('/health')).status).toBe(200);
     expect((await request(app).get('/health/live')).status).toBe(200);

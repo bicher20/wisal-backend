@@ -299,6 +299,14 @@ export const outbox = pgTable(
     lastError: text('last_error'),
     createdAt: createdAt(),
     processedAt: timestamp('processed_at', { withTimezone: true }),
+    /** Essais arrêtés par une panne (OpenFGA injoignable) : sans limite, jamais comptés dans `attempts`. */
+    outages: integer('outages').notNull().default(0),
+    /** Remis en attente par l'équipe : le retard se mesure depuis cette date. */
+    requeuedAt: timestamp('requeued_at', { withTimezone: true }),
+    /** Échec définitif : dernier signalement à l'équipe, puis acquittement (scripts/outbox.ts). */
+    alertedAt: timestamp('alerted_at', { withTimezone: true }),
+    acknowledgedAt: timestamp('acknowledged_at', { withTimezone: true }),
+    acknowledgedById: uuid('acknowledged_by_id').references(() => users.id, { onDelete: 'set null' }),
   },
   (t) => [index('outbox_pending_idx').on(t.status, t.availableAt)],
 );
