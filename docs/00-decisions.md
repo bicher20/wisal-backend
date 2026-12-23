@@ -920,9 +920,47 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Studio visuel** : une image générée puis validée entre dans la médiathèque par `uploadAsset` → `processImage(…, { widths: true })` : elle reçoit les mêmes variantes. Les propositions en attente de validation restent sans variantes (`processImage` sans option).
 - **Hors périmètre** : Équipement, Fournitures, Labos, Design & Build, couvertures d'articles (`cms.service` sans lecture
   de la médiathèque) gardent leurs deux fichiers ; `processImage` ne produit des variantes que sur demande
-  (`{ widths: true }`). La reprise du stockage léger (`stockage.reprise.ts`) ne retouche pas les variantes : si `maxPx`
-  est abaissé puis la reprise lancée, remettre `variants` à null pour les photos concernées et relancer
-  `images-variantes.ts`.
+  (`{ widths: true }`). La reprise du stockage léger (`stockage.reprise.ts`) régénère aussi les variantes et met la
+  base à jour (23/12/2026).
+
+## 23/12/2026 — Documents, médias, studio visuel et pages : corrections de l'audit (lot B4, sans migration)
+
+**Documents privés**
+- **PDF** : lecture (pdf-lib) et recompression (qpdf) dans des processus séparés de l'API, un PDF à la fois, bornés à 300 Mo
+  de mémoire **réelle** et 60 s au total, sans accès aux secrets. Au-delà, le processus est coupé et l'original est gardé tel
+  quel. `--max-old-space-size` seul ne suffisait pas (445 Mo mesurés pour 200 demandés).
+- **Images** : PNG et WebP gardent exactement leurs pixels ; EXIF et XMP toujours retirés. Le profil de couleur est gardé
+  (teintes pour le laboratoire).
+- **Téléchargement** : fichier contrôlé avant toute réponse. Absent : 404 ; illisible : 500. Une consultation n'est
+  journalisée que si le fichier est lisible.
+- **Quantités** : 30 pièces par demande de financement, data room, projet ou devis ; par compte, 100 envois par heure et
+  2 Go par jour, comptés en base (la limite tient sans Redis). Sous 1 Go de disque libre, les envois de documents sont refusés ;
+  automatisation « Espace disque du serveur » : alerte quotidienne à l'équipe sous 10 % libres.
+- **Retrait** : le journal d'audit garde le document retiré et ses consultations (500 au plus, total exact). Le nom d'un CV
+  n'y est pas recopié.
+- **Fichiers orphelins** : un fichier privé n'est gardé que si une ligne de `documents` porte son chemin exact.
+
+**Médiathèque**
+- **Usage** d'un média : page en ligne, brouillon, version restaurable, réglage, publicité. Avant tout effacement, le reste
+  de la base est aussi contrôlé. Une image citée seulement par une ancienne version se remplace mais ne se supprime pas.
+- **Remplacement** : nouveaux fichiers, puis base, puis retrait des variantes en trop ; un échec remet l'ancienne image.
+- **Encodage** : deux images et une vidéo à la fois par processus. Panne de ffmpeg : 503 et journal, sans accuser le fichier.
+
+**Studio visuel**
+- **Budget** : tout essai compte, échec compris, réservé avant l'appel. Seules les images que le fournisseur n'a pas pu
+  facturer (refus HTTP, connexion jamais établie) sont rendues. Le second essai n'est lancé que s'il tient dans le plafond.
+  Prudence supplémentaire à la mise en service d'un fournisseur payant : plafond de dépense dans son compte.
+- **Redis arrêté** : la limite horaire du studio passe en « refus » (elle laissait passer) ; les autres limites ne changent
+  pas. Mise en file impossible : 503, rien n'est compté. Un balayage reprend les générations interrompues.
+
+**Pages (CMS)**
+- **Programmation** : la page sort avec son dernier brouillon enregistré. Programmer une page déjà en ligne est refusé (elle
+  disparaissait du site jusqu'à la date).
+- **Date de publication** : celle de la première mise en ligne, jamais remplacée par une republication.
+- **Adresse changée** : l'API répond 404 `PAGE_MOVED` avec `details.redirectTo` ; le site en fait une redirection 301. La
+  dernière version publiée sous chaque ancienne adresse n'est jamais effacée de l'historique.
+- **Deux rédacteurs** : `base` (version et date du brouillon lues à l'ouverture), facultatif ; 409 `PAGE_CHANGED` si la page
+  a changé entre-temps.
 
 ## Liens et ressources du projet
 
