@@ -956,6 +956,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   défaut ou avait été activé ; l'admin ne peut plus l'activer sur une cession (409 `ANONYMOUS_LISTING`).
 - **Adresse d'une cession** : recalculée quand le cédant change le titre ou la ville (un nom de cabinet corrigé n'y reste plus) ;
   l'ancienne adresse répond « introuvable », sans redirection, pour ne pas révéler l'ancien titre.
+- **Décision de modération** : l'admin peut envoyer `updatedAt` (version affichée) ; si l'annonce ou ses photos ont changé
+  depuis, 409 `LISTING_CHANGED` et l'annonce reste en attente. Champ facultatif tant que l'ancien admin est en service.
 
 ## Liens et ressources du projet
 

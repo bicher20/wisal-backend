@@ -124,6 +124,29 @@ describe('annonce expirée puis modifiée (A01-3, A15-7)', () => {
   });
 });
 
+describe('décision sur la version affichée (A01-10)', () => {
+  it('annonce ou photos modifiées depuis la lecture : 409, toujours en attente ; version à jour ou absente : acceptée', async () => {
+    const o = await owner();
+    const mod = await staffAgent('nadia@wisal.ma', 'moderator');
+    const l = await makeListing(o.id, { status: 'pending_review' });
+    const read = async () => (await mod.get('/api/admin/moderation/listings')).body.items.find((i: { id: string }) => i.id === l.id).updatedAt as string;
+    const decide = (updatedAt?: string) => mod.post(`/api/admin/moderation/listings/${l.id}/decision`, { decision: 'approve', ...(updatedAt ? { updatedAt } : {}) });
+    const seen = await read();
+    await o.send('patch', `/api/immo/my-listings/${l.id}`, { title: 'Un autre titre pour cette annonce' }).expect(200);
+    const stale = await decide(seen);
+    expect(stale.status).toBe(409);
+    expect(stale.body.code).toBe('LISTING_CHANGED');
+    expect((await reload(l.id)).status).toBe('pending_review');
+    const seen2 = await read();
+    await o.photo(`/api/immo/my-listings/${l.id}/photos`);
+    expect((await decide(seen2)).status).toBe(409);
+    expect((await decide(await read())).status).toBe(200);
+    // Ancien admin : sans version
+    await db.update(listings).set({ status: 'pending_review' }).where(eq(listings.id, l.id));
+    expect((await decide()).status).toBe(200);
+  });
+});
+
 describe('adresse d’une cession (A01-9)', () => {
   it('titre ou ville corrigés : nouvelle adresse sans l’ancien nom, ancienne et nouvelle revalidées ; Immo inchangé', async () => {
     const o = await account('cedant@example.ma');

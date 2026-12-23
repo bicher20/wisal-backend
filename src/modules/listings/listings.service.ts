@@ -203,17 +203,21 @@ export async function submitListing(db: Db, listing: Listing, actorId: string, o
   return updated;
 }
 
-export async function moderateListing(db: Db, input: { listingId: string; decision: 'approve' | 'reject'; reason?: string | undefined; actorId: string; ip?: string | undefined }) {
+/** `updatedAt` : date de modification de la version lue par le modérateur (absente tant que l'ancien admin est en service). */
+type Decision = { listingId: string; decision: 'approve' | 'reject'; reason?: string | undefined; updatedAt?: Date | undefined; actorId: string; ip?: string | undefined };
+
+export async function moderateListing(db: Db, input: Decision) {
   const updated = await moderateListingTx(db, input);
   if (updated.status === 'published') await revalidateListings([updated]);
   return updated;
 }
 
-function moderateListingTx(db: Db, input: { listingId: string; decision: 'approve' | 'reject'; reason?: string | undefined; actorId: string; ip?: string | undefined }) {
+function moderateListingTx(db: Db, input: Decision) {
   return db.transaction(async (tx) => {
     const [l] = await tx.select().from(listings).where(eq(listings.id, input.listingId)).for('update');
     if (!l) throw AppError.notFound('Annonce introuvable.');
     if (l.status !== 'pending_review') throw AppError.conflict('ALREADY_DECIDED', 'Cette annonce n’est pas en attente de modération.');
+    if (input.updatedAt && input.updatedAt.getTime() !== l.updatedAt.getTime()) throw AppError.conflict('LISTING_CHANGED', 'L’annonceur a modifié cette annonce depuis son ouverture : rechargez-la avant de décider.');
     if (input.decision === 'reject' && !input.reason) throw AppError.badRequest('REASON_REQUIRED', 'Indiquez la raison du refus.');
     const [updated] = await tx
       .update(listings)
