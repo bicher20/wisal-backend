@@ -1191,6 +1191,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Projet annulé par le praticien** (A04-11). Les professionnels sollicités (sauf ceux qui ont décliné) et le commercial sont prévenus ; événement au CRM.
 - **Photos d'une fiche professionnelle** (A04-5). Une photo ajoutée à une fiche publiée la renvoie en vérification ; la réponse porte `status`, et la
   liste de modération porte `photos`.
+- **Bons de laboratoire** (A04-6, A04-4). Messages et pièces : praticien et laboratoire seulement, l'équipe lit le bon. Un laboratoire sans compte actif ne
+  reçoit plus de bon (409 `LAB_UNAVAILABLE`).
 
 ## Liens et ressources du projet
 

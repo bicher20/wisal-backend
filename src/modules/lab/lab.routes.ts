@@ -26,7 +26,7 @@ import {
   labBySlug,
   listMessages,
   listOrders,
-  loadOrderFor,
+  loadOrderAsParty,
   myLabs,
   orderDetail,
   postMessage,
@@ -142,8 +142,7 @@ labRouter.post('/orders/:id/messages', requireAuth, validate({ params: id, body:
 
 /** Pièces jointes : empreintes 3D (STL/PLY), photos, PDF. Déposées par le praticien ou le laboratoire, analysées par l'antivirus. */
 labRouter.post('/orders/:id/files', requireAuth, validate({ params: id }), fileUpload.single('file'), async (req, res) => {
-  const { order, role } = await loadOrderFor(db, req.auth!.userId, String(req.params.id));
-  if (!role.isDentist && !role.isLab) throw AppError.forbidden();
+  const { order } = await loadOrderAsParty(db, req.auth!.userId, String(req.params.id));
   if (order.status === 'cancelled' || order.status === 'delivered') throw AppError.conflict('ORDER_CLOSED', 'Ce bon de travail est clôturé.');
   if (!req.file) throw AppError.badRequest('NO_FILE', 'Aucun fichier reçu.');
   const [n] = await db.select({ n: count() }).from(documents).where(and(eq(documents.contextType, 'lab_order'), eq(documents.contextId, order.id)));
@@ -160,7 +159,7 @@ labRouter.post('/orders/:id/files', requireAuth, validate({ params: id }), fileU
 labRouter.get('/files/:docId/link', requireAuth, validate({ params: z.object({ docId: z.uuid() }) }), async (req, res) => {
   const doc = await getDocument(db, String(req.params.docId));
   if (doc.contextType !== 'lab_order') throw AppError.notFound('Document introuvable.');
-  await loadOrderFor(db, req.auth!.userId, doc.contextId);
+  await loadOrderAsParty(db, req.auth!.userId, doc.contextId);
   res.json(signedLink(doc.id, req.auth!.userId));
 });
 
