@@ -1,0 +1,107 @@
+import { Queue, Worker } from 'bullmq';
+import { eq } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { db } from '../src/db/client.js';
+import { emailDeliveries } from '../src/db/schema.js';
+import { reconcilierEmails } from '../src/modules/emails/emails.reprise.js';
+import { devOutbox, optionsEnvoi, sendMail } from '../src/shared/email/mailer.js';
+import { resetDb } from './helpers.js';
+import { jusqua, redisReserve } from './tools/processus.js';
+
+/** File des e-mails sur un vrai Redis : ordre de passage et rapprochement avec le journal. */
+let url: string;
+let queue: Queue;
+beforeAll(async () => {
+  url = await redisReserve(13);
+  queue = new Queue('emails', { connection: { url } });
+});
+afterAll(() => queue.close());
+beforeEach(async () => {
+  await resetDb();
+  await queue.obliterate({ force: true });
+});
+
+/** Traite la file avec `traiter`, jusqu'à ce qu'elle soit vide. */
+async function vider(traiter: (nom: string) => unknown) {
+  const w = new Worker('emails', async (job) => traiter(String(job.data.deliveryId ?? job.data.n)), { connection: { url, maxRetriesPerRequest: null }, concurrency: 1 });
+  await jusqua('file vidée', async () => Object.values(await queue.getJobCounts('waiting', 'prioritized', 'active')).every((n) => n === 0), 20_000, 50);
+  await w.close();
+}
+
+describe('ordre de passage (A09-6)', () => {
+  it('un code et un reçu passent avant 50 e-mails marketing déjà en attente', async () => {
+    for (let i = 0; i < 50; i++) await queue.add('send', { n: `newsletter-${i}` }, optionsEnvoi('marketing'));
+    await queue.add('send', { n: 'resume' }, optionsEnvoi('engagement'));
+    await queue.add('send', { n: 'lead' }, optionsEnvoi('business'));
+    await queue.add('send', { n: 'code' }, optionsEnvoi('critical'));
+    const ordre: string[] = [];
+    await vider((n) => ordre.push(n));
+    expect(ordre.slice(0, 4)).toEqual(['code', 'lead', 'resume', 'newsletter-0']);
+    expect(ordre).toHaveLength(53);
+  });
+});
+
+describe('rapprochement du journal et de la file (A09-9)', () => {
+  const h = 3600_000;
+  const contenu = { subject: 'S', html: '<p>x</p>', text: 'x' };
+  const ligne = async (v: Partial<typeof emailDeliveries.$inferInsert>, ageMs = h) => {
+    const [l] = await db.insert(emailDeliveries).values({ template: 'lead_ack', recipients: ['a@example.ma'], subject: 'S', payload: contenu, createdAt: new Date(Date.now() - ageMs), ...v }).returning();
+    return l!.id;
+  };
+  const lire = async (id: string) => (await db.select().from(emailDeliveries).where(eq(emailDeliveries.id, id)))[0]!;
+
+  it('tâche perdue : remise en file une seule fois, avec son contenu et sa priorité', async () => {
+    const id = await ligne({ priority: 'business' });
+    expect(await reconcilierEmails(db, queue)).toEqual({ remis: 1, repares: 0, echecs: 0 });
+    expect(await reconcilierEmails(db, queue)).toEqual({ remis: 0, repares: 0, echecs: 0 });
+    const job = await queue.getJob(id);
+    expect(job!.data).toMatchObject({ to: 'a@example.ma', subject: 'S', deliveryId: id, prepared: true });
+    expect(job!.opts.priority).toBe(2);
+  });
+
+  it('code à usage unique ou e-mail trop ancien : échec visible, jamais envoyé', async () => {
+    const code = await ligne({ template: 'login_otp', payload: null });
+    const vieux = await ligne({}, 72 * h);
+    const recent = await ligne({}, 60_000);
+    expect(await reconcilierEmails(db, queue)).toEqual({ remis: 0, repares: 0, echecs: 2 });
+    expect([(await lire(code)).status, (await lire(vieux)).status, (await lire(recent)).status]).toEqual(['failed', 'failed', 'queued']);
+    expect(await queue.getJobCounts('waiting', 'prioritized', 'delayed')).toEqual({ waiting: 0, prioritized: 0, delayed: 0 });
+  });
+
+  it('tâche finie mais journal non mis à jour : le vrai résultat est repris', async () => {
+    const envoye = await ligne({});
+    const echoue = await ligne({});
+    await queue.add('send', { deliveryId: envoye }, { jobId: envoye });
+    await queue.add('send', { deliveryId: echoue }, { jobId: echoue });
+    await vider((id) => {
+      if (id === echoue) throw new Error('adresse refusée');
+      return { status: 'sent', providerId: 're_1' };
+    });
+    await reconcilierEmails(db, queue);
+    expect(await lire(envoye)).toMatchObject({ status: 'sent', providerId: 're_1' });
+    expect(await lire(echoue)).toMatchObject({ status: 'failed', lastError: 'adresse refusée' });
+  });
+
+  it('report échu dont la tâche a disparu : remis en file', async () => {
+    const id = await ligne({ status: 'deferred', deferredUntil: new Date(Date.now() - h) }, 100 * h);
+    await reconcilierEmails(db, queue);
+    expect(await queue.getJob(id)).toBeTruthy();
+  });
+
+  it('plus de lignes qu’une page : toutes sont traitées', async () => {
+    await db.insert(emailDeliveries).values(Array.from({ length: 450 }, () => ({ template: 'x', recipients: ['a@example.ma'], subject: 'S', payload: null, createdAt: new Date(Date.now() - h) })));
+    expect((await reconcilierEmails(db, queue)).echecs).toBe(450);
+  });
+});
+
+describe('envoi unique par destinataire d’une tâche reprise (A09-11)', () => {
+  it('même clé : un seul e-mail et une seule ligne ; autre clé : un autre e-mail', async () => {
+    const mail = { to: 'inscrit@example.ma', subject: 'Rappel', html: '<p>x</p>', text: 'x', tag: 'academy_reminder' };
+    devOutbox.length = 0;
+    await Promise.all([sendMail({ ...mail, cle: 'rappel:j7:s1:u1' }), sendMail({ ...mail, cle: 'rappel:j7:s1:u1' })]);
+    await sendMail({ ...mail, cle: 'rappel:j7:s1:u1' });
+    await sendMail({ ...mail, cle: 'rappel:j1:s1:u1' });
+    expect(devOutbox).toHaveLength(2);
+    expect(await db.select().from(emailDeliveries)).toHaveLength(2);
+  });
+});

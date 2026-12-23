@@ -1,8 +1,11 @@
+import { createHash } from 'node:crypto';
+import type { JobsOptions } from 'bullmq';
 import { eq, sql } from 'drizzle-orm';
 import { Resend } from 'resend';
 import { env, isTest } from '../../config/env.js';
 import { isExampleEmail } from '../example-data.js';
-import { getEmailQueue } from '../jobs/queues.js';
+import { fileEmails } from '../jobs/queues.js';
+import { AppError } from '../utils/AppError.js';
 import { logger } from '../utils/logger.js';
 import { resolveLogo, type InlineAttachment } from './design/assets.js';
 import { FOOTER_SLOT, renderFooter } from './design/shell.js';
@@ -21,6 +24,11 @@ export type Mail = {
   tag?: string;
   /** Ligne du journal des envois (créée par sendMail si absente). */
   deliveryId?: string;
+  /**
+   * Clé d'unicité pour un envoi en lot repris après une erreur ou un arrêt (ex. `rappel:j7:<session>:<inscrit>`) : un second
+   * appel avec la même clé n'envoie rien.
+   */
+  cle?: string;
   /**
    * critical | business | engagement | marketing — déduite du tag si absente (src/shared/email/policy.ts).
    * Règle : choisir la priorité la plus basse qui reste juste, pour garder le quota aux e-mails qui rapportent.
@@ -61,16 +69,20 @@ const defaultTransport: MailTransport = async (mail) => {
     logger.info({ to: mail.to, subject: mail.subject, tag: mail.tag, ...(env.NODE_ENV === 'development' ? { text: mail.text } : {}) }, 'Email (mode développement, non envoyé)');
     return { id: null };
   }
-  const { data, error } = await resend.emails.send({
-    from: env.EMAIL_FROM,
-    to: mail.to,
-    subject: mail.subject,
-    html: mail.html,
-    text: mail.text,
-    ...(mail.headers && Object.keys(mail.headers).length ? { headers: mail.headers } : {}),
-    ...(mail.attachments?.length ? { attachments: mail.attachments } : {}),
-    ...(mail.tag ? { tags: [{ name: 'type', value: mail.tag.replace(/[^A-Za-z0-9_-]/g, '_') }] } : {}),
-  });
+  const { data, error } = await resend.emails.send(
+    {
+      from: env.EMAIL_FROM,
+      to: mail.to,
+      subject: mail.subject,
+      html: mail.html,
+      text: mail.text,
+      ...(mail.headers && Object.keys(mail.headers).length ? { headers: mail.headers } : {}),
+      ...(mail.attachments?.length ? { attachments: mail.attachments } : {}),
+      ...(mail.tag ? { tags: [{ name: 'type', value: mail.tag.replace(/[^A-Za-z0-9_-]/g, '_') }] } : {}),
+    },
+    // Réponse perdue ou worker arrêté juste après l'envoi : la reprise ne crée pas de second e-mail (Resend, 24 heures)
+    mail.deliveryId ? { idempotencyKey: mail.deliveryId } : {},
+  );
   if (error) throw new ProviderError(error.name, error.message, error.statusCode ?? null);
   return { id: data?.id ?? null };
 };
@@ -182,13 +194,11 @@ export async function deliverMail(input: Mail, attempt = { attempt: 1, maxAttemp
     return { status: 'deferred', deferredUntil: until };
   }
 
+  let providerId: string | null;
   try {
     const { html, attachments } = await resolveLogo(mail.html);
     // Recette : redirection de tous les envois vers EMAIL_REDIRECT_TO (src/shared/email/redirect.ts)
-    const { id } = await transport(redirectMail({ ...mail, html, attachments: [...(mail.attachments ?? []), ...attachments] }));
-    await quota.recordSent(db);
-    if (mail.deliveryId) await recordAttempt(mail.deliveryId, { ok: true, providerId: id });
-    return { status: 'sent', providerId: id };
+    ({ id: providerId } = await transport(redirectMail({ ...mail, html, attachments: [...(mail.attachments ?? []), ...attachments] })));
   } catch (err) {
     const code = err instanceof ProviderError ? err.code : undefined;
     const message = err instanceof Error ? err.message : String(err);
@@ -210,6 +220,11 @@ export async function deliverMail(input: Mail, attempt = { attempt: 1, maxAttemp
     }
     throw err;
   }
+  // L'e-mail est parti : une erreur du journal ou du compteur ne doit pas le faire renvoyer (A09-8). Le journal est corrigé
+  // plus tard d'après le résultat de la tâche (emails.reprise.ts)
+  if (mail.deliveryId) await recordAttempt(mail.deliveryId, { ok: true, providerId }).catch((err: unknown) => logger.error({ err, deliveryId: mail.deliveryId }, 'E-mail envoyé, journal non mis à jour'));
+  await quota.recordSent(db).catch((err: unknown) => logger.error({ err, deliveryId: mail.deliveryId }, 'E-mail envoyé, compteur non mis à jour'));
+  return { status: 'sent', providerId };
 }
 
 /** Nombre de tentatives d'un email en file (doit correspondre à la file BullMQ). */
@@ -218,27 +233,55 @@ export const EMAIL_MAX_ATTEMPTS = 5;
 /** Contenu conservé pour le renvoi depuis l'admin (jamais pour un code à usage unique). */
 const payloadOf = (m: Mail) => (isCodeTag(m.tag) ? null : { subject: m.subject, html: m.html, text: m.text, ...(m.headers && Object.keys(m.headers).length ? { headers: m.headers } : {}) });
 
+/**
+ * Ordre de passage dans la file (A09-6). Une seule file : deux files doubleraient la cadence autorisée par Resend. Pour
+ * BullMQ, une tâche sans priorité passe avant toutes les autres : c'est le cas des e-mails critiques (codes, reçus) et des
+ * tâches déjà en file avant ce changement ; ensuite 2, 3, 4.
+ */
+const RANG: Record<EmailPriority, number | undefined> = { critical: undefined, business: 2, engagement: 3, marketing: 4 };
+
+export function optionsEnvoi(priority: string | undefined, deliveryId?: string): JobsOptions {
+  const rang = RANG[normalizePriority(priority) ?? 'business'];
+  return { ...(deliveryId ? { jobId: deliveryId } : {}), ...(rang ? { priority: rang } : {}) };
+}
+
+/** Identifiant de ligne déduit de la clé d'unicité (forme UUID v8). */
+function idDeCle(cle: string): string {
+  const h = createHash('sha256').update(`wisal:mail:${cle}`).digest('hex');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-8${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
+/** `conserve` : le contenu est en base, l'envoi peut être repris sans l'appelant. `deja` : clé déjà utilisée. */
+type Inscription = { id?: string | undefined; conserve: boolean; deja?: boolean };
+
 /** Inscrit l'e-mail au journal (ou complète la ligne créée par l'appelant). Un échec du journal ne bloque pas l'envoi. */
-async function journal(mail: Mail): Promise<string | undefined> {
+async function journal(mail: Mail): Promise<Inscription> {
   try {
     const { db, emailDeliveries } = await dbModules();
     const common = { priority: mail.priority!, audience: mail.audience!, payload: payloadOf(mail) };
     if (mail.deliveryId) {
       await db.update(emailDeliveries).set(common).where(eq(emailDeliveries.id, mail.deliveryId));
-      return mail.deliveryId;
+      return { id: mail.deliveryId, conserve: common.payload !== null };
     }
     const [row] = await db
       .insert(emailDeliveries)
-      .values({ template: mail.tag ?? 'autre', recipients: [mail.to], subject: journalSubject(mail.subject, mail.tag), maxAttempts: isTest ? 1 : EMAIL_MAX_ATTEMPTS, ...common })
+      .values({ ...(mail.cle ? { id: idDeCle(mail.cle) } : {}), template: mail.tag ?? 'autre', recipients: [mail.to], subject: journalSubject(mail.subject, mail.tag), maxAttempts: isTest ? 1 : EMAIL_MAX_ATTEMPTS, ...common })
+      .onConflictDoNothing()
       .returning({ id: emailDeliveries.id });
-    return row?.id;
+    return row ? { id: row.id, conserve: common.payload !== null } : { conserve: false, deja: true };
   } catch (err) {
+    // Sans journal, l'unicité ne peut pas être vérifiée : l'appelant reprendra son lot plus tard
+    if (mail.cle) throw err;
     logger.error({ err, tag: mail.tag }, 'Journal des envois : ligne non créée');
-    return mail.deliveryId;
+    return { id: mail.deliveryId, conserve: false };
   }
 }
 
-/** Finalise, journalise et met l'e-mail en file (relances automatiques en cas d'échec, reports sans perte). */
+/**
+ * Finalise, journalise et met l'e-mail en file (relances automatiques en cas d'échec, reports sans perte).
+ * Redis indisponible (A09-3) : si le contenu est au journal, l'e-mail partira par le rapprochement (emails.reprise.ts) et
+ * l'appelant continue. Sinon (code à usage unique, jamais conservé), l'erreur est rendue tout de suite à la personne.
+ */
 export async function sendMail(input: Mail): Promise<DeliverResult | void> {
   // Comptes d'exemple (démo client) : adresses fictives @exemple.wisal.ma, jamais d'envoi réel (ni de quota consommé)
   if (isExampleEmail(input.to)) {
@@ -246,8 +289,19 @@ export async function sendMail(input: Mail): Promise<DeliverResult | void> {
     return;
   }
   const mail = await prepareMail(input);
-  const deliveryId = await journal(mail);
+  const { id: deliveryId, conserve, deja } = await journal(mail);
+  if (deja) return;
   const ready = { ...mail, ...(deliveryId ? { deliveryId } : {}) };
   if (isTest) return deliverMail(ready);
-  await getEmailQueue().add('send', ready, deliveryId ? { jobId: deliveryId } : {});
+  try {
+    await fileEmails.ajouter('send', ready, optionsEnvoi(ready.priority, deliveryId));
+  } catch (err) {
+    if (conserve) {
+      logger.error({ err, deliveryId, tag: mail.tag }, 'E-mail non mis en file : sera repris depuis le journal');
+      return;
+    }
+    if (deliveryId) await recordAttempt(deliveryId, { ok: false, error: 'File des e-mails indisponible : non envoyé', final: true }).catch((e: unknown) => logger.error({ err: e }, 'Journal des envois non mis à jour'));
+    logger.error({ err, deliveryId, tag: mail.tag }, 'E-mail non envoyé : file indisponible');
+    throw new AppError(503, 'SERVICE_UNAVAILABLE', 'Service momentanément indisponible. Réessayez dans quelques instants.');
+  }
 }
