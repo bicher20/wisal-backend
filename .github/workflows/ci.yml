@@ -25,6 +25,7 @@ jobs:
     # Runner auto-hébergé (wisal-deploy : scripts/installer-runner-github.sh) si la variable de dépôt RUNNER vaut « self-hosted » ;
     # sinon machines GitHub. Une PR venant d'un fork ne tourne jamais sur le serveur.
     runs-on: ${{ vars.RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","wisal"]') || 'ubuntu-latest' }}
+    timeout-minutes: 40
     services:
       postgres:
         # PostGIS : même PostgreSQL 16 et même base Alpine que l'ancienne image (voir docs/rubriques/postgis.md)
@@ -78,7 +79,17 @@ jobs:
       - name: ffmpeg et qpdf (vidéos de la médiathèque, PDF ; présents aussi dans l'image Docker) + pdftotext (tests de lisibilité)
         # Sur le runner auto-hébergé (sans sudo), ces outils sont préinstallés par installer-runner-github.sh
         if: runner.environment == 'github-hosted'
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg qpdf poppler-utils
+        # Un miroir de paquets lent a bloqué cette étape près de 30 minutes (23/12/2026) : délai par essai, trois essais
+        timeout-minutes: 15
+        run: |
+          for essai in 1 2 3; do
+            if sudo timeout -k 10 90 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o DPkg::Lock::Timeout=30 update -q \
+              && sudo timeout -k 10 140 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o DPkg::Lock::Timeout=30 install -y -q --no-install-recommends ffmpeg qpdf poppler-utils; then exit 0; fi
+            echo "::warning::Installation des paquets système : essai $essai en échec"
+            sudo dpkg --configure -a || true
+          done
+          echo "::error::ffmpeg, qpdf ou poppler-utils n'ont pas pu être installés après trois essais"
+          exit 1
       - name: Tests
         run: npm test
         env:
