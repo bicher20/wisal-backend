@@ -3,11 +3,11 @@ import { once } from 'node:events';
 import { statfs } from 'node:fs/promises';
 import { pipeline, type Readable } from 'node:stream';
 import { createBrotliDecompress } from 'node:zlib';
-import { and, count, desc, eq, gte, inArray, sql } from 'drizzle-orm';
+import { and, count, desc, eq, gte, inArray, sql, type SQL } from 'drizzle-orm';
 import { fileTypeFromBuffer } from 'file-type';
 import { env } from '../../config/env.js';
 import type { Db, DbOrTx } from '../../db/client.js';
-import { documentAccessLogs, documents } from '../../db/schema.js';
+import { documentAccessLogs, documents, users } from '../../db/schema.js';
 import { storage } from '../../shared/storage/storage.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { safeEqual } from '../../shared/utils/crypto.js';
@@ -77,8 +77,11 @@ function tooLarge(kind: DocumentLimit, maxBytes: number): AppError {
 
 /** Pièces par dossier. Laboratoires : limite propre au bon ; CV : remplacé à chaque envoi. */
 const PIECES_MAX: Readonly<Record<string, number>> = { lead: 30, data_room: 30, project_request: 30, project_quote: 30 };
-/** Envois d'un même compte, comptés en base : la limite tient aussi quand Redis est arrêté. */
-export const QUOTA_COMPTE = { parHeure: 100, octetsParJour: 2 * 1024 ** 3 };
+/**
+ * Envois d'un même compte client, comptés en base : la limite tient aussi quand Redis est arrêté. L'équipe Wisal, qui dépose
+ * pour plusieurs clients, n'a pas de quota. 5 Go : cent empreintes 3D de 50 Mo dans la journée.
+ */
+export const QUOTA_COMPTE = { parHeure: 100, octetsParJour: 5 * 1024 ** 3 };
 /** En dessous de cet espace libre, plus aucun document n'est accepté : PostgreSQL peut partager le même disque. */
 const ESPACE_LIBRE_MIN = 1024 ** 3;
 
@@ -88,15 +91,16 @@ async function verifierQuantites(db: DbOrTx, input: { contextType: string; conte
     const [r] = await db.select({ n: count() }).from(documents).where(and(eq(documents.contextType, input.contextType), eq(documents.contextId, input.contextId)));
     if ((r?.n ?? 0) >= max) throw AppError.badRequest('TOO_MANY_FILES', fmt('{max} pièces maximum par dossier. Regroupez plusieurs pages dans un seul PDF.', { max }));
   }
+  const [u] = await db.select({ kind: users.kind }).from(users).where(eq(users.id, input.uploadedById));
+  if (u?.kind === 'staff') return;
   const heure = new Date(Date.now() - 3600_000);
   const jour = new Date(Date.now() - 24 * 3600_000);
   const [q] = await db
     .select({ heure: sql<number>`count(*) filter (where ${gte(documents.createdAt, heure)})::int`, octets: sql<number>`coalesce(sum(coalesce(${documents.originalBytes}, ${documents.sizeBytes})), 0)::float8` })
     .from(documents)
     .where(and(eq(documents.uploadedById, input.uploadedById), gte(documents.createdAt, jour)));
-  if ((q?.heure ?? 0) >= QUOTA_COMPTE.parHeure || (q?.octets ?? 0) + input.buffer.length > QUOTA_COMPTE.octetsParJour) {
-    throw AppError.tooMany('Vous avez envoyé beaucoup de fichiers en peu de temps. Réessayez plus tard.');
-  }
+  if ((q?.heure ?? 0) >= QUOTA_COMPTE.parHeure) throw AppError.tooMany('Vous avez envoyé beaucoup de fichiers en peu de temps. Réessayez dans une heure.');
+  if ((q?.octets ?? 0) + input.buffer.length > QUOTA_COMPTE.octetsParJour) throw AppError.tooMany('Vous avez atteint le volume de fichiers autorisé sur 24 heures. Réessayez demain, ou contactez l’équipe Wisal.');
 }
 
 /** Espace libre et total du disque des fichiers ; null si le système ne le donne pas. */
@@ -236,49 +240,57 @@ export async function getDocument(db: Db, id: string) {
 
 /** Consultations recopiées par document dans le journal d'audit (le total est toujours exact). */
 const CONSULTATIONS_MAX = 500;
+/** Dossiers dont les noms de pièces désignent souvent une personne (« CIN Prénom Nom.pdf ») : nom jamais recopié. */
+const NOM_CONFIDENTIEL = new Set(['lead', 'data_room', 'lab_order', 'career_cv', 'career_application']);
 
 /**
  * Garde la preuve des consultations avant de supprimer des documents (A11-14) : le journal des téléchargements disparaît
- * avec la ligne du document. Le nom d'un CV n'est pas recopié : il contient souvent celui du candidat.
+ * avec la ligne du document. Réduite au nécessaire : qui (compte) et quand, sans adresse IP ni empreinte du fichier. Gardée
+ * le temps du journal d'audit (réglage `audit.retentionMonths`, 60 mois par défaut), puis effacée avec lui.
  */
-export async function journaliserRetrait(tx: DbOrTx, docs: (typeof documents.$inferSelect)[], par: { actorId?: string | null | undefined; ip?: string | undefined } = {}): Promise<void> {
+async function journaliserRetrait(tx: DbOrTx, docs: (typeof documents.$inferSelect)[], actorId: string | null): Promise<void> {
   for (const d of docs) {
     const rows = await tx
-      .select({ userId: documentAccessLogs.userId, ip: documentAccessLogs.ip, le: documentAccessLogs.createdAt, total: sql<number>`count(*) over ()::int` })
+      .select({ userId: documentAccessLogs.userId, le: documentAccessLogs.createdAt, total: sql<number>`count(*) over ()::int` })
       .from(documentAccessLogs)
       .where(eq(documentAccessLogs.documentId, d.id))
       .orderBy(desc(documentAccessLogs.createdAt))
       .limit(CONSULTATIONS_MAX);
     await audit(tx, {
-      actorId: par.actorId ?? null,
+      actorId,
       action: 'document.deleted',
       targetType: 'document',
       targetId: d.id,
       meta: {
         contextType: d.contextType,
         contextId: d.contextId,
-        ...(d.contextType.startsWith('career_') ? {} : { filename: d.filename }),
-        sha256: d.sha256,
+        ...(NOM_CONFIDENTIEL.has(d.contextType) ? {} : { filename: d.filename }),
         uploadedById: d.uploadedById,
         uploadedAt: d.createdAt,
         nbConsultations: rows[0]?.total ?? 0,
         consultations: rows.map(({ total: _t, ...r }) => r),
       },
-      ip: par.ip,
     });
   }
 }
 
-/** Retire un document. `par` : qui le retire (journal d'audit) ; absent, le journal ne nomme personne. */
-export async function deleteDocument(db: Db, id: string, par: { actorId?: string | undefined; ip?: string | undefined } = {}) {
-  const doc = await db.transaction(async (tx) => {
-    const [d] = await tx.select().from(documents).where(eq(documents.id, id)).for('update');
-    if (!d) return null;
-    await journaliserRetrait(tx, [d], par);
-    await tx.delete(documents).where(eq(documents.id, id));
-    return d;
-  });
-  if (doc) await releaseDocumentFiles(db, [doc.storageKey]);
+/**
+ * Supprime les lignes de documents choisies, après avoir gardé la preuve de leurs consultations. Seul chemin de suppression
+ * des documents (A11-14, E11). `actorId` : qui les retire, null pour une purge automatique. Les fichiers s'effacent ensuite,
+ * hors transaction, avec `releaseDocumentFiles`.
+ */
+export async function supprimerDocuments(tx: DbOrTx, where: SQL | undefined, actorId: string | null): Promise<(typeof documents.$inferSelect)[]> {
+  const docs = await tx.select().from(documents).where(where).for('update');
+  if (!docs.length) return [];
+  await journaliserRetrait(tx, docs, actorId);
+  await tx.delete(documents).where(inArray(documents.id, docs.map((d) => d.id)));
+  return docs;
+}
+
+/** Retire un document. `actorId` : qui le retire (journal d'audit) ; absent, le journal ne nomme personne. */
+export async function deleteDocument(db: Db, id: string, par: { actorId?: string | undefined } = {}) {
+  const docs = await db.transaction((tx) => supprimerDocuments(tx, eq(documents.id, id), par.actorId ?? null));
+  await releaseDocumentFiles(db, docs.map((d) => d.storageKey));
 }
 
 /**

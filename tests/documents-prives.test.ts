@@ -251,7 +251,7 @@ describe('retrait et fichiers partagés (A11-14, A11-16)', () => {
     await docs.logAccess(db, d.id, c.id, '10.1.2.3');
     await docs.deleteDocument(db, d.id, { actorId: c.id });
     const [a] = await db.select().from(auditLogs).where(and(eq(auditLogs.action, 'document.deleted'), eq(auditLogs.targetId, d.id)));
-    expect(a).toMatchObject({ actorId: c.id, meta: { filename: 'bilan.png', uploadedById: c.id, nbConsultations: 1, consultations: [{ userId: c.id, ip: '10.1.2.3' }] } });
+    expect(a).toMatchObject({ actorId: c.id, meta: { uploadedById: c.id, nbConsultations: 1, consultations: [{ userId: c.id }] } });
     expect(await storage.exists('private', d.storageKey)).toBe(false);
   });
 

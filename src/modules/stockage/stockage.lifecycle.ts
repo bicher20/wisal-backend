@@ -18,7 +18,7 @@ import { candidateProfiles, documents, jobApplications } from '../../db/schema.j
 import { storage } from '../../shared/storage/storage.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
-import { journaliserRetrait, pourFichiersLibres, releaseDocumentFiles } from '../documents/documents.service.js';
+import { pourFichiersLibres, releaseDocumentFiles, supprimerDocuments } from '../documents/documents.service.js';
 import { cleanupUnused } from '../mediatheque/mediatheque.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { referencedUuids } from './references.js';
@@ -51,10 +51,7 @@ export async function orphanDocuments(db: Db, opts: { graceDays: number; now: Da
 /** Supprime des documents (lignes) et met leurs fichiers en quarantaine (avec la ligne en JSON, pour restauration). */
 export async function discardDocuments(db: Db, rows: DocRow[], opts: { root: string; day: string; quarantine: boolean }) {
   if (!rows.length) return { count: 0, bytes: 0 };
-  await db.transaction(async (tx) => {
-    await journaliserRetrait(tx, rows);
-    await tx.delete(documents).where(inArray(documents.id, rows.map((r) => r.id)));
-  });
+  await db.transaction((tx) => supprimerDocuments(tx, inArray(documents.id, rows.map((r) => r.id)), null));
   const quarantaine = path.join(opts.root, QUARANTINE_DIR, opts.day);
   if (opts.quarantine) {
     await mkdir(path.join(quarantaine, 'documents'), { recursive: true });
@@ -88,11 +85,8 @@ export async function expireApplications(db: Db, months: number, now: Date) {
   const inProfile = (await db.select({ id: candidateProfiles.cvDocumentId }).from(candidateProfiles).where(inArray(candidateProfiles.cvDocumentId, cvIds))).map((r) => r.id!);
   const inApps = (await db.select({ id: jobApplications.cvDocumentId }).from(jobApplications).where(inArray(jobApplications.cvDocumentId, cvIds))).map((r) => r.id);
   const keep = [...new Set([...inProfile, ...inApps])];
-  const docs = await db
-    .delete(documents)
-    .where(and(inArray(documents.id, cvIds), keep.length ? notInArray(documents.id, keep) : undefined))
-    .returning({ key: documents.storageKey });
-  await releaseDocumentFiles(db, docs.map((d) => d.key));
+  const docs = await db.transaction((tx) => supprimerDocuments(tx, and(inArray(documents.id, cvIds), keep.length ? notInArray(documents.id, keep) : undefined), null));
+  await releaseDocumentFiles(db, docs.map((d) => d.storageKey));
   await audit(db, { actorId: null, action: 'career.applications_expired', targetType: 'career', meta: { applications: gone.length, documents: docs.length, months } });
   return { applications: gone.length, documents: docs.length };
 }

@@ -211,7 +211,7 @@ transferRouter.delete('/my-listings/:id/documents/:docId', requireAuth, validate
   const l = await loadEditable(String(req.params.id), req.auth!.userId);
   const doc = await getDocument(db, String(req.params.docId));
   if (doc.contextType !== 'data_room' || doc.contextId !== l.id) throw AppError.notFound();
-  await deleteDocument(db, doc.id);
+  await deleteDocument(db, doc.id, { actorId: req.auth!.userId });
   res.status(204).end();
 });
 

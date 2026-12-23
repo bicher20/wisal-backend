@@ -19,7 +19,8 @@ import { documents, labProfilePhotos, listingPhotos, mediaAssets, productPhotos,
 import { LocalStorageDriver } from '../../shared/storage/storage.js';
 import { logger } from '../../shared/utils/logger.js';
 import { stripWebpMetadata } from '../../shared/utils/metadonnees-image.js';
-import { optimizeDocument } from '../documents/optimize.js';
+import { pourFichiersLibres, verrouillerFichier } from '../documents/documents.service.js';
+import { optimizeDocument, type Optimized } from '../documents/optimize.js';
 import { getSetting } from '../settings/settings.service.js';
 import { encodeVariants, putImage, variantFileKeys } from '../uploads/images.js';
 
@@ -74,6 +75,9 @@ export async function reprise(db: Db, opts: { root: string; apply: boolean }): P
     documents: { scanned: 0, optimized: 0, deduplicated: 0, bytesBefore: 0, bytesAfter: 0 },
     changes: 0,
   };
+
+  /** Efface les fichiers que plus aucun document ne cite, sous le verrou de chacun (A11-16) : l'API peut être en marche. */
+  const effacerLibres = (keys: string[]) => pourFichiersLibres(db, keys, (k) => storage.delete('private', k));
 
   // ---------------------------------------------------------------- Photos publiques
   const pub = path.join(opts.root, 'public');
@@ -138,7 +142,14 @@ export async function reprise(db: Db, opts: { root: string; apply: boolean }): P
     for await (const c of await storage.get('private', d.storageKey)) chunks.push(c as Buffer);
     const original = Buffer.concat(chunks);
     const ext = d.storageKey.split('.').pop()!;
-    const opt = await optimizeDocument(original, ext, docOpts);
+    let opt: Optimized;
+    try {
+      opt = await optimizeDocument(original, ext, docOpts);
+    } catch (err) {
+      logger.warn({ err, documentId: d.id }, 'Reprise : image illisible, laissée telle quelle');
+      rep.documents.bytesAfter += original.length;
+      continue;
+    }
     rep.documents.bytesAfter += opt.data.length;
     if (opt.changed) rep.documents.optimized++;
     rep.changes++; // ligne marquée traitée (stored_bytes renseigné), même sans gain
@@ -157,7 +168,8 @@ export async function reprise(db: Db, opts: { root: string; apply: boolean }): P
       .update(documents)
       .set({ storageKey: newKey, encoding: opt.encoding, storedBytes: opt.data.length, originalBytes: original.length, sizeBytes: opt.encoding === 'br' ? original.length : opt.data.length })
       .where(eq(documents.storageKey, d.storageKey));
-    await storage.delete('private', d.storageKey);
+    // Sous le verrou du fichier : gardé si un envoi identique vient de s'y rattacher, ou si la ligne a disparu entre-temps
+    await effacerLibres([d.storageKey, newKey]);
   }
 
   // ---------------------------------------------------------------- Doublons : même fichier stocké plusieurs fois
@@ -174,15 +186,20 @@ export async function reprise(db: Db, opts: { root: string; apply: boolean }): P
       rep.changes += drop.length;
       if (!opts.apply) continue;
       const [ref] = await db.select().from(documents).where(eq(documents.storageKey, keep)).limit(1);
+      if (!ref) continue;
       for (const k of drop) {
         const [old] = await db.select({ b: documents.storedBytes }).from(documents).where(eq(documents.storageKey, k)).limit(1);
         rep.documents.bytesAfter -= old?.b ?? 0;
-        await db
-          .update(documents)
-          .set({ storageKey: keep, encoding: ref!.encoding, storedBytes: ref!.storedBytes, sizeBytes: ref!.sizeBytes })
-          .where(and(eq(documents.storageKey, k), eq(documents.sha256, g.sha256)));
+        await db.transaction(async (tx) => {
+          await verrouillerFichier(tx, keep);
+          if (!(await storage.exists('private', keep))) return; // fichier commun effacé entre-temps : la copie reste
+          await tx
+            .update(documents)
+            .set({ storageKey: keep, encoding: ref.encoding, storedBytes: ref.storedBytes, sizeBytes: ref.sizeBytes })
+            .where(and(eq(documents.storageKey, k), eq(documents.sha256, g.sha256)));
+        });
       }
-      for (const k of drop) await storage.delete('private', k);
+      await effacerLibres(drop);
     }
   }
   return rep;
