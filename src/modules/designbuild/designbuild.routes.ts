@@ -61,8 +61,8 @@ prosRouter.post('/me/profiles/:id/photos', requireAuth, validate({ params: idPar
   const files = (req.files as Express.Multer.File[] | undefined) ?? [];
   if (files.length === 0) throw AppError.badRequest('NO_FILE', 'Aucune photo reçue.');
   const captions = ([] as string[]).concat((req.body?.captions as string | string[] | undefined) ?? []);
-  const items = await svc.addProPhotos(db, req.auth!.userId, String(req.params.id), files.map((f, i) => ({ buffer: f.buffer, caption: captions[i]?.slice(0, 160) || undefined })));
-  res.status(201).json({ items });
+  const added = await svc.addProPhotos(db, req.auth!.userId, String(req.params.id), files.map((f, i) => ({ buffer: f.buffer, caption: captions[i]?.slice(0, 160) || undefined })));
+  res.status(201).json(added); // { items, status } : « pending » si la fiche publiée repart en vérification
 });
 prosRouter.delete('/me/profiles/:id/photos/:photoId', requireAuth, validate({ params: z.object({ id: z.uuid(), photoId: z.uuid() }) }), async (req, res) => {
   await svc.deleteProPhoto(db, req.auth!.userId, String(req.params.id), String(req.params.photoId));

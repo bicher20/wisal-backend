@@ -1189,6 +1189,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   structure n'a aucun compte actif ne reçoit plus de demande.
 - **Demande de projet sans compte** (A04-3). Le professionnel ne voit que les coordonnées saisies, même si l'adresse est celle d'un compte.
 - **Projet annulé par le praticien** (A04-11). Les professionnels sollicités (sauf ceux qui ont décliné) et le commercial sont prévenus ; événement au CRM.
+- **Photos d'une fiche professionnelle** (A04-5). Une photo ajoutée à une fiche publiée la renvoie en vérification ; la réponse porte `status`, et la
+  liste de modération porte `photos`.
 
 ## Liens et ressources du projet
 

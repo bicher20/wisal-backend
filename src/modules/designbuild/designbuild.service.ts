@@ -230,6 +230,9 @@ export async function createProfile(db: Db, userId: string, input: ProfileInput)
   });
 }
 
+/** Une fiche publiée modifiée (texte ou photo) repasse en modération : le contenu public doit avoir été relu. */
+const afterChange = (status: Profile['status']) => (status === 'published' || status === 'rejected' ? 'pending' : status);
+
 export async function updateProfile(db: Db, userId: string, profileId: string, data: Record<string, unknown>) {
   const p = await profileForMember(db, userId, profileId, true);
   const rubrics = (data.rubrics as Rubric[] | undefined) ?? (p.rubrics as Rubric[]);
@@ -238,8 +241,7 @@ export async function updateProfile(db: Db, userId: string, profileId: string, d
   const min = data.priceMinMad === undefined ? p.priceMinMad : (data.priceMinMad as number | null);
   const max = data.priceMaxMad === undefined ? p.priceMaxMad : (data.priceMaxMad as number | null);
   if (min !== null && max !== null && min > max) throw AppError.badRequest('INVALID_PRICE', 'Le prix maximum doit être supérieur au minimum.');
-  // Une fiche publiée modifiée repasse en modération (le contenu public doit avoir été relu)
-  const status = p.status === 'published' || p.status === 'rejected' ? 'pending' : p.status;
+  const status = afterChange(p.status);
   const [updated] = await db
     .update(proProfiles)
     .set({ ...data, status, submittedAt: status === 'pending' ? new Date() : p.submittedAt })
@@ -263,15 +265,20 @@ export async function addProPhotos(db: Db, userId: string, profileId: string, fi
   if (n + files.length > MAX_PORTFOLIO_PHOTOS) throw AppError.badRequest('TOO_MANY_PHOTOS', fmt('{max} photos maximum.', { max: MAX_PORTFOLIO_PHOTOS }));
   const imgOpts = await imageOptions();
   const processed = await Promise.all(files.map((f) => processImage(f.buffer, imgOpts)));
-  const rows = [];
+  const rows: (typeof proPhotos.$inferInsert)[] = [];
   for (const [i, img] of processed.entries()) {
     const key = `pros/${p.id}/${randomUUID()}`;
     await storage.put('public', `${key}-lg.webp`, img.large, 'image/webp');
     await storage.put('public', `${key}-sm.webp`, img.small, 'image/webp');
     rows.push({ profileId: p.id, caption: files[i]!.caption ?? null, storageKey: key, width: img.width, height: img.height, position: n + i });
   }
-  const inserted = await db.insert(proPhotos).values(rows).returning();
-  return inserted.map((r) => ({ id: r.id, caption: r.caption, ...photoUrls(r.storageKey), width: r.width, height: r.height }));
+  const { inserted, status } = await db.transaction(async (tx) => {
+    const [now] = await tx.select({ status: proProfiles.status }).from(proProfiles).where(eq(proProfiles.id, p.id)).for('update');
+    const status = afterChange(now!.status);
+    if (status !== now!.status) await tx.update(proProfiles).set({ status, submittedAt: new Date() }).where(eq(proProfiles.id, p.id));
+    return { inserted: await tx.insert(proPhotos).values(rows).returning(), status };
+  });
+  return { items: inserted.map((r) => ({ id: r.id, caption: r.caption, ...photoUrls(r.storageKey), width: r.width, height: r.height })), status };
 }
 
 export async function deleteProPhoto(db: Db, userId: string, profileId: string, photoId: string) {
@@ -740,7 +747,8 @@ export async function adminListProfiles(db: Db, status: string | undefined, page
     .limit(perPage)
     .offset((page - 1) * perPage);
   const [{ total }] = (await db.select({ total: count() }).from(proProfiles).where(cond)) as [{ total: number }];
-  return { items: rows.map((r) => ({ ...r.p, organizationName: r.name, verified: r.verificationStatus === 'approved' })), total, page, perPage };
+  const photos = await photosFor(db, rows.map((r) => r.p.id));
+  return { items: rows.map((r) => ({ ...r.p, organizationName: r.name, verified: r.verificationStatus === 'approved', photos: photos.get(r.p.id) ?? [] })), total, page, perPage };
 }
 
 export async function moderateProfile(db: Db, staffId: string, profileId: string, decision: 'approve' | 'reject' | 'suspend', reason?: string) {
