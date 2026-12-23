@@ -604,13 +604,26 @@ export async function checkSla(db: Db, leadId: string): Promise<boolean> {
     return lead;
   });
   if (!escalated) return false;
+  // Le lead est déjà marqué « escaladé » : la reprise de la tâche ne le renotifierait pas, l'essai est donc répété ici (A09-7)
+  for (let essai = 1; ; essai++) {
+    try {
+      await alertOverdue(db, escalated);
+      return true;
+    } catch (err) {
+      if (essai >= 3) throw err;
+      logger.warn({ err, leadId: escalated.id, essai }, 'Alerte de délai dépassé : nouvel essai');
+      await new Promise((r) => setTimeout(r, essai * 1000));
+    }
+  }
+}
+
+async function alertOverdue(db: Db, escalated: Lead) {
   await notifyTeam(db, 'overdue_callback', {
     ...(await teamText(db, 'equipe.lead_delai', { reference: escalated.reference, rubrique: RUBRIC_LABELS[escalated.rubric] })),
     link: `/crm/leads/${escalated.id}`,
     payload: { leadId: escalated.id, reference: escalated.reference, rubric: escalated.rubric },
     email: { ...(await leadEscalationEmail(db, { reference: escalated.reference, leadId: escalated.id, rubric: escalated.rubric })), tag: 'lead_sla' },
   });
-  return true;
 }
 
 /** Étape où revient un lead relancé : « Contacté », ou à défaut la première étape ouverte active. */
