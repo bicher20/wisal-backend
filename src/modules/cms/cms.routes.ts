@@ -9,7 +9,7 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { check, PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { RUBRICS } from '../leads/leads.schema.js';
 import { MAX_IMAGE_BYTES } from '../uploads/images.js';
-import { blockSchema, createPageSchema, LOCALES, MENU_KEYS, type Locale, emailTemplateInputSchema, menuSchema, publishSchema, updatePageSchema } from './cms.schema.js';
+import { blockSchema, createPageSchema, LOCALES, MENU_KEYS, type Locale, emailTemplateInputSchema, menuSchema, publishDraftSchema, publishSchema, updatePageSchema } from './cms.schema.js';
 import * as svc from './cms.service.js';
 import { EMAIL_KEYS } from '../emails/emails.catalog.js';
 import { adminTemplates, resetTemplate, saveTemplate } from '../emails/emails.templates.js';
@@ -70,7 +70,8 @@ adminCmsRouter.post('/pages', validate({ body: createPageSchema }), async (req, 
   res.status(201).json(await svc.createPage(db, req.body, req.auth!.userId));
 });
 adminCmsRouter.patch('/pages/:id', validate({ params: idParams, body: updatePageSchema }), async (req, res) => {
-  res.json(await svc.updatePage(db, String(req.params.id), req.body, req.auth!.userId));
+  const { base, ...data } = req.body as z.output<typeof updatePageSchema>;
+  res.json(await svc.updatePage(db, String(req.params.id), data, req.auth!.userId, base));
 });
 adminCmsRouter.post('/pages/:id/publication', validate({ params: idParams, body: publishSchema }), async (req, res) => {
   res.json(await svc.setPublication(db, String(req.params.id), req.body.action, req.body.publishAt, req.auth!.userId));
@@ -89,10 +90,11 @@ adminCmsRouter.post(
 
 /** Brouillon : enregistré sans toucher au site, publié d'un clic, abandonnable ; aperçu avec la session du rédacteur. */
 adminCmsRouter.put('/pages/:id/draft', validate({ params: idParams, body: updatePageSchema }), async (req, res) => {
-  res.json(await svc.saveDraft(db, String(req.params.id), req.body, req.auth!.userId));
+  const { base, ...data } = req.body as z.output<typeof updatePageSchema>;
+  res.json(await svc.saveDraft(db, String(req.params.id), data, req.auth!.userId, base));
 });
-adminCmsRouter.post('/pages/:id/draft/publish', validate({ params: idParams }), async (req, res) => {
-  res.json(await svc.publishDraft(db, String(req.params.id), req.auth!.userId));
+adminCmsRouter.post('/pages/:id/draft/publish', validate({ params: idParams, body: publishDraftSchema }), async (req, res) => {
+  res.json(await svc.publishDraft(db, String(req.params.id), req.auth!.userId, (req.body as z.output<typeof publishDraftSchema>).base));
 });
 adminCmsRouter.delete('/pages/:id/draft', validate({ params: idParams }), async (req, res) => {
   res.json(await svc.discardDraft(db, String(req.params.id), req.auth!.userId));
