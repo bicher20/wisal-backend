@@ -5,12 +5,13 @@
  */
 import request from 'supertest';
 import { eq, sql } from 'drizzle-orm';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../src/db/client.js';
-import { creditPackOrders, creditTransactions, payments, staffNotifications, supplyOrders, supplyPromoCodes, supplyVariants, users } from '../src/db/schema.js';
+import { auditLogs, creditPackOrders, creditTransactions, payments, staffNotifications, supplyOrders, supplyPromoCodes, supplyVariants, users } from '../src/db/schema.js';
 import { computeHash } from '../src/modules/payments/cmi.js';
 import { expireAbandonedPayments } from '../src/modules/payments/payments.service.js';
 import { setSetting } from '../src/modules/settings/settings.service.js';
+import { redis } from '../src/shared/jobs/redis.js';
 import { agent, app, registeredAgent, resetDb, staffAgent, verrouTenu } from './helpers.js';
 
 const STORE_KEY = 'CLE_MAGASIN_TEST';
@@ -21,6 +22,8 @@ beforeEach(async () => {
     sql`truncate table payment_events, payments, credit_pack_orders, supply_promo_usages, supply_order_events, supply_order_items, supply_orders, supply_cart_items, supply_carts, supply_price_tiers, supply_variants, supply_products, supply_promo_codes, supply_shipping_cities restart identity cascade`,
   );
 });
+
+afterEach(() => vi.restoreAllMocks());
 
 type Staff = Awaited<ReturnType<typeof staffAgent>>;
 const EMAIL = 'salma@example.ma';
@@ -60,6 +63,7 @@ async function cardOrder(variantId: string, over: Record<string, unknown> = {}) 
   expect(res.status).toBe(201);
   return { code: res.body.order.code as string, reference: res.body.payment.reference as string, amount: (res.body.order.totalCents / 100).toFixed(2) };
 }
+const refundAlerts = async (reference: string) => (await db.select().from(staffNotifications)).filter((n) => n.title.includes(reference));
 const orderOf = async (code: string) => (await db.select().from(supplyOrders).where(eq(supplyOrders.code, code)))[0]!;
 const paymentOf = async (reference: string) => (await db.select().from(payments).where(eq(payments.reference, reference)))[0]!;
 
@@ -171,20 +175,20 @@ describe('Commande carte : concurrence réelle', () => {
     }
   });
 
-  it('rappel bancaire contre annulation : soit payée et capturée, soit annulée et non capturée', async () => {
+  it('rappel bancaire contre annulation : capturée, elle est signalée à rembourser ; sinon elle n’est pas débitée', async () => {
     const s = await shop(await staffAgent('karim@wisal.ma', 'sales'));
     const v = await visitor();
     for (let i = 0; i < 8; i++) {
       const o = await cardOrder(s.m);
-      const [cb, cancel] = await Promise.all(i % 2 ? [approve(o.reference, o.amount), v.cancel(o.code)] : [approve(o.reference, o.amount), v.cancel(o.code)].reverse()).then((r) => (i % 2 ? r : r.reverse()));
-      const [order, p] = [await orderOf(o.code), await paymentOf(o.reference)];
-      if (cb!.text === POSTAUTH) {
-        expect(cancel!.body.code).toBe('CANNOT_CANCEL');
-        expect([order.status, order.paymentState, p.status]).toEqual(['confirmed', 'paid', 'paid']);
-      } else {
-        expect(cancel!.status).toBe(200);
-        expect([order.status, p.status]).toEqual(['cancelled', 'cancelled']);
-      }
+      // Départ alterné : la banque d'abord, puis le client d'abord
+      let cb, cancel;
+      if (i % 2) [cb, cancel] = await Promise.all([approve(o.reference, o.amount), v.cancel(o.code)]);
+      else [cancel, cb] = await Promise.all([v.cancel(o.code), approve(o.reference, o.amount)]);
+      expect(cancel.status).toBe(200);
+      const captured = cb.text === POSTAUTH;
+      expect(await orderOf(o.code)).toMatchObject({ status: 'cancelled', paymentState: captured ? 'paid' : 'failed', stockReleased: true });
+      expect((await paymentOf(o.reference)).status).toBe(captured ? 'paid' : 'cancelled');
+      expect(await refundAlerts(o.reference)).toHaveLength(captured ? 1 : 0);
     }
   });
 
@@ -302,6 +306,96 @@ describe('Commande : stock, panier, codes promo', () => {
   });
 });
 
+describe('Annulation et remboursement avant ou après expédition (A02-6)', () => {
+  it('avant expédition : le client annule sa commande payée ; stock rendu, remboursement signalé dans la même transaction', async () => {
+    const s = await shop(await staffAgent('karim@wisal.ma', 'sales'));
+    const g = await agent();
+    const o = await cardOrder(s.m);
+    await approve(o.reference, o.amount);
+    expect((await g.get(`/api/supply/orders/${o.code}?email=${EMAIL}`)).body.canCancel).toBe(true);
+    // Alerte impossible à écrire : rien n'est annulé
+    await db.execute(sql`create or replace function test_refus() returns trigger language plpgsql as $$ begin raise exception 'panne simulée'; end $$`);
+    await db.execute(sql`create trigger test_refus before insert on staff_notifications for each row execute function test_refus()`);
+    try {
+      expect((await g.post(`/api/supply/orders/${o.code}/cancel`, { email: EMAIL })).status).toBe(500);
+    } finally {
+      await db.execute(sql`drop trigger test_refus on staff_notifications`);
+    }
+    expect(await orderOf(o.code)).toMatchObject({ status: 'confirmed', stockReleased: false });
+    const res = await g.post(`/api/supply/orders/${o.code}/cancel`, { email: EMAIL });
+    expect(res.body).toMatchObject({ status: 'cancelled', paymentState: 'paid', canCancel: false });
+    expect(await stockOf(s.m)).toBe(20);
+    expect(await refundAlerts(o.reference)).toHaveLength(1);
+    expect((await g.post(`/api/supply/orders/${o.code}/cancel`, { email: EMAIL })).body.code).toBe('CANNOT_CANCEL');
+    expect(await stockOf(s.m)).toBe(20);
+  });
+
+  it('après expédition : le remboursement ne change ni le statut ni le stock ; l’équipe remet en stock une seule fois', async () => {
+    const sales = await staffAgent('karim@wisal.ma', 'sales');
+    const boss = await staffAgent('sara@wisal.ma', 'super_admin');
+    const editor = await staffAgent('lina@wisal.ma', 'editor');
+    const s = await shop(sales);
+    await sales.post('/api/admin/supply/promos', { code: 'UNIQUE', kind: 'fixed', value: 1000, maxUses: 1 }).expect(201);
+    const o = await cardOrder(s.m, { promoCode: 'UNIQUE' });
+    await approve(o.reference, o.amount);
+    const restock = (who: Staff) => who.post(`/api/admin/supply/orders/${o.code}/restock`, { note: 'Retour contrôlé' }).then((r) => r);
+    expect((await restock(sales)).body.code).toBe('NOT_SHIPPED');
+    await sales.post(`/api/admin/supply/orders/${o.code}/status`, { status: 'shipped' }).expect(200);
+    const v = await visitor();
+    expect((await v.cancel(o.code)).body.code).toBe('CANNOT_CANCEL');
+    await boss.post(`/api/admin/payments/${(await paymentOf(o.reference)).id}/refund`, { note: 'Retour accepté' }).expect(200);
+    expect(await orderOf(o.code)).toMatchObject({ status: 'shipped', paymentState: 'refunded', stockReleased: false });
+    expect(await stockOf(s.m)).toBe(18);
+    await sales.post(`/api/admin/supply/orders/${o.code}/status`, { status: 'delivered' }).expect(200);
+    expect((await sales.get(`/api/admin/supply/orders/${o.code}`)).body.canRestock).toBe(true);
+
+    expect((await restock(editor)).status).toBe(403);
+    const both = await Promise.all([restock(sales), restock(sales)]);
+    expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(both.find((r) => r.status === 409)!.body.code).toBe('ALREADY_RESTOCKED');
+    expect(both.find((r) => r.status === 200)!.body).toMatchObject({ status: 'delivered', paymentState: 'refunded', canRestock: false });
+    expect(await stockOf(s.m)).toBe(20);
+    // Le code promo a bien servi : il n'est pas rendu
+    expect((await db.select().from(supplyPromoCodes))[0]!.usedCount).toBe(1);
+    expect((await db.select().from(auditLogs)).filter((a) => a.action === 'supply.order_restocked')).toHaveLength(1);
+  });
+
+  it('commandes que la libération automatique doit épargner', async () => {
+    const boss = await staffAgent('sara@wisal.ma', 'super_admin');
+    const s = await shop(await staffAgent('karim@wisal.ma', 'sales'));
+    const cod = (await (await cart([{ variantId: s.m, qty: 1 }]))()).body.order.code as string;
+    const [paid, refunded, open, dead] = [await cardOrder(s.m), await cardOrder(s.m), await cardOrder(s.m), await cardOrder(s.m)];
+    for (const o of [paid, refunded]) expect((await approve(o.reference, o.amount)).text).toBe(POSTAUTH);
+    await boss.post(`/api/admin/payments/${(await paymentOf(refunded.reference)).id}/refund`, { note: 'Geste commercial' }).expect(200);
+    // Encore payables : un paiement ouvert, et un refus dont le délai court toujours
+    const retry = await cardOrder(s.m);
+    await decline(retry.reference, retry.amount);
+    await decline(dead.reference, dead.amount);
+    for (const o of [paid, refunded, dead]) await db.update(payments).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(payments.reference, o.reference));
+    await expireAbandonedPayments(db);
+    const states = await Promise.all([cod, paid.code, refunded.code, open.code, retry.code, dead.code].map(async (c) => (await orderOf(c)).status));
+    expect(states).toEqual(['pending', 'confirmed', 'confirmed', 'pending', 'pending', 'cancelled']);
+    expect(await stockOf(s.m)).toBe(20 - 1 - 4 * 2);
+  });
+
+  it('une erreur sur un paiement expiré n’arrête pas les suivants', async () => {
+    const s = await shop(await staffAgent('karim@wisal.ma', 'sales'));
+    const [bad, good] = [await cardOrder(s.m), await cardOrder(s.l)];
+    await db.update(payments).set({ expiresAt: new Date(Date.now() - 1000) });
+    const { id } = await orderOf(bad.code);
+    await db.execute(sql.raw(`create or replace function test_refus() returns trigger language plpgsql as $$ begin if new.id = '${id}' then raise exception 'panne simulée'; end if; return new; end $$`));
+    await db.execute(sql`create trigger test_refus before update on supply_orders for each row execute function test_refus()`);
+    try {
+      expect(await expireAbandonedPayments(db)).toBe(1);
+    } finally {
+      await db.execute(sql`drop trigger test_refus on supply_orders`);
+    }
+    expect((await orderOf(good.code)).status).toBe('cancelled');
+    expect((await orderOf(bad.code)).status).toBe('pending');
+    expect(await expireAbandonedPayments(db)).toBe(1); // repris au passage suivant
+  });
+});
+
 describe('Crédits', () => {
   const userId = async () => (await db.select().from(users).where(eq(users.email, 'dr.amal@example.ma')))[0]!.id;
   const balance = async (id: string) => (await db.select().from(creditTransactions).where(eq(creditTransactions.userId, id))).reduce((n, t) => n + t.amount, 0);
@@ -330,6 +424,34 @@ describe('Crédits', () => {
     expect(r2.body.refundDetails).toEqual({ creditsTaken: 7, creditsMissing: 13 });
     expect(await balance(id)).toBe(0);
     expect((await db.select().from(creditPackOrders)).map((o) => o.status)).toEqual(['refunded', 'refunded']);
+  });
+
+  it('pack remboursé : les crédits offerts sont réputés consommés en premier', async () => {
+    const boss = await staffAgent('sara@wisal.ma', 'super_admin');
+    const dr = await registeredAgent();
+    const id = await userId();
+    await setSetting(db, 'credits.packs', [{ key: 'pro', label: 'Pro', credits: 20, priceMad: 300 }], boss.id);
+    // 5 offerts + 20 achetés ; [dépensés, repris, solde final]
+    for (const [spent, taken, left] of [[3, 20, 2], [8, 17, 0]] as const) {
+      await db.delete(creditTransactions).where(eq(creditTransactions.userId, id));
+      await db.insert(creditTransactions).values({ userId: id, amount: 5, reason: 'admin_adjustment', referenceId: `offerts:${spent}` });
+      const r = await dr.post('/api/payments/credit-packs', { packKey: 'pro' });
+      expect((await approve(r.body.reference, '300.00')).text).toBe(POSTAUTH);
+      await db.insert(creditTransactions).values({ userId: id, amount: -spent, reason: 'spend', referenceId: `cv:${spent}` });
+      const refund = await boss.post(`/api/admin/payments/${(await paymentOf(r.body.reference)).id}/refund`, { note: 'Rétractation' });
+      expect(refund.body.refundDetails).toEqual({ creditsTaken: taken, creditsMissing: 20 - taken });
+      expect(await balance(id)).toBe(left);
+    }
+  });
+
+  it('Redis figé : la demande de crédits aboutit quand même, prise et libération du verrou bornées dans le temps', async () => {
+    const dr = await registeredAgent();
+    const fige = () => new Promise<never>(() => undefined);
+    const [set, del] = [vi.spyOn(redis, 'set').mockImplementation(fige as never), vi.spyOn(redis, 'eval').mockImplementation(fige as never)];
+    const post = () => Promise.race([dr.post('/api/credits/request', { message: 'Bonjour' }).then((r) => r), new Promise<null>((r) => setTimeout(() => r(null), 15_000))]);
+    expect((await post())?.status).toBe(201);
+    expect([set.mock.calls.length, del.mock.calls.length]).toEqual([1, 1]);
+    expect((await post())?.body.code).toBe('REQUEST_PENDING'); // le contrôle en base reste actif
   });
 
   it('retrait par l’équipe pendant une dépense : le solde ne devient jamais négatif (A02-17)', async () => {

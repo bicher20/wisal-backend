@@ -37,6 +37,7 @@ import { createLead } from '../leads/leads.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { cancelPendingPayments, createPayment, hasLivePayment, isCardPaymentAvailable, paidPaymentsFor, registerPayable } from '../payments/payments.service.js';
 import { notifyRefundDue } from '../payments/payments.refunds.js';
+import { audit } from '../audit/audit.service.js';
 import { sendOrderEmail } from './supply.emails.js';
 import { cityKey, totals, unitPrice, vatBreakdown, type PromoRule, type Tier } from './supply.pricing.js';
 import type { z } from 'zod';
@@ -604,7 +605,7 @@ export async function orderView(db: DbOrTx, order: Order) {
     seller: order.sellerName,
     cancelReason: order.cancelReason,
     history: events.map((e) => ({ status: e.status, note: historyText(e), at: e.createdAt })),
-    canCancel: order.status === 'pending' && order.paymentState !== 'paid',
+    canCancel: isCancellable(order),
     canPay: isPayable(order),
   };
 }
@@ -636,17 +637,18 @@ export async function myOrders(db: Db, userId: string) {
 }
 
 /** Rend le stock réservé (annulation, paiement refusé ou abandonné). Idempotent grâce au drapeau stock_released. */
-async function releaseStock(tx: DbOrTx, order: Order) {
+async function releaseStock(tx: DbOrTx, order: Order, opts: { promo: boolean } = { promo: true }): Promise<boolean> {
   const [flag] = await tx.update(supplyOrders).set({ stockReleased: true }).where(and(eq(supplyOrders.id, order.id), eq(supplyOrders.stockReleased, false))).returning({ id: supplyOrders.id });
-  if (!flag) return;
+  if (!flag) return false;
   const items = await orderItems(tx, order.id);
   for (const i of items.sort((a, b) => ((a.variantId ?? '') < (b.variantId ?? '') ? -1 : 1))) {
     if (i.variantId) await tx.update(supplyVariants).set({ stock: sql`${supplyVariants.stock} + ${i.qty}` }).where(eq(supplyVariants.id, i.variantId));
   }
-  if (order.promoCodeId) {
+  if (opts.promo && order.promoCodeId) {
     await tx.update(supplyPromoCodes).set({ usedCount: sql`greatest(${supplyPromoCodes.usedCount} - 1, 0)` }).where(eq(supplyPromoCodes.id, order.promoCodeId));
     await tx.delete(supplyPromoUsages).where(eq(supplyPromoUsages.orderId, order.id));
   }
+  return true;
 }
 
 /**
@@ -663,13 +665,19 @@ async function lockForPaymentChange(tx: DbOrTx, orderId: string, reason: string)
 /** Encore payable par carte : en attente, non réglée, stock toujours réservé (un refus de carte laisse réessayer). */
 const isPayable = (o: Order) => o.paymentMethod === 'cmi' && o.status === 'pending' && ['pending', 'failed'].includes(o.paymentState) && !o.stockReleased;
 
+/** Annulable par le client : tant qu'elle n'est pas expédiée, même payée (CGV, article 8). */
+const isCancellable = (o: Order) => o.status === 'pending' || o.status === 'confirmed';
+/** Partie de l'entrepôt : le stock ne revient que sur décision de l'équipe, après retour et contrôle. */
+const isRestockable = (o: Order) => (o.status === 'shipped' || o.status === 'delivered') && !o.stockReleased;
+
 export async function cancelByCustomer(db: Db, code: string, viewer: Viewer, reason?: string) {
   const order = await db.transaction(async (tx) => {
     const o = await findOrderForViewer(tx, code, viewer);
     // rien-en-dur: motif interne d'annulation d'un paiement (journal des paiements de l'équipe)
     const locked = await lockForPaymentChange(tx, o.id, 'Commande annulée par le client');
-    if (locked!.status !== 'pending' || locked!.paymentState === 'paid') throw AppError.conflict('CANNOT_CANCEL', 'Cette commande ne peut plus être annulée en ligne : contactez-nous.');
+    if (!isCancellable(locked!)) throw AppError.conflict('CANNOT_CANCEL', 'Cette commande ne peut plus être annulée en ligne : contactez-nous.');
     await releaseStock(tx, locked!);
+    await notifyRefundDue(tx, 'supply_order', [o.id], o.code);
     const [u] = await tx.update(supplyOrders).set({ status: 'cancelled', cancelReason: reason ?? 'Annulée par le client', paymentState: locked!.paymentState === 'pending' ? 'failed' : locked!.paymentState }).where(eq(supplyOrders.id, o.id)).returning();
     await tx.insert(supplyOrderEvents).values({ orderId: o.id, status: 'cancelled', ...(reason ? { note: reason } : { messageKey: 'historique.commande.annulee_client' }), actorId: viewer.userId ?? null });
     return u!;
@@ -817,7 +825,7 @@ export async function adminListOrders(db: Db, q: { status?: Order['status']; pai
 export async function adminGetOrder(db: Db, code: string) {
   const [o] = await db.select().from(supplyOrders).where(eq(supplyOrders.code, code));
   if (!o) throw AppError.notFound('Commande introuvable.');
-  return { ...(await orderView(db, o)), id: o.id, userId: o.userId, note: o.note };
+  return { ...(await orderView(db, o)), id: o.id, userId: o.userId, note: o.note, stockReleased: o.stockReleased, canRestock: isRestockable(o) };
 }
 
 /** Libellé affiché d'un statut de commande (liste « statut.commande » du dictionnaire ; code en dernier recours). */
@@ -853,6 +861,22 @@ export async function adminSetStatus(db: Db, code: string, input: { status: Orde
   });
   const kind = order.status === 'confirmed' ? 'confirmed' : order.status === 'shipped' ? 'shipped' : order.status === 'delivered' ? 'delivered' : 'cancelled';
   await sendOrderEmail(db, order, kind).catch((err) => logger.error({ err }, 'Email de suivi de commande'));
+  return adminGetOrder(db, code);
+}
+
+/**
+ * Remise en stock d'une commande expédiée ou livrée, après retour et contrôle des articles : décision de l'équipe,
+ * une seule fois, sans effet sur le statut, le paiement ni le code promo (il a bien servi).
+ */
+export async function restockOrder(db: Db, code: string, note: string | undefined, actorId: string, ip?: string) {
+  await db.transaction(async (tx) => {
+    const [o] = await tx.select().from(supplyOrders).where(eq(supplyOrders.code, code)).for('update');
+    if (!o) throw AppError.notFound('Commande introuvable.');
+    if (o.status !== 'shipped' && o.status !== 'delivered') throw AppError.conflict('NOT_SHIPPED', 'Seule une commande expédiée ou livrée se remet en stock ici : avant l’expédition, annulez-la.');
+    if (!(await releaseStock(tx, o, { promo: false }))) throw AppError.conflict('ALREADY_RESTOCKED', 'Les articles de cette commande ont déjà été remis en stock.');
+    await tx.insert(supplyOrderEvents).values({ orderId: o.id, status: o.status, messageKey: 'historique.commande.remise_en_stock', actorId });
+    await audit(tx, { actorId, action: 'supply.order_restocked', targetType: 'supply_order', targetId: o.id, meta: { code: o.code, status: o.status, paymentState: o.paymentState, note }, ip });
+  });
   return adminGetOrder(db, code);
 }
 

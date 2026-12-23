@@ -941,7 +941,11 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   expédiée (`ORDER_REFUNDED`), elle s'annule et rend son stock. Quand un achat payé par carte est annulé, chaque paiement
   encaissé est signalé au centre de notifications de l'équipe (`notifyRefundDue`), dans la même transaction. Catégorie
   « file de modération » et pas d'e-mail, faute de catégorie « paiements » (énumération en base, migration à prévoir).
-  **En attente de Marouane** : la règle pour une commande expédiée ou livrée puis remboursée.
+- **Annulation et remboursement d'une commande (A02-6, décidé le 23/12/2026)** : le client annule en ligne tant que la commande
+  n'est pas expédiée, même payée (CGV, article 8) ; stock rendu et remboursement à examiner signalé dans la même transaction.
+  Après expédition ou livraison, un remboursement ne change ni le statut ni le stock. L'équipe remet les articles en stock
+  après retour et contrôle : `POST /api/admin/supply/orders/:code/restock` (`can_manage_orders`), une seule fois
+  (`stock_released`), journalisé (`supply.order_restocked`), sans rendre le code promo. Pratique de Shopify.
 - **Pack de crédits remboursé (A02-8)** : les crédits non utilisés sont repris (CGV, article 8) dans la limite du solde,
   jamais en dessous de zéro, une seule fois. Les crédits déjà dépensés ne bloquent pas le remboursement (il est déjà fait à
   la banque) : ils sont renvoyés dans `refundDetails` et journalisés. Commande de pack : statut `refunded`.
