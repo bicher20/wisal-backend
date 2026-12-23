@@ -369,6 +369,7 @@ export async function setListingStatus(db: Db, id: string, action: ListingAction
 export async function trashListing(db: Db, id: string, reason: string | undefined, actorId: string, ip?: string) {
   const before = await listingOr404(db, id);
   const after = await db.transaction(async (tx) => {
+    await tx.select({ id: listings.id }).from(listings).where(eq(listings.id, id)).for('update');
     await putInTrash(tx, { targetType: 'listing', targetId: id, rubric: before.rubric, title: before.title, previousStatus: before.status, reason, snapshot: before, actorId });
     const [u] = await tx.update(listings).set({ status: 'archived' }).where(eq(listings.id, id)).returning();
     await closeAllAccess(tx, u!, actorId);
@@ -380,13 +381,15 @@ export async function trashListing(db: Db, id: string, reason: string | undefine
 }
 
 export async function restoreListing(db: Db, id: string, actorId: string, ip?: string) {
-  const before = await listingOr404(db, id);
-  const t = await trashOf(db, 'listing', id);
-  if (!t) throw AppError.conflict('NOT_IN_TRASH', 'Cette annonce n’est pas dans la corbeille.');
-  const prev = t.previousStatus as Listing['status'];
-  // Une annonce publiée revient en ligne pour une durée complète ; sinon elle retrouve son statut
-  const values: Partial<Listing> = prev === 'published' ? publishValues() : { status: prev };
   const after = await db.transaction(async (tx) => {
+    // Annonce verrouillée avant la corbeille, comme la purge (purgeListing) : pas d'attente croisée entre les deux
+    const [before] = await tx.select().from(listings).where(eq(listings.id, id)).for('update');
+    if (!before) throw AppError.notFound('Annonce introuvable.');
+    const t = await trashOf(tx, 'listing', id);
+    if (!t) throw AppError.conflict('NOT_IN_TRASH', 'Cette annonce n’est pas dans la corbeille.');
+    const prev = t.previousStatus as Listing['status'];
+    // Une annonce publiée revient en ligne pour une durée complète ; sinon elle retrouve son statut
+    const values: Partial<Listing> = prev === 'published' ? publishValues() : { status: prev };
     await tx.delete(contentTrash).where(eq(contentTrash.id, t.id));
     const [u] = await tx.update(listings).set(values).where(eq(listings.id, id)).returning();
     await closeAllAccess(tx, u!, actorId);

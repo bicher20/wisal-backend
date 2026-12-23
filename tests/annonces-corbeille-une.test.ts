@@ -2,7 +2,7 @@ import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/db/client.js';
 import { contentTrash, listingPromotions, listings, organizations } from '../src/db/schema.js';
-import { purgeExpiredTrash } from '../src/modules/admin-content/admin-content.service.js';
+import { purgeExpiredTrash, restoreListing } from '../src/modules/admin-content/admin-content.service.js';
 import { endStalePromotions } from '../src/modules/promotions/promotions.service.js';
 import { account, DAY, makeListing, reload } from './annonces.helpers.js';
 import { resetDb, staffAgent } from './helpers.js';
@@ -72,5 +72,24 @@ describe('corbeille de l’équipe (A01-5)', () => {
     });
     expect(await purge).toEqual({ purged: 0, kept: 1 });
     expect((await reload(l.id)).status).toBe('archived');
+  });
+});
+
+describe('purge et restauration simultanées (A01-5)', () => {
+  it('la restauration attend la purge sans la bloquer, puis aboutit si l’annonce a été gardée', async () => {
+    const o = await account('proprio@example.ma', { accountType: 'owner', organizationName: undefined });
+    const l = await makeListing(o.id, { status: 'archived' });
+    await db.insert(contentTrash).values({ targetType: 'listing', targetId: l.id, rubric: 'immo', title: l.title, previousStatus: 'published', snapshot: {}, deletedById: o.id, purgeAfter: new Date(Date.now() + DAY) });
+    let restored!: Promise<unknown>;
+    // Même ordre que purgeListing : annonce, puis corbeille
+    await db.transaction(async (tx) => {
+      await tx.select().from(listings).where(eq(listings.id, l.id)).for('update');
+      restored = restoreListing(db, l.id, o.id).catch((e: unknown) => e);
+      await new Promise((r) => setTimeout(r, 1500));
+      await tx.execute(sql`set local lock_timeout = '2s'`);
+      expect(await tx.select().from(contentTrash).for('update')).toHaveLength(1);
+    });
+    expect(await restored).toMatchObject({ status: 'published' });
+    expect(await db.select().from(contentTrash)).toHaveLength(0);
   });
 });
