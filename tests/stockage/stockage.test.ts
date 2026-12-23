@@ -41,6 +41,20 @@ async function photoWithGps(w = 3000, h = 2000) {
     .toBuffer();
 }
 
+/** Morceaux d'un fichier WebP (identifiant → données) ; erreur si la structure est abîmée. */
+function morceauxWebp(b: Buffer): Map<string, Buffer> {
+  if (b.toString('latin1', 0, 4) !== 'RIFF' || b.toString('latin1', 8, 12) !== 'WEBP' || b.readUInt32LE(4) + 8 !== b.length) throw new Error('WebP invalide');
+  const out = new Map<string, Buffer>();
+  for (let i = 12; i < b.length; ) {
+    const taille = b.readUInt32LE(i + 4);
+    const fin = i + 8 + taille;
+    if (fin > b.length) throw new Error('Morceau WebP tronqué');
+    out.set(b.toString('latin1', i, i + 4), b.subarray(i + 8, fin));
+    i = fin + (taille % 2);
+  }
+  return out;
+}
+
 /** PDF de CV : texte + photo JPEG intégrée (option). */
 function cvPdf(photo?: Buffer): Promise<Buffer> {
   return new Promise((resolve) => {
@@ -95,8 +109,17 @@ describe('photos : WebP, métadonnées et GPS retirés, réglages', () => {
       expect(m.exif).toBeUndefined();
       expect(m.xmp).toBeUndefined();
       expect(m.icc).toBeUndefined();
-      expect(b.includes(Buffer.from('GPS'))).toBe(false);
-      expect(b.includes(Buffer.from('Telephone'))).toBe(false);
+    }
+    // Lecture des morceaux du fichier (A11-17) : chercher « GPS » dans des données compressées échouait par hasard
+    const temoin = morceauxWebp(await sharp(src).resize(1600).keepExif().withIccProfile('srgb').withXmp('<x:xmpmeta xmlns:x="adobe:ns:meta/"/>').webp().toBuffer());
+    expect([...temoin.keys()]).toEqual(expect.arrayContaining(['EXIF', 'ICCP', 'XMP ']));
+    expect(temoin.get('EXIF')!.includes(Buffer.from('Telephone'))).toBe(true);
+    const variantes = (await processImage(src, undefined, { widths: true })).variants.filter((v) => v.format === 'webp').map((v) => v.data);
+    expect(variantes.length).toBeGreaterThan(0);
+    for (const b of [img.large, img.small, ...variantes]) {
+      const m = morceauxWebp(b);
+      for (const id of ['EXIF', 'XMP ', 'ICCP']) expect(m.has(id)).toBe(false);
+      expect((m.get('VP8X')?.[0] ?? 0) & 0x2c).toBe(0);
     }
     expect(Math.max(img.width, img.height)).toBe(1600);
     expect(img.large.length).toBeLessThan(src.length / 2);
