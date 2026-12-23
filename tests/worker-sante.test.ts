@@ -155,6 +155,55 @@ describe('témoin : fichier et état publié', () => {
     expect(m.publies.at(-1)).toBe('arret');
   });
 
+  /** Témoin dont l'écriture, ou la lecture des files, attend l'accord du test. */
+  const retenir = (quoi: 'ecrire' | 'enAttente') => {
+    const b = banc();
+    b.vivant();
+    const fichier = path.join(mkdtempSync(path.join(tmpdir(), 'temoin-')), 'worker-sante');
+    const accords: (() => void)[] = [];
+    const porte = () => new Promise<void>((r) => accords.push(r));
+    const temoin = new TemoinWorker({
+      suivi: b.suivi,
+      enAttente: async () => {
+        if (quoi === 'enAttente') await porte();
+        return {};
+      },
+      dependances: async () => true,
+      relancer: () => undefined,
+      fichier,
+      ecrire: async (f) => {
+        if (quoi === 'ecrire') await porte();
+        writeFileSync(f, 'sain');
+      },
+      publier: async () => undefined,
+      horloge: b.horloge,
+    });
+    return { temoin, fichier, accords };
+  };
+
+  it('arrêt pendant l’écriture : aucun témoin « sain » ne reste après l’arrêt', async () => {
+    const m = retenir('ecrire');
+    const passe = m.temoin.passer();
+    await jusqua('écriture commencée', () => m.accords.length === 1, 2000, 5);
+    const arret = m.temoin.arreter();
+    await Promise.race([arret, attendre(300)]); // l'effacement a eu le temps de se faire
+    m.accords[0]!();
+    await Promise.all([passe, arret]);
+    expect(existsSync(m.fichier)).toBe(false);
+  });
+
+  it('deux passes demandées ensemble : l’une après l’autre', async () => {
+    const m = retenir('enAttente');
+    const passes = [m.temoin.passer(), m.temoin.passer()];
+    await attendre(50);
+    expect(m.accords).toHaveLength(1);
+    m.accords[0]!();
+    await jusqua('seconde passe commencée', () => m.accords.length === 2, 2000, 5);
+    m.accords[1]!();
+    expect(await Promise.all(passes)).toEqual(['ok', 'ok']);
+    await m.temoin.arreter();
+  });
+
   it('base ou Redis en panne : pas de témoin sain, mais pas de redémarrage inutile', async () => {
     const m = monter({ dependances: async () => false });
     m.redis(false);

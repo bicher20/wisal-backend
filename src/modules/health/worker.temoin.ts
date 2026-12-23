@@ -111,6 +111,8 @@ type Options = {
   /** Blocage confirmé : arrêt du processus. */
   relancer: (raisons: string[]) => void;
   fichier?: string;
+  /** Tests : écriture retardée. */
+  ecrire?: (fichier: string) => Promise<void>;
   publier?: (etat: EtatWorker) => Promise<unknown>;
   horloge?: () => number;
   relanceMs?: number;
@@ -124,6 +126,8 @@ export class TemoinWorker {
   private dernier: EtatWorker | null = null;
   private bloqueDepuis: number | null = null;
   private arrete = false;
+  /** Fin de la passe en cours : les passes et l'arrêt attendent leur tour. */
+  private enCours: Promise<unknown> = Promise.resolve();
   private readonly fichier: string;
   private readonly publier: (etat: EtatWorker) => Promise<unknown>;
   private readonly horloge: () => number;
@@ -145,7 +149,15 @@ export class TemoinWorker {
     void boucle();
   }
 
-  async passer(): Promise<EtatWorker> {
+  /** Une passe à la fois : deux passes mêlées pourraient effacer le témoin que l'autre vient d'écrire. */
+  passer(): Promise<EtatWorker> {
+    const passe = this.enCours.then(() => this.unePasse());
+    this.enCours = passe.catch(() => undefined);
+    return passe;
+  }
+
+  private async unePasse(): Promise<EtatWorker> {
+    if (this.arrete) return 'arret';
     let e: Evaluation;
     try {
       e = this.o.suivi.evaluer(await this.o.enAttente());
@@ -154,7 +166,7 @@ export class TemoinWorker {
       e = { etat: 'dependance', raisons: ['Redis ne répond pas'] };
     }
     if (this.arrete) return 'arret';
-    if (e.etat === 'ok') await writeFile(this.fichier, new Date().toISOString()).catch((err: unknown) => logger.error({ err }, 'Témoin du worker non écrit'));
+    if (e.etat === 'ok') await (this.o.ecrire ?? ((f) => writeFile(f, new Date().toISOString())))(this.fichier).catch((err: unknown) => logger.error({ err }, 'Témoin du worker non écrit'));
     else if (e.etat !== 'dependance') await this.effacer();
     await this.annoncer(e.etat, e.raisons);
     if (e.etat !== 'bloque') this.bloqueDepuis = null;
@@ -165,10 +177,12 @@ export class TemoinWorker {
     return e.etat;
   }
 
-  /** Dès le signal d'arrêt : plus aucun témoin « sain ». */
+  /** Dès le signal d'arrêt : plus aucun témoin « sain », même si une passe était en train de l'écrire. */
   async arreter(): Promise<void> {
     this.arrete = true;
     clearTimeout(this.minuterie);
+    await this.effacer(); // tout de suite, au cas où la passe en cours tarde
+    await this.enCours;
     await this.effacer();
     await this.annoncer('arret', []);
   }
