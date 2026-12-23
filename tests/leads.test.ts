@@ -7,7 +7,7 @@ import { sendDailyDigest } from '../src/modules/leads/leads.jobs.js';
 import { setSetting } from '../src/modules/settings/settings.service.js';
 import { devOutbox } from '../src/shared/email/mailer.js';
 import { addBusinessMinutes, type BusinessHours } from '../src/shared/utils/businessHours.js';
-import { flushOutbox, registeredAgent, resetDb, staffAgent } from './helpers.js';
+import { agent, flushOutbox, registeredAgent, resetDb, staffAgent } from './helpers.js';
 
 beforeEach(resetDb);
 
@@ -77,9 +77,14 @@ describe('création d’un lead', () => {
   });
 
   it('refuse un lead sans connexion ou avec des données invalides', async () => {
+    // Sans connexion : coordonnées obligatoires, et jamais pour un type réservé aux comptes
+    const visitor = await agent();
+    expect((await visitor.post('/api/leads', leadBody())).status).toBe(400);
+    expect((await visitor.post('/api/leads', leadBody({ name: 'Dr Amine', email: 'amine@example.ma', phone: '0661223344' }))).status).toBe(400);
     const dr = await registeredAgent();
     expect((await dr.post('/api/leads', leadBody({ rubric: 'inconnue' }))).status).toBe(400);
     expect((await dr.post('/api/leads', { ...leadBody(), assigneeId: 'x' })).status).toBe(400);
+    expect(await db.select().from(leads)).toHaveLength(0);
   });
 });
 
