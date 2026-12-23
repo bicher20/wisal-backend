@@ -938,6 +938,13 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   révoquée : visiteur. Un renouvellement refusé (401) efface les cookies, même sans jeton de renouvellement ; une panne ne
   les efface plus. **À mettre en ligne avec ou après le site** qui sait renouveler puis recommencer (lot F1). Le tableau des
   cookies de la politique de confidentialité indique encore 15 minutes pour `wisal_at` : à corriger (contenu juridique).
+- **Départ d'un membre d'une structure** (A03-2, A15-2). Un seul chemin, `detachMember`, pour l'espace client et l'équipe Wisal. Dans
+  la même transaction : adhésion, droit de recruteur et **annonces publiées pour la structure**, qui passent à son propriétaire
+  avec le droit OpenFGA `owner` (candidatures, CV, dossier de cession, publication directe). Les annonces personnelles
+  restent à leur auteur ; les CV débloqués avec ses propres crédits aussi (A03-11). Départs passés : `scripts/structures-reprise.ts`,
+  simulation par défaut puis `--appliquer`, à lancer une fois après la mise en ligne.
+- **Équipe de recrutement** (A03-10). L'API est complète (membres : `/api/account/organizations/:id/members`, recruteurs :
+  `/api/career/organizations/:id/recruiters`) et couverte par les tests, retrait compris. L'écran « Équipe » du site reste à faire.
 
 ## Liens et ressources du projet
 

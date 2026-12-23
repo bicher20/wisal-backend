@@ -28,6 +28,7 @@ import { forgetDevices } from '../auth/devices.service.js';
 import { getBalance } from '../credits/credits.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { removeProfileCv } from '../career/career.service.js';
+import { detachMember } from '../organizations/organizations.members.js';
 
 export async function updateProfile(db: Db, userId: string, data: { firstName?: string; lastName?: string; phone?: string }) {
   const [u] = await db.update(users).set(data).where(eq(users.id, userId)).returning();
@@ -142,9 +143,8 @@ export async function removeMember(db: Db, actorId: string, orgId: string, membe
   if (target.role === 'owner') throw AppError.badRequest('OWNER_REMOVAL', 'Le propriétaire ne peut pas être retiré.');
   if (target.role === 'admin' && actor.role !== 'owner') throw AppError.forbidden();
   await db.transaction(async (tx) => {
-    await tx.delete(memberships).where(and(eq(memberships.userId, memberId), eq(memberships.organizationId, orgId)));
-    await enqueueTuples(tx, { deletes: [{ user: userRef(memberId), relation: target.role, object: orgRef(orgId) }] });
-    await audit(tx, { actorId, action: 'organization.member_removed', targetType: 'organization', targetId: orgId, meta: { memberId } });
+    const left = await detachMember(tx, orgId, memberId);
+    await audit(tx, { actorId, action: 'organization.member_removed', targetType: 'organization', targetId: orgId, meta: { memberId, listings: left.listings } });
   });
 }
 

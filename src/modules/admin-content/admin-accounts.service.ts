@@ -21,6 +21,7 @@ import { revokeAllSessions } from '../auth/session.service.js';
 import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
 import { renderMail } from '../emails/emails.templates.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
+import { detachMember } from '../organizations/organizations.members.js';
 import { auditChange } from './admin-content.audit.js';
 
 const like = (q: string) => `%${q.replace(/[%_\\]/g, '')}%`;
@@ -385,8 +386,7 @@ export async function removeMember(db: Db, orgId: string, userId: string, actorI
   if (!m) throw AppError.notFound('Membre introuvable.');
   if (m.role === 'owner') throw AppError.badRequest('OWNER_REMOVAL', 'Le propriétaire ne peut pas être retiré : transférez d’abord la propriété.');
   await db.transaction(async (tx) => {
-    await tx.delete(memberships).where(and(eq(memberships.organizationId, orgId), eq(memberships.userId, userId)));
-    await enqueueTuples(tx, { deletes: [{ user: userRef(userId), relation: m.role, object: orgRef(orgId) }] });
-    await auditChange(tx, { actorId, action: 'organization.member_removed_by_staff', targetType: 'organization', targetId: orgId, before: { role: m.role }, after: { role: null }, ip, extra: { memberId: userId } });
+    const left = await detachMember(tx, orgId, userId);
+    await auditChange(tx, { actorId, action: 'organization.member_removed_by_staff', targetType: 'organization', targetId: orgId, before: { role: left.role }, after: { role: null }, ip, extra: { memberId: userId, listings: left.listings } });
   });
 }
