@@ -958,6 +958,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   inscrits ; les rappels partent même si la formation n'est plus publiée (la session a toujours lieu).
 - **Academy, coordonnées (A03-4, partie sans décision)** : une inscription annulée n'apparaît plus dans la liste ni le CSV de
   l'organisateur. **En attente de Marouane** : quelles coordonnées montrer, et à partir de quand.
+- **Équipement, visibilité (A02-12)** : une seule condition « visible au public » pour la liste, les similaires, le comparateur
+  et le devis.
 
 ## Liens et ressources du projet
 

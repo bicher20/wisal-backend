@@ -112,17 +112,20 @@ function card(p: Product, ctx: PricingCtx, photos: { small: string }[] = [], cat
   };
 }
 
-/** Le catalogue All Medical Dental n'apparaît que si l'équipe Wisal l'a activé. */
-async function sourceFilter(db: DbOrTx): Promise<SQL | undefined> {
+/**
+ * Produit visible au public : publié, et le catalogue All Medical Dental seulement si l'équipe Wisal l'a activé.
+ * Condition unique de la liste, des similaires, du comparateur et du devis (la fiche applique la même règle).
+ */
+async function publicProducts(db: DbOrTx): Promise<SQL> {
   const amd = await getSetting(db, 'equip.allMedicalDental');
-  return amd.enabled ? undefined : ne(products.source, 'all_medical_dental');
+  return and(eq(products.status, 'published'), amd.enabled ? undefined : ne(products.source, 'all_medical_dental'))!;
 }
 
 export async function searchCatalog(
   db: Db,
   f: { category?: string | undefined; brand?: string | undefined; condition?: string | undefined; seller?: string | undefined; minPrice?: number | undefined; maxPrice?: number | undefined; q?: string | undefined; sort: string; page: number; perPage: number },
 ) {
-  const where: (SQL | undefined)[] = [eq(products.status, 'published'), await sourceFilter(db)];
+  const where: (SQL | undefined)[] = [await publicProducts(db)];
   if (f.category) {
     // Une ancienne adresse de catégorie fusionnée mène à la catégorie de destination (#50)
     const term = await resolveCatalogSlug(db, 'equip.category', f.category);
@@ -166,7 +169,7 @@ export async function getProduct(db: Db, slug: string, viewer?: { id: string; ca
   const related = await db
     .select()
     .from(products)
-    .where(and(eq(products.categoryId, p.categoryId), eq(products.status, 'published'), ne(products.id, p.id)))
+    .where(and(eq(products.categoryId, p.categoryId), await publicProducts(db), ne(products.id, p.id)))
     .limit(4);
   const relPhotos = await photosFor(db, related.map((r) => r.id));
   const cats = new Map<string, CategoryRef>(cat ? [[cat.id, { slug: cat.slug, name: cat.name }]] : []);
@@ -185,7 +188,7 @@ export async function getProduct(db: Db, slug: string, viewer?: { id: string; ca
 
 /** Comparateur : 2 à 4 produits d'une même catégorie, caractéristiques alignées, différences signalées. */
 export async function compare(db: Db, ids: string[]) {
-  const rows = await db.select().from(products).where(and(inArray(products.id, ids), eq(products.status, 'published')));
+  const rows = await db.select().from(products).where(and(inArray(products.id, ids), await publicProducts(db)));
   if (rows.length !== new Set(ids).size) throw AppError.badRequest('UNKNOWN_PRODUCT', 'Produit introuvable dans la sélection.');
   if (new Set(rows.map((r) => r.categoryId)).size > 1) throw AppError.badRequest('MIXED_CATEGORIES', 'Comparez des produits d’une même catégorie.');
   const ctx = await pricingCtx(db);
@@ -211,7 +214,7 @@ export async function requestQuote(
   who: string | GuestContact,
   input: { productIds: string[]; action: 'quote' | 'demo' | 'callback'; message?: string | undefined; city?: string | undefined; preferredSlots: string[]; wantsFinancing: boolean; partnerConsent: boolean; source: Record<string, string> },
 ) {
-  const rows = await db.select().from(products).where(and(inArray(products.id, input.productIds), eq(products.status, 'published')));
+  const rows = await db.select().from(products).where(and(inArray(products.id, input.productIds), await publicProducts(db)));
   if (rows.length !== new Set(input.productIds).size) throw AppError.badRequest('UNKNOWN_PRODUCT', 'Produit introuvable dans la sélection.');
   const type = { quote: 'demande_devis', demo: 'demande_demo', callback: 'demande_rappel' }[input.action];
   return createLead(db, who, {
