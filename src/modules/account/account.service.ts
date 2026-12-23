@@ -1,8 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import { revalidateListings } from '../listings/listings.revalidate.js';
-import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, ne, notInArray, or, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import {
+  academyCourses,
+  academyRegistrations,
+  academySessions,
   candidateProfiles,
   creditTransactions,
   emailDeliveries,
@@ -27,7 +30,8 @@ import { revokeAllSessions, revokeFamily } from '../auth/session.service.js';
 import { forgetDevices } from '../auth/devices.service.js';
 import { getBalance } from '../credits/credits.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
-import { removeProfileCv } from '../career/career.service.js';
+import { setRegistrationStatus } from '../academy/academy.service.js';
+import { myUnlocks, removeProfileCv, withdraw } from '../career/career.service.js';
 import { detachMember } from '../organizations/organizations.members.js';
 
 export async function updateProfile(db: Db, userId: string, data: { firstName?: string; lastName?: string; phone?: string }) {
@@ -177,6 +181,27 @@ export async function decideVerification(db: Db, userId: string, decision: 'appr
 
 // ------------------------------------------------------------------ Protection des données : export et suppression
 
+/** Inscriptions aux formations du compte (toutes, annulées comprises). */
+const exportRegistrations = (db: Db, userId: string) =>
+  db
+    .select({
+      id: academyRegistrations.id,
+      course: academyCourses.title,
+      startsAt: academySessions.startsAt,
+      city: academySessions.city,
+      status: academyRegistrations.status,
+      message: academyRegistrations.message,
+      partnerConsent: academyRegistrations.partnerConsent,
+      paidOnline: academyRegistrations.paidOnline,
+      cancelledAt: academyRegistrations.cancelledAt,
+      createdAt: academyRegistrations.createdAt,
+    })
+    .from(academyRegistrations)
+    .innerJoin(academyCourses, eq(academyCourses.id, academyRegistrations.courseId))
+    .leftJoin(academySessions, eq(academySessions.id, academyRegistrations.sessionId))
+    .where(eq(academyRegistrations.userId, userId))
+    .orderBy(desc(academyRegistrations.createdAt));
+
 /** Export de toutes les données personnelles du compte (loi 09-08). */
 export async function exportData(db: Db, userId: string) {
   const [u] = await db.select().from(users).where(eq(users.id, userId));
@@ -196,6 +221,9 @@ export async function exportData(db: Db, userId: string) {
     candidateProfile: (await db.select().from(candidateProfiles).where(eq(candidateProfiles.userId, userId)))[0] ?? null,
     jobApplications: await db.select().from(jobApplications).where(eq(jobApplications.candidateId, userId)),
     alerts: await db.select().from(savedSearches).where(eq(savedSearches.userId, userId)),
+    academyRegistrations: await exportRegistrations(db, userId),
+    // Qui a débloqué mon profil candidat : mêmes données que dans son espace
+    profileUnlocks: await myUnlocks(db, userId),
   };
 }
 
@@ -212,6 +240,24 @@ export async function deleteAccount(db: Db, userId: string, password: string) {
 }
 
 /**
+ * Engagements en cours d'un compte qui va être supprimé (A03-13), par les mêmes chemins que si la personne les annulait :
+ * inscriptions à venir (la place revient à la liste d'attente, l'organisme voit l'annulation) et candidatures ouvertes.
+ */
+async function cancelCommitments(db: Db, userId: string) {
+  const registrations = await db
+    .select({ id: academyRegistrations.id })
+    .from(academyRegistrations)
+    .leftJoin(academySessions, eq(academySessions.id, academyRegistrations.sessionId))
+    .where(and(eq(academyRegistrations.userId, userId), inArray(academyRegistrations.status, ['confirmed', 'waitlisted', 'pending_payment']), or(isNull(academyRegistrations.sessionId), gt(academySessions.startsAt, new Date()))));
+  for (const r of registrations) await setRegistrationStatus(db, userId, r.id, 'cancelled');
+  const applications = await db
+    .select({ id: jobApplications.id })
+    .from(jobApplications)
+    .where(and(eq(jobApplications.candidateId, userId), notInArray(jobApplications.status, ['hired', 'rejected', 'withdrawn'])));
+  for (const a of applications) await withdraw(db, userId, a.id);
+}
+
+/**
  * Anonymisation d'un compte (loi 09-08) : suppression en libre-service (`actorId` = le compte), automatisation
  * « Comptes inactifs » (`actorId` null) ou droit à l'effacement exercé par un super admin de l'équipe (ADMIN-CRUD-2,
  * `meta.byStaff`). Refusée (TRANSFER_OWNERSHIP) si le compte possède une structure qui a d'autres membres.
@@ -223,6 +269,7 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
     const others = await db.select({ n: sql<number>`count(*)::int` }).from(memberships).where(and(inArray(memberships.organizationId, owned.map((o) => o.orgId)), ne(memberships.userId, userId)));
     if ((others[0]?.n ?? 0) > 0) throw AppError.conflict('TRANSFER_OWNERSHIP', 'Transférez d’abord la propriété de vos structures aux autres membres.');
   }
+  await cancelCommitments(db, userId);
   // CV du profil candidat (fichier privé) : supprimé, sauf s'il est joint à une candidature déjà envoyée (gardée par le recruteur)
   await removeProfileCv(db, userId);
   const removed = await db.transaction(async (tx) => {

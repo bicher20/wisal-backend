@@ -1,7 +1,7 @@
 import { eq, sql } from 'drizzle-orm';
 import { Resend } from 'resend';
 import { env, isTest } from '../../config/env.js';
-import { isExampleEmail } from '../example-data.js';
+import { isDeletedEmail, isExampleEmail } from '../example-data.js';
 import { getEmailQueue } from '../jobs/queues.js';
 import { logger } from '../utils/logger.js';
 import { resolveLogo, type InlineAttachment } from './design/assets.js';
@@ -245,6 +245,8 @@ export async function sendMail(input: Mail): Promise<DeliverResult | void> {
     logger.info({ to: input.to, subject: input.subject, tag: input.tag, ...(env.NODE_ENV === 'development' ? { text: input.text } : {}) }, 'Email vers un compte d’exemple : non envoyé');
     return;
   }
+  // Compte supprimé : un envoi serait rejeté et abîmerait la réputation du domaine
+  if (isDeletedEmail(input.to)) return;
   const mail = await prepareMail(input);
   const deliveryId = await journal(mail);
   const ready = { ...mail, ...(deliveryId ? { deliveryId } : {}) };

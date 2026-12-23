@@ -960,6 +960,11 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Invitation d'un membre de l'équipe** (A10-2). Le bouton mène à `/mot-de-passe-oublie` du site, seule page où choisir son mot de passe
   avec le code et en redemander un (comme l'invitation d'un client) ; l'e-mail donne ensuite l'adresse de l'administration
   (variable `adminUrl`). La page `/activer` de l'admin n'a jamais existé.
+- **Suppression d'un compte** (A03-13). Avant l'anonymisation, les inscriptions à venir sont annulées (la place revient à la liste d'attente) et
+  les candidatures ouvertes retirées, par les mêmes chemins qu'une annulation par la personne ; l'historique passé reste. Aucun
+  e-mail ne part vers un domaine `.invalid` (comptes supprimés).
+- **Export du compte** (A03-16) : inscriptions aux formations (`academyRegistrations`) et structures qui ont débloqué le profil
+  (`profileUnlocks`) ajoutées.
 
 ## Liens et ressources du projet
 
