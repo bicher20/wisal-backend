@@ -942,6 +942,9 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   encaissé est signalé au centre de notifications de l'équipe (`notifyRefundDue`), dans la même transaction. Catégorie
   « file de modération » et pas d'e-mail, faute de catégorie « paiements » (énumération en base, migration à prévoir).
   **En attente de Marouane** : la règle pour une commande expédiée ou livrée puis remboursée.
+- **Pack de crédits remboursé (A02-8)** : les crédits non utilisés sont repris (CGV, article 8) dans la limite du solde,
+  jamais en dessous de zéro, une seule fois. Les crédits déjà dépensés ne bloquent pas le remboursement (il est déjà fait à
+  la banque) : ils sont renvoyés dans `refundDetails` et journalisés. Commande de pack : statut `refunded`.
 
 ## Liens et ressources du projet
 

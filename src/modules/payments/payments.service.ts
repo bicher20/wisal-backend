@@ -23,13 +23,16 @@ import { trackServerEvent } from '../stats/stats.collect.js';
 export type Payment = typeof payments.$inferSelect;
 export type PayableType = Payment['payableType'];
 
+/** Suites d'un remboursement : `details` est renvoyé à l'admin et journalisé ; `afterCommit` part après la transaction. */
+export type RefundOutcome = { details?: Record<string, number>; afterCommit?: (db: Db) => Promise<void> };
+
 /** Ce que chaque rubrique branche sur le module de paiement (commande Supply, pack de crédits, mise en avant, inscription…). */
 export type PayableHandler = {
   /** Appelé dans la même transaction que le passage à « payé » : doit être idempotent. */
   onPaid(tx: DbOrTx, payableId: string, payment: Payment): Promise<void>;
   /** Refus de la banque ou paiement abandonné : rendre ce qui était réservé (stock, place…). */
   onFailed?(tx: DbOrTx, payableId: string, payment: Payment, reason: 'declined' | 'expired' | 'amount_mismatch'): Promise<void>;
-  onRefunded?(tx: DbOrTx, payableId: string, payment: Payment): Promise<void>;
+  onRefunded?(tx: DbOrTx, payableId: string, payment: Payment): Promise<void | RefundOutcome>;
   /** Effets externes (emails, lead CRM) après validation de la transaction : une erreur ici n'annule pas le paiement. */
   afterPaid?(db: Db, payableId: string): Promise<void>;
   /**
@@ -250,16 +253,18 @@ export async function expireAbandonedPayments(db: Db): Promise<number> {
 
 /** Remboursement effectué dans l'espace marchand CMI, puis constaté ici par l'équipe (jamais automatique). */
 export async function markRefunded(db: Db, paymentId: string, actorId: string, note: string, ip?: string) {
-  return db.transaction(async (tx) => {
+  const { refunded, outcome } = await db.transaction(async (tx) => {
     const [p] = await tx.select().from(payments).where(eq(payments.id, paymentId)).for('update');
     if (!p) throw AppError.notFound('Paiement introuvable.');
     if (p.status !== 'paid') throw AppError.conflict('NOT_PAID', 'Seul un paiement encaissé peut être marqué remboursé.');
     const [r] = await tx.update(payments).set({ status: 'refunded', refundedAt: new Date(), refundNote: note, refundedById: actorId }).where(eq(payments.id, paymentId)).returning();
-    await handlers.get(p.payableType)?.onRefunded?.(tx, p.payableId, r!);
+    const outcome = (await handlers.get(p.payableType)?.onRefunded?.(tx, p.payableId, r!)) || {};
     await logEvent(tx, { paymentId, reference: p.reference, source: 'refund', outcome: 'refunded', payload: { note } });
-    await audit(tx, { actorId, action: 'payment.refund', targetType: 'payment', targetId: paymentId, meta: { reference: p.reference, amountCents: p.amountCents, note }, ip });
-    return r!;
+    await audit(tx, { actorId, action: 'payment.refund', targetType: 'payment', targetId: paymentId, meta: { reference: p.reference, amountCents: p.amountCents, note, ...outcome.details }, ip });
+    return { refunded: r!, outcome };
   });
+  await outcome.afterCommit?.(db).catch((err: unknown) => logger.error({ err, paymentId }, 'Suites du remboursement'));
+  return { ...refunded, ...(outcome.details ? { refundDetails: outcome.details } : {}) };
 }
 
 export type PaymentListQuery = { status?: Payment['status'] | undefined; payableType?: PayableType | undefined; q?: string | undefined; page: number; pageSize: number };
