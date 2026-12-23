@@ -739,7 +739,7 @@ async function expireUnpaidOrders(db: Db, now: Date): Promise<number> {
       if (!o || !isPayable(o)) return;
       await abandonOrder(tx, o, 'expired');
       n++;
-    });
+    }).catch((err: unknown) => logger.error({ err, orderId: id }, 'Commande sans paiement en cours : libération impossible')); // les autres continuent
   }
   return n;
 }

@@ -23,6 +23,9 @@ Rubrique des formations pour chirurgiens-dentistes, assistant(e)s, prothésistes
 - **Annulation de session** : tous les inscrits (confirmés et en attente) sont prévenus avec le motif ; remboursement éventuel directement avec l'organisateur.
 - **Modification d'une formation publiée** : elle reste en ligne (pas de nouvelle modération) — **à valider par Marouane**.
 
+- **Personnes prévenues** (23/12/2026) : le participant si l'organisateur confirme ou annule son inscription, ou change la date, le lieu ou le lien ; l'organisateur si un participant annule ; l'équipe si une inscription payée en ligne est annulée (remboursement à examiner).
+- **Archivage** : refusé tant qu'une session à venir a des inscrits (annuler d'abord la session). **Inscriptions annulées** : absentes de la liste et du CSV de l'organisateur.
+
 ## Reporté (à valider)
 - **Avis** : reportés ; ils ne seront ouverts qu'aux participants pointés « présents » (la donnée existe déjà).
 - **Attestation PDF** : reportée (pas triviale : modèle, signature de l'organisme) ; la présence pointée suffit à la générer plus tard.
