@@ -83,6 +83,7 @@ async function lockByToken(tx: DbOrTx, tokenHash: string) {
   return session ? { session, user } : null;
 }
 
+// rien-en-dur: mode de verrou PostgreSQL, jamais affiché
 const lockUser = async (tx: DbOrTx, userId: string) => (await tx.select({ id: users.id, kind: users.kind, status: users.status }).from(users).where(eq(users.id, userId)).for('no key update'))[0];
 
 /**

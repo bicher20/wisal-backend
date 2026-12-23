@@ -38,12 +38,13 @@ describe('codes à usage unique (OTP) : force brute distribuée', () => {
   it('au-delà de 20 essais ratés en 24 h pour un compte, même le bon code est refusé (mot de passe oublié)', async () => {
     await registeredAgent();
     const id = await userId(EMAIL);
+    const ag = await agent();
+    await ag.post('/api/auth/forgot-password', { email: EMAIL }).expect(202);
+    const good = lastOtpFor(EMAIL);
     // Codes précédents épuisés (5 essais chacun), comme après une attaque depuis plusieurs adresses IP
     const old = Array.from({ length: OTP_MAX_FAILED_PER_DAY / 5 }, () => ({ userId: id, purpose: 'reset_password' as const, codeHash: 'x', attempts: 5, expiresAt: new Date(Date.now() + 600_000), consumedAt: new Date() }));
     await db.insert(otpCodes).values(old);
-    const ag = await agent();
-    await ag.post('/api/auth/forgot-password', { email: EMAIL }).expect(202);
-    const res = await ag.post('/api/auth/reset-password', { email: EMAIL, code: lastOtpFor(EMAIL), password: 'NouveauMotDePasse2026' });
+    const res = await ag.post('/api/auth/reset-password', { email: EMAIL, code: good, password: 'NouveauMotDePasse2026' });
     // Bon code refusé, avec la même réponse que pour une adresse inconnue (A07-6)
     expect(res.status).toBe(400);
     expect(res.body.code).toBe('OTP_INVALID');
