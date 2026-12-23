@@ -12,6 +12,7 @@ import {
   academySessions,
   automationSends,
   cmsPages,
+  documents,
   emailDeliveries,
   leads,
   leadStages,
@@ -30,6 +31,8 @@ import { sendMail } from '../../shared/email/mailer.js';
 import { escape } from '../../shared/email/templates.js';
 import { logger } from '../../shared/utils/logger.js';
 import { anonymizeAccount } from '../account/account.service.js';
+import { espaceDisque } from '../documents/documents.service.js';
+import { referencedUuids } from '../stockage/references.js';
 import { housekeeping } from '../stockage/stockage.lifecycle.js';
 import { RUBRIC_LABELS } from '../leads/leads.schema.js';
 import { articlePath } from '../media/media.service.js';
@@ -325,12 +328,24 @@ const backupCheck: RuleRunner = {
   },
 };
 
+// ------------------------------------------------------------------ Espace disque
+
+/** Alerte avant le disque plein (A11-9) : les envois échouent et PostgreSQL peut s'arrêter s'il partage le même disque. */
+const diskSpace: RuleRunner = {
+  async run(db, ctx) {
+    const d = env.STORAGE_DRIVER === 'local' ? await espaceDisque() : null;
+    if (!d) return { candidates: 0, sent: 0, skipped: 0, converted: 0 };
+    const pct = Math.floor((d.libre / d.total) * 100);
+    if (pct >= num(ctx.cfg.params.minFreePct)) return { candidates: 1, sent: 0, skipped: 0, converted: 0 };
+    const t: Target = { subjectKey: `disque:${ctx.now.toISOString().slice(0, 10)}`, vars: { pct: String(pct), libre: fmtSize(d.libre) }, path: '/', meta: d };
+    return one((await dispatch(db, 'disk_space', t, ctx)) === 'sent' ? 1 : 0);
+  },
+};
+
 // ------------------------------------------------------------------ Fichiers orphelins
 
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
 const QUARANTINE = 'quarantaine';
-/** Journaux (trace d'événements passés) : une mention dans un journal ne garde pas un fichier en vie. */
-const JOURNAL_TABLES = ['automation_sends', 'staff_notifications', 'email_deliveries', 'audit_logs', 'outbox', 'payment_events'];
 
 async function walk(dir: string, base: string, out: { rel: string; full: string; size: number; mtime: Date }[]) {
   let entries;
@@ -349,27 +364,6 @@ async function walk(dir: string, base: string, out: { rel: string; full: string;
   }
 }
 
-/**
- * Identifiants (UUID) cités n'importe où dans la base, parmi ceux donnés : un fichier dont un UUID est cité est gardé.
- * `exclude` : tables supplémentaires à ignorer (ex. la table des documents elle-même pour savoir si un document est utilisé).
- */
-export async function referencedUuids(db: Db, candidates: string[], exclude: string[] = []): Promise<Set<string>> {
-  const found = new Set<string>();
-  if (candidates.length === 0) return found;
-  const cols = await db.execute<{ table_name: string; column_name: string }>(sql`
-    select c.table_name, c.column_name from information_schema.columns c
-    join information_schema.tables t on t.table_name = c.table_name and t.table_schema = c.table_schema and t.table_type = 'BASE TABLE'
-    where c.table_schema = 'public' and c.data_type in ('text', 'character varying', 'jsonb', 'json', 'uuid', 'ARRAY')
-      and c.table_name not in (${sql.join([...JOURNAL_TABLES, ...exclude].map((t) => sql`${t}`), sql`, `)})`);
-  for (const c of cols.rows) {
-    const res = await db.execute<{ u: string }>(
-      sql`select distinct m[1] as u from ${sql.identifier(c.table_name)} t, lateral regexp_matches(t.${sql.identifier(c.column_name)}::text, '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', 'g') m where m[1] = any(string_to_array(${candidates.join(',')}, ','))`,
-    );
-    for (const r of res.rows) found.add(r.u);
-  }
-  return found;
-}
-
 export async function scanOrphans(db: Db, opts: { graceDays: number; root?: string; now?: Date }) {
   const root = path.resolve(opts.root ?? env.STORAGE_LOCAL_ROOT);
   const now = opts.now ?? new Date();
@@ -380,7 +374,17 @@ export async function scanOrphans(db: Db, opts: { graceDays: number; root?: stri
   // Prudence : un fichier sans identifiant dans son chemin n'est jamais considéré orphelin
   const withIds = old.filter((f) => uuidsOf(f).length > 0);
   const refs = await referencedUuids(db, [...new Set(withIds.flatMap(uuidsOf))]);
-  const orphans = withIds.filter((f) => !uuidsOf(f).some((u) => refs.has(u)));
+  // Documents privés (A11-8) : rangés sous l'identifiant de leur dossier (compte, demande, annonce), presque toujours cité.
+  // Seule une ligne de `documents` qui porte ce chemin exact garde le fichier. Brouillons du studio visuel : règle générale.
+  const cleDocument = (f: { rel: string }) => {
+    const [zone, dossier, ...reste] = f.rel.split(path.sep);
+    return zone === 'private' && dossier !== 'visuels' ? [dossier, ...reste].join('/') : null;
+  };
+  const connus = new Set((await db.selectDistinct({ k: documents.storageKey }).from(documents)).map((r) => r.k));
+  const orphans = withIds.filter((f) => {
+    const cle = cleDocument(f);
+    return cle ? !connus.has(cle) : !uuidsOf(f).some((u) => refs.has(u));
+  });
   return { root, scanned: files.length, orphans };
 }
 
@@ -499,6 +503,7 @@ export const OPS_RUNNERS: Record<string, RuleRunner> = {
   inactive_accounts: inactiveAccounts,
   weekly_report: weeklyReport,
   backup_check: backupCheck,
+  disk_space: diskSpace,
   orphan_files: orphanFiles,
   newsletter_monthly: newsletterMonthly,
 };

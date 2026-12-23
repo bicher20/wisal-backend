@@ -1,5 +1,9 @@
 import { createHash, createHmac, randomUUID } from 'node:crypto';
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { once } from 'node:events';
+import { statfs } from 'node:fs/promises';
+import { pipeline, type Readable } from 'node:stream';
+import { createBrotliDecompress } from 'node:zlib';
+import { and, count, desc, eq, gte, inArray, sql } from 'drizzle-orm';
 import { fileTypeFromBuffer } from 'file-type';
 import { env } from '../../config/env.js';
 import type { Db, DbOrTx } from '../../db/client.js';
@@ -10,6 +14,7 @@ import { safeEqual } from '../../shared/utils/crypto.js';
 import { logger } from '../../shared/utils/logger.js';
 import { scanBuffer } from './antivirus.js';
 import { decodeStored, optimizeDocument } from './optimize.js';
+import { audit } from '../audit/audit.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { fmt } from '../../shared/utils/message.js';
 
@@ -68,10 +73,55 @@ function tooLarge(kind: DocumentLimit, maxBytes: number): AppError {
   return AppError.badRequest('FILE_TOO_LARGE', fmt('Fichier trop lourd ({max} Mo maximum). Pour un scan, choisissez « PDF » ou une résolution de 200 à 300 ppp.', { max }));
 }
 
-/** Document identique déjà stocké (même empreinte du fichier envoyé, même type) dont le fichier est encore présent. */
-async function findDuplicate(db: DbOrTx, sha256: string, mime: string) {
-  const rows = await db.select().from(documents).where(and(eq(documents.sha256, sha256), eq(documents.mime, mime))).orderBy(desc(documents.createdAt)).limit(3);
-  for (const r of rows) if (await storage.exists('private', r.storageKey)) return r;
+// ------------------------------------------------------------------ Quantités (A11-9)
+
+/** Pièces par dossier. Laboratoires : limite propre au bon ; CV : remplacé à chaque envoi. */
+const PIECES_MAX: Readonly<Record<string, number>> = { lead: 30, data_room: 30, project_request: 30, project_quote: 30 };
+/** Envois d'un même compte, comptés en base : la limite tient aussi quand Redis est arrêté. */
+export const QUOTA_COMPTE = { parHeure: 100, octetsParJour: 2 * 1024 ** 3 };
+/** En dessous de cet espace libre, plus aucun document n'est accepté : PostgreSQL peut partager le même disque. */
+const ESPACE_LIBRE_MIN = 1024 ** 3;
+
+async function verifierQuantites(db: DbOrTx, input: { contextType: string; contextId: string; uploadedById: string; buffer: Buffer }) {
+  const max = PIECES_MAX[input.contextType];
+  if (max !== undefined) {
+    const [r] = await db.select({ n: count() }).from(documents).where(and(eq(documents.contextType, input.contextType), eq(documents.contextId, input.contextId)));
+    if ((r?.n ?? 0) >= max) throw AppError.badRequest('TOO_MANY_FILES', fmt('{max} pièces maximum par dossier. Regroupez plusieurs pages dans un seul PDF.', { max }));
+  }
+  const heure = new Date(Date.now() - 3600_000);
+  const jour = new Date(Date.now() - 24 * 3600_000);
+  const [q] = await db
+    .select({ heure: sql<number>`count(*) filter (where ${gte(documents.createdAt, heure)})::int`, octets: sql<number>`coalesce(sum(coalesce(${documents.originalBytes}, ${documents.sizeBytes})), 0)::float8` })
+    .from(documents)
+    .where(and(eq(documents.uploadedById, input.uploadedById), gte(documents.createdAt, jour)));
+  if ((q?.heure ?? 0) >= QUOTA_COMPTE.parHeure || (q?.octets ?? 0) + input.buffer.length > QUOTA_COMPTE.octetsParJour) {
+    throw AppError.tooMany('Vous avez envoyé beaucoup de fichiers en peu de temps. Réessayez plus tard.');
+  }
+}
+
+/** Espace libre et total du disque des fichiers ; null si le système ne le donne pas. */
+export async function espaceDisque(racine = env.STORAGE_LOCAL_ROOT): Promise<{ libre: number; total: number } | null> {
+  const s = await statfs(racine).catch(() => null);
+  return s && s.blocks > 0 ? { libre: s.bavail * s.bsize, total: s.blocks * s.bsize } : null;
+}
+
+// ------------------------------------------------------------------ Fichiers partagés (dédoublonnage)
+
+/**
+ * Verrou d'un fichier stocké, tenu jusqu'à la fin de la transaction (A11-16) : pris avant d'y rattacher un document et avant
+ * de l'effacer. Sans lui, un fichier pouvait être effacé entre le contrôle de sa présence et l'ajout d'une nouvelle ligne.
+ */
+export async function verrouillerFichier(tx: DbOrTx, storageKey: string): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`document:${storageKey}`}, 0))`);
+}
+
+/** Document identique déjà stocké (même empreinte du fichier envoyé, même type) dont le fichier est présent, verrouillé. */
+async function findDuplicate(tx: DbOrTx, sha256: string, mime: string) {
+  const rows = await tx.select().from(documents).where(and(eq(documents.sha256, sha256), eq(documents.mime, mime))).orderBy(desc(documents.createdAt)).limit(3);
+  for (const r of rows) {
+    await verrouillerFichier(tx, r.storageKey);
+    if (await storage.exists('private', r.storageKey)) return r;
+  }
   return null;
 }
 
@@ -101,6 +151,13 @@ export async function storeDocument(
     );
   }
 
+  await verifierQuantites(db, input);
+  const disque = await espaceDisque();
+  if (disque && disque.libre < ESPACE_LIBRE_MIN) {
+    logger.error({ libreMo: Math.round(disque.libre / 1024 / 1024) }, 'Disque presque plein : envoi de document refusé');
+    throw new AppError(503, 'STORAGE_FULL', 'Les envois de fichiers sont momentanément suspendus. Réessayez plus tard.');
+  }
+
   const scan = await scanBuffer(input.buffer).catch((err) => {
     logger.error({ err }, 'Antivirus indisponible');
     throw new AppError(503, 'SCAN_UNAVAILABLE', 'Analyse antivirus indisponible. Réessayez dans quelques minutes.');
@@ -109,37 +166,58 @@ export async function storeDocument(
 
   const sha256 = createHash('sha256').update(input.buffer).digest('hex');
   const settingsDoc = await getSetting(db, 'storage.documents');
+  const mime = type.mime;
+  type Stored = { key: string; sizeBytes: number; storedBytes: number; encoding: string };
+  const enregistrer = async (tx: DbOrTx, stored: Stored) => {
+    const [doc] = await tx
+      .insert(documents)
+      .values({
+        contextType: input.contextType,
+        contextId: input.contextId,
+        storageKey: stored.key,
+        filename: cleanFilename(input.originalName, ext),
+        mime,
+        sizeBytes: stored.sizeBytes,
+        storedBytes: stored.storedBytes,
+        originalBytes: input.buffer.length,
+        encoding: stored.encoding,
+        sha256,
+        scanStatus: scan,
+        uploadedById: input.uploadedById,
+      })
+      .returning();
+    return doc!;
+  };
+  /** Quantités recontrôlées sous verrou au moment de l'ajout : des envois simultanés ne dépassent pas la limite. */
+  const reserver = async (tx: DbOrTx) => {
+    for (const cle of [`dossier:${input.contextType}:${input.contextId}`, `compte:${input.uploadedById}`]) await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${cle}, 0))`);
+    await verifierQuantites(tx, input);
+  };
+
   // Dédoublonnage : un fichier identique déjà stocké (même CV renvoyé, même pièce jointe) n'est pas réécrit sur le disque ;
   // la nouvelle ligne (son propre contexte et ses propres droits) pointe vers le même fichier.
-  const dup = settingsDoc.dedupe ? await findDuplicate(db, sha256, type.mime) : null;
-  let stored: { key: string; sizeBytes: number; storedBytes: number; encoding: string };
-  if (dup) {
-    stored = { key: dup.storageKey, sizeBytes: dup.sizeBytes, storedBytes: dup.storedBytes ?? dup.sizeBytes, encoding: dup.encoding };
-  } else {
-    const opt = await optimizeDocument(input.buffer, ext, settingsDoc);
-    const key = `${input.contextType}/${input.contextId}/${randomUUID()}.${ext}${opt.encoding === 'br' ? '.br' : ''}`;
-    await storage.put('private', key, opt.data, opt.encoding === 'br' ? 'application/octet-stream' : type.mime);
-    // Taille servie au téléchargement : fichier optimisé, ou original pour un fichier compressé (décompressé à la volée)
-    stored = { key, sizeBytes: opt.encoding === 'br' ? input.buffer.length : opt.data.length, storedBytes: opt.data.length, encoding: opt.encoding };
+  if (settingsDoc.dedupe) {
+    const doc = await db.transaction(async (tx) => {
+      await reserver(tx);
+      const dup = await findDuplicate(tx, sha256, mime);
+      return dup ? enregistrer(tx, { key: dup.storageKey, sizeBytes: dup.sizeBytes, storedBytes: dup.storedBytes ?? dup.sizeBytes, encoding: dup.encoding }) : null;
+    });
+    if (doc) return doc;
   }
-  const [doc] = await db
-    .insert(documents)
-    .values({
-      contextType: input.contextType,
-      contextId: input.contextId,
-      storageKey: stored.key,
-      filename: cleanFilename(input.originalName, ext),
-      mime: type.mime,
-      sizeBytes: stored.sizeBytes,
-      storedBytes: stored.storedBytes,
-      originalBytes: input.buffer.length,
-      encoding: stored.encoding,
-      sha256,
-      scanStatus: scan,
-      uploadedById: input.uploadedById,
-    })
-    .returning();
-  return doc!;
+  const opt = await optimizeDocument(input.buffer, ext, settingsDoc);
+  const key = `${input.contextType}/${input.contextId}/${randomUUID()}.${ext}${opt.encoding === 'br' ? '.br' : ''}`;
+  await storage.put('private', key, opt.data, opt.encoding === 'br' ? 'application/octet-stream' : mime);
+  try {
+    return await db.transaction(async (tx) => {
+      await reserver(tx);
+      // Taille servie au téléchargement : fichier optimisé, ou original pour un fichier compressé (décompressé à la volée)
+      return enregistrer(tx, { key, sizeBytes: opt.encoding === 'br' ? input.buffer.length : opt.data.length, storedBytes: opt.data.length, encoding: opt.encoding });
+    });
+  } catch (err) {
+    // Aucune ligne ne cite ce fichier : il ne doit pas rester sur le disque
+    await storage.delete('private', key).catch((e: unknown) => logger.warn({ err: e, key }, 'Fichier de document non effacé'));
+    throw err;
+  }
 }
 
 export async function listDocuments(db: Db, contextType: string, contextId: string) {
@@ -156,26 +234,74 @@ export async function getDocument(db: Db, id: string) {
   return doc;
 }
 
-export async function deleteDocument(db: Db, id: string) {
-  const [doc] = await db.delete(documents).where(eq(documents.id, id)).returning();
+/** Consultations recopiées par document dans le journal d'audit (le total est toujours exact). */
+const CONSULTATIONS_MAX = 500;
+
+/**
+ * Garde la preuve des consultations avant de supprimer des documents (A11-14) : le journal des téléchargements disparaît
+ * avec la ligne du document. Le nom d'un CV n'est pas recopié : il contient souvent celui du candidat.
+ */
+export async function journaliserRetrait(tx: DbOrTx, docs: (typeof documents.$inferSelect)[], par: { actorId?: string | null | undefined; ip?: string | undefined } = {}): Promise<void> {
+  for (const d of docs) {
+    const rows = await tx
+      .select({ userId: documentAccessLogs.userId, ip: documentAccessLogs.ip, le: documentAccessLogs.createdAt, total: sql<number>`count(*) over ()::int` })
+      .from(documentAccessLogs)
+      .where(eq(documentAccessLogs.documentId, d.id))
+      .orderBy(desc(documentAccessLogs.createdAt))
+      .limit(CONSULTATIONS_MAX);
+    await audit(tx, {
+      actorId: par.actorId ?? null,
+      action: 'document.deleted',
+      targetType: 'document',
+      targetId: d.id,
+      meta: {
+        contextType: d.contextType,
+        contextId: d.contextId,
+        ...(d.contextType.startsWith('career_') ? {} : { filename: d.filename }),
+        sha256: d.sha256,
+        uploadedById: d.uploadedById,
+        uploadedAt: d.createdAt,
+        nbConsultations: rows[0]?.total ?? 0,
+        consultations: rows.map(({ total: _t, ...r }) => r),
+      },
+      ip: par.ip,
+    });
+  }
+}
+
+/** Retire un document. `par` : qui le retire (journal d'audit) ; absent, le journal ne nomme personne. */
+export async function deleteDocument(db: Db, id: string, par: { actorId?: string | undefined; ip?: string | undefined } = {}) {
+  const doc = await db.transaction(async (tx) => {
+    const [d] = await tx.select().from(documents).where(eq(documents.id, id)).for('update');
+    if (!d) return null;
+    await journaliserRetrait(tx, [d], par);
+    await tx.delete(documents).where(eq(documents.id, id));
+    return d;
+  });
   if (doc) await releaseDocumentFiles(db, [doc.storageKey]);
 }
 
 /**
- * Efface du disque les fichiers de documents supprimés, sauf ceux encore utilisés par une autre ligne (dédoublonnage :
- * plusieurs documents peuvent partager un même fichier). À appeler APRÈS la suppression des lignes (transaction validée).
+ * Exécute `action` sur chaque fichier que plus aucun document ne cite (dédoublonnage : plusieurs documents peuvent partager
+ * un même fichier), sous le verrou du fichier. À appeler APRÈS la suppression des lignes (transaction validée).
  */
-export async function releaseDocumentFiles(db: DbOrTx, keys: string[]): Promise<number> {
-  const unique = [...new Set(keys)];
-  if (!unique.length) return 0;
-  const still = new Set((await db.select({ k: documents.storageKey }).from(documents).where(inArray(documents.storageKey, unique))).map((r) => r.k));
-  let removed = 0;
-  for (const k of unique) {
-    if (still.has(k)) continue;
-    await storage.delete('private', k).catch((err) => logger.warn({ err, key: k }, 'Fichier de document non effacé'));
-    removed++;
+export async function pourFichiersLibres(db: DbOrTx, keys: string[], action: (key: string) => Promise<void>): Promise<string[]> {
+  const libres: string[] = [];
+  for (const key of new Set(keys)) {
+    await db.transaction(async (tx) => {
+      await verrouillerFichier(tx, key);
+      const [encore] = await tx.select({ id: documents.id }).from(documents).where(eq(documents.storageKey, key)).limit(1);
+      if (encore) return;
+      libres.push(key);
+      await action(key);
+    });
   }
-  return removed;
+  return libres;
+}
+
+/** Efface du disque les fichiers de documents supprimés que plus aucune ligne ne cite. Un échec est repris par le ménage. */
+export async function releaseDocumentFiles(db: DbOrTx, keys: string[]): Promise<number> {
+  return (await pourFichiersLibres(db, keys, (k) => storage.delete('private', k).catch((err: unknown) => logger.warn({ err, key: k }, 'Fichier de document non effacé')))).length;
 }
 
 /** Contenu d'un document tel que téléchargé (fichier compressé décompressé). */
@@ -183,6 +309,32 @@ export async function readDocument(doc: Pick<typeof documents.$inferSelect, 'sto
   const chunks: Buffer[] = [];
   for await (const c of await storage.get('private', doc.storageKey)) chunks.push(c as Buffer);
   return decodeStored(Buffer.concat(chunks), doc.encoding);
+}
+
+/**
+ * Ouvre un document pour le téléchargement et vérifie qu'il est lisible AVANT toute réponse (A04-2) : premiers octets lus,
+ * décompression comprise. Fichier absent : 404 ; illisible : 500. L'appelant doit consommer ou détruire le flux.
+ */
+export async function openDocument(doc: Pick<typeof documents.$inferSelect, 'id' | 'storageKey' | 'encoding'>): Promise<Readable> {
+  const absent = () => AppError.notFound('Ce fichier n’est plus disponible. Contactez l’équipe Wisal.');
+  if (!(await storage.exists('private', doc.storageKey))) {
+    logger.error({ documentId: doc.id, key: doc.storageKey }, 'Fichier de document absent du stockage');
+    throw absent();
+  }
+  const fichier = await storage.get('private', doc.storageKey);
+  // Empreinte 3D stockée compressée (Brotli) : décompressée à la volée, le client reçoit le fichier d'origine
+  const flux: Readable = doc.encoding === 'br' ? pipeline(fichier, createBrotliDecompress(), () => undefined) : fichier;
+  // Écouteur permanent : une erreur entre deux étapes ne doit jamais arrêter l'API (elle reste visible par `pipeline`)
+  flux.on('error', () => undefined);
+  try {
+    await once(flux, 'readable');
+  } catch (err) {
+    flux.destroy();
+    logger.error({ err, documentId: doc.id, key: doc.storageKey }, 'Fichier de document illisible');
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') throw absent();
+    throw new AppError(500, 'FILE_UNREADABLE', 'Ce fichier ne peut pas être lu. Contactez l’équipe Wisal.');
+  }
+  return flux;
 }
 
 // ------------------------------------------------------------------ Liens signés
