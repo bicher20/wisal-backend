@@ -26,6 +26,7 @@ import { hashPassword, verifyPassword } from '../auth/password.js';
 import { revokeAllSessions } from '../auth/session.service.js';
 import { forgetDevices } from '../auth/devices.service.js';
 import { getBalance } from '../credits/credits.service.js';
+import { publicLeadData } from '../leads/leads.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { removeProfileCv } from '../career/career.service.js';
 
@@ -175,6 +176,33 @@ export async function decideVerification(db: Db, userId: string, decision: 'appr
 
 // ------------------------------------------------------------------ Protection des données : export et suppression
 
+/** Demandes du compte : mêmes données que dans son espace (ni commercial attribué, ni annonceur, ni prix de cession masqué). */
+async function exportRequests(db: Db, userId: string) {
+  const rows = await db
+    .select({
+      id: leads.id,
+      reference: leads.reference,
+      rubric: leads.rubric,
+      type: leads.type,
+      guestName: leads.guestName,
+      guestEmail: leads.guestEmail,
+      guestPhone: leads.guestPhone,
+      subjectType: leads.subjectType,
+      subjectId: leads.subjectId,
+      city: leads.city,
+      message: leads.message,
+      data: leads.data,
+      source: leads.source,
+      partnerConsentAt: leads.partnerConsentAt,
+      firstContactAt: leads.firstContactAt,
+      closedAt: leads.closedAt,
+      createdAt: leads.createdAt,
+    })
+    .from(leads)
+    .where(eq(leads.requesterId, userId));
+  return rows.map((r) => ({ ...r, data: publicLeadData(r.data) }));
+}
+
 /** Export de toutes les données personnelles du compte (loi 09-08). */
 export async function exportData(db: Db, userId: string) {
   const [u] = await db.select().from(users).where(eq(users.id, userId));
@@ -185,14 +213,15 @@ export async function exportData(db: Db, userId: string) {
     exportedAt: new Date().toISOString(),
     profile,
     organizations: orgs,
-    listings: await db.select().from(listings).where(eq(listings.ownerId, userId)),
-    requests: await db.select().from(leads).where(eq(leads.requesterId, userId)),
+    listings: (await db.select().from(listings).where(eq(listings.ownerId, userId))).map(({ moderatedById: _m, ...l }) => l),
+    requests: await exportRequests(db, userId),
     credits: { balance: await getBalance(db, userId), transactions: await db.select().from(creditTransactions).where(eq(creditTransactions.userId, userId)) },
     favorites: await db.select().from(favorites).where(eq(favorites.userId, userId)),
     notifications: await db.select().from(notifications).where(eq(notifications.userId, userId)),
     sessions: await db.select({ createdAt: sessions.createdAt, ip: sessions.ip, userAgent: sessions.userAgent }).from(sessions).where(eq(sessions.userId, userId)),
     candidateProfile: (await db.select().from(candidateProfiles).where(eq(candidateProfiles.userId, userId)))[0] ?? null,
-    jobApplications: await db.select().from(jobApplications).where(eq(jobApplications.candidateId, userId)),
+    // Note privée du recruteur : jamais montrée au candidat (docs/rubriques/career.md, point 4)
+    jobApplications: (await db.select().from(jobApplications).where(eq(jobApplications.candidateId, userId))).map(({ recruiterNote: _n, ...a }) => a),
     alerts: await db.select().from(savedSearches).where(eq(savedSearches.userId, userId)),
   };
 }

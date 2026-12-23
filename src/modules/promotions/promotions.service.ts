@@ -232,7 +232,11 @@ export async function recordExposures(db: Db, events: { promotionId: string; typ
   return agg.size;
 }
 
-/** Tâche planifiée : termine les promotions échues ou dont l'annonce n'est plus en ligne. */
+/**
+ * Tâche planifiée : termine les promotions échues ou dont l'annonce n'est plus en ligne. Une annonce en vérification
+ * (texte ou photo corrigés) n'est pas une disparition : la mise en avant, souvent payée, n'est plus affichée pendant la
+ * vérification et reprend dès l'approbation.
+ */
 export async function endStalePromotions(db: Db) {
   const expired = await db
     .update(listingPromotions)
@@ -245,7 +249,7 @@ export async function endStalePromotions(db: Db) {
     .where(
       and(
         inArray(listingPromotions.status, ['active', 'paused']),
-        sql`exists (select 1 from ${listings} where ${listings.id} = ${listingPromotions.listingId} and (${listings.status} <> 'published' or ${listings.expiresAt} is null or ${listings.expiresAt} <= now()))`,
+        sql`exists (select 1 from ${listings} where ${listings.id} = ${listingPromotions.listingId} and ${listings.status} <> 'pending_review' and (${listings.status} <> 'published' or ${listings.expiresAt} is null or ${listings.expiresAt} <= now()))`,
       ),
     )
     .returning({ id: listingPromotions.id, listingId: listingPromotions.listingId });

@@ -25,14 +25,20 @@ export async function suggest(db: Db, f: SuggestQuery) {
     .orderBy(desc(score), desc(listings.publishedAt), desc(listings.id))
     .limit(f.limit);
 
-  // Villes : début du nom ou nom proche (faute de frappe), regroupées sans tenir compte de la casse
-  const city = norm(sql`${listings.city}`);
-  const cities = await db
-    .select({ name: sql<string>`min(${listings.city})`, count: sql<number>`count(*)::int` })
+  // Villes : début du nom ou nom proche (faute de frappe), regroupées sans tenir compte de la casse. Le regroupement passe
+  // avant le filtre : la comparaison, coûteuse, porte sur quelques villes et non sur chaque annonce en ligne.
+  const byCity = db
+    .select({ name: sql<string>`min(${listings.city})`.as('name'), count: sql<number>`count(*)::int`.as('n') })
     .from(listings)
-    .where(and(base, sql`(${city} like ${norm(likeEscape(f.q))} || '%' or ${norm(f.q)} <% ${city})`))
+    .where(base)
     .groupBy(sql`lower(${listings.city})`)
-    .orderBy(desc(sql`count(*)`), sql`min(${listings.city})`)
+    .as('by_city');
+  const city = norm(sql`${byCity.name}`);
+  const cities = await db
+    .select({ name: byCity.name, count: byCity.count })
+    .from(byCity)
+    .where(sql`(${city} like ${norm(likeEscape(f.q))} || '%' or ${norm(f.q)} <% ${city})`)
+    .orderBy(desc(byCity.count), byCity.name)
     .limit(MAX_CITIES);
 
   return { items, cities };

@@ -110,7 +110,9 @@ equipRouter.post('/my-resales/:id/photos', requireAuth, validate({ params: idPar
   const p = await loadResale(String(req.params.id), req.auth!.userId);
   const files = (req.files as Express.Multer.File[] | undefined) ?? [];
   if (files.length === 0) throw AppError.badRequest('NO_FILE', 'Aucune photo reçue.');
-  res.status(201).json({ items: (await svc.addProductPhotos(db, p, files.map((f) => f.buffer))).map((x) => ({ id: x.id })) });
+  // Photo changée sur une revente en ligne : nouvelle vérification, le badge « Vérifié par Wisal » ne couvre que ce que l'équipe a vu
+  const photos = await svc.addProductPhotos(db, p, files.map((f) => f.buffer), req.auth!.userId);
+  res.status(201).json({ items: photos.map((x) => ({ id: x.id })), status: (await svc.getProductOr404(db, p.id)).status });
 });
 
 equipRouter.post('/my-resales/:id/submit', requireAuth, validate({ params: idParams }), async (req, res) => {
@@ -130,7 +132,8 @@ equipRouter.patch('/my-resales/:id', requireAuth, validate({ params: idParams, b
 });
 
 equipRouter.delete('/my-resales/:id/photos/:photoId', requireAuth, validate({ params: z.object({ id: z.uuid(), photoId: z.uuid() }) }), async (req, res) => {
-  await svc.deleteProductPhoto(db, await loadResale(String(req.params.id), req.auth!.userId), String(req.params.photoId));
+  const p = await loadResale(String(req.params.id), req.auth!.userId);
+  await svc.deleteProductPhoto(db, p, String(req.params.photoId), req.auth!.userId);
   res.status(204).end();
 });
 
