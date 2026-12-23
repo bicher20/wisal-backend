@@ -1,7 +1,8 @@
 import request from 'supertest';
 import { sql } from 'drizzle-orm';
 import { createApp } from '../src/app.js';
-import { db } from '../src/db/client.js';
+import type { PoolClient } from 'pg';
+import { db, pool } from '../src/db/client.js';
 import { devOutbox } from '../src/shared/email/mailer.js';
 import { processOutboxBatch } from '../src/modules/outbox/outbox.processor.js';
 import { eq } from 'drizzle-orm';
@@ -109,4 +110,37 @@ export async function staffAgent(email: string, relation: string) {
   await enqueueTuples(db, { writes: [{ user: userRef(u!.id), relation, object: PLATFORM }] });
   await flushOutbox();
   return { ...ag, id: u!.id, totpSecret: setup.body.secret as string, recoveryCodes: enabled.body.recoveryCodes as string[] };
+}
+
+/**
+ * Course déterministe sur une vraie base : `tenir` pose un verrou dans une transaction à part, `action` part, on attend
+ * que `bloquees` connexions attendent réellement un verrou, puis `suite` continue la première transaction et la valide.
+ * Un mauvais ordre de verrouillage se voit tout de suite (erreur 40P01 de l'une des deux). Délai borné.
+ */
+export async function verrouTenu<T>(tenir: (c: PoolClient) => Promise<unknown>, action: () => Promise<T>, suite?: (c: PoolClient) => Promise<unknown>, bloquees = 1): Promise<T> {
+  const c = await pool.connect();
+  let lancee: Promise<T> | undefined;
+  try {
+    await c.query('begin');
+    await c.query(`set local lock_timeout = '20s'`);
+    await tenir(c);
+    lancee = action();
+    lancee.catch(() => undefined);
+    const fin = Date.now() + 15_000;
+    for (;;) {
+      const r = await pool.query<{ n: number }>(`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`);
+      if (r.rows[0]!.n >= bloquees) break;
+      if (Date.now() > fin) throw new Error('La requête testée n’a jamais attendu le verrou');
+      await new Promise((ok) => setTimeout(ok, 25));
+    }
+    await suite?.(c);
+    await c.query('commit');
+  } catch (err) {
+    await c.query('rollback');
+    await lancee?.catch(() => undefined);
+    throw err;
+  } finally {
+    c.release();
+  }
+  return lancee;
 }

@@ -1,6 +1,7 @@
 /**
  * Academy ⇄ module de paiement commun : objet payable « academy_registration » (inscription à une formation payante).
  * - La place est réservée à l'inscription (« en attente de paiement ») ; seul le rappel signé de la banque la confirme.
+ * - Ordre des verrous, partout : paiement → session → inscription (le rappel de la banque commence par le paiement).
  * - Une inscription annulée ou déjà réglée n'est jamais capturée (pas de double débit).
  * - Délai dépassé sans paiement : l'inscription est annulée, la place rendue et la liste d'attente avance (tâche du worker).
  */
@@ -10,16 +11,21 @@ import { academyCourses, academyRegistrations, academySessions } from '../../db/
 import { logger } from '../../shared/utils/logger.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { hasLivePayment, registerPayable } from '../payments/payments.service.js';
-import { afterRegistration, notifyPromoted, promoteWaitlist } from './academy.service.js';
+import { afterRegistration, notifyPromoted, notifyRegistrationCancelled, promoteWaitlist, resumeCancelledSessionMails } from './academy.service.js';
 
 registerPayable('academy_registration', {
+  sweep: resumeCancelledSessionMails,
   async canCapture(tx, registrationId) {
+    // Session d'abord (verrou partagé), puis inscription : une annulation de session simultanée attend, ou est déjà visible
+    const [r0] = await tx.select({ sessionId: academyRegistrations.sessionId }).from(academyRegistrations).where(eq(academyRegistrations.id, registrationId));
+    const s = r0?.sessionId ? (await tx.select({ status: academySessions.status }).from(academySessions).where(eq(academySessions.id, r0.sessionId)).for('share'))[0] : null;
     const [r] = await tx.select({ status: academyRegistrations.status }).from(academyRegistrations).where(eq(academyRegistrations.id, registrationId)).for('update');
-    return r?.status === 'pending_payment';
+    return r?.status === 'pending_payment' && (!r0?.sessionId || s?.status === 'scheduled');
   },
   async onPaid(tx, registrationId) {
     const [r] = await tx.select().from(academyRegistrations).where(eq(academyRegistrations.id, registrationId)).for('update');
-    if (!r || r.status !== 'pending_payment') return;
+    // canCapture vient de le vérifier sous le même verrou ; une erreur ici annule tout et la banque ne capture pas
+    if (!r || r.status !== 'pending_payment') throw new Error(`Inscription ${registrationId} non payable au moment de la capture`);
     await tx.update(academyRegistrations).set({ status: 'confirmed', paidOnline: true, paymentDueAt: null }).where(eq(academyRegistrations.id, registrationId));
   },
   async afterPaid(db, registrationId) {
@@ -35,13 +41,23 @@ registerPayable('academy_registration', {
   // Refus de la carte : la place reste réservée jusqu'au délai, le participant peut réessayer depuis son espace.
   // Abandon : la tâche expireUnpaidRegistrations annule l'inscription (une fois qu'aucun paiement n'est plus en cours).
   async onRefunded(tx, registrationId) {
+    // Session puis inscription, comme les autres chemins
+    const [r0] = await tx.select({ sessionId: academyRegistrations.sessionId }).from(academyRegistrations).where(eq(academyRegistrations.id, registrationId));
+    const s = r0?.sessionId ? (await tx.select().from(academySessions).where(eq(academySessions.id, r0.sessionId)).for('update'))[0] : null;
     const [r] = await tx.select().from(academyRegistrations).where(eq(academyRegistrations.id, registrationId)).for('update');
     if (!r || r.status === 'cancelled') return;
-    const s = r.sessionId ? (await tx.select().from(academySessions).where(eq(academySessions.id, r.sessionId)).for('update'))[0] : null;
+    let promoted: Awaited<ReturnType<typeof promoteWaitlist>> = [];
     await tx.update(academyRegistrations).set({ status: 'cancelled', cancelledAt: new Date() }).where(eq(academyRegistrations.id, registrationId));
     if (s && ['confirmed', 'attended', 'no_show', 'pending_payment'].includes(r.status)) {
-      await tx.update(academySessions).set({ seatsTaken: sql`greatest(${academySessions.seatsTaken} - 1, 0)` }).where(eq(academySessions.id, s.id));
+      const [after] = await tx.update(academySessions).set({ seatsTaken: sql`greatest(${academySessions.seatsTaken} - 1, 0)` }).where(eq(academySessions.id, s.id)).returning();
+      promoted = await promoteWaitlist(tx, after!);
     }
+    return {
+      afterCommit: async (db) => {
+        await notifyPromoted(db, promoted);
+        await notifyRegistrationCancelled(db, r);
+      },
+    };
   },
   async describe(db, registrationId) {
     const [row] = await db
