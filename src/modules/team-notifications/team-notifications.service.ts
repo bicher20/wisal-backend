@@ -1,6 +1,6 @@
 import { and, count, desc, eq, gte, inArray, isNull, lte, notExists, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
-import { emailDeliveries, staffNotificationReads, staffNotifications } from '../../db/schema.js';
+import { emailDeliveries, staffGrants, staffNotificationReads, staffNotifications, users } from '../../db/schema.js';
 import { EMAIL_MAX_ATTEMPTS, sendMail, type Mail } from '../../shared/email/mailer.js';
 import { renderMail } from '../emails/emails.templates.js';
 import { env, isTest } from '../../config/env.js';
@@ -9,7 +9,7 @@ import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
 import { getSetting, isSettingStored, setSetting } from '../settings/settings.service.js';
 
-export const TEAM_CATEGORIES = ['new_lead', 'overdue_callback', 'chat_message', 'daily_summary', 'map_quota', 'email_quota', 'weekly_report', 'backup_alert', 'moderation_queue', 'system_alert'] as const;
+export const TEAM_CATEGORIES = ['new_lead', 'overdue_callback', 'chat_message', 'daily_summary', 'map_quota', 'email_quota', 'weekly_report', 'backup_alert', 'moderation_queue', 'system_alert', 'payment_refund'] as const;
 export type TeamCategory = (typeof TEAM_CATEGORIES)[number];
 export type CategoryConfig = { enabled: boolean; recipients: string[] };
 export type TeamConfig = Record<TeamCategory, CategoryConfig>;
@@ -25,6 +25,7 @@ export const CATEGORY_LABELS: Record<TeamCategory, string> = {
   backup_alert: 'Alertes de sauvegarde',
   moderation_queue: 'Modération et vérifications',
   system_alert: 'Alertes techniques',
+  payment_refund: 'Remboursements à examiner',
 };
 
 /**
@@ -43,7 +44,9 @@ export async function getTeamConfig(db: DbOrTx): Promise<TeamConfig> {
       weekly_report: stored.weekly_report ?? stored.daily_summary,
       backup_alert: stored.backup_alert ?? stored.daily_summary,
       moderation_queue: stored.moderation_queue ?? stored.daily_summary,
-      system_alert: stored.system_alert ?? stored.daily_summary,
+      // Accès peut-être resté ouvert : ne dépend pas du résumé quotidien, qu'une équipe peut couper (voir envoiEquipe)
+      system_alert: stored.system_alert ?? { enabled: true, recipients: [] },
+      payment_refund: stored.payment_refund ?? stored.daily_summary,
     };
   }
   const legacy = await getSetting(db, 'leads.teamEmails');
@@ -57,7 +60,7 @@ export function configWarnings(config: TeamConfig): ConfigWarning[] {
   return TEAM_CATEGORIES.flatMap((category): ConfigWarning[] => {
     const c = config[category];
     if (!c.enabled) return [{ category, label: CATEGORY_LABELS[category], reason: 'disabled', message: `Emails « ${CATEGORY_LABELS[category]} » désactivés.` }];
-    if (c.recipients.length === 0) return [{ category, label: CATEGORY_LABELS[category], reason: 'no_recipients', message: `Aucun destinataire pour « ${CATEGORY_LABELS[category]} » : aucun email n'est envoyé.` }];
+    if (c.recipients.length === 0) return [{ category, label: CATEGORY_LABELS[category], reason: 'no_recipients', message: category === 'system_alert' ? `Aucun destinataire pour « ${CATEGORY_LABELS[category]} » : e-mails envoyés aux super administrateurs.` : `Aucun destinataire pour « ${CATEGORY_LABELS[category]} » : aucun email n'est envoyé.` }];
     return [];
   });
 }
@@ -95,19 +98,35 @@ export type TeamEvent = {
   extraRecipients?: string[];
 };
 
+/** Destinataires réels d'une catégorie. Alerte technique sans destinataire réglé : les super administrateurs actifs. */
+export async function envoiEquipe(db: DbOrTx, category: TeamCategory): Promise<{ outcome: 'sent' | 'skipped_disabled' | 'skipped_no_recipients'; recipients: string[] }> {
+  const config = (await getTeamConfig(db))[category];
+  if (!config.enabled) return { outcome: 'skipped_disabled', recipients: [] };
+  let { recipients } = config;
+  if (!recipients.length && category === 'system_alert') {
+    const admins = await db
+      .select({ email: users.email })
+      .from(users)
+      .innerJoin(staffGrants, eq(staffGrants.userId, users.id))
+      .where(and(eq(staffGrants.relation, 'super_admin'), eq(users.kind, 'staff'), eq(users.status, 'active')))
+      .orderBy(users.email);
+    recipients = admins.map((a) => a.email);
+  }
+  return { outcome: recipients.length ? 'sent' : 'skipped_no_recipients', recipients };
+}
+
 /**
  * Notifie l'équipe : l'événement est TOUJOURS inscrit au centre de notifications ;
  * l'email part seulement si la catégorie est activée et a au moins un destinataire configuré.
  */
 export async function notifyTeam(db: Db, category: TeamCategory, event: TeamEvent) {
-  const config = (await getTeamConfig(db))[category];
-  const outcome = !config.enabled ? 'skipped_disabled' : config.recipients.length === 0 ? 'skipped_no_recipients' : 'sent';
+  const { outcome, recipients: regles } = await envoiEquipe(db, category);
   const [n] = await db
     .insert(staffNotifications)
     .values({ category, title: event.title, summary: event.summary ?? null, link: event.link ?? null, payload: event.payload ?? {}, emailOutcome: outcome })
     .returning({ id: staffNotifications.id });
   if (outcome !== 'sent') return { notificationId: n!.id, outcome, emails: 0 };
-  const recipients = [...new Set([...config.recipients, ...(event.extraRecipients ?? []).map((e) => e.toLowerCase())])];
+  const recipients = [...new Set([...regles, ...(event.extraRecipients ?? []).map((e) => e.toLowerCase())])];
   for (const to of recipients) await sendLogged(db, category, { to, ...event.email });
   return { notificationId: n!.id, outcome, emails: recipients.length };
 }

@@ -6,11 +6,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { env } from '../src/config/env.js';
 import { db } from '../src/db/client.js';
-import { auditLogs, outbox, staffNotifications } from '../src/db/schema.js';
+import { auditLogs, outbox, staffNotifications, users } from '../src/db/schema.js';
 import { enqueueTuples, PLATFORM } from '../src/modules/authz/authz.service.js';
 import { fga, resetFgaClient, type Tuple } from '../src/modules/authz/fga.js';
 import { processOutboxBatch } from '../src/modules/outbox/outbox.processor.js';
 import { acquitter, rejouer, signalerEchecs } from '../src/modules/outbox/outbox.service.js';
+import { setSetting } from '../src/modules/settings/settings.service.js';
+import { devOutbox } from '../src/shared/email/mailer.js';
 import { flushOutbox, resetDb, staffAgent } from './helpers.js';
 import { attendre } from './tools/processus.js';
 
@@ -233,6 +235,28 @@ describe('échec définitif : visible, signalé, rejouable, acquittable (A09-1)'
     expect(await signalerEchecs(db, jour(3))).toBe(0);
     expect(await pret()).toMatchObject({ status: 200, body: { status: 'ok', checks: { outbox_echecs: 'ok' } } });
     expect((await db.select().from(auditLogs).where(eq(auditLogs.action, 'outbox.acknowledged'))).map((a) => (a.meta as { motif: string }).motif)).toEqual(['comptes supprimés', 'comptes supprimés']);
+  });
+
+  it('sans destinataire réglé : e-mail aux super administrateurs, même si le résumé quotidien est coupé ; sinon aux destinataires réglés (E5)', async () => {
+    const actorId = await membre();
+    const [lina, parti] = [await staffAgent('lina@wisal.ma', 'editor'), await staffAgent('parti@wisal.ma', 'super_admin')];
+    await db.update(users).set({ status: 'disabled' }).where(eq(users.id, parti.id));
+    const c = (enabled: boolean, recipients: string[] = []) => ({ enabled, recipients });
+    const base = { new_lead: c(true), overdue_callback: c(true), chat_message: c(true), daily_summary: c(false, ['compta@wisal.ma']) };
+    const recus = async () => {
+      devOutbox.length = 0;
+      await echec({ writes: [droit()], deletes: [] });
+      await signalerEchecs(db);
+      return devOutbox.filter((m) => m.tag === 'system_alert').map((m) => m.to);
+    };
+    await setSetting(db, 'notifications.team', base, actorId);
+    expect(await recus()).toEqual(['sara@wisal.ma']);
+    expect((await db.select().from(staffNotifications))[0]!.emailOutcome).toBe('sent');
+    await setSetting(db, 'notifications.team', { ...base, system_alert: c(true, ['technique@wisal.ma']) }, actorId);
+    expect(await recus()).toEqual(['technique@wisal.ma']);
+    // Coupée exprès pour cette catégorie : respecté
+    await setSetting(db, 'notifications.team', { ...base, system_alert: c(false) }, lina.id);
+    expect(await recus()).toEqual([]);
   });
 
   it('notification impossible : le signalement est retenté', async () => {
