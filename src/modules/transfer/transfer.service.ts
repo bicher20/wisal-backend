@@ -9,7 +9,7 @@ import { createLead } from '../leads/leads.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { getListingOr404 } from '../listings/listings.service.js';
-import { actsForTeam, closureSql, lastStepSql, reopenableSql, roomOpen, roomRef } from './transfer.access.js';
+import { actsForTeam, closureSql, lastStepSql, notifyAccepted, reopenableSql, roomOpen, roomRef } from './transfer.access.js';
 import { NDA_VERSION } from './transfer.nda.js';
 
 export { roomRef };
@@ -81,8 +81,9 @@ export async function staffReview(db: Db, requestId: string, decision: 'prequali
 export async function sellerDecide(db: Db, listing: Listing, requestId: string, decision: 'approve' | 'decline', actorId: string) {
   return db.transaction(async (tx) => {
     // Annonce verrouillée avant la demande, comme au retrait (closeAllAccess) : pas d'accord donné pendant la fermeture
-    const [l] = await tx.select({ status: listings.status }).from(listings).where(eq(listings.id, listing.id)).for('update');
-    if (decision === 'approve' && l?.status === 'archived') throw AppError.conflict('LISTING_ARCHIVED', 'Cette annonce est retirée : remettez-la en ligne avant d’ouvrir l’accès au dossier.');
+    const [l] = await tx.select().from(listings).where(eq(listings.id, listing.id)).for('update');
+    if (!l) throw AppError.notFound('Annonce introuvable.');
+    if (decision === 'approve' && l.status === 'archived') throw AppError.conflict('LISTING_ARCHIVED', 'Cette annonce est retirée : remettez-la en ligne avant d’ouvrir l’accès au dossier.');
     const [req] = await tx.select().from(accessRequests).where(and(eq(accessRequests.id, requestId), eq(accessRequests.listingId, listing.id))).for('update');
     if (!req) throw AppError.notFound('Demande introuvable.');
     if (req.status !== 'prequalified') throw AppError.conflict('NOT_PREQUALIFIED', 'Cette demande doit d’abord être pré-qualifiée par l’équipe Wisal.');
@@ -96,13 +97,8 @@ export async function sellerDecide(db: Db, listing: Listing, requestId: string, 
     if (status === 'approved') {
       await enqueueTuples(tx, { writes: [{ user: userRef(req.buyerId), relation: 'viewer', object: roomRef(listing.id) }] });
     }
-    await notify(tx, {
-      userId: req.buyerId,
-      type: status === 'approved' ? 'transfer.access_granted' : 'transfer.declined',
-      title: (await notifText(tx, status === 'approved' ? 'cession_dossier_accorde' : 'cession_dossier_refuse')).title,
-      body: listing.title,
-      link: status === 'approved' ? `/transfer/dossier/${listing.id}` : undefined,
-    });
+    if (status === 'approved') await notifyAccepted(tx, l, req.buyerId);
+    else await notify(tx, { userId: req.buyerId, type: 'transfer.declined', title: (await notifText(tx, 'cession_dossier_refuse')).title, body: l.title });
     await audit(tx, { actorId, action: `transfer.access_${status}`, targetType: 'access_request', targetId: req.id });
     return u!;
   });
@@ -154,7 +150,7 @@ export async function reopenAccess(db: Db, requestId: string, actorId: string, l
     }
     await tx.update(accessRequests).set({ status: 'approved', decidedById: actorId, decidedAt: new Date() }).where(eq(accessRequests.id, req.id));
     await enqueueTuples(tx, { writes: [{ user: userRef(req.buyerId), relation: 'viewer', object: roomRef(l.id) }] });
-    await notify(tx, { userId: req.buyerId, type: 'transfer.access_granted', title: (await notifText(tx, 'cession_dossier_accorde')).title, body: l.title, link: `/transfer/dossier/${l.id}` });
+    await notifyAccepted(tx, l, req.buyerId);
     await audit(tx, { actorId, action: 'transfer.access_reopened', targetType: 'access_request', targetId: req.id, meta });
     return { id: req.id, status: 'approved' as const };
   });

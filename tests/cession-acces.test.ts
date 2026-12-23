@@ -340,3 +340,19 @@ describe('qui rouvre quoi (R1)', () => {
     expect(await docs()).toBe(200);
   });
 });
+
+describe('accord donné pendant une suspension (R2)', () => {
+  it('le repreneur apprend que le dossier ouvrira à la remise en ligne, jamais « accès accordé »', async () => {
+    const { buyer, l, staff, decide } = await room();
+    await staff('prequalify').expect(200);
+    await db.update(listings).set({ status: 'expired', expiresAt: new Date(Date.now() - DAY) }).where(eq(listings.id, l.id));
+    await decide('approve').expect(200);
+    await decide('revoke').expect(200);
+    await decide('reopen').expect(200);
+    const items = (await buyer.get('/api/notifications')).body.items as { type: string; title: string; link: string | null }[];
+    expect(items.filter((n) => n.type === 'transfer.access_granted')).toHaveLength(0);
+    const waiting = items.filter((n) => n.type === 'transfer.access_suspended');
+    expect(waiting).toHaveLength(2);
+    expect(waiting[0]).toMatchObject({ title: 'Demande acceptée : dossier consultable à la remise en ligne de la cession', link: null });
+  });
+});

@@ -968,7 +968,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   documents et journal restent au cédant et à l'équipe. Un lien déjà émis reste valable jusqu'à 5 minutes.
 - **Suspension de l'accès au dossier** : tant que la cession est expirée, dépubliée ou renvoyée en correction par l'équipe,
   un repreneur approuvé ne voit plus la liste ni les documents (403 `ROOM_SUSPENDED`, message clair ; `suspended` dans « Mes
-  demandes »). Sa demande et ses droits ne changent pas : l'accès revient seul à la remise en ligne. Pendant une simple
+  demandes »). Sa demande et ses droits ne changent pas : l'accès revient seul à la remise en ligne. Un accord donné
+  pendant la suspension est annoncé comme tel (« dossier consultable à la remise en ligne »), jamais « accès accordé ». Pendant une simple
   vérification d'une annonce en ligne, l'accès reste ouvert, pour ne pas couper une négociation. Une annonce resoumise après
   correction ou dépublication, ou modifiée après expiration, reste suspendue jusqu'à son approbation.
 - **Réouverture d'un accès fermé par erreur** (`decision: 'reopen'`) : personne ne défait la décision de l'autre. Le cédant ne

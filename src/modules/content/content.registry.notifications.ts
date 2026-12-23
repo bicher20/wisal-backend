@@ -74,6 +74,7 @@ export const NOTIFICATION_DEFS: ContentDef[] = [
   text('notif.cession_dossier_refuse_equipe.texte', G, 'Cession : demande de dossier non retenue par l’équipe — texte', 'L’équipe Wisal vous recontacte pour d’autres opportunités.', { max: 500, multiline: true }),
   text('notif.cession_dossier_accorde.titre', G, 'Cession : accès au dossier accordé (texte = titre) — titre', 'Accès au dossier accordé', { max: 200 }),
   text('notif.cession_accord_a_redonner.titre', G, 'Cession : l’équipe propose au cédant de rouvrir un accès qu’il avait fermé (texte = titre) — titre', 'Rouvrir un accès au dossier ? Votre accord est nécessaire', { max: 200 }),
+  text('notif.cession_dossier_accepte_suspendu.titre', G, 'Cession : demande acceptée alors que l’annonce n’est pas en ligne (texte = titre) — titre', 'Demande acceptée : dossier consultable à la remise en ligne de la cession', { max: 200 }),
   text('notif.cession_dossier_ferme.titre', G, 'Cession : accès au dossier fermé par le cédant ou l’équipe (texte = titre) — titre', 'Accès au dossier fermé', { max: 200 }),
   text('notif.cession_dossier_refuse.titre', G, 'Cession : demande de dossier refusée par le cédant (texte = titre) — titre', 'Demande de dossier non retenue', { max: 200 }),
   text('notif.mise_en_avant_payee.titre', G, 'Mises en avant : « À la une » payée — titre', 'Votre annonce est à la une', { max: 200 }),

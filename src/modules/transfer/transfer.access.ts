@@ -15,6 +15,18 @@ export const roomRef = (listingId: string) => `data_room:${listingId}`;
  */
 export const roomOpen = (l: Pick<Listing, 'status' | 'expiresAt'>) => ['published', 'pending_review'].includes(l.status) && !!l.expiresAt && l.expiresAt > new Date();
 
+/** Prévient le repreneur accepté : lien vers le dossier s'il est consultable ; sinon, dit qu'il le sera à la remise en ligne. */
+export async function notifyAccepted(tx: DbOrTx, l: Pick<Listing, 'id' | 'title' | 'status' | 'expiresAt'>, buyerId: string) {
+  const open = roomOpen(l);
+  await notify(tx, {
+    userId: buyerId,
+    type: open ? 'transfer.access_granted' : 'transfer.access_suspended',
+    title: (await notifText(tx, open ? 'cession_dossier_accorde' : 'cession_dossier_accepte_suspendu')).title,
+    body: l.title,
+    link: open ? `/transfer/dossier/${l.id}` : undefined,
+  });
+}
+
 /** Agit pour l'équipe Wisal : compte de l'équipe, sauf sur sa propre annonce. Tout autre éditeur (membre de la structure) agit pour le cédant. */
 export async function actsForTeam(db: DbOrTx, l: Pick<Listing, 'ownerId'>, actorId: string): Promise<boolean> {
   if (l.ownerId === actorId) return false;
