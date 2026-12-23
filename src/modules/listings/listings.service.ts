@@ -611,9 +611,14 @@ export async function contactListing(
     data: { listingTitle: l.title, listingSlug: l.slug, ownerId: l.ownerId },
     source: input.source,
     partnerConsent: input.partnerConsent,
-  }, { ownerId: l.ownerId });
-  await db.update(listings).set({ contactsCount: sql`${listings.contactsCount} + 1`, ...KEEP_UPDATED_AT }).where(eq(listings.id, l.id));
-  await notify(db, { userId: l.ownerId, type: 'listing.contact', title: (await notifText(db, 'annonce_contact')).title, body: l.title, link: ownerSpacePath(l) });
+  }, {
+    ownerId: l.ownerId,
+    // Seulement pour une nouvelle demande : un second envoi de la même personne ne compte ni ne prévient deux fois
+    within: async (tx) => {
+      await tx.update(listings).set({ contactsCount: sql`${listings.contactsCount} + 1`, ...KEEP_UPDATED_AT }).where(eq(listings.id, l.id));
+      await notify(tx, { userId: l.ownerId, type: 'listing.contact', title: (await notifText(tx, 'annonce_contact')).title, body: l.title, link: ownerSpacePath(l) });
+    },
+  });
   return lead;
 }
 
