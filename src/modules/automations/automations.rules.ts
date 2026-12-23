@@ -30,7 +30,9 @@ import {
 import { escape } from '../../shared/email/templates.js';
 import { RUBRIC_LABELS } from '../leads/leads.schema.js';
 import { autoAssignLead } from '../leads/leads.service.js';
+import { PROFESSIONS } from '../career/career.schema.js';
 import { ownerPromotePath } from '../listings/listings.service.js';
+import { termLabel } from '../taxonomy/taxonomy.cache.js';
 import { RULES_BY_KEY, WELCOME_TIPS_DEFAULT } from './automations.catalog.js';
 import { alreadyHandled, dispatch, getAutomationSetting, recordAction, type ConversionCheck, type RunContext, type Target } from './automations.engine.js';
 
@@ -388,7 +390,7 @@ const candidateDigest: RuleRunner = {
         const items = [...byOwner.get(o.id)!.entries()];
         const li = items
           .slice(0, maxItems)
-          .map(([, c]) => `<li>${escape(c.profession)} — ${escape(c.city)}, ${c.years} an(s) d’expérience (pour « ${escape(c.job)} »)</li>`)
+          .map(([, c]) => `<li>${escape(termLabel('career.profession', c.profession, PROFESSIONS))} — ${escape(c.city)}, ${c.years} an(s) d’expérience (pour « ${escape(c.job)} »)</li>`)
           .join('');
         return {
           subjectKey: `digest:${o.id}:${day}`,

@@ -374,13 +374,15 @@ describe('candidate_digest — candidats correspondants', () => {
     const job = await mkListing(recruiter.id, { rubric: 'career', status: 'published', title: 'Assistant(e) dentaire — Agdal' });
     await db.insert(tagLinks).values({ tagId: tag!.id, target: 'listing', listingId: job.id });
     for (const [c, visibility] of [[cand, 'searchable'], [hidden, 'applications_only']] as const) {
-      await db.insert(candidateProfiles).values({ userId: c.id, headline: 'Assistante', profession: 'Assistant(e) dentaire', experienceLevel: 'confirmed', yearsExperience: 3, city: 'Rabat', visibility });
+      await db.insert(candidateProfiles).values({ userId: c.id, headline: 'Assistante', profession: 'dental_assistant', experienceLevel: 'confirmed', yearsExperience: 3, city: 'Rabat', visibility });
       await db.insert(tagLinks).values({ tagId: tag!.id, target: 'candidate', candidateId: c.id });
     }
     expect((await runRule(db, 'candidate_digest'))!.sent).toBe(1);
     const m = mailsTo(recruiter.email)[0]!;
     expect(m.subject).toContain('1 nouveau');
-    expect(m.html).toContain('Rabat, 3 an(s)');
+    // Libellé français du métier, jamais son code (A03-14)
+    expect(m.html).toContain('Assistant(e) dentaire — Rabat, 3 an(s)');
+    expect(m.html + m.text).not.toContain('dental_assistant');
     expect(m.html).not.toContain(cand.email);
     expect(m.html).not.toContain(cand.lastName);
   });
