@@ -5,6 +5,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/db/client.js';
 import { equipCategories, leads, products } from '../src/db/schema.js';
 import { setSetting } from '../src/modules/settings/settings.service.js';
+import { devOutbox } from '../src/shared/email/mailer.js';
 import { agent, registeredAgent, resetDb, staffAgent } from './helpers.js';
 
 beforeEach(resetDb);
@@ -130,13 +131,23 @@ describe('comparateur et demandes', () => {
   });
 
   it('demande de devis → lead Equip avec les produits, sans nommer de fournisseur', async () => {
-    const { a, b } = await catalogue();
+    const { sales, a, b } = await catalogue();
+    // Produit du catalogue partenaire « All Medical Dental », le seul fournisseur connu de la base
+    await db.update(products).set({ source: 'all_medical_dental', externalId: 'REF-FOURNISSEUR-77' }).where(eq(products.id, a.id));
+    await setSetting(db, 'equip.allMedicalDental', { enabled: true }, sales.id);
     const dr = await registeredAgent();
+    devOutbox.length = 0;
     const res = await dr.post('/api/equip/requests', { productIds: [a.id, b.id], action: 'demo', preferredSlots: ['Samedi matin'], wantsFinancing: true, city: 'Tanger' });
     expect(res.status).toBe(201);
     const [lead] = await db.select().from(leads);
     expect(lead?.type).toBe('demande_demo');
     expect((lead?.data as { products: unknown[] }).products).toHaveLength(2);
+    // Ni la réponse, ni le suivi, ni l'e-mail au demandeur ne nomment le fournisseur
+    const ack = devOutbox.filter((m) => m.to === 'dr.amal@example.ma');
+    expect(ack).toHaveLength(1);
+    const mine = await dr.get(`/api/leads/mine/${lead!.id}`);
+    expect(mine.status).toBe(200);
+    expect(JSON.stringify([res.body, mine.body, ack])).not.toMatch(/all[ _]medical[ _]dental|REF-FOURNISSEUR/i);
   });
 });
 

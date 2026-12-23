@@ -8,6 +8,11 @@ export function isExampleEmail(email: string): boolean {
   return email.trim().toLowerCase().endsWith(`@${EXAMPLE_EMAIL_DOMAIN}`);
 }
 
+/** Adresse d'un compte supprimé (« supprime-…@wisal.invalid ») : domaine réservé, qui n'existe jamais (RFC 2606). */
+export function isDeletedEmail(email: string): boolean {
+  return email.trim().toLowerCase().endsWith('.invalid');
+}
+
 /** Adresses du site public : jamais de données d'exemple (une instance de démonstration a sa propre adresse). */
 const PUBLIC_HOSTS = new Set(['wisal.ma', 'www.wisal.ma', 'api.wisal.ma', 'admin.wisal.ma']);
 

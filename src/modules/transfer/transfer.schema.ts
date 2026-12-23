@@ -54,7 +54,8 @@ const core = {
   details: transferDetailsSchema,
 };
 
-export const createTransferSchema = z.strictObject({ ...core, details: transferDetailsSchema.default({ priceVisible: false }) }).transform((v) => ({ ...v, priceUnit: v.price !== undefined ? 'total' : undefined }));
+/** `organizationId` : structure au nom de laquelle publier (null : en son nom). Absente : voir publishingOrganization. */
+export const createTransferSchema = z.strictObject({ ...core, organizationId: z.uuid().nullable().optional(), details: transferDetailsSchema.default({ priceVisible: false }) }).transform((v) => ({ ...v, priceUnit: v.price !== undefined ? 'total' : undefined }));
 export const updateTransferSchema = z.strictObject({ ...core, details: transferDetailsSchema.extend({ priceVisible: z.boolean().optional() }) }).partial();
 
 export const searchTransferQuery = z.object({

@@ -1,8 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import { revalidateListings } from '../listings/listings.revalidate.js';
-import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, ne, notInArray, or, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import {
+  academyCourses,
+  academyRegistrations,
+  academySessions,
   candidateProfiles,
   creditTransactions,
   emailDeliveries,
@@ -20,14 +23,18 @@ import {
   users,
 } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
+import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
 import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
 import { hashPassword, verifyPassword } from '../auth/password.js';
-import { revokeAllSessions } from '../auth/session.service.js';
+import { revokeAllSessions, revokeFamily } from '../auth/session.service.js';
 import { forgetDevices } from '../auth/devices.service.js';
 import { getBalance } from '../credits/credits.service.js';
+import { publicLeadData } from '../leads/leads.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
-import { removeProfileCv } from '../career/career.service.js';
+import { setRegistrationStatus } from '../academy/academy.service.js';
+import { myUnlocks, removeProfileCv, withdraw } from '../career/career.service.js';
+import { detachMember } from '../organizations/organizations.members.js';
 
 export async function updateProfile(db: Db, userId: string, data: { firstName?: string; lastName?: string; phone?: string }) {
   const [u] = await db.update(users).set(data).where(eq(users.id, userId)).returning();
@@ -58,8 +65,10 @@ export async function listSessions(db: Db, userId: string, currentId: string) {
 }
 
 export async function revokeOwnSession(db: Db, userId: string, sessionId: string) {
-  const [s] = await db.update(sessions).set({ revokedAt: new Date() }).where(and(eq(sessions.id, sessionId), eq(sessions.userId, userId))).returning({ id: sessions.id });
+  const [s] = await db.select({ familyId: sessions.familyId }).from(sessions).where(and(eq(sessions.id, sessionId), eq(sessions.userId, userId)));
   if (!s) throw AppError.notFound('Session introuvable.');
+  // Renouvelée depuis l'affichage de la liste : c'est la connexion entière qui est fermée
+  await revokeFamily(db, userId, s.familyId);
 }
 
 // ------------------------------------------------------------------ Organisations (plusieurs cabinets par compte, membres)
@@ -139,11 +148,14 @@ export async function removeMember(db: Db, actorId: string, orgId: string, membe
   if (!target) throw AppError.notFound('Membre introuvable.');
   if (target.role === 'owner') throw AppError.badRequest('OWNER_REMOVAL', 'Le propriétaire ne peut pas être retiré.');
   if (target.role === 'admin' && actor.role !== 'owner') throw AppError.forbidden();
-  await db.transaction(async (tx) => {
-    await tx.delete(memberships).where(and(eq(memberships.userId, memberId), eq(memberships.organizationId, orgId)));
-    await enqueueTuples(tx, { deletes: [{ user: userRef(memberId), relation: target.role, object: orgRef(orgId) }] });
-    await audit(tx, { actorId, action: 'organization.member_removed', targetType: 'organization', targetId: orgId, meta: { memberId } });
+  const site = await db.transaction(async (tx) => {
+    const left = await detachMember(tx, orgId, memberId);
+    // Rôle relu sous verrou : la personne a pu être nommée administratrice entre-temps
+    if (left.role === 'admin' && actor.role !== 'owner') throw AppError.forbidden();
+    await audit(tx, { actorId, action: 'organization.member_removed', targetType: 'organization', targetId: orgId, meta: { memberId, listings: left.listings, kept: left.kept } });
+    return left.site;
   });
+  await revalidateListings(site);
 }
 
 // ------------------------------------------------------------------ Vérification praticien (badge)
@@ -175,6 +187,54 @@ export async function decideVerification(db: Db, userId: string, decision: 'appr
 
 // ------------------------------------------------------------------ Protection des données : export et suppression
 
+/** Inscriptions aux formations du compte (toutes, annulées comprises). */
+const exportRegistrations = (db: Db, userId: string) =>
+  db
+    .select({
+      id: academyRegistrations.id,
+      course: academyCourses.title,
+      startsAt: academySessions.startsAt,
+      city: academySessions.city,
+      status: academyRegistrations.status,
+      message: academyRegistrations.message,
+      partnerConsent: academyRegistrations.partnerConsent,
+      paidOnline: academyRegistrations.paidOnline,
+      cancelledAt: academyRegistrations.cancelledAt,
+      createdAt: academyRegistrations.createdAt,
+    })
+    .from(academyRegistrations)
+    .innerJoin(academyCourses, eq(academyCourses.id, academyRegistrations.courseId))
+    .leftJoin(academySessions, eq(academySessions.id, academyRegistrations.sessionId))
+    .where(eq(academyRegistrations.userId, userId))
+    .orderBy(desc(academyRegistrations.createdAt));
+
+/** Demandes du compte : mêmes données que dans son espace (ni commercial attribué, ni annonceur, ni prix de cession masqué). */
+async function exportRequests(db: Db, userId: string) {
+  const rows = await db
+    .select({
+      id: leads.id,
+      reference: leads.reference,
+      rubric: leads.rubric,
+      type: leads.type,
+      guestName: leads.guestName,
+      guestEmail: leads.guestEmail,
+      guestPhone: leads.guestPhone,
+      subjectType: leads.subjectType,
+      subjectId: leads.subjectId,
+      city: leads.city,
+      message: leads.message,
+      data: leads.data,
+      source: leads.source,
+      partnerConsentAt: leads.partnerConsentAt,
+      firstContactAt: leads.firstContactAt,
+      closedAt: leads.closedAt,
+      createdAt: leads.createdAt,
+    })
+    .from(leads)
+    .where(eq(leads.requesterId, userId));
+  return rows.map((r) => ({ ...r, data: publicLeadData(r.data) }));
+}
+
 /** Export de toutes les données personnelles du compte (loi 09-08). */
 export async function exportData(db: Db, userId: string) {
   const [u] = await db.select().from(users).where(eq(users.id, userId));
@@ -185,15 +245,19 @@ export async function exportData(db: Db, userId: string) {
     exportedAt: new Date().toISOString(),
     profile,
     organizations: orgs,
-    listings: await db.select().from(listings).where(eq(listings.ownerId, userId)),
-    requests: await db.select().from(leads).where(eq(leads.requesterId, userId)),
+    listings: (await db.select().from(listings).where(eq(listings.ownerId, userId))).map(({ moderatedById: _m, ...l }) => l),
+    requests: await exportRequests(db, userId),
     credits: { balance: await getBalance(db, userId), transactions: await db.select().from(creditTransactions).where(eq(creditTransactions.userId, userId)) },
     favorites: await db.select().from(favorites).where(eq(favorites.userId, userId)),
     notifications: await db.select().from(notifications).where(eq(notifications.userId, userId)),
     sessions: await db.select({ createdAt: sessions.createdAt, ip: sessions.ip, userAgent: sessions.userAgent }).from(sessions).where(eq(sessions.userId, userId)),
     candidateProfile: (await db.select().from(candidateProfiles).where(eq(candidateProfiles.userId, userId)))[0] ?? null,
-    jobApplications: await db.select().from(jobApplications).where(eq(jobApplications.candidateId, userId)),
+    // Note privée du recruteur : jamais montrée au candidat (docs/rubriques/career.md, point 4)
+    jobApplications: (await db.select().from(jobApplications).where(eq(jobApplications.candidateId, userId))).map(({ recruiterNote: _n, ...a }) => a),
     alerts: await db.select().from(savedSearches).where(eq(savedSearches.userId, userId)),
+    academyRegistrations: await exportRegistrations(db, userId),
+    // Qui a débloqué mon profil candidat : mêmes données que dans son espace
+    profileUnlocks: await myUnlocks(db, userId),
   };
 }
 
@@ -207,6 +271,45 @@ export async function deleteAccount(db: Db, userId: string, password: string) {
   if (!u || !(await verifyPassword(u.passwordHash, password))) throw AppError.badRequest('INVALID_PASSWORD', 'Mot de passe incorrect.');
   if (u.kind === 'staff') throw AppError.forbidden('Un compte de l’équipe Wisal est supprimé par un super admin.');
   await anonymizeAccount(db, u, userId);
+}
+
+/**
+ * Engagements en cours d'un compte supprimé (A03-13), par les mêmes chemins que si la personne les annulait : inscriptions à
+ * venir (la place revient à la liste d'attente, l'organisme voit l'annulation) et candidatures ouvertes.
+ * Après la suppression validée : si elle échoue, rien n'a été annulé. Une annulation en erreur n'arrête pas les autres ; elle
+ * est écrite au journal d'audit pour être reprise à la main (B5, E4).
+ * E-learning confirmé et accessible : le service est rendu, l'inscription reste. Sans adresse d'accès, il ne l'est pas : elle est
+ * annulée, et l'équipe voit le remboursement à examiner si elle était payée.
+ */
+async function cancelCommitments(db: Db, userId: string, actorId: string | null) {
+  const registrations = await db
+    .select({ id: academyRegistrations.id })
+    .from(academyRegistrations)
+    .innerJoin(academyCourses, eq(academyCourses.id, academyRegistrations.courseId))
+    .leftJoin(academySessions, eq(academySessions.id, academyRegistrations.sessionId))
+    .where(
+      and(
+        eq(academyRegistrations.userId, userId),
+        inArray(academyRegistrations.status, ['confirmed', 'waitlisted', 'pending_payment']),
+        or(gt(academySessions.startsAt, new Date()), and(isNull(academyRegistrations.sessionId), or(ne(academyRegistrations.status, 'confirmed'), isNull(academyCourses.elearningUrl)))),
+      ),
+    );
+  const applications = await db
+    .select({ id: jobApplications.id })
+    .from(jobApplications)
+    .where(and(eq(jobApplications.candidateId, userId), notInArray(jobApplications.status, ['hired', 'rejected', 'withdrawn'])));
+  const steps = [
+    ...registrations.map(({ id }) => ({ targetType: 'academy_registration', id, run: () => setRegistrationStatus(db, userId, id, 'cancelled') })),
+    ...applications.map(({ id }) => ({ targetType: 'job_application', id, run: () => withdraw(db, userId, id) })),
+  ];
+  for (const { targetType, id, run } of steps) {
+    try {
+      await run();
+    } catch (err) {
+      logger.error({ err, userId, targetType, id }, 'Compte supprimé : engagement non annulé');
+      await audit(db, { actorId, action: 'account.commitment_failed', targetType, targetId: id, meta: { userId } });
+    }
+  }
 }
 
 /**
@@ -273,6 +376,7 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
     await audit(tx, { actorId, action: actorId === null ? 'account.anonymized_inactive' : 'account.deleted', targetType: 'user', targetId: userId, ...(actorId !== null && actorId !== userId ? { meta: { byStaff: true, ...(meta ?? {}) } } : {}) });
     return live;
   });
+  await cancelCommitments(db, userId, actorId);
   // Annonces retirées avec le compte : le site les retire tout de suite
   await revalidateListings(removed);
 }

@@ -48,9 +48,9 @@ moderationRouter.get('/listings', validate({ query: listQuery }), async (req, re
 
 moderationRouter.post(
   '/listings/:id/decision',
-  validate({ params: idParams, body: z.strictObject({ decision: z.enum(['approve', 'reject']), reason: z.string().trim().min(3).max(500).optional() }) }),
+  validate({ params: idParams, body: z.strictObject({ decision: z.enum(['approve', 'reject']), reason: z.string().trim().min(3).max(500).optional(), updatedAt: z.coerce.date().optional() }) }),
   async (req, res) => {
-    res.json(await moderateListing(db, { listingId: String(req.params.id), decision: req.body.decision, reason: req.body.reason, actorId: req.auth!.userId, ip: req.ip }));
+    res.json(await moderateListing(db, { listingId: String(req.params.id), decision: req.body.decision, reason: req.body.reason, updatedAt: req.body.updatedAt, actorId: req.auth!.userId, ip: req.ip }));
   },
 );
 

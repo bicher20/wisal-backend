@@ -64,6 +64,7 @@ export const EXCEPTIONS_FICHIERS: Record<string, string> = {
   'ads/ads.routes.ts': 'Emplacements publicitaires (écran de l’équipe).',
   'geo/geo.usage.ts': 'Compteurs et bascule des services de cartes (écran de l’équipe).',
   'documents/optimize.ts': 'Notes techniques de l’optimisation (journaux, rapport de reprise) et noms d’objets PDF.',
+  'documents/pdf.enfant.ts': 'Processus séparé de lecture des PDF (code sorti de documents/optimize.ts) : noms d’objets PDF et surveillance de la mémoire.',
   'stockage/stockage.lifecycle.ts': 'Ménage du stockage : journaux et audit (équipe).',
   'stockage/stockage.reprise.ts': 'Script de reprise (terminal de l’équipe technique).',
   'stockage/stockage.routes.ts': 'Mesure de l’espace (écran Paramètres de l’équipe).',
@@ -83,6 +84,7 @@ export const EXCEPTIONS_FICHIERS: Record<string, string> = {
   'visuels/provider.ts': 'Messages techniques des fournisseurs d’images (motif d’échec affiché à l’équipe dans le Studio visuel).',
   'visuels/fournisseurs.ts': 'Messages techniques des fournisseurs d’images (motif d’échec affiché à l’équipe) ; texte de l’image factice.',
   'visuels/visuels.service.ts': 'Studio visuel (équipe) : motifs d’échec techniques et mention des droits enregistrée avec le média généré.',
+  'visuels/visuels.reprise.ts': 'Studio visuel (équipe) : motif d’échec d’une génération interrompue.',
 };
 
 const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(path.join(dir, e.name)) : e.name.endsWith('.ts') ? [path.join(dir, e.name)] : []));

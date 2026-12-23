@@ -38,14 +38,16 @@ describe('codes à usage unique (OTP) : force brute distribuée', () => {
   it('au-delà de 20 essais ratés en 24 h pour un compte, même le bon code est refusé (mot de passe oublié)', async () => {
     await registeredAgent();
     const id = await userId(EMAIL);
+    const ag = await agent();
+    await ag.post('/api/auth/forgot-password', { email: EMAIL }).expect(202);
+    const good = lastOtpFor(EMAIL);
     // Codes précédents épuisés (5 essais chacun), comme après une attaque depuis plusieurs adresses IP
     const old = Array.from({ length: OTP_MAX_FAILED_PER_DAY / 5 }, () => ({ userId: id, purpose: 'reset_password' as const, codeHash: 'x', attempts: 5, expiresAt: new Date(Date.now() + 600_000), consumedAt: new Date() }));
     await db.insert(otpCodes).values(old);
-    const ag = await agent();
-    await ag.post('/api/auth/forgot-password', { email: EMAIL }).expect(202);
-    const res = await ag.post('/api/auth/reset-password', { email: EMAIL, code: lastOtpFor(EMAIL), password: 'NouveauMotDePasse2026' });
-    expect(res.status).toBe(429);
-    expect(res.body.code).toBe('OTP_LOCKED');
+    const res = await ag.post('/api/auth/reset-password', { email: EMAIL, code: good, password: 'NouveauMotDePasse2026' });
+    // Bon code refusé, avec la même réponse que pour une adresse inconnue (A07-6)
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('OTP_INVALID');
   });
 
   it('des essais simultanés ne dépassent jamais 5 essais par code', async () => {
@@ -55,9 +57,12 @@ describe('codes à usage unique (OTP) : force brute distribuée', () => {
     const good = lastOtpFor(EMAIL);
     const wrong = good === '000000' ? '111111' : '000000';
     const results = await Promise.all(Array.from({ length: 12 }, () => ag.post('/api/auth/reset-password', { email: EMAIL, code: wrong, password: 'NouveauMotDePasse2026' })));
-    expect(results.filter((r) => r.body.code === 'OTP_INVALID').length).toBeLessThanOrEqual(5);
+    // Codes comparés ou essais refusés d'emblée : même réponse (A07-6). Le nombre de comparaisons est compté en base
+    expect(new Set(results.map((r) => `${r.status} ${r.body.code}`))).toEqual(new Set(['400 OTP_INVALID']));
     const [otp] = await db.select().from(otpCodes).where(and(eq(otpCodes.userId, await userId(EMAIL)), eq(otpCodes.purpose, 'reset_password')));
-    expect(otp!.attempts).toBeLessThanOrEqual(5);
+    expect(otp!.attempts).toBe(5);
+    // Code bloqué : le bon ne passe plus
+    expect((await ag.post('/api/auth/reset-password', { email: EMAIL, code: good, password: 'NouveauMotDePasse2026' })).status).toBe(400);
   });
 
   it('un bon code envoyé deux fois en même temps ne sert qu’une fois', async () => {

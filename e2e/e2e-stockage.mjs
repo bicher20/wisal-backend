@@ -96,7 +96,8 @@ const lg = readFileSync(path.join(ROOT, 'public', `${key}-lg.webp`));
 const sm = readFileSync(path.join(ROOT, 'public', `${key}-sm.webp`));
 const meta = await sharp(lg).metadata();
 check(meta.format === 'webp' && Math.max(meta.width, meta.height) === 1600, `photo : WebP ${meta.width}×${meta.height} (envoyée ${W}×${H})`);
-check(!meta.exif && !lg.includes(Buffer.from('GPS')) && !lg.includes(Buffer.from('TelephoneE2E')), 'photo : position GPS et appareil retirés');
+// Métadonnées lues dans la structure du fichier : « GPS » peut apparaître par hasard dans des données compressées (A11-17)
+check(!meta.exif && !meta.xmp && !meta.icc, 'photo : position GPS et appareil retirés');
 check(lg.length + sm.length < photo.length, `photo : ${Math.round(photo.length / 1024)} Ko envoyés → ${Math.round((lg.length + sm.length) / 1024)} Ko stockés (grande + vignette), original non gardé`);
 
 for (const name of ['Bilan 2025.pdf', 'Bilan 2025 (copie).pdf']) {

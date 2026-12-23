@@ -67,7 +67,10 @@ const listingCore = {
   details: immoDetailsSchema,
 };
 
-export const createImmoSchema = z.strictObject({ ...listingCore, details: immoDetailsSchema.default({ dentalSuitable: true }) }).superRefine((v, ctx) => {
+/** Structure au nom de laquelle publier (null : en son nom). Absente : voir publishingOrganization. */
+const organizationId = z.uuid().nullable().optional();
+
+export const createImmoSchema = z.strictObject({ ...listingCore, organizationId, details: immoDetailsSchema.default({ dentalSuitable: true }) }).superRefine((v, ctx) => {
   if (v.price !== undefined && !v.priceUnit) ctx.addIssue({ code: 'custom', path: ['priceUnit'], message: 'Précisez l’unité du prix.' });
   if (v.transaction === 'sale' && v.priceUnit && v.priceUnit !== 'total') ctx.addIssue({ code: 'custom', path: ['priceUnit'], message: 'Une vente s’affiche en prix total.' });
 });

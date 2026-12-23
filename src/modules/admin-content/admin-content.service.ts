@@ -30,19 +30,20 @@ import {
   documents,
   type Listing,
 } from '../../db/schema.js';
-import { releaseDocumentFiles } from '../documents/documents.service.js';
+import { releaseDocumentFiles, supprimerDocuments } from '../documents/documents.service.js';
 import { storage } from '../../shared/storage/storage.js';
 import { cmsTags, requestSiteRevalidation } from '../../shared/revalidate.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { orgRef, PLATFORM, userRef, enqueueTuples } from '../authz/authz.service.js';
 import { revalidateListings } from '../listings/listings.revalidate.js';
-import { createListing, LISTING_TTL_DAYS } from '../listings/listings.service.js';
+import { createListing, LISTING_TTL_DAYS, slugAfterEdit } from '../listings/listings.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { uniqueSlug } from '../../shared/utils/slug.js';
 import { resolveUserTags, setContentTags, tagsOfOne } from '../tags/tags.service.js';
 import { imageFileKeys } from '../uploads/images.js';
 import { auditChange } from './admin-content.audit.js';
 import { MORE_TRASH_TYPES } from './admin-content.trash-types.js';
+import { closeAllAccess } from '../transfer/transfer.access.js';
 import { putInTrash, trashDays, trashOf } from './admin-content.trash.js';
 
 export { trashDays };
@@ -312,7 +313,7 @@ export async function updateListingByStaff(db: Db, id: string, raw: Record<strin
   const after = await db.transaction(async (tx) => {
     const [row] = await tx
       .update(listings)
-      .set({ ...(rest as Partial<Listing>), ...details, ...(location as Partial<Listing>), ...(organizationId !== undefined ? { organizationId } : {}) })
+      .set({ ...(rest as Partial<Listing>), ...details, ...(location as Partial<Listing>), ...slugAfterEdit(before, rest as Partial<Listing>), ...(organizationId !== undefined ? { organizationId } : {}) })
       .where(eq(listings.id, id))
       .returning();
     if (organizationId !== undefined && organizationId !== before.organizationId) {
@@ -360,7 +361,12 @@ export async function setListingStatus(db: Db, id: string, action: ListingAction
   } else {
     values = { status: 'archived' };
   }
-  const [after] = await db.update(listings).set(values).where(eq(listings.id, id)).returning();
+  const after = await db.transaction(async (tx) => {
+    const [u] = await tx.update(listings).set(values).where(eq(listings.id, id)).returning();
+    // Cession retirée, ou remise en ligne après un retrait : le cédant doit (re)donner son accord à chaque repreneur
+    if (action === 'archive' || before.status === 'archived') await closeAllAccess(tx, u!, actorId);
+    return u!;
+  });
   await auditChange(db, { actorId, action: `listing.${action}_by_staff`, targetType: 'listing', targetId: id, before: before as unknown as Record<string, unknown>, after: after as unknown as Record<string, unknown>, ip, extra: reason ? { reason } : undefined });
   const msg: Record<ListingAction, string> = { publish: 'listing.published', unpublish: 'listing.unpublished', request_changes: 'listing.rejected', archive: 'listing.archived' };
   await notify(db, { userId: before.ownerId, type: msg[action], title: (await notifText(db, `annonce_${action}`)).title, body: reason ?? before.title, link: OWNER_LINK[rubric](id) });
@@ -371,8 +377,10 @@ export async function setListingStatus(db: Db, id: string, action: ListingAction
 export async function trashListing(db: Db, id: string, reason: string | undefined, actorId: string, ip?: string) {
   const before = await listingOr404(db, id);
   const after = await db.transaction(async (tx) => {
+    await tx.select({ id: listings.id }).from(listings).where(eq(listings.id, id)).for('update');
     await putInTrash(tx, { targetType: 'listing', targetId: id, rubric: before.rubric, title: before.title, previousStatus: before.status, reason, snapshot: before, actorId });
     const [u] = await tx.update(listings).set({ status: 'archived' }).where(eq(listings.id, id)).returning();
+    await closeAllAccess(tx, u!, actorId);
     await auditChange(tx, { actorId, action: 'listing.trashed', targetType: 'listing', targetId: id, before: { status: before.status }, after: { status: 'archived' }, ip, extra: { reason: reason ?? null, purgeInDays: await trashDays(tx) } });
     return u!;
   });
@@ -381,15 +389,18 @@ export async function trashListing(db: Db, id: string, reason: string | undefine
 }
 
 export async function restoreListing(db: Db, id: string, actorId: string, ip?: string) {
-  const before = await listingOr404(db, id);
-  const t = await trashOf(db, 'listing', id);
-  if (!t) throw AppError.conflict('NOT_IN_TRASH', 'Cette annonce n’est pas dans la corbeille.');
-  const prev = t.previousStatus as Listing['status'];
-  // Une annonce publiée revient en ligne pour une durée complète ; sinon elle retrouve son statut
-  const values: Partial<Listing> = prev === 'published' ? publishValues() : { status: prev };
   const after = await db.transaction(async (tx) => {
+    // Annonce verrouillée avant la corbeille, comme la purge (purgeListing) : pas d'attente croisée entre les deux
+    const [before] = await tx.select().from(listings).where(eq(listings.id, id)).for('update');
+    if (!before) throw AppError.notFound('Annonce introuvable.');
+    const t = await trashOf(tx, 'listing', id);
+    if (!t) throw AppError.conflict('NOT_IN_TRASH', 'Cette annonce n’est pas dans la corbeille.');
+    const prev = t.previousStatus as Listing['status'];
+    // Une annonce publiée revient en ligne pour une durée complète ; sinon elle retrouve son statut
+    const values: Partial<Listing> = prev === 'published' ? publishValues() : { status: prev };
     await tx.delete(contentTrash).where(eq(contentTrash.id, t.id));
     const [u] = await tx.update(listings).set(values).where(eq(listings.id, id)).returning();
+    await closeAllAccess(tx, u!, actorId);
     await auditChange(tx, { actorId, action: 'listing.restored', targetType: 'listing', targetId: id, before: { status: before.status }, after: { status: u!.status }, ip });
     return u!;
   });
@@ -398,16 +409,17 @@ export async function restoreListing(db: Db, id: string, actorId: string, ip?: s
 }
 
 async function purgeListing(db: Db, t: typeof contentTrash.$inferSelect, actorId: string | null, ip?: string) {
-  const impact = await listingImpact(db, t.targetId);
-  if (impact.paidOrders > 0) throw AppError.conflict('HAS_PAYMENTS', 'Annonce liée à un paiement « À la une » : elle reste archivée pour la comptabilité.');
-  const photos = await db.select().from(listingPhotos).where(eq(listingPhotos.listingId, t.targetId));
-  const [l] = await db.select().from(listings).where(eq(listings.id, t.targetId));
-  const docKeys = await db.transaction(async (tx) => {
+  const { docKeys, photos } = await db.transaction(async (tx) => {
+    // Contrôles sous verrou, dans la même transaction que la suppression : ni annonce remise en ligne, ni paiement perdus
+    const [l] = await tx.select().from(listings).where(eq(listings.id, t.targetId)).for('update');
+    // Restaurée par l'équipe depuis la lecture de la corbeille
+    if (!(await trashOf(tx, 'listing', t.targetId))) throw AppError.conflict('NOT_IN_TRASH', 'Cette annonce n’est pas dans la corbeille.');
+    if (l && l.status !== 'archived') throw AppError.conflict('NOT_ARCHIVED', 'Cette annonce n’est plus archivée : elle n’est pas supprimée. Restaurez-la depuis la corbeille.');
+    const impact = await listingImpact(tx, t.targetId);
+    if (impact.paidOrders > 0) throw AppError.conflict('HAS_PAYMENTS', 'Annonce liée à un paiement « À la une » : elle reste archivée pour la comptabilité.');
+    const photos = await tx.select().from(listingPhotos).where(eq(listingPhotos.listingId, t.targetId));
     // Documents rattachés à l'annonce (data room de cession, CV joints aux candidatures) : effacés avec elle (stockage léger)
-    const docs = await tx
-      .delete(documents)
-      .where(and(inArray(documents.contextType, ['data_room', 'career_application']), eq(documents.contextId, t.targetId)))
-      .returning({ key: documents.storageKey });
+    const docs = await supprimerDocuments(tx, and(inArray(documents.contextType, ['data_room', 'career_application']), eq(documents.contextId, t.targetId)), actorId);
     await tx.delete(listings).where(eq(listings.id, t.targetId)); // photos, favoris, candidatures, demandes d'accès, mises en avant : en cascade
     await tx.delete(contentTrash).where(eq(contentTrash.id, t.id));
     if (l) {
@@ -419,7 +431,7 @@ async function purgeListing(db: Db, t: typeof contentTrash.$inferSelect, actorId
       });
     }
     await auditChange(tx, { actorId, action: 'listing.purged', targetType: 'listing', targetId: t.targetId, ip, extra: { title: t.title, rubric: t.rubric, automatic: actorId === null, impact, documents: docs.length } });
-    return docs.map((d) => d.key);
+    return { docKeys: docs.map((d) => d.storageKey), photos };
   });
   await releaseDocumentFiles(db, docKeys);
   // Grande taille, vignette et variantes de largeur (WebP, AVIF)

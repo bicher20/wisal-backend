@@ -13,6 +13,11 @@ import { construirePrompt, MODELES_PROMPT, termeInterdit } from '../src/modules/
 import { catalogue, executerGeneration, lancerGeneration, rejeterGeneration, validerGeneration } from '../src/modules/visuels/visuels.service.js';
 import { SETTINGS } from '../src/modules/settings/settings.service.js';
 import { storage } from '../src/shared/storage/storage.js';
+import express from 'express';
+import request from 'supertest';
+import { balayerGenerations } from '../src/modules/visuels/visuels.reprise.js';
+import { errorHandler } from '../src/shared/middlewares/errorHandler.js';
+import { createVisuelsLimiter } from '../src/shared/middlewares/rateLimit.js';
 import { agent, resetDb, staffAgent } from './helpers.js';
 
 /**
@@ -29,7 +34,7 @@ const sauvegarde = { ...e };
 const reponses: string[] = [];
 
 // ------------------------------------------------------------------ Faux serveur stable-diffusion.cpp
-type Mode = 'ok' | 'erreur' | 'lent' | 'mauvaise-taille' | 'uniforme' | 'pas-image';
+type Mode = 'ok' | 'uniforme-4e' | 'erreur-4e' | 'erreur' | 'lent' | 'mauvaise-taille' | 'uniforme' | 'pas-image';
 let mode: Mode = 'ok';
 const appels: { auth: string | undefined; corps: Record<string, unknown> }[] = [];
 let serveur: Server;
@@ -46,6 +51,13 @@ beforeAll(async () => {
   serveur = createServer(async (req, res) => {
     const corps = JSON.parse(await lire(req)) as { width: number; height: number; batch_size: number };
     appels.push({ auth: req.headers.authorization, corps });
+    // Faux OpenAI : une image par appel ; la quatrième de chaque essai est uniforme ou refusée selon le mode
+    if (req.url?.endsWith('/images/generations')) {
+      const quatrieme = appels.length % 4 === 0;
+      if (mode === 'erreur-4e' && quatrieme) return void res.writeHead(500).end('panne');
+      const img = mode === 'uniforme-4e' && quatrieme ? await sharp({ create: { width: 1536, height: 1024, channels: 3, background: '#000000' } }).png().toBuffer() : await bruit(1536, 1024);
+      return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ data: [{ b64_json: img.toString('base64') }] }));
+    }
     const envoyer = (images: string[]) => {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ images }));
@@ -74,7 +86,7 @@ beforeAll(async () => {
   e.OPENAI_API_KEY = CLE_OPENAI;
 });
 afterAll(async () => {
-  for (const k of ['VISUELS_FOURNISSEUR', 'SDCPP_URL', 'SDCPP_API_KEY', 'OPENAI_API_KEY', 'VISUELS_OPENAI_MODELE']) e[k] = sauvegarde[k];
+  for (const k of ['OPENAI_BASE_URL', 'VISUELS_FOURNISSEUR', 'SDCPP_URL', 'SDCPP_API_KEY', 'OPENAI_API_KEY', 'VISUELS_OPENAI_MODELE']) e[k] = sauvegarde[k];
   serveur.closeAllConnections();
   await new Promise((ok) => serveur.close(ok));
   // Aucune réponse de l'API ne contient une clé de fournisseur
@@ -88,6 +100,7 @@ beforeEach(async () => {
   await db.execute(sql`truncate table media_assets, visuel_generations cascade`);
   e.VISUELS_FOURNISSEUR = 'factice';
   e.SDCPP_URL = `http://127.0.0.1:${(serveur.address() as AddressInfo).port}`;
+  e.OPENAI_BASE_URL = e.SDCPP_URL;
   e.VISUELS_OPENAI_MODELE = undefined;
   mode = 'ok';
   appels.length = 0;
@@ -368,5 +381,133 @@ describe('studio visuel : API', () => {
     }
     const dossier = path.resolve(env.STORAGE_LOCAL_ROOT, 'public');
     expect(existsSync(dossier) ? readdirSync(dossier).includes('visuels') : false).toBe(false);
+  });
+});
+
+describe('studio visuel : tout essai compte dans le budget (A11-2)', () => {
+  const regler = (ed: Ed, plafondMensuel: number) => setSetting(db, 'visuels.budget', { plafondMensuel, devise: 'USD', coutParImage: { factice: 1, sdcpp: 1, openai: 1 } }, ed.id);
+  const consomme = async () => (await catalogue(db)).budget.consomme;
+  const demande = (variantes = 1) => ({ modele: 'accueil', format: '16:9', variantes });
+
+  it('OpenAI : quatrième image uniforme aux deux essais → 8 images comptées, lancement suivant refusé', async () => {
+    const ed = await staffAgent('redaction@wisal.ma', 'editor');
+    e.VISUELS_FOURNISSEUR = 'openai';
+    e.VISUELS_OPENAI_MODELE = 'modele-de-test';
+    await regler(ed, 8);
+    mode = 'uniforme-4e';
+    const g = await lancer(ed, demande(4));
+    expect(await executerGeneration(db, g.body.id)).toBe('echec');
+    expect(appels).toHaveLength(8);
+    expect(await consomme()).toBe(8);
+    expect((await lancer(ed, demande())).body.code).toBe('VISUELS_BUDGET_EPUISE');
+  });
+
+  it('OpenAI : quatrième appel refusé (500) aux deux essais → 6 images comptées', async () => {
+    const ed = await staffAgent('redaction@wisal.ma', 'editor');
+    e.VISUELS_FOURNISSEUR = 'openai';
+    e.VISUELS_OPENAI_MODELE = 'modele-de-test';
+    await regler(ed, 100);
+    mode = 'erreur-4e';
+    const g = await lancer(ed, demande(4));
+    expect(await executerGeneration(db, g.body.id)).toBe('echec');
+    expect(await consomme()).toBe(6);
+  });
+
+  it('délai dépassé : 2 images comptées ; serveur jamais joint : 0', async () => {
+    const ed = await staffAgent('redaction@wisal.ma', 'editor');
+    e.VISUELS_FOURNISSEUR = 'sdcpp';
+    await regler(ed, 100);
+    mode = 'lent';
+    const g = await lancer(ed, demande());
+    expect(await executerGeneration(db, g.body.id, { delaiMs: 300 })).toBe('echec');
+    expect(await consomme()).toBe(2);
+    const ferme = createServer();
+    await new Promise<void>((ok) => ferme.listen(0, '127.0.0.1', ok));
+    e.SDCPP_URL = `http://127.0.0.1:${(ferme.address() as AddressInfo).port}`;
+    await new Promise((ok) => ferme.close(ok));
+    const h = await lancer(ed, demande());
+    expect(await executerGeneration(db, h.body.id, { delaiMs: 5000 })).toBe('echec');
+    expect(await consomme()).toBe(2);
+  });
+
+  it('plafond atteint après le premier essai : pas de second appel ; succès au second essai : deux essais comptés', async () => {
+    const ed = await staffAgent('redaction@wisal.ma', 'editor');
+    e.VISUELS_FOURNISSEUR = 'sdcpp';
+    await regler(ed, 1);
+    mode = 'uniforme';
+    const g = await lancer(ed, demande());
+    expect(await executerGeneration(db, g.body.id)).toBe('echec');
+    expect(appels).toHaveLength(1);
+    expect((await lireGen(ed, g.body.id)).body.motif).toMatch(/uniforme.*budget mensuel atteint/);
+    await regler(ed, 100);
+    const h = await lancer(ed, demande());
+    const execution = executerGeneration(db, h.body.id);
+    while (appels.length < 2) await new Promise((ok) => setTimeout(ok, 2));
+    mode = 'ok';
+    expect(await execution).toBe('proposee');
+    expect(appels).toHaveLength(3);
+    expect(await consomme()).toBe(3);
+  });
+
+  it('tâche relancée après un arrêt : jamais plus de deux essais au total', async () => {
+    const ed = await staffAgent('redaction@wisal.ma', 'editor');
+    e.VISUELS_FOURNISSEUR = 'sdcpp';
+    await regler(ed, 100);
+    const g = await lancer(ed, demande());
+    await db.execute(sql`update visuel_generations set statut = 'en_cours', cout_estime = 2, parametres = parametres || '{"essais": 2}'`);
+    expect(await executerGeneration(db, g.body.id)).toBe('echec');
+    expect(appels).toHaveLength(0);
+    expect(await consomme()).toBe(2);
+  });
+
+  it('deux lancements simultanés près du plafond : un seul passe', async () => {
+    const ed = await staffAgent('redaction@wisal.ma', 'editor');
+    await regler(ed, 1);
+    const r = await Promise.all([lancer(ed, demande()), lancer(ed, demande())]);
+    expect(r.map((x) => x.status).sort()).toEqual([202, 409]);
+  });
+});
+
+describe('studio visuel : Redis arrêté et générations interrompues (A11-5, A11-2)', () => {
+  it.each([
+    ['refuse', () => Promise.reject(new Error('ECONNREFUSED'))],
+    ['ne répond jamais', () => new Promise<void>(() => undefined)],
+  ])('file qui %s : 503 en moins de 3 s, échec, budget inchangé', async (_n, planifier) => {
+    const ed = await staffAgent('redaction@wisal.ma', 'editor');
+    await setSetting(db, 'visuels.budget', { plafondMensuel: 5, devise: 'USD', coutParImage: { factice: 1, sdcpp: 0, openai: null } }, ed.id);
+    const debut = Date.now();
+    await expect(lancerGeneration(db, ed.id, { modele: 'accueil', format: '1:1', variantes: 2 }, undefined, planifier)).rejects.toMatchObject({ status: 503, code: 'VISUELS_FILE_INDISPONIBLE' });
+    expect(Date.now() - debut).toBeLessThan(3000);
+    const [g] = await db.select().from(visuelGenerations);
+    expect(g!.statut).toBe('echec');
+    expect((await catalogue(db)).budget.consomme).toBe(0);
+    // Redis revient et livre malgré tout la tâche : aucun appel
+    expect(await executerGeneration(db, g!.id)).toBeNull();
+  });
+
+  it('Redis en panne : la limite horaire refuse (503) au lieu de laisser passer', async () => {
+    const app = express();
+    app.post('/', createVisuelsLimiter(20, () => Promise.reject(new Error('ECONNREFUSED'))), (_req, res) => void res.status(202).end());
+    app.use(errorHandler);
+    expect((await request(app).post('/')).status).toBe(503);
+  });
+
+  it('balayage : en attente sans tâche → remise en file une seule fois ; en cours abandonnée → échec, coût gardé ; tâche vivante ou récente → intacte', async () => {
+    const ed = await staffAgent('redaction@wisal.ma', 'editor');
+    await setSetting(db, 'visuels.budget', { plafondMensuel: 50, devise: 'USD', coutParImage: { factice: 1, sdcpp: 0, openai: null } }, ed.id);
+    const ids: string[] = [];
+    for (let i = 0; i < 4; i++) ids.push((await lancer(ed, { modele: 'accueil', format: '1:1', variantes: 1 })).body.id);
+    const [attente, abandonnee, vivante, recente] = ids as [string, string, string, string];
+    await db.execute(sql`update visuel_generations set updated_at = now() - interval '10 minutes' where id <> ${recente}`);
+    await db.execute(sql`update visuel_generations set statut = 'en_cours', parametres = parametres || '{"essais": 1}' where id in (${abandonnee}, ${vivante})`);
+    const file = new Set([vivante]);
+    const relances: string[] = [];
+    const faux = { enFile: async (id: string) => file.has(id), relancer: async (id: string) => void (relances.push(id), file.add(id)) };
+    expect(await balayerGenerations(db, faux)).toEqual({ relancees: 1, abandonnees: 1 });
+    expect(await balayerGenerations(db, faux)).toEqual({ relancees: 0, abandonnees: 0 });
+    expect(relances).toEqual([attente]);
+    const statuts = Object.fromEntries((await db.select().from(visuelGenerations)).map((g) => [g.id, g.statut]));
+    expect(statuts).toEqual({ [attente]: 'en_attente', [abandonnee]: 'echec', [vivante]: 'en_cours', [recente]: 'en_attente' });
+    expect((await catalogue(db)).budget.consomme).toBe(4);
   });
 });

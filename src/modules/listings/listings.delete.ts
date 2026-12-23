@@ -8,7 +8,7 @@
  * Droit : relation OpenFGA `can_delete` (propriétaire uniquement ; ni l'agence, ni l'équipe Wisal).
  * Effets : fichiers effacés du stockage, droits retirés (outbox), revalidation immédiate du site, entrée d'audit.
  */
-import { releaseDocumentFiles } from '../documents/documents.service.js';
+import { releaseDocumentFiles, supprimerDocuments } from '../documents/documents.service.js';
 import { and, count, eq, inArray, ne, sql } from 'drizzle-orm';
 import { listLabels } from '../content/content.service.js';
 import type { Db, DbOrTx } from '../../db/client.js';
@@ -34,9 +34,11 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { fmt } from '../../shared/utils/message.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
+import { trashOf } from '../admin-content/admin-content.trash.js';
 import { imageFileKeys } from '../uploads/images.js';
 import { cancelPendingPayments } from '../payments/payments.service.js';
 import { check, enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
+import { closeAllAccess } from '../transfer/transfer.access.js';
 import { revalidateListings } from './listings.revalidate.js';
 
 /** Ce qui empêche la suppression définitive (l'annonce peut toujours être retirée). */
@@ -161,20 +163,37 @@ async function assertCanDelete(userId: string, object: string) {
   if (!(await check(userId, 'can_delete', object))) throw AppError.forbidden('Seul le propriétaire peut supprimer définitivement.');
 }
 
+/** Commande de mise en avant passée entre l'annulation des paiements et le verrou de l'annonce : tout est annulé et repris. */
+class LateOrder extends Error {}
+const DELETE_ATTEMPTS = 5;
+
 /** Supprime définitivement une annonce (Immo, Cession, Emploi) de son propriétaire. */
 export async function deleteListing(db: Db, listingId: string, actorId: string, ip?: string): Promise<void> {
   await assertCanDelete(actorId, listingRef(listingId));
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await deleteListingOnce(db, listingId, actorId, ip);
+    } catch (err) {
+      if (!(err instanceof LateOrder)) throw err;
+      if (attempt >= DELETE_ATTEMPTS) throw AppError.conflict('PAYMENT_IN_PROGRESS', 'Un paiement est en cours sur cette annonce : réessayez dans quelques minutes.');
+    }
+  }
+}
+
+async function deleteListingOnce(db: Db, listingId: string, actorId: string, ip?: string): Promise<void> {
   const { removed, files, docKeys } = await db.transaction(async (tx) => {
     // #56 : paiements en attente des commandes de mise en avant non payées annulés AVANT le verrou de l'annonce, dans
     // le même ordre de verrouillage que le rappel de la banque (paiement → commande → annonce) : pas d'interblocage ;
     // un rappel arrivé avant a déjà payé la commande (elle bloque alors la suppression ci-dessous, et tout est annulé).
-    let cancelled = await cancelUnpaidPromotionOrders(tx, listingId);
+    const cancelled = await cancelUnpaidPromotionOrders(tx, listingId);
     // Verrou de la ligne : une candidature ou une demande créée en même temps attend la fin de la transaction
     // (clé étrangère), puis échoue ; aucune n'est effacée en cascade à l'insu de son auteur.
     const [l] = await tx.select().from(listings).where(eq(listings.id, listingId)).for('update');
     if (!l) throw AppError.notFound('Annonce introuvable.');
-    // Commande passée entre-temps (l'achat verrouille aussi l'annonce : plus aucune ne peut arriver maintenant)
-    cancelled += await cancelUnpaidPromotionOrders(tx, l.id);
+    // Commande passée entre-temps (l'achat verrouille aussi l'annonce : plus aucune ne peut arriver maintenant). Ses paiements ne
+    // sont pas touchés ici, l'annonce étant déjà verrouillée : on relâche tout et on recommence dans le bon ordre.
+    const [late] = await tx.select({ id: promotionOrders.id }).from(promotionOrders).where(and(eq(promotionOrders.listingId, l.id), eq(promotionOrders.status, 'pending'))).limit(1);
+    if (late) throw new LateOrder();
     const d = (await listingDeletability(tx, [l.id])).get(l.id)!;
     if (!d.deletable) throw new AppError(
         409,
@@ -183,10 +202,7 @@ export async function deleteListing(db: Db, listingId: string, actorId: string, 
         { blockers: d.blockers },
       );
     const photos = await tx.select({ key: listingPhotos.storageKey }).from(listingPhotos).where(eq(listingPhotos.listingId, l.id));
-    const docs = await tx
-      .delete(documents)
-      .where(and(eq(documents.contextType, 'data_room'), eq(documents.contextId, l.id)))
-      .returning({ key: documents.storageKey });
+    const docs = await supprimerDocuments(tx, and(eq(documents.contextType, 'data_room'), eq(documents.contextId, l.id)), actorId);
     await tx.delete(listings).where(eq(listings.id, l.id));
     await enqueueTuples(tx, {
       deletes: [
@@ -203,7 +219,7 @@ export async function deleteListing(db: Db, listingId: string, actorId: string, 
         // Grande taille, vignette et variantes de largeur (WebP, AVIF)
         ...photos.flatMap((p) => imageFileKeys(p.key).map((key) => ({ bucket: 'public' as const, key }))),
       ],
-      docKeys: docs.map((x) => x.key),
+      docKeys: docs.map((x) => x.storageKey),
     };
   });
   await removeFiles(files);
@@ -258,7 +274,15 @@ export async function deleteCourse(db: Db, courseId: string, actorId: string, ip
  */
 export async function republishListing(db: Db, listing: Listing, actorId: string): Promise<Listing> {
   if (listing.status !== 'archived') throw AppError.conflict('INVALID_STATUS', 'Seule une annonce retirée peut être republiée.');
-  const [u] = await db.update(listings).set({ status: 'draft' }).where(and(eq(listings.id, listing.id), eq(listings.status, 'archived'))).returning();
+  const u = await db.transaction(async (tx) => {
+    await tx.select({ id: listings.id }).from(listings).where(eq(listings.id, listing.id)).for('update');
+    // Mise à la corbeille par l'équipe : seule l'équipe la restaure (sinon la purge effacerait l'annonce republiée)
+    if (await trashOf(tx, 'listing', listing.id)) throw AppError.conflict('IN_TRASH', 'Cette annonce a été retirée par l’équipe Wisal : contactez-nous pour la remettre en ligne.');
+    const [row] = await tx.update(listings).set({ status: 'draft' }).where(and(eq(listings.id, listing.id), eq(listings.status, 'archived'))).returning();
+    // Annonce retirée avant la fermeture automatique : ses anciens accès ne reviennent pas avec elle
+    if (row) await closeAllAccess(tx, row, actorId);
+    return row;
+  });
   if (!u) throw AppError.conflict('INVALID_STATUS', 'Seule une annonce retirée peut être republiée.');
   await audit(db, { actorId, action: 'listing.republished', targetType: 'listing', targetId: listing.id });
   return u;

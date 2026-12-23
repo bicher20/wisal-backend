@@ -446,10 +446,16 @@ function myStatus(r: { kind: string; stage: string; firstContactAt: Date | null 
   return r.kind !== 'open' ? 'closed' : r.stage === 'transferred' ? 'transferred' : r.stage === 'offer' ? 'answered' : r.firstContactAt ? 'in_progress' : 'received';
 }
 
-/** Données de la demande montrées au demandeur : jamais les identifiants internes (annonceur, vendeur). */
-function publicLeadData(data: unknown): Record<string, unknown> {
+/**
+ * Données de la demande montrées au demandeur (détail de la demande, export du compte) : jamais les identifiants internes
+ * (annonceur, vendeur), ni le prix d'une cession que le cédant a masqué. Sans indicateur (demandes d'avant le 23/12/2026),
+ * le prix est traité comme masqué.
+ */
+export function publicLeadData(data: unknown): Record<string, unknown> {
   const out: Record<string, unknown> = { ...((data ?? {}) as Record<string, unknown>) };
   delete out.ownerId;
+  if (out.askingPriceVisible !== true) delete out.askingPrice;
+  delete out.askingPriceVisible;
   if (Array.isArray(out.products)) out.products = (out.products as Record<string, unknown>[]).map((p) => ({ id: p.id, name: p.name, brand: p.brand }));
   return out;
 }

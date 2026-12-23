@@ -5,6 +5,7 @@ import * as service from './auth.service.js';
 import { CHALLENGE_COOKIE, clearAuthCookies, clearChallengeCookie, DEVICE_COOKIE, REFRESH_COOKIE, setAuthCookies, setChallengeCookie, setCsrfCookie, setDeviceCookie } from './cookies.js';
 import { signLoginChallenge, verifyLoginChallenge, markSessionMfa } from './session.service.js';
 import { enableTotp, setupTotp } from '../mfa/mfa.service.js';
+import { dureeUniforme } from './duree.js';
 import { signGoogleSignup, verifyGoogleCredential, verifyGoogleSignup } from './google.js';
 import { revokeAllSessions, revokeSession, revokeSessionByRefresh, rotateSession } from './session.service.js';
 import { AppError } from '../../shared/utils/AppError.js';
@@ -23,11 +24,11 @@ export async function register(req: Request, res: Response) {
 }
 
 export async function resendVerification(req: Request, res: Response) {
-  res.status(202).json(await service.resendVerification(db, req.body.email));
+  res.status(202).json(await dureeUniforme(() => service.resendVerification(db, req.body.email)));
 }
 
 export async function verifyEmail(req: Request, res: Response) {
-  const { user, tokens, deviceToken } = await service.verifyEmail(db, req.body.email, req.body.code, ctx(req));
+  const { user, tokens, deviceToken } = await dureeUniforme(() => service.verifyEmail(db, req.body.email, req.body.code, ctx(req)), { succes: false });
   setAuthCookies(res, tokens.accessToken, tokens.refreshToken);
   setDeviceCookie(res, deviceToken);
   res.json({ user: service.publicUser(user) });
@@ -77,11 +78,11 @@ export async function loginResend(req: Request, res: Response) {
 }
 
 export async function loginCodeRequest(req: Request, res: Response) {
-  res.status(202).json(await service.requestLoginCode(db, req.body.email, ctx(req)));
+  res.status(202).json(await dureeUniforme(() => service.requestLoginCode(db, req.body.email, ctx(req))));
 }
 
 export async function loginCodeVerify(req: Request, res: Response) {
-  const result = await service.verifyLoginCode(db, req.body.email, req.body.code, ctx(req));
+  const result = await dureeUniforme(() => service.verifyLoginCode(db, req.body.email, req.body.code, ctx(req)), { succes: false });
   if (result.kind === 'challenge') {
     // Équipe Wisal : la double authentification reste obligatoire (même étape que /login → /login/verify)
     setChallengeCookie(res, await signLoginChallenge(result.userId, result.step));
@@ -106,13 +107,14 @@ export async function mfaEnable(req: Request, res: Response) {
 
 export async function refresh(req: Request, res: Response) {
   const token = req.cookies?.[REFRESH_COOKIE];
-  if (typeof token !== 'string' || !token) throw AppError.unauthorized('Session expirée. Reconnectez-vous.');
   try {
+    if (typeof token !== 'string' || !token) throw AppError.unauthorized('Session expirée. Reconnectez-vous.');
     const tokens = await rotateSession(db, token, ctx(req));
     setAuthCookies(res, tokens.accessToken, tokens.refreshToken);
     res.json({ ok: true });
   } catch (err) {
-    clearAuthCookies(res);
+    // Session finie : cookies effacés, le visiteur continue sans jeton expiré. Panne : gardés, la session est peut-être bonne
+    if (err instanceof AppError && err.status === 401) clearAuthCookies(res);
     throw err;
   }
 }
@@ -133,11 +135,11 @@ export async function logoutAll(req: Request, res: Response) {
 }
 
 export async function forgotPassword(req: Request, res: Response) {
-  res.status(202).json(await service.forgotPassword(db, req.body.email));
+  res.status(202).json(await dureeUniforme(() => service.forgotPassword(db, req.body.email)));
 }
 
 export async function resetPassword(req: Request, res: Response) {
-  res.json(await service.resetPassword(db, req.body.email, req.body.code, req.body.password, ctx(req)));
+  res.json(await dureeUniforme(() => service.resetPassword(db, req.body.email, req.body.code, req.body.password, ctx(req)), { succes: false }));
 }
 
 export async function me(req: Request, res: Response) {

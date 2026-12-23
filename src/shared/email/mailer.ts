@@ -5,7 +5,7 @@ import { Resend } from 'resend';
 import { env, isTest } from '../../config/env.js';
 import type { DbOrTx } from '../../db/client.js';
 import type { emailDeliveries as Journal } from '../../db/schema.js';
-import { isExampleEmail } from '../example-data.js';
+import { isDeletedEmail, isExampleEmail } from '../example-data.js';
 import { fileEmails } from '../jobs/queues.js';
 import { AppError } from '../utils/AppError.js';
 import { logger } from '../utils/logger.js';
@@ -282,10 +282,10 @@ async function journal(mail: Mail): Promise<Inscription> {
 /**
  * Dans une transaction : e-mail finalisé (pied de page compris) et inscrit au journal en même temps que l'action qu'il
  * annonce. Une fois la transaction validée, le remettre à `envoyerInscrits` ; un arrêt entre les deux est rattrapé par la
- * reprise générale (emails.reprise.ts). `null` : adresse d'un compte d'exemple.
+ * reprise générale (emails.reprise.ts). `null` : adresse d'un compte d'exemple ou supprimé.
  */
 export async function inscrireMail(tx: DbOrTx, input: Mail, category: (typeof Journal.$inferInsert)['category'] = null): Promise<Mail | null> {
-  if (isExampleEmail(input.to)) return null;
+  if (isExampleEmail(input.to) || isDeletedEmail(input.to)) return null;
   const { emailDeliveries } = await dbModules();
   const mail = await prepareMail(input, tx);
   const [row] = await tx
@@ -311,6 +311,8 @@ export async function sendMail(input: Mail): Promise<DeliverResult | void> {
     logger.info({ to: input.to, subject: input.subject, tag: input.tag, ...(env.NODE_ENV === 'development' ? { text: input.text } : {}) }, 'Email vers un compte d’exemple : non envoyé');
     return;
   }
+  // Compte supprimé : un envoi serait rejeté et abîmerait la réputation du domaine
+  if (isDeletedEmail(input.to)) return;
   const mail = await prepareMail(input);
   const { id: deliveryId, conserve, deja } = await journal(mail);
   if (deja) return;
