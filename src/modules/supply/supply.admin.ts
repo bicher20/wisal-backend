@@ -118,7 +118,7 @@ export async function addVariant(db: Db, productId: string, v: z.infer<typeof va
 }
 
 export async function updateVariant(db: Db, variantId: string, v: Partial<z.infer<typeof variantInput>>, actorId: string) {
-  return db.transaction(async (tx) => {
+  const save = db.transaction(async (tx) => {
     const [cur] = await tx.select().from(supplyVariants).where(eq(supplyVariants.id, variantId)).for('update');
     if (!cur) throw AppError.notFound('Variante introuvable.');
     const patch: Partial<typeof supplyVariants.$inferInsert> = {};
@@ -127,6 +127,10 @@ export async function updateVariant(db: Db, variantId: string, v: Partial<z.infe
     await writeTiers(tx, variantId, v.tiers, row!.priceCents);
     await audit(tx, { actorId, action: 'supply.variant_updated', targetType: 'supply_variant', targetId: variantId, meta: { fields: Object.keys(v), stock: v.stock } });
     return row!;
+  });
+  return save.catch((e: unknown) => {
+    if (pgCode(e) === '23505') throw AppError.conflict('SKU_TAKEN', 'Cette référence (SKU) existe déjà.');
+    throw e;
   });
 }
 

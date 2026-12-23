@@ -86,7 +86,7 @@ export const creditPackOrders = pgTable(
     label: text('label').notNull(),
     credits: integer('credits').notNull(),
     priceCents: integer('price_cents').notNull(),
-    status: text('status').notNull().default('pending'), // pending | paid | cancelled
+    status: text('status').notNull().default('pending'), // pending | paid | cancelled | refunded
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
