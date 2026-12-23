@@ -70,15 +70,25 @@ export async function adjustCredits(db: Db, input: Parameters<typeof addCredits>
   });
 }
 
+/** Au-delà, un Redis figé est traité comme une panne (même délai que les limites de tentatives). */
+const LOCK_REDIS_TIMEOUT_MS = 500;
+async function bounded<T>(command: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`Redis : pas de réponse en ${LOCK_REDIS_TIMEOUT_MS} ms`)), LOCK_REDIS_TIMEOUT_MS);
+  });
+  return Promise.race([command, timeout]).finally(() => clearTimeout(timer));
+}
+
 /**
  * Une seule demande de crédits à la fois par compte : les envois simultanés sont départagés par un verrou Redis court.
  * Pas de verrou en base ici : la création du lead ouvre ses propres transactions (elle s'attendrait elle-même).
- * Redis en panne : on garde le contrôle en base de l'appelant plutôt que de bloquer la demande.
+ * Redis en panne ou figé : on garde le contrôle en base de l'appelant plutôt que de bloquer la demande.
  */
 export async function withCreditRequestLock<T>(userId: string, fn: () => Promise<T>): Promise<T | null> {
   const key = `credits:request:${userId}`;
   const token = randomUUID();
-  const got = await redis.set(key, token, 'PX', 30_000, 'NX').catch((err: unknown) => {
+  const got = await bounded(redis.set(key, token, 'PX', 30_000, 'NX')).catch((err: unknown) => {
     logger.warn({ err }, 'Verrou de demande de crédits indisponible');
     return 'OK';
   });
@@ -88,7 +98,7 @@ export async function withCreditRequestLock<T>(userId: string, fn: () => Promise
   } finally {
     // Libéré seulement par son détenteur (le délai a pu expirer entre-temps)
     // rien-en-dur: script Redis (technique, jamais affiché)
-    await redis.eval(`if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0`, 1, key, token).catch(() => undefined);
+    await bounded(redis.eval(`if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0`, 1, key, token)).catch(() => undefined);
   }
 }
 

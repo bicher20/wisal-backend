@@ -949,8 +949,11 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Pack de crédits remboursé (A02-8)** : les crédits non utilisés sont repris (CGV, article 8) dans la limite du solde,
   jamais en dessous de zéro, une seule fois. Les crédits déjà dépensés ne bloquent pas le remboursement (il est déjà fait à
   la banque) : ils sont renvoyés dans `refundDetails` et journalisés. Commande de pack : statut `refunded`.
+  **Règle : les crédits offerts sont réputés consommés en premier.** Exemple : 5 offerts et 20 achetés, 3 dépensés → 20
+  repris, il reste 2 offerts ; 8 dépensés → 17 repris, solde nul.
 - **Crédits (A02-17, A06-10)** : attribution et retrait par l'équipe sous le même verrou qu'une dépense ; une seule demande de
-  crédits ouverte, les envois simultanés étant départagés par un verrou Redis court.
+  crédits ouverte, les envois simultanés étant départagés par un verrou Redis court. Chaque commande Redis est bornée à
+  500 ms : un Redis en panne ou figé laisse passer la demande, le contrôle en base reste actif.
 - **Academy, verrous (A15-8)** : nouveau paiement, changement de statut et annulation de session suivent l'ordre ci-dessus ; une
   inscription payée pendant l'annulation de la session reste « payée » et part en remboursement à examiner.
 - **Academy, remboursement (A03-12)** : la place rendue va au premier de la liste d'attente, qui est prévenu ; le participant
