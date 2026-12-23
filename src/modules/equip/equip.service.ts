@@ -266,19 +266,32 @@ export async function getProductOr404(db: DbOrTx, id: string): Promise<Product> 
   return p;
 }
 
-export async function addProductPhotos(db: Db, product: Product, files: Buffer[]) {
+/**
+ * Photos d'une revente changées par son vendeur (`sellerId`) : si elle est en ligne, elle repasse en vérification dans la même
+ * transaction, donc aucune photo non vérifiée n'est visible, même un instant. Équipe Wisal (pas de `sellerId`) : rien.
+ */
+async function reviewResalePhotos(tx: DbOrTx, productId: string, sellerId: string | undefined) {
+  if (!sellerId) return;
+  const [p] = await tx.select().from(products).where(eq(products.id, productId)).for('update');
+  if (p?.status === 'published') await updateResale(tx, p, {}, sellerId);
+}
+
+export async function addProductPhotos(db: Db, product: Product, files: Buffer[], sellerId?: string) {
   const [{ n }] = (await db.select({ n: count() }).from(productPhotos).where(eq(productPhotos.productId, product.id))) as [{ n: number }];
   if (n + files.length > MAX_PRODUCT_PHOTOS) throw AppError.badRequest('TOO_MANY_PHOTOS', fmt('{max} photos maximum par produit.', { max: MAX_PRODUCT_PHOTOS }));
   const imgOpts = await imageOptions();
   const processed = await Promise.all(files.map((f) => processImage(f, imgOpts)));
-  const rows = [];
+  const rows: (typeof productPhotos.$inferInsert)[] = [];
   for (const [i, img] of processed.entries()) {
     const key = `products/${product.id}/${randomUUID()}`;
     await storage.put('public', `${key}-lg.webp`, img.large, 'image/webp');
     await storage.put('public', `${key}-sm.webp`, img.small, 'image/webp');
     rows.push({ productId: product.id, storageKey: key, width: img.width, height: img.height, position: n + i });
   }
-  return db.insert(productPhotos).values(rows).returning();
+  return db.transaction(async (tx) => {
+    await reviewResalePhotos(tx, product.id, sellerId);
+    return tx.insert(productPhotos).values(rows).returning();
+  });
 }
 
 export async function myResales(db: Db, sellerId: string) {
@@ -325,7 +338,7 @@ export async function resaleDetail(db: Db, p: Product) {
  * vérification de l'équipe Wisal (comme une annonce Immo) : le badge « Vérifié par Wisal » ne couvre que ce qui a été vu.
  */
 export async function updateResale(
-  db: Db,
+  db: DbOrTx,
   p: Product,
   patch: Partial<{ categoryId: string; name: string; brand: string; model: string; description: string; condition: 'used' | 'refurbished'; basePrice: number; yearOfPurchase: number }>,
   actorId: string,
@@ -346,9 +359,13 @@ export async function updateResale(
   return u!;
 }
 
-export async function deleteProductPhoto(db: Db, p: Product, photoId: string) {
-  const [x] = await db.delete(productPhotos).where(and(eq(productPhotos.id, photoId), eq(productPhotos.productId, p.id))).returning();
-  if (!x) throw AppError.notFound('Photo introuvable.');
+export async function deleteProductPhoto(db: Db, p: Product, photoId: string, sellerId?: string) {
+  const x = await db.transaction(async (tx) => {
+    await reviewResalePhotos(tx, p.id, sellerId);
+    const [row] = await tx.delete(productPhotos).where(and(eq(productPhotos.id, photoId), eq(productPhotos.productId, p.id))).returning();
+    if (!row) throw AppError.notFound('Photo introuvable.');
+    return row;
+  });
   await storage.delete('public', `${x.storageKey}-lg.webp`);
   await storage.delete('public', `${x.storageKey}-sm.webp`);
 }

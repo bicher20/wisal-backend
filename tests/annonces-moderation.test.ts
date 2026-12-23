@@ -178,3 +178,22 @@ describe('date de modification (A08-5)', () => {
     expect(await reload(l.id)).toMatchObject({ viewsCount: 1, contactsCount: 1, updatedAt: at });
   });
 });
+
+describe('photo de revente jamais visible avant vérification (A02-11)', () => {
+  it('ajout : la photo n’est enregistrée qu’avec le passage en vérification', async () => {
+    const o = await account('praticien@example.ma');
+    const [cat] = await db.select().from(equipCategories).limit(1);
+    const [p] = await db.insert(products).values({ name: 'Autoclave B', slug: 'autoclave-b-test', categoryId: cat!.id, sellerType: 'practitioner', sellerId: o.id, status: 'published', verifiedByWisal: true, priceMode: 'shown', basePrice: 9000 }).returning();
+    let up!: Promise<{ status: number; body: { status: string } }>;
+    // Le passage en vérification attend (produit verrouillé) : la photo ne doit pas être déjà visible
+    await db.transaction(async (tx) => {
+      await tx.select().from(products).where(eq(products.id, p!.id)).for('no key update');
+      up = Promise.resolve(o.photo(`/api/equip/my-resales/${p!.id}/photos`));
+      await new Promise((r) => setTimeout(r, 3000));
+      expect(await db.select().from(productPhotos)).toHaveLength(0);
+    });
+    const res = await up;
+    expect([res.status, res.body.status]).toEqual([201, 'pending_review']);
+    expect(await db.select().from(productPhotos)).toHaveLength(1);
+  });
+});
