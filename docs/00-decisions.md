@@ -955,6 +955,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   reste appliqué et noté au journal d'audit. La seconde étape après un mot de passe juste garde `OTP_LOCKED`.
 - **Adresse changée par l'équipe** (A07-8). L'ancienne adresse reçoit à chaque fois un e-mail de sécurité (modèle modifiable
   `account_email_changed`, priorité « critique »), avec la nouvelle adresse en partie masquée et un lien vers la page Contact.
+- **Connexion Google** (A07-10). Un compte déjà lié à une identité Google n'est plus relié à une autre qui porte la même adresse :
+  `409 GOOGLE_ACCOUNT_MISMATCH`, avec renvoi vers la connexion par code. Trace `auth.google_mismatch`.
 
 ## Liens et ressources du projet
 

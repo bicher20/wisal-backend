@@ -433,6 +433,11 @@ export async function loginWithGoogle(db: Db, profile: GoogleProfile, ctx: Ctx):
   if (!user) return { kind: 'complete_profile', profile };
   if (user.kind === 'staff') throw new AppError(403, 'GOOGLE_NOT_FOR_STAFF', 'L’équipe Wisal se connecte avec son mot de passe et la double authentification.');
   if (user.status === 'disabled') throw new AppError(403, 'ACCOUNT_DISABLED', 'Ce compte est désactivé. Contactez l’équipe Wisal.');
+  // Compte déjà lié : l'identifiant Google fait foi, pas l'adresse (une adresse d'entreprise peut être réattribuée)
+  if (user.googleSub && user.googleSub !== profile.sub) {
+    await audit(db, { actorId: user.id, action: 'auth.google_mismatch', targetType: 'user', targetId: user.id, ip: ctx.ip });
+    throw AppError.conflict('GOOGLE_ACCOUNT_MISMATCH', 'Ce compte Wisal est lié à un autre compte Google. Connectez-vous avec un code reçu par e-mail.');
+  }
   return db.transaction(async (tx) => {
     const wasPending = user.status === 'pending_email';
     // Compte jamais confirmé : son mot de passe a pu être choisi par n'importe qui (inscription avec l'adresse d'autrui,
