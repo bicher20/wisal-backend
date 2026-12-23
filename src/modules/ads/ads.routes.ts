@@ -10,6 +10,7 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
 import { PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { RUBRICS } from '../leads/leads.schema.js';
+import { mediaFor } from '../mediatheque/mediatheque.service.js';
 
 /** Emplacements publicitaires du site (gérés uniquement par l'équipe Wisal). */
 export const AD_PLACEMENTS = {
@@ -41,13 +42,15 @@ adsRouter.get('/', validate({ query: z.object({ placement, rubric: z.enum(RUBRIC
     return;
   }
   await db.update(adCampaigns).set({ impressions: sql`${adCampaigns.impressions} + 1` }).where(eq(adCampaigns.id, ad.id));
+  // Adresses avec la version du média : une image remplacée dans la médiathèque change aussitôt (cache d'un an)
+  const media = ad.imageKey ? (await mediaFor(db, ad.imageKey))[ad.imageKey] : undefined;
   res.json({
     ad: {
       id: ad.id,
       advertiser: ad.advertiserName,
       title: ad.title,
       text: ad.text,
-      image: ad.imageKey ? { large: storage.publicUrl(`${ad.imageKey}-lg.webp`), small: storage.publicUrl(`${ad.imageKey}-sm.webp`) } : null,
+      image: media && 'large' in media ? { large: media.large, small: media.small } : ad.imageKey ? { large: storage.publicUrl(`${ad.imageKey}-lg.webp`), small: storage.publicUrl(`${ad.imageKey}-sm.webp`) } : null,
       clickUrl: `/api/ads/${ad.id}/click`,
       label: 'Publicité',
     },
