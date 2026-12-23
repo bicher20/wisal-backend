@@ -697,7 +697,49 @@ export async function payAgain(db: Db, code: string, viewer: Viewer) {
 
 // ------------------------------------------------------------ Branchement sur le module de paiement
 
+/** Abandon d'une commande carte : annulée, stock et code promo rendus (commande déjà verrouillée). */
+async function abandonOrder(tx: DbOrTx, o: Order, reason: 'expired' | 'amount_mismatch') {
+  await releaseStock(tx, o);
+  await tx.update(supplyOrders).set({ status: 'cancelled', paymentState: 'failed', cancelReason: reason === 'expired' ? 'Paiement non finalisé' : 'Paiement invalide' }).where(eq(supplyOrders.id, o.id));
+  await tx.insert(supplyOrderEvents).values({ orderId: o.id, status: 'cancelled', messageKey: reason === 'expired' ? 'historique.commande.paiement_expire' : 'historique.commande.paiement_invalide' });
+}
+
+/**
+ * Commandes carte restées sans suite après un refus : aucun paiement ouvert et délai de réservation du dernier paiement
+ * dépassé → annulées, stock et code promo rendus. (Un paiement encore ouvert est traité par son expiration.)
+ */
+async function expireUnpaidOrders(db: Db, now: Date): Promise<number> {
+  const stillReserved = sql`exists (select 1 from payments p where p.payable_type = 'supply_order' and p.payable_id = "supply_orders"."id"::text and (p.status = 'created' or p.expires_at > ${now}))`;
+  const due = await db
+    .select({ id: supplyOrders.id })
+    .from(supplyOrders)
+    .where(
+      and(
+        eq(supplyOrders.status, 'pending'),
+        eq(supplyOrders.paymentMethod, 'cmi'),
+        inArray(supplyOrders.paymentState, ['pending', 'failed']),
+        eq(supplyOrders.stockReleased, false),
+        sql`exists (select 1 from payments p where p.payable_type = 'supply_order' and p.payable_id = "supply_orders"."id"::text)`,
+        sql`not ${stillReserved}`,
+      ),
+    )
+    .limit(200);
+  let n = 0;
+  for (const { id } of due) {
+    await db.transaction(async (tx) => {
+      await tx.select({ id: supplyOrders.id }).from(supplyOrders).where(eq(supplyOrders.id, id)).for('update');
+      // Relu sous verrou : le client a pu relancer un paiement entre-temps
+      const [o] = await tx.select().from(supplyOrders).where(and(eq(supplyOrders.id, id), sql`not ${stillReserved}`));
+      if (!o || !isPayable(o)) return;
+      await abandonOrder(tx, o, 'expired');
+      n++;
+    });
+  }
+  return n;
+}
+
 registerPayable('supply_order', {
+  sweep: expireUnpaidOrders,
   async canCapture(tx, orderId) {
     const [o] = await tx.select().from(supplyOrders).where(eq(supplyOrders.id, orderId)).for('update');
     return !!o && isPayable(o);
@@ -723,10 +765,7 @@ registerPayable('supply_order', {
     // Un autre paiement est en cours pour cette commande : l'échec de celui-ci ne change rien
     if (await hasLivePayment(tx, 'supply_order', orderId, payment.id)) return;
     if (reason === 'expired' || reason === 'amount_mismatch') {
-      // Abandon : la commande est annulée et le stock rendu
-      await releaseStock(tx, o);
-      await tx.update(supplyOrders).set({ status: 'cancelled', paymentState: 'failed', cancelReason: reason === 'expired' ? 'Paiement non finalisé' : 'Paiement invalide' }).where(eq(supplyOrders.id, orderId));
-      await tx.insert(supplyOrderEvents).values({ orderId, status: 'cancelled', messageKey: reason === 'expired' ? 'historique.commande.paiement_expire' : 'historique.commande.paiement_invalide' });
+      await abandonOrder(tx, o, reason);
     } else {
       // Refus de la carte : la commande reste en attente, le client peut réessayer tant que le paiement n'a pas expiré
       await tx.update(supplyOrders).set({ paymentState: 'failed' }).where(eq(supplyOrders.id, orderId));

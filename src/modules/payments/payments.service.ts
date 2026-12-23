@@ -37,6 +37,8 @@ export type PayableHandler = {
    * (inscription annulée, déjà réglée par un autre paiement…) → paiement refusé, la banque ne capture pas.
    */
   canCapture?(tx: DbOrTx, payableId: string, payment: Payment): Promise<boolean>;
+  /** Passage régulier (tâche « payments-expire ») : libérer ce qui reste réservé sans paiement en cours. */
+  sweep?(db: Db, now: Date): Promise<unknown>;
   /** Résumé public de l'objet payé (page de retour). */
   describe?(db: DbOrTx, payableId: string): Promise<Record<string, unknown>>;
 };
@@ -242,6 +244,7 @@ export async function expireAbandonedPayments(db: Db): Promise<number> {
       n++;
     });
   }
+  for (const [type, h] of handlers) await h.sweep?.(db, new Date()).catch((err: unknown) => logger.error({ err, payableType: type }, 'Réservations sans paiement en cours'));
   return n;
 }
 

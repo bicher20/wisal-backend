@@ -933,6 +933,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   non payée, au stock encore réservé (un refus de carte laisse réessayer). Sinon la réponse à la banque est `FAILURE` : la
   pré-autorisation n'est pas capturée. L'échec d'un ancien paiement ne touche pas la commande si un autre est en cours.
   Doublon historique : rembourser le paiement en trop laisse la commande « payée ».
+- **Refus de carte sans suite (A02-4)** : la tâche `payments-expire` libère aussi les commandes sans paiement ouvert dont le
+  délai du dernier paiement est dépassé (`PayableHandler.sweep`) : commande annulée, stock et code promo rendus.
 
 ## Liens et ressources du projet
 
