@@ -287,12 +287,23 @@ export async function hasLivePayment(db: DbOrTx, payableType: PayableType, payab
 /**
  * Annule les paiements en attente d'un objet (inscription annulée, place confirmée hors ligne…) : un rappel tardif
  * de la banque répondra « FAILURE » et la pré-autorisation ne sera pas capturée.
+ *
+ * Ordre des verrous, partout : paiement PUIS objet payé (comme le rappel de la banque). À appeler donc AVANT de
+ * verrouiller l'objet. `skipLocked` : second passage une fois l'objet verrouillé, pour un paiement créé entre-temps ;
+ * un paiement que la banque est en train de valider est laissé (il attend l'objet, puis `canCapture` le refuse).
  */
-export async function cancelPendingPayments(tx: DbOrTx, payableType: PayableType, payableId: string, reason: string): Promise<number> {
+export async function cancelPendingPayments(tx: DbOrTx, payableType: PayableType, payableId: string, reason: string, opts: { skipLocked?: boolean } = {}): Promise<number> {
+  const pending = await tx
+    .select({ id: payments.id })
+    .from(payments)
+    .where(and(eq(payments.payableType, payableType), eq(payments.payableId, payableId), eq(payments.status, 'created')))
+    .orderBy(payments.id)
+    .for('update', opts.skipLocked ? { skipLocked: true } : undefined);
+  if (!pending.length) return 0;
   const rows = await tx
     .update(payments)
     .set({ status: 'cancelled', failureReason: reason.slice(0, 200) })
-    .where(and(eq(payments.payableType, payableType), eq(payments.payableId, payableId), eq(payments.status, 'created')))
+    .where(inArray(payments.id, pending.map((p) => p.id)))
     .returning({ id: payments.id, reference: payments.reference });
   if (rows.length) await tx.insert(paymentEvents).values(rows.map((r) => ({ paymentId: r.id, reference: r.reference, source: 'cancel', outcome: 'cancelled', payload: { reason: reason.slice(0, 200) } })));
   return rows.length;

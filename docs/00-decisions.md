@@ -924,6 +924,16 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   est abaissé puis la reprise lancée, remettre `variants` à null pour les photos concernées et relancer
   `images-variantes.ts`.
 
+## 23/12/2026 — Paiements, fournitures, crédits, Academy, équipement : corrections du lot B2
+
+- **Ordre des verrous, partout : paiement → session → objet payé (commande, inscription) → variantes (par identifiant) →
+  code promo.** C'est l'ordre du rappel de la banque. Un code qui annule ou remplace un paiement appelle
+  `cancelPendingPayments` **avant** de verrouiller l'objet, puis une seconde fois avec `skipLocked` une fois l'objet verrouillé.
+- **Commande carte (A02-1, A02-2, A02-3)** : un seul paiement ouvert à la fois ; `canCapture` exige une commande en attente,
+  non payée, au stock encore réservé (un refus de carte laisse réessayer). Sinon la réponse à la banque est `FAILURE` : la
+  pré-autorisation n'est pas capturée. L'échec d'un ancien paiement ne touche pas la commande si un autre est en cours.
+  Doublon historique : rembourser le paiement en trop laisse la commande « payée ».
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.
