@@ -1183,6 +1183,11 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   demande est créée même si « Nouveau » a été masquée avant. « Transmis au partenaire » exige le consentement (A01-14,
   `NO_PARTNER_CONSENT`). `seenStage`, facultatif : 409 `STAGE_CHANGED` si la demande a bougé depuis l'affichage (A10-9).
 - **Rappel en retard** (A06-16). L'alerte du centre de notifications est écrite avec le marquage « escaladée » ; l'e-mail part ensuite, trois essais.
+- **Professionnel après transmission** (A06-8, à confirmer par Marouane). Fiche suspendue : plus aucun accès aux demandes. Fiche modifiée, donc en
+  vérification : les affaires en cours restent ouvertes. Projet annulé : coordonnées et pièces retirées. Projet terminé : gardées
+  seulement par un professionnel qui a envoyé un devis. Le maximum de transmissions est compté sous verrou. Une fiche dont la
+  structure n'a aucun compte actif ne reçoit plus de demande.
+- **Demande de projet sans compte** (A04-3). Le professionnel ne voit que les coordonnées saisies, même si l'adresse est celle d'un compte.
 
 ## Liens et ressources du projet
 
