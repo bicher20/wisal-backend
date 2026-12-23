@@ -129,6 +129,7 @@ export const ERROR_MESSAGES: GeneratedError[] = [
   {"key":"erreur.1d4945a09f","codes":["NOT_FOUND"],"message":"Alerte introuvable.","vars":[],"modules":["alerts"]},
   {"key":"erreur.6bc68289c7","codes":["ACCOUNT_DISABLED"],"message":"Ce compte est désactivé. Contactez l’équipe Wisal.","vars":[],"modules":["auth"]},
   {"key":"erreur.7b58166a59","codes":["OTP_INVALID"],"message":"Code invalide ou expiré.","vars":[],"modules":["auth"]},
+  {"key":"erreur.180a3e9899","codes":["OTP_INVALID"],"message":"Code invalide ou expiré. Demandez un nouveau code.","vars":[],"modules":["auth"]},
   {"key":"erreur.d55c5295ab","codes":["MFA_INVALID"],"message":"Code invalide.","vars":[],"modules":["auth","mfa"]},
   {"key":"erreur.97bce555ad","codes":["EMAIL_NOT_VERIFIED"],"message":"Confirmez d’abord votre adresse email.","vars":[],"modules":["auth"]},
   {"key":"erreur.ba2c2d5a00","codes":["GOOGLE_INVALID"],"message":"Connexion Google invalide. Réessayez.","vars":[],"modules":["auth"]},

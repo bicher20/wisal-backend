@@ -44,8 +44,9 @@ describe('codes à usage unique (OTP) : force brute distribuée', () => {
     const ag = await agent();
     await ag.post('/api/auth/forgot-password', { email: EMAIL }).expect(202);
     const res = await ag.post('/api/auth/reset-password', { email: EMAIL, code: lastOtpFor(EMAIL), password: 'NouveauMotDePasse2026' });
-    expect(res.status).toBe(429);
-    expect(res.body.code).toBe('OTP_LOCKED');
+    // Bon code refusé, avec la même réponse que pour une adresse inconnue (A07-6)
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('OTP_INVALID');
   });
 
   it('des essais simultanés ne dépassent jamais 5 essais par code', async () => {

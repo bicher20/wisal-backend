@@ -82,7 +82,9 @@ describe('confirmation par code', () => {
       expect(r.body.code).toBe('OTP_INVALID');
     }
     const locked = await ag.post('/api/auth/verify-email', { email: 'dr.amal@example.ma', code: good });
-    expect(locked.body.code).toBe('OTP_LOCKED');
+    // Bon code refusé : bloqué. La réponse ne le dit pas, elle prouverait que le compte existe (A07-6)
+    expect(locked.status).toBe(400);
+    expect(locked.body.code).toBe('OTP_INVALID');
   });
 
   it('active le compte, ouvre une session et offre les crédits de bienvenue', async () => {

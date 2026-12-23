@@ -32,6 +32,13 @@ export const GENERIC_SENT = {
   },
 };
 
+/** Parcours sans session : seule réponse à un code refusé, que le compte existe ou non (A07-6). */
+const codeRefused = () => AppError.badRequest('OTP_INVALID', 'Code invalide ou expiré. Demandez un nouveau code.');
+/** Un code bloqué (trop d'essais) prouverait que le compte existe : rendu comme un code faux. Les autres erreurs passent. */
+const hideLock = (err: unknown): never => {
+  throw err instanceof AppError && ['OTP_LOCKED', 'OTP_INVALID'].includes(err.code) ? codeRefused() : err;
+};
+
 async function findByEmail(db: Db, email: string): Promise<User | undefined> {
   const [u] = await db.select().from(users).where(sql`lower(${users.email}) = ${email.toLowerCase()}`);
   return u;
@@ -153,9 +160,9 @@ export async function resendVerification(db: Db, email: string) {
 
 export async function verifyEmail(db: Db, email: string, code: string, ctx: Ctx): Promise<{ user: User; tokens: Tokens; deviceToken: string }> {
   const user = await findByEmail(db, email);
-  if (!user || user.status !== 'pending_email') throw AppError.badRequest('OTP_INVALID', 'Code invalide ou expiré.');
+  if (!user || user.status !== 'pending_email') throw codeRefused();
   // Hors transaction : un essai raté doit rester compté
-  await consumeOtp(db, user.id, 'verify_email', code);
+  await consumeOtp(db, user.id, 'verify_email', code).catch(hideLock);
 
   return db.transaction(async (tx) => {
     const [active] = await tx
@@ -286,14 +293,14 @@ export async function verifyLoginCode(db: Db, email: string, code: string, ctx: 
   if (user?.status === 'pending_email') return { kind: 'session', ...(await verifyEmail(db, email, code, ctx)) };
   if (!user || user.status !== 'active') {
     await audit(db, { actorId: user?.id ?? null, action: 'auth.login_code_failed', ip: ctx.ip, meta: { email, reason: 'compte' } });
-    throw AppError.badRequest('OTP_INVALID', 'Code invalide ou expiré.');
+    throw codeRefused();
   }
   try {
     // Hors transaction : un essai raté doit rester compté
     await consumeOtp(db, user.id, 'login_code', code);
   } catch (err) {
     await audit(db, { actorId: user.id, action: 'auth.login_code_failed', targetType: 'user', targetId: user.id, ip: ctx.ip, meta: { reason: err instanceof AppError ? err.code : 'erreur' } });
-    throw err;
+    return hideLock(err);
   }
   if (user.totpEnabledAt) {
     await audit(db, { actorId: user.id, action: 'auth.login_code_totp_required', targetType: 'user', targetId: user.id, ip: ctx.ip });
@@ -326,8 +333,8 @@ export async function forgotPassword(db: Db, email: string) {
 
 export async function resetPassword(db: Db, email: string, code: string, newPassword: string, ctx: Ctx) {
   const user = await findByEmail(db, email);
-  if (!user || user.status !== 'active') throw AppError.badRequest('OTP_INVALID', 'Code invalide ou expiré.');
-  await consumeOtp(db, user.id, 'reset_password', code);
+  if (!user || user.status !== 'active') throw codeRefused();
+  await consumeOtp(db, user.id, 'reset_password', code).catch(hideLock);
   const passwordHash = await hashPassword(newPassword);
   await db.transaction(async (tx) => {
     await tx.update(users).set({ passwordHash }).where(eq(users.id, user.id));
