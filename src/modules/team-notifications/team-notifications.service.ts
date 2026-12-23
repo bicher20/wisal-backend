@@ -1,4 +1,4 @@
-import { and, count, desc, eq, gte, inArray, isNull, lte, notExists, sql, type SQL } from 'drizzle-orm';
+import { and, count, desc, eq, getTableColumns, gte, inArray, isNull, lte, notExists, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { emailDeliveries, staffNotificationReads, staffNotifications } from '../../db/schema.js';
 import { EMAIL_MAX_ATTEMPTS, sendMail, type Mail } from '../../shared/email/mailer.js';
@@ -7,6 +7,7 @@ import { env, isTest } from '../../config/env.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
+import { check, PLATFORM } from '../authz/authz.service.js';
 import { getSetting, isSettingStored, setSetting } from '../settings/settings.service.js';
 
 export const TEAM_CATEGORIES = ['new_lead', 'overdue_callback', 'chat_message', 'daily_summary', 'map_quota', 'email_quota', 'weekly_report', 'backup_alert', 'moderation_queue'] as const;
@@ -62,6 +63,11 @@ export function configWarnings(config: TeamConfig): ConfigWarning[] {
 
 export async function updateCategory(db: Db, category: TeamCategory, input: CategoryConfig, actorId: string, ip?: string) {
   const current = await getTeamConfig(db);
+  // Choisir qui reçoit les e-mails, c'est donner à lire les messages et demandes des membres : super admin seulement (B5, E7)
+  const same = [...input.recipients].sort().join() === [...current[category].recipients].sort().join();
+  if (rightOf(category) !== null && !same && !(await check(actorId, 'can_manage_settings', PLATFORM))) {
+    throw AppError.forbidden('Ces e-mails citent des membres : seul un super admin en choisit les destinataires.');
+  }
   const next: TeamConfig = { ...current, ...(await setSetting(db, 'notifications.team', { ...current, [category]: input }, actorId)) };
   await audit(db, { actorId, action: 'notifications.team_updated', targetType: 'setting', targetId: `notifications.team.${category}`, meta: { before: current[category], after: next[category] }, ip });
   return next;
@@ -126,9 +132,47 @@ export async function sendTestEmail(db: Db, category: TeamCategory, actorId: str
 
 // ------------------------------------------------------------------ Centre de notifications
 
+/**
+ * Droit exigé pour lire une catégorie (A07-5) : les messages, demandes, vérifications et paiements citent des membres.
+ * Les autres (résumés chiffrés, quotas, sauvegardes, alertes techniques) sont lues par toute l'équipe.
+ */
+const CATEGORY_RIGHT: Record<string, string | null> = {
+  new_lead: 'can_manage_leads',
+  overdue_callback: 'can_manage_leads',
+  chat_message: 'can_manage_leads',
+  moderation_queue: 'can_moderate',
+  payment_refund: 'can_manage_orders',
+  daily_summary: null,
+  weekly_report: null,
+  map_quota: null,
+  email_quota: null,
+  backup_alert: null,
+  system_alert: null,
+};
+/** Catégorie ajoutée sans avoir été classée ici : super admins seulement. */
+const rightOf = (c: TeamCategory) => (c in CATEGORY_RIGHT ? CATEGORY_RIGHT[c]! : 'can_manage_settings');
+
+/**
+ * Condition de lecture du centre de notifications. Les remboursements à examiner sont encore rangés dans la file de modération
+ * (payments.refunds.ts, en attendant la catégorie `payment_refund`) : ils suivent le droit sur les commandes, pas la modération seule.
+ */
+async function readableEvents(userId: string): Promise<SQL> {
+  const allowed = inArray(staffNotifications.category, await readableCategories(userId));
+  if (!(await check(userId, 'can_manage_orders', PLATFORM))) return allowed;
+  return or(allowed, and(eq(staffNotifications.category, 'moderation_queue'), sql`${staffNotifications.payload} ?& array['paymentId', 'payableType']`))!;
+}
+
+/** Catégories que ce membre de l'équipe peut lire. */
+async function readableCategories(userId: string): Promise<TeamCategory[]> {
+  const rights = [...new Set(TEAM_CATEGORIES.map(rightOf))];
+  const granted = new Map(await Promise.all(rights.map(async (r) => [r, r === null || (await check(userId, r, PLATFORM))] as const)));
+  return TEAM_CATEGORIES.filter((c) => granted.get(rightOf(c)));
+}
+
 export async function listFeed(db: Db, userId: string, f: { category?: TeamCategory | undefined; unread?: boolean | undefined; limit: number; offset: number }) {
   const read = db.select({ x: sql`1` }).from(staffNotificationReads).where(and(eq(staffNotificationReads.notificationId, staffNotifications.id), eq(staffNotificationReads.userId, userId)));
-  const where: SQL[] = [];
+  const readable = await readableEvents(userId);
+  const where: SQL[] = [readable];
   if (f.category) where.push(eq(staffNotifications.category, f.category));
   if (f.unread) where.push(notExists(read));
   const items = await db
@@ -145,7 +189,7 @@ export async function listFeed(db: Db, userId: string, f: { category?: TeamCateg
     })
     .from(staffNotifications)
     .leftJoin(staffNotificationReads, and(eq(staffNotificationReads.notificationId, staffNotifications.id), eq(staffNotificationReads.userId, userId)))
-    .where(where.length ? and(...where) : undefined)
+    .where(and(...where))
     .orderBy(desc(staffNotifications.createdAt))
     .limit(f.limit)
     .offset(f.offset);
@@ -153,15 +197,13 @@ export async function listFeed(db: Db, userId: string, f: { category?: TeamCateg
     .select({ unread: count() })
     .from(staffNotifications)
     .leftJoin(staffNotificationReads, and(eq(staffNotificationReads.notificationId, staffNotifications.id), eq(staffNotificationReads.userId, userId)))
-    .where(isNull(staffNotificationReads.userId))) as [{ unread: number }];
+    .where(and(readable, isNull(staffNotificationReads.userId)))) as [{ unread: number }];
   return { items: items.map((i) => ({ ...i, read: i.readAt !== null })), unread };
 }
 
 export async function markRead(db: Db, userId: string, ids: string[] | 'all') {
-  const targets =
-    ids === 'all'
-      ? (await db.select({ id: staffNotifications.id }).from(staffNotifications)).map((r) => r.id)
-      : (await db.select({ id: staffNotifications.id }).from(staffNotifications).where(inArray(staffNotifications.id, ids))).map((r) => r.id);
+  const readable = await readableEvents(userId);
+  const targets = (await db.select({ id: staffNotifications.id }).from(staffNotifications).where(ids === 'all' ? readable : and(readable, inArray(staffNotifications.id, ids)))).map((r) => r.id);
   if (targets.length === 0) return;
   await db
     .insert(staffNotificationReads)
@@ -171,8 +213,10 @@ export async function markRead(db: Db, userId: string, ids: string[] | 'all') {
 
 // ------------------------------------------------------------------ Journal des envois
 
+/** Jamais le contenu des e-mails (`payload`) ; objet remplacé par le nom de la catégorie si ce rôle ne peut pas la lire. */
 export async function listDeliveries(
   db: Db,
+  userId: string,
   f: { category?: TeamCategory | undefined; status?: 'queued' | 'sent' | 'failed' | 'deferred' | 'delivered' | 'bounced' | 'complained' | 'delivery_failed' | 'suppressed' | undefined; from?: Date | undefined; to?: Date | undefined; limit: number; offset: number },
 ) {
   // Journal de l'équipe : e-mails de l'équipe seulement (le journal complet est dans l'écran « E-mails »)
@@ -182,7 +226,11 @@ export async function listDeliveries(
   if (f.from) where.push(gte(emailDeliveries.createdAt, f.from));
   if (f.to) where.push(lte(emailDeliveries.createdAt, f.to));
   const cond = where.length ? and(...where) : undefined;
-  const items = await db.select().from(emailDeliveries).where(cond).orderBy(desc(emailDeliveries.createdAt)).limit(f.limit).offset(f.offset);
+  const { payload: _content, ...columns } = getTableColumns(emailDeliveries);
+  const readable = new Set<string>(await readableCategories(userId));
+  const rows = await db.select(columns).from(emailDeliveries).where(cond).orderBy(desc(emailDeliveries.createdAt)).limit(f.limit).offset(f.offset);
   const [{ total }] = (await db.select({ total: count() }).from(emailDeliveries).where(cond)) as [{ total: number }];
+  // Même objet pour un e-mail sans catégorie (test, alerte) : aucun membre n'y est cité
+  const items = rows.map((r) => (r.category && !readable.has(r.category) && !r.isTest ? { ...r, subject: CATEGORY_LABELS[r.category as TeamCategory] ?? r.category } : r));
   return { items, total, limit: f.limit, offset: f.offset };
 }

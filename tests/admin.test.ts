@@ -1,5 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { env } from '../src/config/env.js';
 import { db } from '../src/db/client.js';
 import { leads, leadStages, users } from '../src/db/schema.js';
 import { check, PLATFORM } from '../src/modules/authz/authz.service.js';
@@ -13,7 +14,13 @@ describe('équipe Wisal', () => {
     const admin = await staffAgent('sara@wisal.ma', 'super_admin');
     const inv = await admin.post('/api/admin/staff', { email: 'karim@wisal.ma', firstName: 'Karim', lastName: 'Alaoui', phone: '0661000000', relations: ['sales'] });
     expect(inv.status).toBe(201);
-    expect(devOutbox.at(-1)?.subject).toBe('Invitation à rejoindre l’équipe Wisal');
+    const invitation = devOutbox.at(-1)!;
+    expect(invitation.subject).toBe('Invitation à rejoindre l’équipe Wisal');
+    // Le bouton mène à une page qui existe : celle du site où choisir son mot de passe ; l'adresse de l'admin est donnée
+    const links = [...invitation.html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]!.replace(/&amp;/g, '&'));
+    expect(links).toContain(`${env.WEB_URL}/mot-de-passe-oublie?email=karim%40wisal.ma`);
+    expect(links).toContain(env.ADMIN_URL);
+    expect(invitation.html + invitation.text).not.toContain('/activer');
     await flushOutbox();
 
     const karim = await agent();

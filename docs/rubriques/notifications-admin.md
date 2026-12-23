@@ -5,7 +5,7 @@ encart « À la une » séparé des résultats, sans fausser le tri organique.
 
 ## 1. Notifications de l'équipe — `/api/admin/team-notifications`
 
-Droits : centre de notifications = tout membre de l'équipe (`can_access_admin`) ; réglages, tests et journal = `can_manage_notifications`
+Droits : centre de notifications = tout membre de l'équipe (`can_access_admin`), **limité depuis le 23/12/2026 aux catégories que son rôle permet** (demandes, rappels en retard et messages : `can_manage_leads` ; modération : `can_moderate` ; remboursements : `can_manage_orders` ; résumés et alertes techniques : tous), liste, filtre, compteur `unread` et « tout lu » compris ; réglages, tests et journal = `can_manage_notifications` (**destinataires des catégories qui citent des membres : super admin seulement**, 403 `FORBIDDEN` sinon)
 (nouveau droit de plateforme **`notifications_manager`**, aussi accordé aux super admins ; attribuable via `PUT /api/admin/staff/:id/access` et les rôles personnalisés).
 
 Catégories : `new_lead` (Nouveaux leads), `overdue_callback` (Rappels en retard), `chat_message` (Messages du chat), `daily_summary` (Résumé quotidien).

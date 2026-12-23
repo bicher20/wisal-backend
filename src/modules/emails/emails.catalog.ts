@@ -133,14 +133,25 @@ const DEFS: EmailDef[] = [
 <p class="note">Vous n’avez rien demandé ? Ignorez cet e-mail : personne ne peut se connecter sans ce code.</p>`,
   },
   {
+    key: 'otp_blocked',
+    group: 'account',
+    label: 'Codes bloqués pour la journée',
+    when: 'À la place d’un code, après 20 codes erronés en 24 heures pour le même usage.',
+    audience: 'user',
+    vars: [FIRST, v('link', 'Lien de la page Contact (fixé par le code)', 'https://wisal.ma/contact')],
+    subject: 'Vos codes Wisal sont bloqués pour quelques heures',
+    body: '<p>Bonjour {{firstName}},</p><p>Un code vient d’être demandé pour votre compte. Trop de codes erronés ont été saisis depuis 24 heures : par sécurité, aucun code n’est accepté pour le moment.</p><p>Réessayez demain, ou écrivez à l’équipe Wisal si c’est urgent.</p><p>{{bouton}}</p><p>Si ces demandes ne viennent pas de vous, votre compte reste protégé : vous n’avez rien à faire.</p>',
+    button: { label: 'Contacter l’équipe Wisal', url: '{{link}}' },
+  },
+  {
     key: 'staff_invite',
     group: 'account',
     label: 'Invitation d’un membre de l’équipe',
     when: 'Un administrateur invite une personne dans l’équipe Wisal.',
     audience: 'user',
-    vars: [FIRST, CODE, v('link', 'Lien de la page d’activation (fixé par le code)', 'https://admin.wisal.ma/activer')],
+    vars: [FIRST, CODE, v('link', 'Lien de la page « Mot de passe oublié » du site (fixé par le code)', 'https://wisal.ma/mot-de-passe-oublie'), v('adminUrl', 'Adresse de l’administration, où se connecter ensuite', 'https://admin.wisal.ma')],
     subject: 'Invitation à rejoindre l’équipe Wisal',
-    body: `<p>Bonjour {{firstName}},</p><p>Vous êtes invité(e) à rejoindre l’équipe Wisal. Choisissez votre mot de passe avec ce code (valable 10 minutes, un nouveau code peut être demandé depuis la page) :</p><p>{{code}}</p><p>{{bouton}}</p><p>Vous devrez ensuite activer la double authentification.</p>`,
+    body: `<p>Bonjour {{firstName}},</p><p>Vous êtes invité(e) à rejoindre l’équipe Wisal. Choisissez votre mot de passe avec ce code (valable 10 minutes, un nouveau code peut être demandé depuis la page) :</p><p>{{code}}</p><p>{{bouton}}</p><p>Connectez-vous ensuite à l’administration, <a href="{{adminUrl}}">{{adminUrl}}</a>, avec cette adresse e-mail et votre nouveau mot de passe. La double authentification vous sera demandée à la première connexion.</p>`,
     button: { label: 'Activer mon compte', url: '{{link}}' },
   },
 
@@ -153,6 +164,18 @@ const DEFS: EmailDef[] = [
     vars: [FIRST, CODE, v('link', 'Lien de la page « Mot de passe oublié » (fixé par le code)', 'https://wisal.ma/mot-de-passe-oublie')],
     subject: 'Votre compte Wisal est prêt',
     body: '<p>Bonjour {{firstName}},</p><p>L’équipe Wisal a créé votre compte à votre demande. Choisissez votre mot de passe avec ce code (valable 10 minutes) :</p><p>{{code}}</p><p><a href="{{link}}">Choisir mon mot de passe</a> (vous pourrez y demander un nouveau code).</p><p>Vous pouvez aussi vous connecter avec un code reçu par e-mail. En utilisant votre compte, vous acceptez les conditions d’utilisation et la politique de confidentialité de Wisal.</p>',
+  },
+
+  {
+    key: 'account_email_changed',
+    group: 'account',
+    label: 'Adresse e-mail changée par l’équipe (à l’ancienne adresse)',
+    when: 'L’équipe remplace l’adresse d’un compte (Comptes). Envoyé à l’ancienne adresse, pour que le titulaire puisse réagir.',
+    audience: 'user',
+    vars: [FIRST, v('newEmail', 'Nouvelle adresse, en partie masquée', 'd•••@exemple.ma'), v('link', 'Lien de la page Contact (fixé par le code)', 'https://wisal.ma/contact')],
+    subject: 'L’adresse e-mail de votre compte Wisal a changé',
+    body: '<p>Bonjour {{firstName}},</p><p>L’équipe Wisal a remplacé l’adresse e-mail de votre compte. La nouvelle adresse est <strong>{{newEmail}}</strong> ; celle-ci ne permet plus de se connecter.</p><p>Si vous n’avez pas demandé ce changement, prévenez-nous tout de suite.</p><p>{{bouton}}</p>',
+    button: { label: 'Contacter l’équipe Wisal', url: '{{link}}' },
   },
 
   // ------------------------------------------------------------------ Demandes (leads)

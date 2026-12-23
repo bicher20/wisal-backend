@@ -2,7 +2,7 @@ import { tagFilterConditions } from '../tags/tags.service.js';
 import { randomUUID } from 'node:crypto';
 import { and, asc, count, desc, eq, gt, gte, inArray, lt, lte, notInArray, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
-import { favorites, listingPhotos, listings, memberships, organizations, reports, users, type Listing } from '../../db/schema.js';
+import { favorites, listingPhotos, listings, organizations, reports, users, type Listing } from '../../db/schema.js';
 import { storage } from '../../shared/storage/storage.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { uniqueSlug } from '../../shared/utils/slug.js';
@@ -13,6 +13,7 @@ import type { GeoFilters } from '../geo/geo.schema.js';
 import { createLead, type GuestContact } from '../leads/leads.service.js';
 import type { Rubric } from '../leads/leads.schema.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
+import { publishingOrganization, recordChosenOrganization } from '../organizations/organizations.members.js';
 import { getSetting } from '../settings/settings.service.js';
 import { imageFileKeys, imageOptions, processImage, publicVariants, putImage, type PublicVariant } from '../uploads/images.js';
 import { closeAllAccess } from '../transfer/transfer.access.js';
@@ -77,6 +78,8 @@ type ListingData = {
   priceUnit?: string | undefined;
   surfaceM2?: number | undefined;
   details: Record<string, unknown>;
+  /** À la création : structure choisie (null : en son nom). Absente : voir publishingOrganization. */
+  organizationId?: string | null | undefined;
 };
 
 /**
@@ -105,11 +108,7 @@ export async function createListing(
 ): Promise<Listing> {
   const { rest, location } = locationValues(data);
   return db.transaction(async (tx) => {
-    const [membership] = await tx
-      .select({ organizationId: memberships.organizationId })
-      .from(memberships)
-      .where(and(eq(memberships.userId, ownerId), inArray(memberships.role, ['owner', 'admin'])))
-      .limit(1);
+    const organizationId = await publishingOrganization(tx, ownerId, data.organizationId);
     // Cession anonyme : le contact passe toujours par l'équipe Wisal, quel que soit le réglage par défaut
     const contactMode = rubric === 'transfer' ? ('wisal' as const) : await getSetting(tx, 'listings.defaultContactMode');
     const [l] = await tx
@@ -127,11 +126,12 @@ export async function createListing(
         surfaceM2: data.surfaceM2 ?? null,
         slug: uniqueSlug(`${data.title} ${data.city}`),
         ownerId,
-        organizationId: membership?.organizationId ?? null,
+        organizationId,
         contactMode,
       })
       .returning();
     const listing = l!;
+    if (data.organizationId) await recordChosenOrganization(tx, ownerId, listing.id, data.organizationId);
     await enqueueTuples(tx, {
       writes: [
         { user: PLATFORM, relation: 'platform', object: listingRef(listing.id) },

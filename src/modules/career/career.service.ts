@@ -29,6 +29,7 @@ import { getBalance, spendCredits } from '../credits/credits.service.js';
 import { deleteDocument, getDocument, signedLink, storeDocument } from '../documents/documents.service.js';
 import { getListingOr404, KEEP_UPDATED_AT } from '../listings/listings.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
+import { lockMembers } from '../organizations/organizations.members.js';
 import { getSetting } from '../settings/settings.service.js';
 import { APPLICATION_STATUSES, PROFESSIONS, type ProfileInput } from './career.schema.js';
 
@@ -553,9 +554,9 @@ export async function listRecruiters(db: Db, actorId: string, orgId: string) {
 /** Donne le droit de traiter les candidatures à un membre existant de la structure. */
 export async function grantRecruiter(db: Db, actorId: string, orgId: string, userId: string) {
   await assertOrgAdmin(db, actorId, orgId);
-  const [m] = await db.select().from(memberships).where(and(eq(memberships.userId, userId), eq(memberships.organizationId, orgId)));
-  if (!m) throw AppError.badRequest('NOT_MEMBER', 'Ajoutez d’abord cette personne comme membre de la structure.');
   await db.transaction(async (tx) => {
+    // Lus sous verrou : la personne nommée ne peut pas être retirée au même instant et garder l'accès aux CV (B5, E3)
+    if (!(await lockMembers(tx, orgId)).some((m) => m.userId === userId)) throw AppError.badRequest('NOT_MEMBER', 'Ajoutez d’abord cette personne comme membre de la structure.');
     const inserted = await tx.insert(organizationRecruiters).values({ organizationId: orgId, userId, grantedById: actorId }).onConflictDoNothing().returning();
     if (inserted.length) {
       await enqueueTuples(tx, { writes: [{ user: userRef(userId), relation: 'recruiter', object: orgRef(orgId) }] });

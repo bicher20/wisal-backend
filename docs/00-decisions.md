@@ -396,7 +396,7 @@ Décision prise d’après les leaders (Mubawab, Zillow, SeLoger) : un visiteur 
 - **CGU à l’inscription** : plus de case à cocher. Une mention sous le bouton « Créer mon compte » (et sous « Continuer » de l’inscription Google) : « En créant votre compte, vous acceptez les conditions générales et la politique de confidentialité », avec liens (pratique d’Airbnb, Doctolib, Booking). L’API enregistre la preuve à la création du compte : `users.terms_accepted_at` et `users.terms_version` (versions des pages CMS `conditions` et `confidentialite`, ex. `conditions:v3;confidentialite:v2`, `brouillon-vN` tant qu’elles ne sont pas publiées). Le champ `acceptTerms` reste accepté (facultatif) pour les anciens clients ; `false` explicite est refusé. Les comptes créés avant le 18/12 n’ont pas de date enregistrée (case cochée mais non stockée). **À faire valider par le conseil (loi 09-08)** : voir `docs/legal/CHECKLIST.md`.
 - **Connexion sans mot de passe** « Recevoir un code par e-mail », en plus du mot de passe (pratique de Notion, Slack, Medium ; Doctolib garde le mot de passe) :
   - `POST /api/auth/login/code` `{ email }` → toujours `202 { message }` (même réponse que le compte existe ou non ; compte désactivé ou inconnu : aucun email ; compte jamais confirmé : on lui renvoie son code de confirmation, que la vérification accepte et qui active le compte).
-  - `POST /api/auth/login/code/verify` `{ email, code }` → `200 { user }` + mêmes cookies que la connexion classique (`wisal_at`, `wisal_rt`, appareil de confiance `wisal_dev`) ; `202 { step: 'totp' }` + cookie d’étape pour l’équipe Wisal, qui termine par `POST /api/auth/login/verify` (TOTP ou code de secours) ; `403 MFA_SETUP_REQUIRED` pour un membre de l’équipe sans TOTP (l’email seul ne doit jamais permettre d’enrôler un second facteur) ; `400 OTP_INVALID` / `OTP_LOCKED`.
+  - `POST /api/auth/login/code/verify` `{ email, code }` → `200 { user }` + mêmes cookies que la connexion classique (`wisal_at`, `wisal_rt`, appareil de confiance `wisal_dev`) ; `202 { step: 'totp' }` + cookie d’étape pour l’équipe Wisal, qui termine par `POST /api/auth/login/verify` (TOTP ou code de secours) ; `403 MFA_SETUP_REQUIRED` pour un membre de l’équipe sans TOTP (l’email seul ne doit jamais permettre d’enrôler un second facteur) ; `400 OTP_INVALID` (depuis le 23/12/2026, aussi pour un code bloqué).
   - Code : 6 chiffres, `crypto.randomInt`, haché, 10 minutes, usage unique, 5 essais, 60 s entre deux envois, usage dédié `login_code` (un code « nouvel appareil » reçu après le mot de passe ne permet pas de se connecter sans mot de passe).
   - Limites : 5 demandes par heure et par email, 30 par heure et par IP ; 10 vérifications par heure et par email, 60 par IP ; en plus de la limite d’authentification et de la limite globale. Jeton CSRF exigé.
   - Journal : `auth.login_code_requested`, `auth.login_code_failed`, `auth.login_code_totp_required`, `auth.login` (`method: email_code`). Modèle d’email modifiable `login_code`.
@@ -972,6 +972,59 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Deux rédacteurs** : `base` (version et date du brouillon lues à l'ouverture), facultatif ; 409 `PAGE_CHANGED` si la page
   a changé entre-temps.
 
+## 23/12/2026 — Comptes, accès, demandes et rubriques : corrections avant production (lot B5)
+
+- **Réponse de renouvellement perdue** (S-1). Le jeton de renouvellement tout juste remplacé reste accepté **30 secondes**, par le
+  même navigateur, tant que son remplaçant n'a pas servi à un renouvellement : l'API rend la même session et le **même**
+  jeton, sans en créer un deuxième. Pour cela, le nouveau jeton est déduit de l'ancien, de l'identifiant de session et de
+  `JWT_SECRET` (HMAC-SHA-256) ; rien de plus n'est conservé en base. Au-delà, ou si le remplaçant a servi : vol probable,
+  toute la connexion est révoquée, comme avant. Trace `auth.refresh_replayed`. Se déconnecter, ou fermer une session de la
+  liste, révoque la connexion entière (session en cours et remplaçantes) : aucun délai de grâce après une révocation.
+- **Jeton d'accès expiré** (S-2). Le cookie `wisal_at` dure 30 jours, comme celui de renouvellement ; le jeton qu'il contient garde ses
+  15 minutes. Une route ouverte à tous qui reçoit un jeton bien signé mais expiré répond **401 `TOKEN_EXPIRED`** au lieu de
+  servir un client connecté comme un visiteur (panier vide, commande sans compte). Jeton absent, illisible ou session
+  révoquée : visiteur. Un renouvellement refusé (401) efface les cookies, même sans jeton de renouvellement ; une panne ne
+  les efface plus. **À mettre en ligne avec ou après le site** qui sait renouveler puis recommencer (lot F1). Le tableau des
+  cookies de la politique de confidentialité indique encore 15 minutes pour `wisal_at` : à corriger (contenu juridique).
+- **Départ d'un membre d'une structure** (A03-2, A15-2). Un seul chemin, `detachMember`, pour l'espace client et l'équipe Wisal. Dans
+  la même transaction : adhésion, droit de recruteur et **annonces publiées pour la structure**, qui passent à son propriétaire
+  avec le droit OpenFGA `owner` (candidatures, CV, dossier de cession, publication directe). Les annonces personnelles
+  restent à leur auteur ; les CV débloqués avec ses propres crédits aussi (A03-11). Départs passés : `scripts/structures-reprise.ts`,
+  simulation par défaut puis `--appliquer`, à lancer une fois après la mise en ligne.
+- **Équipe de recrutement** (A03-10). L'API est complète (membres : `/api/account/organizations/:id/members`, recruteurs :
+  `/api/career/organizations/:id/recruiters`) et couverte par les tests, retrait compris. L'écran « Équipe » du site reste à faire.
+- **Centre de notifications de l'équipe** (A07-5). Chacun ne lit que les catégories que son rôle permet : demandes, rappels en retard et
+  messages (`can_manage_leads`), modération (`can_moderate`), remboursements (`can_manage_orders`) ; résumés, quotas, sauvegardes et
+  alertes techniques pour tous. Vaut pour la liste, le filtre, le compteur et « tout lu ». Une catégorie ajoutée sans être
+  classée n'est lue que par les super admins. Le journal des envois ne renvoie plus le contenu des e-mails, et masque
+  l'objet d'une catégorie que le rôle ne peut pas lire. `docs/securite.md` fait foi ; `notifications-admin.md` est aligné.
+- **Codes par e-mail** (A07-6). Confirmation, connexion par code et mot de passe oublié : un code bloqué (5 essais, ou 20 par jour) répond comme
+  un code faux ou une adresse inconnue, `400 OTP_INVALID`, « Code invalide ou expiré. Demandez un nouveau code. ». Le blocage
+  reste appliqué et noté au journal d'audit. La seconde étape après un mot de passe juste garde `OTP_LOCKED`.
+- **Adresse changée par l'équipe** (A07-8). L'ancienne adresse reçoit à chaque fois un e-mail de sécurité (modèle modifiable
+  `account_email_changed`, priorité « critique »), avec la nouvelle adresse en partie masquée et un lien vers la page Contact.
+- **Connexion Google** (A07-10). Un compte déjà lié à une identité Google n'est plus relié à une autre qui porte la même adresse :
+  `409 GOOGLE_ACCOUNT_MISMATCH`, avec renvoi vers la connexion par code. Trace `auth.google_mismatch`.
+- **Invitation d'un membre de l'équipe** (A10-2). Le bouton mène à `/mot-de-passe-oublie` du site, seule page où choisir son mot de passe
+  avec le code et en redemander un (comme l'invitation d'un client) ; l'e-mail donne ensuite l'adresse de l'administration
+  (variable `adminUrl`). La page `/activer` de l'admin n'a jamais existé.
+- **Suppression d'un compte** (A03-13). Avant l'anonymisation, les inscriptions à venir sont annulées (la place revient à la liste d'attente) et
+  les candidatures ouvertes retirées, par les mêmes chemins qu'une annulation par la personne ; l'historique passé reste. Aucun
+  e-mail ne part vers un domaine `.invalid` (comptes supprimés).
+- **Export du compte** (A03-16) : inscriptions aux formations (`academyRegistrations`) et structures qui ont débloqué le profil
+  (`profileUnlocks`) ajoutées.
+- **Retour arrière des migrations** (A08-3). Drizzle ne compare que la date de la dernière migration appliquée : une migration plus
+  ancienne retirée du journal n'est jamais rejouée. Le démarrage s'arrête donc si le journal de la base a un trou, en
+  nommant les migrations absentes ; un fichier modifié après application est seulement signalé, des lignes en plus (image
+  plus ancienne) sont acceptées. Les scripts de `drizzle/rollback/` refusent de s'exécuter si leur migration n'est pas la
+  dernière, et retirent tous leur ligne du journal. Dans les autres cas : restaurer une sauvegarde complète.
+- **Gardes de l'administration** (S-7, A07-11). `tests/authz.test.ts` lit dans Express toutes les routes sous `/api/admin` et vérifie en les
+  appelant : 401 sans session, 403 pour un client, avant tout contrôle de saisie. Aucun nombre de routes n'est plus écrit à
+  la main : le test fait foi.
+- **Changements de droits simultanés** (contrôle B3, E7). Retrait et changement de rôle d'un membre de structure, rôles personnalisés et
+  accès de l'équipe lisent l'état actuel **sous verrou** avant d'en déduire les droits OpenFGA à retirer. Sans cela, deux
+  modifications au même instant pouvaient laisser ouvert un droit que l'écran ne montrait plus.
+
 ## 23/12/2026 — Annonces, cession, emploi et alertes : corrections avant production (lot B1, sans migration)
 
 - **Prix de cession masqué** : un prix que le cédant n'affiche pas ne sort plus vers le demandeur ni vers le public.
@@ -1089,6 +1142,31 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   et le devis.
 - **Équipement, catalogue (A08-2)** : prix affiché calculé en SQL (`displayPriceSql`, mêmes règles que `displayPrice` : les
   modifier ensemble) ; filtres, tri, total et pages en base, sans plafond de 2 000 produits.
+- **Rejeu d'un jeton : trois incidents au plus** (contrôle B5, E1). Par connexion et sur 24 heures, trois renouvellements au plus peuvent
+  perdre leur réponse ; au quatrième, toute la connexion est révoquée (`auth.refresh_replay_limit` puis
+  `auth.refresh_reuse_detected` au journal). Compté dans le journal d'audit, donc sans Redis. Plusieurs requêtes simultanées pour un
+  même renouvellement ne font qu'un incident. **Tant que l'admin n'a pas `session-refresh.ts` (lot M1)**, il renouvelle souvent en
+  double : une session d'admin ouverte en continu peut alors se fermer après environ une heure (avant S-1 : dès le
+  premier double renouvellement).
+- **Révocation pendant un renouvellement** (E9). Renouveler et révoquer verrouillent le compte, puis la session : la session créée au même
+  instant est révoquée aussi (déconnexion, toutes les sessions, mot de passe changé).
+- **Structure d'une annonce** (contrôle B5, E2). `organizationId` facultatif à la création (Immobilier, Cession, Emploi) : une structure que
+  l'on administre, ou `null` pour publier en son nom. Sans choix : sa propre structure, sinon l'unique qu'on administre, sinon
+  aucune. Le choix explicite est tracé (`listing.organization_chosen`).
+- **Départ d'un membre, règle corrigée**. Seules les annonces vraiment publiées pour la structure passent à son responsable : choix
+  explicite, ou, à défaut, ni cession ni personne possédant une autre structure. Les autres lui restent et sont détachées de la
+  structure. Le responsable est un compte **actif** (propriétaire, sinon plus ancien administrateur, E8) ; sans responsable, l'annonce
+  est détachée. `structures-reprise` liste chaque annonce, ancien et nouveau titulaire ; les cas douteux (`aDecider`) ne sont jamais modifiés.
+- **Pendant un retrait** (E3), nommer un recruteur ou créer une annonce attend la fin du retrait, puis voit que la personne est partie.
+- **Suppression d'un compte** (contrôle B5, E4). Les engagements sont annulés après la suppression validée, un par un ; un échec n'arrête rien et
+  reste au journal (`account.commitment_failed`) pour être repris à la main. Un e-learning confirmé et accessible est gardé : service
+  rendu, aucun remboursement signalé. Sans adresse d'accès, il est annulé et l'équipe voit le remboursement à examiner.
+- **Codes bloqués pour la journée** (contrôle B5, E5). L'e-mail l'explique à la place du code (modèle `otp_blocked`) ; l'écran ne change pas.
+- **Durée des réponses** (E6). Mot de passe oublié, code de connexion, renvoi et vérification d'un code répondent en 700 ms au moins, adresse
+  connue ou non ; un code juste n'attend pas.
+- **Notifications de l'équipe** (contrôle B5, E7). Les remboursements à examiner, encore rangés en modération, sont lus aussi par qui gère les
+  commandes. Les destinataires des catégories qui citent des membres sont choisis par un super admin (403 sinon) ; le
+  gestionnaire de notifications garde l'activation et les catégories techniques.
 
 ## Liens et ressources du projet
 

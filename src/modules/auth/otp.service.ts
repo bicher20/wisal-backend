@@ -5,7 +5,7 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { generateOtp, hashToken, safeEqual } from '../../shared/utils/crypto.js';
 import { fmt } from '../../shared/utils/message.js';
 
-type Purpose = 'verify_email' | 'reset_password' | 'login' | 'login_code';
+export type Purpose = 'verify_email' | 'reset_password' | 'login' | 'login_code';
 
 export const OTP_TTL_MIN = 10;
 export const OTP_MAX_ATTEMPTS = 5;
@@ -45,6 +45,18 @@ export async function issueOtp(db: DbOrTx, userId: string, purpose: Purpose): Pr
   return code;
 }
 
+/** Essais ratés de cet usage sur 24 h glissantes, tous codes confondus. */
+async function failedToday(db: DbOrTx, userId: string, purpose: Purpose): Promise<number> {
+  const [failed] = await db
+    .select({ n: sql<number>`coalesce(sum(${otpCodes.attempts}), 0)::int` })
+    .from(otpCodes)
+    .where(and(eq(otpCodes.userId, userId), eq(otpCodes.purpose, purpose), gt(otpCodes.createdAt, new Date(Date.now() - 24 * 3600 * 1000))));
+  return failed?.n ?? 0;
+}
+
+/** Plafond quotidien atteint : tout code de cet usage serait refusé. */
+export const otpBlocked = async (db: DbOrTx, userId: string, purpose: Purpose) => (await failedToday(db, userId, purpose)) >= OTP_MAX_FAILED_PER_DAY;
+
 /** Vérifie et consomme un code. Usage unique, expiration courte, essais limités. */
 export async function consumeOtp(db: DbOrTx, userId: string, purpose: Purpose, code: string): Promise<void> {
   const invalid = AppError.badRequest('OTP_INVALID', 'Code invalide ou expiré.');
@@ -55,11 +67,7 @@ export async function consumeOtp(db: DbOrTx, userId: string, purpose: Purpose, c
     .orderBy(desc(otpCodes.createdAt))
     .limit(1);
   if (!otp) throw invalid;
-  const [failed] = await db
-    .select({ n: sql<number>`coalesce(sum(${otpCodes.attempts}), 0)::int` })
-    .from(otpCodes)
-    .where(and(eq(otpCodes.userId, userId), eq(otpCodes.purpose, purpose), gt(otpCodes.createdAt, new Date(Date.now() - 24 * 3600 * 1000))));
-  if ((failed?.n ?? 0) >= OTP_MAX_FAILED_PER_DAY) {
+  if (await otpBlocked(db, userId, purpose)) {
     throw new AppError(429, 'OTP_LOCKED', 'Trop d’essais aujourd’hui pour ce code. Réessayez demain ou contactez l’équipe Wisal.');
   }
   // Essai réservé AVANT la comparaison, de façon atomique : des requêtes simultanées ne peuvent pas dépasser 5 essais par code
