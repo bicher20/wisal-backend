@@ -1,7 +1,7 @@
 name: Sécurité
 
 # Dépôt public (décision du 22/12/2026) : recherche de secrets dans tout l'historique (gitleaks) et de vulnérabilités
-# connues des dépendances (osv-scanner, package-lock.json). Binaires officiels à version épinglée, empreinte SHA-256
+# connues des dépendances (osv-scanner, tous les package-lock.json). Binaires officiels à version épinglée, empreinte SHA-256
 # inscrite ici (pas lue depuis la release). Exceptions justifiées : .gitleaks.toml et osv-scanner.toml.
 # Lundi matin aussi : une vulnérabilité publiée après la dernière fusion est signalée sans attendre une PR.
 
@@ -17,14 +17,16 @@ permissions:
   contents: read
 
 concurrency:
-  group: securite-${{ github.event.pull_request.number || github.ref }}
+  # Hors PR, un groupe par branche et par commit : dans un groupe commun, GitHub annule l'exécution en attente dès qu'une
+  # autre arrive, et un lancement manuel depuis une branche au même commit annulerait celle de main.
+  group: securite-${{ github.event.pull_request.number || format('{0}-{1}', github.ref, github.sha) }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   secrets:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
       - name: gitleaks (historique complet)
@@ -43,16 +45,30 @@ jobs:
   dependances:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - name: osv-scanner (package-lock.json)
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: osv-scanner (tous les package-lock.json suivis)
         env:
           VERSION: 2.8.1
           SHA256: 57f5f728d1d2e5fe74c38e9e900d3ce707316b206360cfc3a798eb997d183b1f
         run: |
           set -euo pipefail
+          # Un fichier de dépendances d'un autre format passerait inaperçu : le contrôle échoue tant qu'il n'est pas pris en charge
+          autres=$(git ls-files | grep -E '(^|/)(npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|deno\.lock|poetry\.lock|uv\.lock|Pipfile\.lock|requirements[^/]*\.txt|Cargo\.lock|go\.mod|composer\.lock|Gemfile\.lock)$' || true)
+          if [ -n "$autres" ]; then echo "::error::Fichier de dépendances non couvert par ce contrôle : $autres"; exit 1; fi
+          # Sans package-lock.json voisin, les dépendances d'un package.json ne sont pas analysées
+          git ls-files -- 'package.json' '**/package.json' | node -e '
+            const { existsSync, readFileSync } = require("node:fs"), { dirname, join } = require("node:path");
+            const sans = readFileSync(0, "utf8").split("\n").filter(Boolean).filter((f) => {
+              const p = JSON.parse(readFileSync(f, "utf8"));
+              return ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"].some((k) => Object.keys(p[k] ?? {}).length) && !existsSync(join(dirname(f), "package-lock.json"));
+            });
+            if (sans.length) { console.log(`::error::Dépendances déclarées sans package-lock.json : ${sans.join(", ")}`); process.exit(1); }'
+          mapfile -t verrous < <(git ls-files -- 'package-lock.json' '**/package-lock.json')
+          if [ "${#verrous[@]}" -eq 0 ]; then echo "Aucun package-lock.json suivi."; exit 0; fi
+          printf 'Analysé : %s\n' "${verrous[@]}"
           bin="$RUNNER_TEMP/osv-scanner_linux_amd64"
           curl -fsSL -o "$bin" "https://github.com/google/osv-scanner/releases/download/v${VERSION}/osv-scanner_linux_amd64"
           echo "${SHA256}  $bin" | sha256sum -c -
           chmod +x "$bin"
-          config=(); [ -f osv-scanner.toml ] && config=(--config osv-scanner.toml)
-          "$bin" scan source "${config[@]}" --lockfile package-lock.json
+          # Pas de --config : chaque lockfile suit l'osv-scanner.toml de son propre dossier, sans hériter des exceptions de la racine
+          "$bin" scan source "${verrous[@]/#/--lockfile=}"
