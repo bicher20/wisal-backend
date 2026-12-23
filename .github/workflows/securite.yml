@@ -17,8 +17,9 @@ permissions:
   contents: read
 
 concurrency:
-  # Un groupe par commit sur main : dans un groupe commun, GitHub annule l'exécution en attente dès qu'une autre arrive.
-  group: securite-${{ github.event.pull_request.number || github.sha }}
+  # Hors PR, un groupe par branche et par commit : dans un groupe commun, GitHub annule l'exécution en attente dès qu'une
+  # autre arrive, et un lancement manuel depuis une branche au même commit annulerait celle de main.
+  group: securite-${{ github.event.pull_request.number || format('{0}-{1}', github.ref, github.sha) }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
@@ -54,6 +55,14 @@ jobs:
           # Un fichier de dépendances d'un autre format passerait inaperçu : le contrôle échoue tant qu'il n'est pas pris en charge
           autres=$(git ls-files | grep -E '(^|/)(npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|deno\.lock|poetry\.lock|uv\.lock|Pipfile\.lock|requirements[^/]*\.txt|Cargo\.lock|go\.mod|composer\.lock|Gemfile\.lock)$' || true)
           if [ -n "$autres" ]; then echo "::error::Fichier de dépendances non couvert par ce contrôle : $autres"; exit 1; fi
+          # Sans package-lock.json voisin, les dépendances d'un package.json ne sont pas analysées
+          git ls-files -- 'package.json' '**/package.json' | node -e '
+            const { existsSync, readFileSync } = require("node:fs"), { dirname, join } = require("node:path");
+            const sans = readFileSync(0, "utf8").split("\n").filter(Boolean).filter((f) => {
+              const p = JSON.parse(readFileSync(f, "utf8"));
+              return ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"].some((k) => Object.keys(p[k] ?? {}).length) && !existsSync(join(dirname(f), "package-lock.json"));
+            });
+            if (sans.length) { console.log(`::error::Dépendances déclarées sans package-lock.json : ${sans.join(", ")}`); process.exit(1); }'
           mapfile -t verrous < <(git ls-files -- 'package-lock.json' '**/package-lock.json')
           if [ "${#verrous[@]}" -eq 0 ]; then echo "Aucun package-lock.json suivi."; exit 0; fi
           printf 'Analysé : %s\n' "${verrous[@]}"

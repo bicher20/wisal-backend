@@ -15,8 +15,9 @@ env:
 
 concurrency:
   # Économie de minutes GitHub Actions : un nouveau push annule l'exécution en cours sur la même branche/PR (jamais sur main).
-  # Un groupe par commit sur main : dans un groupe commun, GitHub annule l'exécution en attente dès qu'une autre arrive.
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  # Hors PR, un groupe par branche et par commit : dans un groupe commun, GitHub annule l'exécution en attente dès qu'une
+  # autre arrive, et un lancement manuel depuis une branche au même commit annulerait celle de main.
+  group: ci-${{ github.event.pull_request.number || format('{0}-{1}', github.ref, github.sha) }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
