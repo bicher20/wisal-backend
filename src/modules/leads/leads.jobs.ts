@@ -1,9 +1,10 @@
-import { Queue } from 'bullmq';
+import type { Queue } from 'bullmq';
 import { and, eq, gte, isNull, lt, sql } from 'drizzle-orm';
 import { isTest } from '../../config/env.js';
 import type { Db } from '../../db/client.js';
 import { leads, leadStages } from '../../db/schema.js';
-import { bullConnection } from '../../shared/jobs/redis.js';
+import { FileProductrice } from '../../shared/jobs/producteur.js';
+import { logger } from '../../shared/utils/logger.js';
 import { teamText } from '../notifications/notifications.service.js';
 import { notifyTeam } from '../team-notifications/team-notifications.service.js';
 import { dailyDigestEmail } from './leads.emails.js';
@@ -11,20 +12,21 @@ import type { LeadRubric as Rubric } from './leads.schema.js';
 
 export const LEADS_QUEUE = 'leads';
 export const LEADS_RECONTACT_JOB = 'leads-recontact';
-let queue: Queue | undefined;
+const file = new FileProductrice(LEADS_QUEUE, { attempts: 5, backoff: { type: 'exponential', delay: 30_000 }, removeOnComplete: 1000, removeOnFail: 5000 });
 
-export function leadsQueue(): Queue {
-  queue ??= new Queue(LEADS_QUEUE, {
-    connection: bullConnection,
-    defaultJobOptions: { attempts: 5, backoff: { type: 'exponential', delay: 30_000 }, removeOnComplete: 1000, removeOnFail: 5000 },
-  });
-  return queue;
-}
+export const leadsQueue = (): Queue => file.get();
 
-/** Planifie le contrôle SLA à l'échéance (identifiant de job = lead : jamais deux contrôles). */
+/**
+ * Planifie le contrôle SLA à l'échéance (identifiant de job = lead : jamais deux contrôles). Redis indisponible : rien
+ * n'est perdu, le balayage `sla-sweep` contrôle toutes les 15 minutes les demandes en retard.
+ */
 export async function scheduleSlaCheck(leadId: string, dueAt: Date): Promise<void> {
   if (isTest) return;
-  await leadsQueue().add('sla-check', { leadId }, { jobId: `sla-${leadId}`, delay: Math.max(0, dueAt.getTime() - Date.now()) + 5_000 });
+  try {
+    await file.ajouter('sla-check', { leadId }, { jobId: `sla-${leadId}`, delay: Math.max(0, dueAt.getTime() - Date.now()) + 5_000 });
+  } catch (err) {
+    logger.error({ err, leadId }, 'Contrôle du délai non planifié : repris par le balayage des demandes en retard');
+  }
 }
 
 /** Tâches récurrentes : résumé quotidien à 8 h (heure du Maroc), balayage SLA toutes les 15 min, annonces chaque nuit. */
@@ -51,7 +53,7 @@ export async function registerRecurringJobs(): Promise<void> {
 }
 
 export async function closeLeadsQueue(): Promise<void> {
-  await queue?.close();
+  await file.fermer();
 }
 
 /** Résumé quotidien envoyé à l'équipe (leads de la veille, ouverts, en retard). */

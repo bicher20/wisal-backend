@@ -5,7 +5,7 @@
  *   (les achats successifs s'enchaînent sans se chevaucher).
  * - L'annonce doit rester en ligne pendant toute la durée achetée (sinon : prolonger l'annonce d'abord).
  */
-import { revalidateListingIds } from '../listings/listings.revalidate.js';
+import { revalidateListingIds, revalidateListingIdsDansTransaction } from '../listings/listings.revalidate.js';
 import { textOf } from '../content/content.service.js';
 import { and, desc, eq, inArray, max } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
@@ -104,10 +104,14 @@ registerPayable('promotion', {
       .returning();
     await tx.update(promotionOrders).set({ status: 'paid', promotionId: promo!.id }).where(eq(promotionOrders.id, orderId));
     await audit(tx, { actorId: o.userId, action: 'promotion.purchased', targetType: 'listing_promotion', targetId: promo!.id, meta: { listingId: o.listingId, offer: o.offerKey, days: o.days, amountCents: o.priceCents, payment: payment.reference } });
-    await revalidateListingIds(tx, [o.listingId]);
     const [l] = await tx.select({ id: listings.id, rubric: listings.rubric }).from(listings).where(eq(listings.id, o.listingId));
     // Lien vers la liste de l'espace qui contient l'annonce (Emploi : offres du recruteur, Cession : mes cessions)
     await notify(tx, { userId: o.userId, type: 'promotion.purchased', ...(await notifText(tx, 'mise_en_avant_payee', { formule: o.label })), link: l ? ownerSpacePath(l) : '/espace/annonces' });
+  },
+  // Après la validation : le site relit l'annonce déjà mise en avant, et Redis arrêté ne bloque pas la réponse à la banque
+  async afterPaid(db, orderId) {
+    const [o] = await db.select({ listingId: promotionOrders.listingId }).from(promotionOrders).where(eq(promotionOrders.id, orderId));
+    await revalidateListingIds(db, [o?.listingId]);
   },
   async onFailed(tx, orderId, payment) {
     // Abandon ou refus : la commande est close s'il ne reste aucun autre paiement en cours
@@ -121,7 +125,7 @@ registerPayable('promotion', {
     if (o.promotionId) {
       await tx.update(listingPromotions).set({ status: 'ended', endedReason: 'rembourse' }).where(eq(listingPromotions.id, o.promotionId));
       // Remboursée : retirée de l'encart « À la une » du site sans attendre l'expiration du cache
-      await revalidateListingIds(tx, [o.listingId]);
+      await revalidateListingIdsDansTransaction(tx, [o.listingId]);
     }
   },
   async describe(db, orderId) {
