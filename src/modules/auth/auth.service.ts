@@ -14,7 +14,6 @@ import { check, enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.
 import { addCredits, getBalance } from '../credits/credits.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { renderMail } from '../emails/emails.templates.js';
-import { db } from '../../db/client.js';
 import { ORG_FOR_ACCOUNT, type RegisterInput } from './auth.schema.js';
 import { consumeOtp, issueOtp, otpBlocked, type Purpose } from './otp.service.js';
 import { hashPassword, verifyPassword } from './password.js';
