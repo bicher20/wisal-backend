@@ -410,13 +410,13 @@ const DEFS: EmailDef[] = [
     label: 'Formation : session modifiée (aux inscrits)',
     when: 'L’organisateur change la date, le lieu ou le lien de connexion d’une session.',
     audience: 'user',
-    vars: [FIRST, COURSE, WHERE, v('waitlisted', 'Non vide si la personne est en liste d’attente', ''), v('onlineUrl', 'Lien de connexion (sessions en ligne, sinon vide)', ''), v('link', 'Lien « Mes formations » (fixé par le code)', 'https://wisal.ma/espace/academy')],
+    vars: [FIRST, COURSE, WHERE, v('waitlisted', 'Non vide si la personne est en liste d’attente', ''), v('choice', 'Non vide si la personne a payé par carte et que la date change (garder sa place ou être remboursée)', ''), v('onlineUrl', 'Lien de connexion (sessions en ligne, sinon vide)', ''), v('link', 'Lien « Mes formations » (fixé par le code)', 'https://wisal.ma/espace/academy')],
     subject: 'Session modifiée : {{course}}',
     body: `<p>Bonjour {{firstName}},</p>
 <p>L’organisateur a modifié la session de <strong>{{course}}</strong> {{#waitlisted}}pour laquelle vous êtes en liste d’attente{{/waitlisted}}{{^waitlisted}}à laquelle vous êtes inscrit(e){{/waitlisted}}. Voici les informations à jour :</p>
 <p><strong>{{where}}</strong></p>
 <p>{{#onlineUrl}}Lien de connexion : <a href="{{onlineUrl}}">{{onlineUrl}}</a>{{/onlineUrl}}</p>
-<p>Cela ne vous convient plus ? Annulez depuis votre espace pour libérer votre place.</p>
+<p>{{#choice}}Vous avez payé par carte et la date change : vous pouvez garder votre place, sans rien faire, ou demander le remboursement intégral en annulant votre inscription depuis votre espace.{{/choice}}{{^choice}}Cela ne vous convient plus ? Annulez depuis votre espace pour libérer votre place.{{/choice}}</p>
 <p>{{bouton}}</p>`,
     button: { label: 'Voir mes formations', url: '{{link}}' },
   },

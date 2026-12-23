@@ -9,8 +9,11 @@ import { db } from '../src/db/client.js';
 import { academyCourses, academyRegistrations, academySessions, emailDeliveries, notifications, payments, staffNotifications, users } from '../src/db/schema.js';
 import { commitSessionCancellation, runReminders } from '../src/modules/academy/academy.service.js';
 import { computeHash } from '../src/modules/payments/cmi.js';
-import { expireAbandonedPayments } from '../src/modules/payments/payments.service.js';
-import { devOutbox } from '../src/shared/email/mailer.js';
+import type { Queue } from 'bullmq';
+import { reconcilierEmails } from '../src/modules/emails/emails.reprise.js';
+import { setSetting } from '../src/modules/settings/settings.service.js';
+import { FOOTER_SLOT } from '../src/shared/email/design/shell.js';
+import { deliverMail, devOutbox, setMailTransport, type Mail } from '../src/shared/email/mailer.js';
 import { app, flushOutbox, registeredAgent, resetDb, staffAgent, verrouTenu } from './helpers.js';
 
 const STORE_KEY = 'CLE_MAGASIN_TEST';
@@ -68,6 +71,11 @@ async function register(ag: Awaited<ReturnType<typeof attendee>>, sessionId: str
 const reg = async (id: string) => (await db.select().from(academyRegistrations).where(eq(academyRegistrations.id, id)))[0]!;
 const notifs = async (email: string) => (await db.select({ type: notifications.type, title: notifications.title, body: notifications.body }).from(notifications).innerJoin(users, eq(users.id, notifications.userId)).where(eq(users.email, email)));
 const mailsTo = (email: string) => devOutbox.filter((m) => m.to === email).map((m) => m.subject);
+/** Reprise générale du journal (worker) : la tâche perdue est remise en file, puis envoyée tout de suite. */
+const reprise = () => reconcilierEmails(db, { getJob: async () => undefined, add: async (_nom: string, m: Mail) => void (await deliverMail(m)) } as unknown as Queue);
+const vieillir = () => db.update(emailDeliveries).set({ createdAt: new Date(Date.now() - 16 * 60_000) }).where(eq(emailDeliveries.status, 'queued'));
+/** Pied de page : posé une seule fois. */
+const pieds = (m: Mail) => (m.html.includes(FOOTER_SLOT) ? 0 : m.html.split('/espace/notifications').length - 1);
 const refundAlerts = async (reference: string) => (await db.select().from(staffNotifications)).filter((x) => x.title.includes(reference));
 
 describe('Academy : ordre des verrous (A15-8)', () => {
@@ -240,13 +248,14 @@ describe('Academy : session annulée ou reportée, inscrits payés', () => {
     expect(await refundAlerts(r.reference)).toHaveLength(1);
     for (const x of [a, b]) expect((await notifs(x.user.email as string)).filter((i) => i.type === 'academy.session_cancelled')).toHaveLength(1);
 
-    await expireAbandonedPayments(db); // trop tôt : l'API est peut-être encore en train d'envoyer
+    await reprise(); // trop tôt : l'API est peut-être encore en train d'envoyer
     expect(devOutbox).toHaveLength(0);
-    await db.update(emailDeliveries).set({ createdAt: new Date(Date.now() - 11 * 60_000) }).where(eq(emailDeliveries.template, 'academy_session_cancelled'));
-    await expireAbandonedPayments(db);
-    await expireAbandonedPayments(db);
+    await vieillir();
+    await reprise();
+    await reprise();
     for (const x of [a, b]) expect(mailsTo(x.user.email as string)).toEqual([expect.stringContaining('annulée')]);
     expect(devOutbox[0]!.text).toContain(reason.reason);
+    expect(devOutbox.map(pieds)).toEqual([1, 1]);
     expect((await org.post(cancelUrl(sessionId), reason)).status).toBe(409);
     // Le participant annule ensuite lui-même : pas de second signalement
     await a.post(`/api/academy/registrations/${r.id}/cancel`).expect(200);
@@ -259,9 +268,10 @@ describe('Academy : session annulée ou reportée, inscrits payés', () => {
     await register(a, sessionId);
     devOutbox.length = 0;
     await org.post(cancelUrl(sessionId), reason).expect(200);
-    await db.update(emailDeliveries).set({ createdAt: new Date(Date.now() - 11 * 60_000) });
-    await expireAbandonedPayments(db);
+    await vieillir();
+    await reprise();
     expect(mailsTo(a.user.email as string)).toHaveLength(1);
+    expect(pieds(devOutbox[0]!)).toBe(1);
   });
 
   it('session payée reportée : équipe prévenue, inscrit informé de son choix ; lieu seul modifié : pas d’alerte', async () => {
@@ -305,6 +315,129 @@ describe('Academy : session annulée ou reportée, inscrits payés', () => {
     for (const status of ['attended', 'confirmed']) await org.post(`/api/academy/manage/registrations/${r.id}/status`, { status }).expect(200);
     expect(devOutbox).toHaveLength(0);
     expect((await notifs(a.user.email as string)).some((x) => x.type === 'academy.registration_confirmed')).toBe(false);
+  });
+});
+
+describe('Academy : e-mails de changement et de remboursement (suites B2 et B3)', () => {
+  const patch = (org: Awaited<ReturnType<typeof attendee>>, id: string, body: object) => org.a.patch(`/api/academy/manage/sessions/${id}`).set('X-CSRF-Token', org.csrf).send(body).expect(200);
+  const rembourser = async (reference: string) => {
+    const boss = await staffAgent('sara@wisal.ma', 'super_admin');
+    const [p] = await db.select().from(payments).where(eq(payments.reference, reference));
+    await boss.post(`/api/admin/payments/${p!.id}/refund`, { note: 'Remboursé dans l’espace CMI' }).expect(200);
+  };
+
+  it('session modifiée : un e-mail à chaque inscrit ; choix du remboursement seulement si payé et date changée ; lien réservé aux confirmés', async () => {
+    const { org, sessionId } = await course({ capacity: 2 });
+    const [paye, enAttente, liste] = [await attendee(), await attendee(), await attendee()];
+    await register(paye, sessionId, true);
+    await register(enAttente, sessionId);
+    expect((await register(liste, sessionId)).status).toBe('waitlisted');
+    const lien = 'https://visio.example.ma/salle-42';
+    devOutbox.length = 0;
+    await patch(org, sessionId, { venue: 'Palais des congrès', onlineUrl: lien });
+    const de = (x: { user: Record<string, unknown> }) => devOutbox.filter((m) => m.to === x.user.email);
+    for (const x of [paye, enAttente, liste]) {
+      expect(de(x).map((m) => m.subject)).toEqual([expect.stringContaining('Session modifiée')]);
+      expect(de(x)[0]!.text).toContain('Palais des congrès');
+      expect(de(x)[0]!.text).not.toContain('garder votre place');
+    }
+    expect([paye, enAttente, liste].map((x) => de(x)[0]!.html.includes(lien))).toEqual([true, false, false]);
+    expect(de(liste)[0]!.text).toContain('en liste d’attente');
+
+    devOutbox.length = 0;
+    await patch(org, sessionId, { startsAt: inDays(20), endsAt: inDays(20.3) });
+    expect(de(paye)).toHaveLength(1);
+    expect(de(paye)[0]!.text).toContain('garder votre place');
+    expect(de(paye)[0]!.text).toContain('remboursement intégral');
+    for (const x of [enAttente, liste]) expect(de(x)[0]!.text).not.toContain('garder votre place');
+  });
+
+  it('inscription annulée par l’organisme : e-mail ; remboursement constaté, même après une annulation par le participant : e-mail', async () => {
+    const { org, sessionId } = await course();
+    const [a, b] = [await attendee(), await attendee()];
+    const [ra, rb] = [await register(a, sessionId, true), await register(b, sessionId, true)];
+    devOutbox.length = 0;
+    await org.post(`/api/academy/manage/registrations/${ra.id}/status`, { status: 'cancelled' }).expect(200);
+    expect(mailsTo(a.user.email as string)).toEqual([expect.stringContaining('Inscription annulée')]);
+    expect(devOutbox[0]!.text).toContain('examine votre remboursement');
+    await b.post(`/api/academy/registrations/${rb.id}/cancel`).expect(200);
+    expect(mailsTo(b.user.email as string)).toEqual([]); // il vient de le faire lui-même
+    devOutbox.length = 0;
+    await rembourser(rb.reference);
+    expect(mailsTo(b.user.email as string)).toEqual([expect.stringContaining('Inscription annulée')]);
+    expect(devOutbox.find((m) => m.to === b.user.email)!.text).toContain('paiement par carte est remboursé');
+  });
+
+  it('remboursement à examiner : e-mail à l’équipe, catégorie propre, écrit avec l’annulation', async () => {
+    const boss = await staffAgent('sara@wisal.ma', 'super_admin');
+    // Réglages enregistrés avant l'ajout de la catégorie : mêmes destinataires que le résumé quotidien
+    const c = (recipients: string[]) => ({ enabled: true, recipients });
+    await setSetting(db, 'notifications.team', { new_lead: c([]), overdue_callback: c([]), chat_message: c([]), daily_summary: c(['compta@wisal.ma']) } as never, boss.id);
+    const { org, sessionId } = await course();
+    const r = await register(await attendee(), sessionId, true);
+    devOutbox.length = 0;
+    await org.post(`/api/academy/manage/sessions/${sessionId}/cancel`, { reason: 'Formateur indisponible' }).expect(200);
+    const mail = devOutbox.filter((m) => m.to === 'compta@wisal.ma');
+    expect(mail).toHaveLength(1);
+    for (const t of [r.reference, 'Formateur indisponible']) expect(mail[0]!.text).toContain(t);
+    expect(mail[0]!.text).toMatch(/1[. ]500 MAD/);
+    expect((await refundAlerts(r.reference))[0]).toMatchObject({ category: 'payment_refund', emailOutcome: 'sent' });
+    const reglages = await boss.get('/api/admin/team-notifications/settings');
+    expect(reglages.body.categories.find((x: { category: string }) => x.category === 'payment_refund')).toMatchObject({ recipients: ['compta@wisal.ma'], label: 'Remboursements à examiner' });
+  });
+
+  it('e-learning retiré pendant le paiement : aucun débit, et plus de nouveau paiement possible', async () => {
+    const { courseId } = await course();
+    await db.update(academyCourses).set({ format: 'elearning', elearningUrl: 'https://cours.example.ma', elearningPrice: 1500 }).where(eq(academyCourses.id, courseId));
+    const dr = await attendee();
+    const r = await dr.post(`/api/academy/courses/${courseId}/enroll`, {});
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    await db.update(academyCourses).set({ status: 'archived' }).where(eq(academyCourses.id, courseId));
+    expect(await approve(r.body.payment.reference)).not.toBe(POSTAUTH);
+    expect((await dr.post(`/api/academy/registrations/${r.body.id}/pay`)).body.code).toBe('CANNOT_PAY');
+  });
+
+  it('formation d’un organisme : créée avec son droit, ou pas du tout', async () => {
+    const { org } = await course();
+    const orgId = (await org.get('/api/academy/manage/organizations')).body.items[0].id as string;
+    const avant = (await db.select().from(academyCourses)).length;
+    await db.execute(sql`create or replace function test_refus() returns trigger language plpgsql as $$ begin raise exception 'panne simulée'; end $$`);
+    await db.execute(sql`create trigger test_refus before insert on outbox for each row execute function test_refus()`);
+    try {
+      const res = await org.post('/api/academy/manage/courses', { title: 'Endodontie moderne', summary: 'Préparer et obturer les canaux avec les instruments actuels.', description: 'Une journée pratique pour revoir la préparation canalaire, l’irrigation et l’obturation, avec des cas cliniques commentés.', objectives: ['Préparer un canal'], theme: 'implantologie', audiences: ['dentist'], format: 'in_person', durationHours: 7, organizationId: orgId });
+      expect(res.status).toBe(500);
+    } finally {
+      await db.execute(sql`drop trigger test_refus on outbox`);
+    }
+    expect(await db.select().from(academyCourses)).toHaveLength(avant);
+  });
+
+  it('rappels interrompus au milieu : la reprise termine la liste, sans second e-mail ; session déplacée : nouveau rappel', async () => {
+    const { org, sessionId } = await course({ price: 0, startsIn: 5 });
+    const inscrits = [await attendee(), await attendee(), await attendee()];
+    for (const x of inscrits) await register(x, sessionId);
+    const recus: string[] = [];
+    let refus = true;
+    setMailTransport(async (m) => {
+      if (refus && recus.length === 1) throw new Error('arrêt simulé');
+      recus.push(m.to);
+      return { id: null };
+    });
+    try {
+      await runReminders(db).catch(() => undefined);
+      refus = false;
+      await runReminders(db);
+      await runReminders(db);
+      // Tous inscrits au journal une seule fois : celui en échec est relancé par la file
+      const lignes = async () => (await db.select().from(emailDeliveries).where(eq(emailDeliveries.template, 'academy_reminder_d7'))).map((l) => l.recipients[0]).sort();
+      expect(await lignes()).toEqual(inscrits.map((x) => x.user.email).sort());
+      expect(new Set(recus).size).toBe(recus.length);
+      await patch(org, sessionId, { startsAt: inDays(6), endsAt: inDays(6.3) });
+      expect(await runReminders(db)).toEqual({ d7: 3, d1: 0 });
+      expect(await lignes()).toHaveLength(6);
+    } finally {
+      setMailTransport();
+    }
   });
 });
 

@@ -3,6 +3,8 @@ import type { JobsOptions } from 'bullmq';
 import { eq, sql } from 'drizzle-orm';
 import { Resend } from 'resend';
 import { env, isTest } from '../../config/env.js';
+import type { DbOrTx } from '../../db/client.js';
+import type { emailDeliveries as Journal } from '../../db/schema.js';
 import { isExampleEmail } from '../example-data.js';
 import { fileEmails } from '../jobs/queues.js';
 import { AppError } from '../utils/AppError.js';
@@ -102,7 +104,7 @@ export const preferencesUrl = (audience: EmailAudience) => (audience === 'team' 
  * Finalise un e-mail : priorité et public, pied de page (préférences, désinscription en un clic pour les
  * e-mails non transactionnels avec en-têtes List-Unsubscribe et List-Unsubscribe-Post), version texte encadrée.
  */
-export async function prepareMail(mail: Mail): Promise<Mail> {
+export async function prepareMail(mail: Mail, conn?: DbOrTx): Promise<Mail> {
   if (mail.prepared) return mail;
   const priority = normalizePriority(mail.priority) ?? priorityFor(mail.tag);
   const audience = mail.audience ?? audienceFor(mail.tag);
@@ -115,16 +117,16 @@ export async function prepareMail(mail: Mail): Promise<Mail> {
     headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
   }
   const footer = { audience, preferencesUrl: preferencesUrl(audience), unsubscribeUrl, homeUrl: homeUrl() };
-  const texts = await footerTexts();
+  const texts = await footerTexts(conn);
   const html = mail.html.includes(FOOTER_SLOT) ? mail.html.replace(FOOTER_SLOT, renderFooter(footer, texts)) : mail.html;
   return { ...mail, html, text: frameText(mail.text, footer, texts), priority, audience, headers, prepared: true };
 }
 
 /** Textes du pied de page tels que rédigés dans l'admin (dictionnaire `email.pied.*`, admin-14) ; défauts du code sinon. */
-async function footerTexts(): Promise<EmailFooterTexts> {
+async function footerTexts(conn?: DbOrTx): Promise<EmailFooterTexts> {
   try {
     const content = await import('../../modules/content/content.service.js');
-    const { db } = await dbModules();
+    const db = conn ?? (await dbModules()).db;
     await content.refreshContentCache(db);
     const out = { ...EMAIL_FOOTER_DEFAULTS };
     for (const k of Object.keys(out) as (keyof EmailFooterTexts)[]) out[k] = content.textOf(`email.pied.${k}`);
@@ -275,6 +277,27 @@ async function journal(mail: Mail): Promise<Inscription> {
     logger.error({ err, tag: mail.tag }, 'Journal des envois : ligne non créée');
     return { id: mail.deliveryId, conserve: false };
   }
+}
+
+/**
+ * Dans une transaction : e-mail finalisé (pied de page compris) et inscrit au journal en même temps que l'action qu'il
+ * annonce. Une fois la transaction validée, le remettre à `envoyerInscrits` ; un arrêt entre les deux est rattrapé par la
+ * reprise générale (emails.reprise.ts). `null` : adresse d'un compte d'exemple.
+ */
+export async function inscrireMail(tx: DbOrTx, input: Mail, category: (typeof Journal.$inferInsert)['category'] = null): Promise<Mail | null> {
+  if (isExampleEmail(input.to)) return null;
+  const { emailDeliveries } = await dbModules();
+  const mail = await prepareMail(input, tx);
+  const [row] = await tx
+    .insert(emailDeliveries)
+    .values({ category, template: mail.tag ?? 'autre', recipients: [mail.to], subject: journalSubject(mail.subject, mail.tag), maxAttempts: isTest ? 1 : EMAIL_MAX_ATTEMPTS, priority: mail.priority!, audience: mail.audience!, payload: payloadOf(mail) })
+    .returning({ id: emailDeliveries.id });
+  return { ...mail, deliveryId: row!.id };
+}
+
+/** Met en file les e-mails de `inscrireMail`, après la validation. Une erreur n'arrête pas les suivants. */
+export async function envoyerInscrits(liste: Mail[]): Promise<void> {
+  for (const m of liste) await sendMail(m).catch((err: unknown) => logger.error({ err, deliveryId: m.deliveryId, tag: m.tag }, 'E-mail inscrit au journal, non mis en file : sera repris'));
 }
 
 /**
