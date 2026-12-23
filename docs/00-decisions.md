@@ -924,6 +924,68 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   est abaissé puis la reprise lancée, remettre `variants` à null pour les photos concernées et relancer
   `images-variantes.ts`.
 
+## 23/12/2026 — Annonces, cession, emploi et alertes : corrections avant production (lot B1, sans migration)
+
+- **Prix de cession masqué** : un prix que le cédant n'affiche pas ne sort plus vers le demandeur ni vers le public.
+  La demande « Financer cette reprise » garde le prix pour l'équipe, avec l'indicateur `askingPriceVisible` (état de
+  l'annonce au moment de la demande) ; le détail de la demande et l'export du compte ne le montrent que si l'indicateur
+  vaut vrai. Une demande déjà enregistrée, sans indicateur, est traitée comme masquée. Le tri par prix et les bornes de prix
+  ignorent les prix masqués (toujours en dernier, dans les deux sens).
+- **Export du compte** : les demandes sortent par colonnes choisies, sans commercial attribué ni annonceur ; les
+  candidatures sans la note privée du recruteur ; les annonces sans l'identifiant du modérateur.
+- **« À la une » pendant une vérification** : la tâche horaire ne termine plus la mise en avant d'une annonce en
+  vérification ; elle reprend à l'approbation. La date de fin n'est pas repoussée du temps de vérification (à décider par
+  le client).
+- **Photos de l'annonceur** : une photo ajoutée à une annonce en ligne ou expirée (Immobilier, Cession) la renvoie en
+  vérification, comme un texte modifié, sauf structure approuvée ; supprimer ou réordonner reste libre. Le site est
+  revalidé dans tous les cas. L'équipe Wisal n'est pas concernée. Revente de matériel : une photo ajoutée **ou supprimée**
+  renvoie en vérification et retire le badge « Vérifié par Wisal ». La réponse d'envoi indique le nouveau `status`.
+- **Candidature retirée** : le retrait met fin à l'accès du recruteur (coordonnées, lettre, profil, CV ; lien du CV refusé
+  en 409 `WITHDRAWN`). Il garde le nom, la date et sa note. Un retrait est définitif : une étape n'est écrite que si la
+  candidature est encore à celle qui a été lue. Le fichier du CV reste stocké jusqu'à la purge (effacement immédiat : à décider).
+- **Annonce expirée modifiée** : elle repasse en vérification comme une annonce en ligne (Immobilier, Cession, Emploi) ; sans
+  modification, la prolongation reste en un clic. Modifier, soumettre et prolonger contrôlent le statut au moment de
+  l'écriture (409 si l'annonce a changé entre-temps).
+- **Corbeille** : l'annonceur ne republie plus une annonce que l'équipe a mise à la corbeille (409 `IN_TRASH`) ; la purge ne
+  supprime jamais une annonce qui n'est plus archivée (elle reste dans la corbeille, visible par l'équipe).
+- **Alertes de recherche** : chaque alerte est traitée à part ; un échec est journalisé (`Alerte de recherche non envoyée`,
+  avec son identifiant) et repris au passage suivant. Zone de carte et contour dessiné sont enregistrés en texte ; les
+  alertes déjà enregistrées sous l'ancienne forme restent lues. Une alerte hebdomadaire en pause, ou d'un compte
+  suspendu, n'envoie plus d'e-mail.
+- **Cession et contact direct** : le téléphone du cédant n'est jamais communiqué, même si le contact direct est le réglage par
+  défaut ou avait été activé ; l'admin ne peut plus l'activer sur une cession (409 `ANONYMOUS_LISTING`).
+- **Adresse d'une cession** : recalculée quand le cédant ou l'équipe change le titre ou la ville (un nom de cabinet corrigé n'y reste plus) ;
+  l'ancienne adresse répond « introuvable », sans redirection, pour ne pas révéler l'ancien titre.
+- **Décision de modération** : l'admin peut envoyer `updatedAt` (version affichée) ; si l'annonce ou ses photos ont changé
+  depuis, 409 `LISTING_CHANGED` et l'annonce reste en attente. Champ facultatif tant que l'ancien admin est en service.
+- **Demandes d'accès au dossier** : le cédant ne voit plus une demande écartée par l'équipe avant pré-qualification (lue dans le
+  journal d'audit, faute de colonne dédiée) ; la réponse à sa décision ne contient plus que `id` et `status`.
+- **Fermeture de l'accès au dossier** : le cédant et l'équipe Wisal peuvent fermer un accès ouvert à tout moment
+  (`decision: 'revoke'` sur les deux routes de décision) ; la demande passe à « refusée ». Quand la cession est archivée ou mise
+  à la corbeille, **tous** les accès se ferment seuls et les demandes reviennent à « pré-qualifiée » : après une remise en ligne,
+  le cédant redonne son accord, repreneur par repreneur (409 `LISTING_ARCHIVED` tant qu'elle est retirée). Une cession vendue
+  se retire par l'archivage : il n'y a pas de statut « vendue ». Le droit est retiré, le repreneur prévenu, l'action journalisée ;
+  documents et journal restent au cédant et à l'équipe. Un lien déjà émis reste valable jusqu'à 5 minutes.
+- **Suspension de l'accès au dossier** : tant que la cession est expirée, dépubliée ou renvoyée en correction par l'équipe,
+  un repreneur approuvé ne voit plus la liste ni les documents (403 `ROOM_SUSPENDED`, message clair ; `suspended` dans « Mes
+  demandes »). Sa demande et ses droits ne changent pas : l'accès revient seul à la remise en ligne. Un accord donné
+  pendant la suspension est annoncé comme tel (« dossier consultable à la remise en ligne »), jamais « accès accordé ». Pendant une simple
+  vérification d'une annonce en ligne, l'accès reste ouvert, pour ne pas couper une négociation. Une annonce resoumise après
+  correction ou dépublication, ou modifiée après expiration, reste suspendue jusqu'à son approbation.
+- **Réouverture d'un accès fermé par erreur** (`decision: 'reopen'`) : personne ne défait la décision de l'autre. Le cédant ne
+  rouvre que ce que son côté a fermé (lui ou un autre éditeur de sa structure) ; une fermeture de l'équipe : 403
+  `CLOSED_BY_TEAM`. L'équipe rouvre ses propres fermetures, ce qui rétablit l'accord déjà donné ; pour une fermeture du cédant,
+  la demande revient à « pré-qualifiée », il est prévenu et lui seul redonne l'accord (403 `SELLER_CONSENT_REQUIRED` pour
+  l'équipe ; même règle après un retrait de l'annonce). Jamais après un refus, ni tant que l'annonce est retirée. `reopenable`,
+  dans les listes, suit cette règle selon la personne qui lit. Un compte de l'équipe agit pour l'équipe, sauf sur sa propre annonce.
+- **Dossiers d'avant cette mise à jour** (sans migration, d'après le journal) : une cession retirée, dépubliée ou renvoyée en
+  correction puis resoumise reste suspendue jusqu'à son approbation ; un accord donné avant le dernier retrait de l'annonce ne
+  compte plus et la demande s'affiche « pré-qualifiée », à confirmer par le cédant.
+- **Rémunération masquée** : le salaire maximum et son unité ne sont plus dans la fiche publique d'une offre qui les masque ; le tri
+  par salaire place ces offres en dernier. Le recruteur les voit toujours.
+- **CVthèque, profil déjà débloqué** : le recruteur garde l'accès si le candidat passe ensuite en « Candidatures seulement » ou en
+  « Masqué » (référence : Indeed) ; les deux textes montrés au candidat le disent. La suppression du compte coupe cet accès.
+
 ## 23/12/2026 — Paiements, fournitures, crédits, Academy, équipement : corrections du lot B2
 
 - **Ordre des verrous, partout : paiement → session → objet payé (commande, inscription) → variantes (par identifiant) →

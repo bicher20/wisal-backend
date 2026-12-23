@@ -121,15 +121,15 @@ transferRouter.post('/my-listings', requireAuth, validate({ body: createTransfer
 transferRouter.patch('/my-listings/:id', requireAuth, validate({ params: idParams, body: updateTransferSchema }), async (req, res) => {
   const l = await loadEditable(String(req.params.id), req.auth!.userId);
   const u = await listingsSvc.updateListing(db, l, req.body, req.auth!.userId);
-  res.json({ id: u.id, status: u.status });
+  res.json({ id: u.id, slug: u.slug, status: u.status });
 });
 
 transferRouter.post('/my-listings/:id/photos', requireAuth, validate({ params: idParams }), photoUpload.array('photos', 10), async (req, res) => {
   const l = await loadEditable(String(req.params.id), req.auth!.userId);
   const files = (req.files as Express.Multer.File[] | undefined) ?? [];
   if (files.length === 0) throw AppError.badRequest('NO_FILE', 'Aucune photo reçue.');
-  const photos = await listingsSvc.addPhotos(db, l, files.map((f) => f.buffer));
-  res.status(201).json({ items: photos.map((p) => ({ id: p.id })) });
+  const photos = await listingsSvc.addPhotos(db, l, files.map((f) => f.buffer), req.auth!.userId);
+  res.status(201).json({ items: photos.map((p) => ({ id: p.id })), status: (await listingsSvc.getListingOr404(db, l.id)).status });
 });
 
 transferRouter.post('/my-listings/:id/submit', requireAuth, validate({ params: idParams }), async (req, res) => {
@@ -152,13 +152,13 @@ transferRouter.post('/my-listings/:id/archive', requireAuth, validate({ params: 
 
 transferRouter.delete('/my-listings/:id/photos/:photoId', requireAuth, validate({ params: z.object({ id: z.uuid(), photoId: z.uuid() }) }), async (req, res) => {
   const l = await loadEditable(String(req.params.id), req.auth!.userId);
-  await listingsSvc.deletePhoto(db, l, String(req.params.photoId));
+  await listingsSvc.deletePhoto(db, l, String(req.params.photoId), req.auth!.userId);
   res.status(204).end();
 });
 
 transferRouter.post('/my-listings/:id/photos/order', requireAuth, validate({ params: idParams, body: z.strictObject({ ids: z.array(z.uuid()).min(1).max(20) }) }), async (req, res) => {
   const l = await loadEditable(String(req.params.id), req.auth!.userId);
-  await listingsSvc.reorderPhotos(db, l, req.body.ids);
+  await listingsSvc.reorderPhotos(db, l, req.body.ids, req.auth!.userId);
   res.status(204).end();
 });
 
@@ -179,24 +179,26 @@ transferRouter.delete('/my-listings/:id', requireAuth, validate({ params: idPara
 
 /** Toutes les demandes d'accès au dossier reçues sur les annonces du cédant (déjà pré-qualifiées par l'équipe Wisal). */
 transferRouter.get('/my-access-requests', requireAuth, async (req, res) => {
-  const all = await svc.listRequests(db, { ownerId: req.auth!.userId });
-  res.json({ items: all.filter((r) => r.status !== 'requested') });
+  res.json({ items: await svc.listRequests(db, req.auth!.userId, { ownerId: req.auth!.userId, forSeller: true }) });
 });
 
 transferRouter.get('/my-listings/:id/access-requests', requireAuth, validate({ params: idParams }), async (req, res) => {
   const l = await loadEditable(String(req.params.id), req.auth!.userId);
   // Le cédant ne voit que les repreneurs déjà pré-qualifiés par l'équipe Wisal
-  const all = await svc.listRequests(db, { listingId: l.id });
-  res.json({ items: all.filter((r) => r.status !== 'requested') });
+  res.json({ items: await svc.listRequests(db, req.auth!.userId, { listingId: l.id, forSeller: true }) });
 });
 
 transferRouter.post(
   '/my-listings/:id/access-requests/:requestId',
   requireAuth,
-  validate({ params: z.object({ id: z.uuid(), requestId: z.uuid() }), body: z.strictObject({ decision: z.enum(['approve', 'decline']) }) }),
+  validate({ params: z.object({ id: z.uuid(), requestId: z.uuid() }), body: z.strictObject({ decision: z.enum(['approve', 'decline', 'revoke', 'reopen']) }) }),
   async (req, res) => {
     const l = await loadEditable(String(req.params.id), req.auth!.userId);
-    res.json(await svc.sellerDecide(db, l, String(req.params.requestId), req.body.decision, req.auth!.userId));
+    if (req.body.decision === 'revoke') return void res.json(await svc.revokeAccess(db, String(req.params.requestId), req.auth!.userId, l.id));
+    if (req.body.decision === 'reopen') return void res.json(await svc.reopenAccess(db, String(req.params.requestId), req.auth!.userId, l.id));
+    // Jamais la ligne entière : elle contient l'adresse IP et le navigateur du repreneur (preuve de l'engagement)
+    const r = await svc.sellerDecide(db, l, String(req.params.requestId), req.body.decision, req.auth!.userId);
+    res.json({ id: r.id, status: r.status });
   },
 );
 
@@ -221,9 +223,11 @@ adminTransferRouter.use(requireAuth, requireRelation('can_manage_leads', () => P
 
 adminTransferRouter.get('/access-requests', validate({ query: z.object({ status: z.enum(['requested', 'prequalified', 'approved', 'declined']).default('requested') }) }), async (req, res) => {
   const q = req.validatedQuery as { status: 'requested' | 'prequalified' | 'approved' | 'declined' };
-  res.json({ items: await svc.listRequests(db, { status: q.status }) });
+  res.json({ items: await svc.listRequests(db, req.auth!.userId, { status: q.status }) });
 });
 
-adminTransferRouter.post('/access-requests/:id', validate({ params: idParams, body: z.strictObject({ decision: z.enum(['prequalify', 'decline']) }) }), async (req, res) => {
+adminTransferRouter.post('/access-requests/:id', validate({ params: idParams, body: z.strictObject({ decision: z.enum(['prequalify', 'decline', 'revoke', 'reopen']) }) }), async (req, res) => {
+  if (req.body.decision === 'revoke') return void res.json(await svc.revokeAccess(db, String(req.params.id), req.auth!.userId));
+  if (req.body.decision === 'reopen') return void res.json(await svc.reopenAccess(db, String(req.params.id), req.auth!.userId));
   res.json(await svc.staffReview(db, String(req.params.id), req.body.decision, req.auth!.userId));
 });

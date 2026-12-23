@@ -12,12 +12,12 @@
    - Salaire masquable (`details.salaryVisible`), niveau d'expérience et temps de travail filtrables.
 2. **Publication** réservée aux structures qui recrutent : praticien/cabinet, laboratoire, fournisseur, organisme de formation (+ équipe Wisal).
 3. **Candidature** sur la plateforme uniquement (pas d'email direct) avec CV obligatoire : celui du profil ou un fichier joint (antivirus, 25 Mo). Une candidature par offre. Le CV joint est figé.
-4. **Pipeline recruteur** : envoyée → vue (automatique à l'ouverture) → présélectionnée → entretien → proposition → recrutée / non retenue ; le candidat peut retirer sa candidature. Le candidat reçoit un email aux étapes importantes (pas pour « vue »). Note privée du recruteur jamais montrée au candidat.
+4. **Pipeline recruteur** : envoyée → vue (automatique à l'ouverture) → présélectionnée → entretien → proposition → recrutée / non retenue ; le candidat peut retirer sa candidature : le recruteur n'a alors plus accès à ses coordonnées, à sa lettre, à son profil ni à son CV. Le candidat reçoit un email aux étapes importantes (pas pour « vue »). Note privée du recruteur jamais montrée au candidat.
 5. **Confidentialité du profil candidat** — 3 niveaux, **défaut le plus protecteur** :
-   - `applications_only` (défaut) : visible seulement par les recruteurs auxquels il postule ;
+   - `applications_only` (défaut) : visible seulement par les recruteurs auxquels il postule, et par ceux qui l'avaient déjà débloqué (point 6 ; le texte du profil le dit) ;
    - `searchable` (opt-in) : présent dans la CVthèque, **anonyme** (ni nom, ni email, ni téléphone, ni employeurs) jusqu'au déblocage ;
-   - `hidden`.
-6. **CVthèque payante en crédits** (`credits.costs.cvUnlock`, réglable) : débloquer un profil coûte N crédits **une seule fois par recruteur**, accès conservé ; idempotent et sans double débit même en cas de clics simultanés (référence unique dans le grand livre). Un candidat qui a postulé chez le recruteur est visible **gratuitement**.
+   - `hidden` : n'apparaît plus ; seuls les recruteurs qui l'avaient déjà débloqué le voient encore (point 6 ; le texte du profil le dit).
+6. **CVthèque payante en crédits** (`credits.costs.cvUnlock`, réglable) : débloquer un profil coûte N crédits **une seule fois par recruteur**, accès conservé même si le candidat se masque ensuite, et coupé par la suppression de son compte ; idempotent et sans double débit même en cas de clics simultanés (référence unique dans le grand livre). Un candidat qui a postulé chez le recruteur est visible **gratuitement**.
 7. **Transparence** : le candidat voit qui a débloqué son profil et reçoit une notification ; chaque déblocage est journalisé (audit).
 8. **Équipe de recrutement** : l'admin d'une structure nomme des membres « recruteurs » (relation OpenFGA `recruiter` sur l'organisation → `can_manage_applications` sur les offres) : ils traitent les candidatures sans pouvoir modifier les offres.
 9. **Relance automatique** (tâche quotidienne 9 h) : un email au recruteur quand des candidatures restent « envoyées » depuis `career.applicationReminderDays` jours (3 par défaut), une seule relance par candidature.
