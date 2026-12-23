@@ -365,6 +365,15 @@ export type SearchFilters = {
   perPage: number;
 };
 
+/**
+ * Prix tel que le public le connaît, pour la recherche et le tri : une cession ne montre son prix que si le cédant l'a
+ * choisi. Un prix masqué vaut « inconnu » : ni l'ordre des résultats ni une borne de prix ne permettent de l'encadrer.
+ */
+function publicPriceSql(rubric: Rubric): SQL {
+  if (rubric === 'transfer') return sql`(case when ${listings.details}->>'priceVisible' = 'true' then ${listings.price} end)`;
+  return sql`${listings.price}`;
+}
+
 /** Conditions SQL d'une recherche (partagées par les résultats organiques et l'encart « À la une »). */
 async function searchConditions(db: Db, rubric: Rubric, f: SearchFilters): Promise<SQL[]> {
   const where: SQL[] = [eq(listings.rubric, rubric), isLive()!];
@@ -372,8 +381,8 @@ async function searchConditions(db: Db, rubric: Rubric, f: SearchFilters): Promi
   if (f.district) where.push(sql`lower(${listings.district}) = ${f.district.toLowerCase()}`);
   if (f.transaction) where.push(eq(listings.transaction, f.transaction));
   if (f.category) where.push(eq(listings.category, f.category));
-  if (f.minPrice !== undefined) where.push(gte(listings.price, f.minPrice));
-  if (f.maxPrice !== undefined) where.push(lte(listings.price, f.maxPrice));
+  if (f.minPrice !== undefined) where.push(sql`${publicPriceSql(rubric)} >= ${f.minPrice}`);
+  if (f.maxPrice !== undefined) where.push(sql`${publicPriceSql(rubric)} <= ${f.maxPrice}`);
   if (f.minSurface !== undefined) where.push(gte(listings.surfaceM2, f.minSurface));
   if (f.maxSurface !== undefined) where.push(lte(listings.surfaceM2, f.maxSurface));
   if (f.publishedAfter) where.push(gt(listings.publishedAt, f.publishedAfter));
@@ -381,8 +390,6 @@ async function searchConditions(db: Db, rubric: Rubric, f: SearchFilters): Promi
   for (const [key, value] of Object.entries(f.detailsEquals ?? {})) if (value !== undefined) where.push(sql`${listings.details}->>${key} = ${value}`);
   if (f.revenueRange) where.push(sql`${listings.details}->>'revenueRange' = ${f.revenueRange}`);
   if (f.minChairs !== undefined) where.push(sql`(case when jsonb_typeof(${listings.details}->'chairs') = 'number' then (${listings.details}->>'chairs')::int else null end) >= ${f.minChairs}`);
-  // Cession : un prix masqué ne doit pas être révélé par le filtre « prix max »
-  if (rubric === 'transfer' && f.maxPrice !== undefined) where.push(sql`(${listings.details}->>'priceVisible')::boolean = true`);
   // Plein texte (titre, quartier, ville, description) ou trigrammes (sous-chaîne sans accents, faute de frappe) : index GIN
   if (f.q) where.push(textMatch(listingSearchCols, f.q));
   if (f.geo) where.push(...(await geoConditions(db, f.geo, f.city)));
@@ -408,8 +415,8 @@ export async function searchListings(db: Db, rubric: Rubric, f: SearchFilters, o
     relevance: f.q ? [sql`${textRank(listingSearchCols, f.q)} desc`, desc(listings.publishedAt), desc(listings.id)] : [desc(listings.publishedAt), desc(listings.id)],
     distance: byDistance ? [byDistance, desc(listings.publishedAt), desc(listings.id)] : [desc(listings.publishedAt), desc(listings.id)],
     recent: [desc(listings.publishedAt), desc(listings.id)],
-    price_asc: [sql`${listings.price} asc nulls last`, desc(listings.id)],
-    price_desc: [sql`${listings.price} desc nulls last`, desc(listings.id)],
+    price_asc: [sql`${publicPriceSql(rubric)} asc nulls last`, desc(listings.id)],
+    price_desc: [sql`${publicPriceSql(rubric)} desc nulls last`, desc(listings.id)],
     surface_desc: [sql`${listings.surfaceM2} desc nulls last`, desc(listings.id)],
   }[sort];
 

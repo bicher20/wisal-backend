@@ -924,6 +924,16 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   est abaissé puis la reprise lancée, remettre `variants` à null pour les photos concernées et relancer
   `images-variantes.ts`.
 
+## 23/12/2026 — Annonces, cession, emploi et alertes : corrections avant production (lot B1, sans migration)
+
+- **Prix de cession masqué** : un prix que le cédant n'affiche pas ne sort plus vers le demandeur ni vers le public.
+  La demande « Financer cette reprise » garde le prix pour l'équipe, avec l'indicateur `askingPriceVisible` (état de
+  l'annonce au moment de la demande) ; le détail de la demande et l'export du compte ne le montrent que si l'indicateur
+  vaut vrai. Une demande déjà enregistrée, sans indicateur, est traitée comme masquée. Le tri par prix et les bornes de prix
+  ignorent les prix masqués (toujours en dernier, dans les deux sens).
+- **Export du compte** : les demandes sortent par colonnes choisies, sans commercial attribué ni annonceur ; les
+  candidatures sans la note privée du recruteur ; les annonces sans l'identifiant du modérateur.
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.
