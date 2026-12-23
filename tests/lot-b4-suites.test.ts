@@ -11,9 +11,8 @@ import { PDFDocument, PDFName, PDFString } from 'pdf-lib';
 import sharp from 'sharp';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../src/db/client.js';
-import { auditLogs, cmsPages, documents, jobApplications, leads, listings, staffNotifications, users, visuelGenerations } from '../src/db/schema.js';
-import { purgeFromTrash } from '../src/modules/admin-content/admin-content.service.js';
-import { putInTrash } from '../src/modules/admin-content/admin-content.trash.js';
+import { auditLogs, cmsPages, contentTrash, documents, jobApplications, leads, listings, staffNotifications, users, visuelGenerations } from '../src/db/schema.js';
+import { purgeFromTrash, trashListing } from '../src/modules/admin-content/admin-content.service.js';
 import { runRule } from '../src/modules/automations/automations.service.js';
 import * as docs from '../src/modules/documents/documents.service.js';
 import { optimizeDocument } from '../src/modules/documents/optimize.js';
@@ -289,8 +288,10 @@ describe('E11 : toute purge de documents garde la preuve des consultations', () 
     const l2 = await annonce(c.id);
     const d2 = await deposer(c.id, { contextId: l2.id });
     await consulte(d2.id, c.id);
-    const t = await putInTrash(db, { targetType: 'listing', targetId: l2.id, rubric: 'transfer', title: l2.title, previousStatus: 'published', snapshot: {}, actorId: c.id });
-    await purgeFromTrash(db, t.id, null);
+    // Mise à la corbeille comme dans l'application : l'annonce est archivée (la purge refuse une annonce encore en ligne)
+    await trashListing(db, l2.id, undefined, c.id);
+    const [t] = await db.select().from(contentTrash).where(eq(contentTrash.targetId, l2.id));
+    await purgeFromTrash(db, t!.id, null);
     expect(await preuve(d2.id)).toMatchObject({ actorId: null, meta: { nbConsultations: 1 } });
 
     const emploi = await annonce(c.id, { rubric: 'career', transaction: 'cdi', category: 'dental_assistant' });
