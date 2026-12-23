@@ -1,6 +1,6 @@
 import pg from 'pg';
 
-const HOTES_LOCAUX = new Set(['127.0.0.1', 'localhost', '::1']);
+export const HOTES_LOCAUX = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 
 /**
  * La préparation des tests efface la base entière : elle n'accepte qu'une base de test, sur cette machine (A14-7).

@@ -9,6 +9,7 @@ import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Redis } from 'ioredis';
+import { HOTES_LOCAUX } from './base-test.js';
 
 const racine = path.resolve(import.meta.dirname, '../..');
 
@@ -34,15 +35,19 @@ export const portLibre = () =>
   });
 
 /**
- * Base Redis réservée à un fichier de test, vidée avant usage. Les files des autres tests et d'un poste de développement
- * (base 0) ne sont jamais touchées.
+ * Base Redis réservée à un fichier de test, vidée avant usage. Seulement sur cette machine, et seulement si elle est vide ou
+ * porte notre marque : les files d'un poste de développement ou d'un autre outil ne sont jamais effacées.
  */
-export async function redisReserve(base: number): Promise<string> {
-  const u = new URL(process.env.REDIS_URL!);
+const MARQUE = 'wisal:tests:reserve';
+export async function redisReserve(base: number, serveur = process.env.REDIS_URL!): Promise<string> {
+  const u = new URL(serveur);
+  if (!HOTES_LOCAUX.has(u.hostname)) throw new Error(`Tests refusés : le Redis « ${u.hostname} » n’est pas local (REDIS_URL).`);
   u.pathname = `/${base}`;
   const c = new Redis(u.toString(), { maxRetriesPerRequest: 1 });
   try {
+    if ((await c.dbsize()) > 0 && !(await c.exists(MARQUE))) throw new Error(`Tests refusés : la base Redis ${base} n’est pas vide et n’a pas été remplie par les tests.`);
     await c.flushdb();
+    await c.set(MARQUE, '1');
   } finally {
     c.disconnect();
   }
