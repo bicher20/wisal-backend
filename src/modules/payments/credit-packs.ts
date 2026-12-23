@@ -1,10 +1,10 @@
 /** Objet payable « pack de crédits » : achat en ligne d'un pack défini dans les paramètres (credits.packs). */
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { textOf } from '../content/content.service.js';
 import type { Db } from '../../db/client.js';
 import { creditPackOrders, users } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
-import { addCredits } from '../credits/credits.service.js';
+import { addCredits, getBalance } from '../credits/credits.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { createPayment, registerPayable } from './payments.service.js';
@@ -20,6 +20,22 @@ registerPayable('credit_pack', {
   },
   async onFailed(tx, orderId) {
     await tx.update(creditPackOrders).set({ status: 'cancelled' }).where(eq(creditPackOrders.id, orderId));
+  },
+  /**
+   * Crédits non utilisés repris (CGV, article 8), une seule fois et jamais au-delà du solde : les crédits déjà dépensés
+   * restent acquis et sont signalés à l'équipe. Le remboursement, déjà fait à la banque, n'est jamais bloqué.
+   */
+  async onRefunded(tx, orderId, payment) {
+    const [o] = await tx.select().from(creditPackOrders).where(eq(creditPackOrders.id, orderId)).for('update');
+    if (!o || o.status !== 'paid') return;
+    await tx.execute(sql`select id from users where id = ${o.userId} for update`); // même verrou qu'une dépense
+    const taken = Math.max(0, Math.min(o.credits, await getBalance(tx, o.userId)));
+    if (taken) {
+      await addCredits(tx, { userId: o.userId, amount: -taken, reason: 'admin_adjustment', referenceId: `refund:${payment.id}`, note: textOf('api.credits.note_pack_rembourse', { pack: o.label }), channel: 'cmi', createdById: payment.refundedById ?? undefined });
+      await notify(tx, { userId: o.userId, type: 'credits.updated', ...(await notifText(tx, 'credits_ajustes', { nombre: -taken })), link: '/espace/credits' });
+    }
+    await tx.update(creditPackOrders).set({ status: 'refunded' }).where(eq(creditPackOrders.id, orderId));
+    return { details: { creditsTaken: taken, creditsMissing: o.credits - taken } };
   },
   async describe(db, orderId) {
     const [o] = await db.select().from(creditPackOrders).where(eq(creditPackOrders.id, orderId));

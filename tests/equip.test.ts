@@ -70,6 +70,43 @@ describe('catalogue et prix', () => {
     expect((await pub.get('/api/equip/products')).body.total).toBe(3);
   });
 
+  it('catalogue All Medical Dental masqué : absent aussi des similaires, refusé au comparateur et au devis (A02-12)', async () => {
+    const { sales, a, b, c } = await catalogue();
+    await db.update(products).set({ source: 'all_medical_dental' }).where(eq(products.id, a.id));
+    const pub = await agent();
+    const related = async () => ((await pub.get(`/api/equip/products/${b.slug}`)).body.related as { id: string }[]).map((r) => r.id).sort();
+    const quote = () => pub.post('/api/equip/requests', { productIds: [a.id], action: 'quote', name: 'Samir Bennani', email: 'samir@example.ma', phone: '0661223344' });
+    expect(await related()).toEqual([c.id]);
+    expect((await pub.post('/api/equip/compare', { ids: [a.id, b.id] })).body.code).toBe('UNKNOWN_PRODUCT');
+    expect((await quote()).body.code).toBe('UNKNOWN_PRODUCT');
+    await setSetting(db, 'equip.allMedicalDental', { enabled: true }, sales.id);
+    expect(await related()).toEqual([a.id, c.id].sort());
+    expect((await pub.post('/api/equip/compare', { ids: [a.id, b.id] })).status).toBe(200);
+    expect((await quote()).status).toBe(201);
+  });
+
+  it('plus de 2 000 produits : total exact, tri et marques sur tout le catalogue (A08-2)', async () => {
+    const { sales, fauteuils } = await catalogue();
+    const rows = Array.from({ length: 2001 }, (_, i) => ({ categoryId: fauteuils, slug: `lot-${i}`, name: `Lot ${i}`, brand: i === 2000 ? 'Zeta' : 'Delta', status: 'published' as const, priceMode: 'shown' as const, basePrice: 1000 + i, createdAt: new Date(Date.UTC(2026, 0, 1) + i * 1000) }));
+    for (let i = 0; i < rows.length; i += 500) await db.insert(products).values(rows.slice(i, i + 500));
+    await db.insert(products).values({ categoryId: fauteuils, slug: 'le-plus-recent', name: 'Le plus récent', brand: 'Omega', status: 'published', priceMode: 'shown', basePrice: 900_000, createdAt: new Date(Date.now() + 60_000) });
+    await setSetting(db, 'equip.pricing', { globalCoefficient: 1.15, roundTo: 10 }, sales.id);
+    const { a: pub } = await agent();
+    const recent = (await pub.get('/api/equip/products?sort=recent')).body;
+    expect(recent.total).toBe(2005);
+    expect(recent.items[0].slug).toBe('le-plus-recent');
+    expect(recent.brands).toEqual(['Alpha', 'Beta', 'Delta', 'Gamma', 'Omega', 'Zeta']);
+    const slugs = new Set<string>();
+    for (let p = 1; p <= 3; p++) for (const i of (await pub.get(`/api/equip/products?sort=price_desc&page=${p}`)).body.items) slugs.add(i.slug);
+    expect(slugs.size).toBe(3 * recent.perPage);
+    const desc = (await pub.get('/api/equip/products?sort=price_desc')).body.items as { price: number | null }[];
+    expect(desc.slice(0, 4).map((i) => i.price)).toEqual([1_035_000, 115_000, 92_000, 3450]);
+    // Prix filtré = prix affiché (coefficient et arrondi compris)
+    const cheap = (await pub.get('/api/equip/products?sort=price_asc&maxPrice=1150')).body;
+    expect(cheap.items.every((i: { price: number }) => i.price <= 1150)).toBe(true);
+    expect(cheap.total).toBe(rows.filter((r) => Math.round((r.basePrice * 1.15) / 10) * 10 <= 1150).length);
+  });
+
   it('seule l’équipe catalogue gère les produits ; deux niveaux de catégories maximum', async () => {
     const dr = await registeredAgent();
     expect((await dr.post('/api/admin/equip/products', { categoryId: await catId('fauteuils'), name: 'Test' })).status).toBe(403);

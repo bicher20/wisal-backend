@@ -979,6 +979,62 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **CVthèque, profil déjà débloqué** : le recruteur garde l'accès si le candidat passe ensuite en « Candidatures seulement » ou en
   « Masqué » (référence : Indeed) ; les deux textes montrés au candidat le disent. La suppression du compte coupe cet accès.
 
+## 23/12/2026 — Paiements, fournitures, crédits, Academy, équipement : corrections du lot B2
+
+- **Ordre des verrous, partout : paiement → session → objet payé (commande, inscription) → variantes (par identifiant) →
+  code promo.** C'est l'ordre du rappel de la banque. Un code qui annule ou remplace un paiement appelle
+  `cancelPendingPayments` **avant** de verrouiller l'objet, puis une seconde fois avec `skipLocked` une fois l'objet verrouillé.
+- **Commande carte (A02-1, A02-2, A02-3)** : un seul paiement ouvert à la fois ; `canCapture` exige une commande en attente,
+  non payée, au stock encore réservé (un refus de carte laisse réessayer). Sinon la réponse à la banque est `FAILURE` : la
+  pré-autorisation n'est pas capturée. L'échec d'un ancien paiement ne touche pas la commande si un autre est en cours.
+  Doublon historique : rembourser le paiement en trop laisse la commande « payée ».
+- **Refus de carte sans suite (A02-4)** : la tâche `payments-expire` libère aussi les commandes sans paiement ouvert dont le
+  délai du dernier paiement est dépassé (`PayableHandler.sweep`) : commande annulée, stock et code promo rendus. Une erreur sur
+  un paiement est journalisée et n'arrête pas les suivants.
+- **Commande (A02-5, A02-15, A02-16)** : panier verrouillé puis relu (un double envoi donne une seule commande) ; variantes
+  réservées et rendues dans l'ordre des identifiants ; code à usage unique et SKU déjà pris : 409 lisible, plus de 500.
+- **Remboursement à examiner (A02-9, partie sans décision de A02-6)** : une commande remboursée ne peut plus être confirmée ni
+  expédiée (`ORDER_REFUNDED`), elle s'annule et rend son stock. Quand un achat payé par carte est annulé, chaque paiement
+  encaissé est signalé au centre de notifications de l'équipe (`notifyRefundDue`), dans la même transaction. Catégorie
+  « file de modération » et pas d'e-mail, faute de catégorie « paiements » (énumération en base, migration à prévoir).
+- **Annulation et remboursement d'une commande (A02-6, décidé le 23/12/2026)** : le client annule en ligne tant que la commande
+  n'est pas expédiée, même payée (CGV, article 8) ; stock rendu et remboursement à examiner signalé dans la même transaction.
+  Après expédition ou livraison, un remboursement ne change ni le statut ni le stock. L'équipe remet les articles en stock
+  après retour et contrôle : `POST /api/admin/supply/orders/:code/restock` (`can_manage_orders`), une seule fois
+  (`stock_released`), journalisé (`supply.order_restocked`), sans rendre le code promo. Pratique de Shopify.
+- **Pack de crédits remboursé (A02-8)** : les crédits non utilisés sont repris (CGV, article 8) dans la limite du solde,
+  jamais en dessous de zéro, une seule fois. Les crédits déjà dépensés ne bloquent pas le remboursement (il est déjà fait à
+  la banque) : ils sont renvoyés dans `refundDetails` et journalisés. Commande de pack : statut `refunded`.
+  **Règle : les crédits offerts sont réputés consommés en premier.** Exemple : 5 offerts et 20 achetés, 3 dépensés → 20
+  repris, il reste 2 offerts ; 8 dépensés → 17 repris, solde nul.
+- **Crédits (A02-17, A06-10)** : attribution et retrait par l'équipe sous le même verrou qu'une dépense ; une seule demande de
+  crédits ouverte, les envois simultanés étant départagés par un verrou Redis court. Chaque commande Redis est bornée à
+  500 ms : un Redis en panne ou figé laisse passer la demande, le contrôle en base reste actif.
+- **Academy, verrous (A15-8)** : nouveau paiement, changement de statut et annulation de session suivent l'ordre ci-dessus ; une
+  inscription payée pendant l'annulation de la session reste « payée » et part en remboursement à examiner.
+- **Academy, session annulée** : tout est écrit en une transaction (session, places, alerte de remboursement, notifications,
+  e-mails au journal des envois). Un arrêt juste après ne perd rien : `payments-expire` remet en file les e-mails jamais
+  partis au bout de 10 minutes, sans doublon (identifiant du journal = identifiant de la tâche). Une seule alerte
+  d'annulation par paiement.
+- **Academy, remboursement (A03-12)** : la place rendue va au premier de la liste d'attente, qui est prévenu ; le participant
+  remboursé l'est aussi.
+- **Academy, messages (A03-8)** : le participant est prévenu quand l'organisateur confirme ou annule, l'organisateur quand le
+  participant annule, l'équipe quand l'inscription annulée était payée en ligne.
+- **Academy, session modifiée (A03-9)** : date, lieu ou lien changés → notification aux inscrits, e-mail aux confirmés, rappels
+  J-7 et J-1 relancés si la date change. Archivage refusé (`COURSE_HAS_ATTENDEES`) tant qu'une session à venir a des
+  inscrits ; les rappels partent même si la formation n'est plus publiée (la session a toujours lieu).
+- **Academy, session payée reportée (CGV, article 8)** : l'équipe reçoit une alerte par paiement ; l'inscrit apprend qu'il peut
+  garder sa place ou demander le remboursement intégral en annulant son inscription. Texte à relire par Marouane. Une session
+  avec des inscrits ne peut pas être déplacée dans le passé (`SESSION_IN_PAST`).
+- **Academy, coordonnées (A03-4)** : une inscription annulée n'apparaît plus dans la liste ni le CSV de
+  l'organisateur. **Décidé le 23/12/2026** : nom seul en liste d'attente ou en attente de paiement ; e-mail, téléphone et
+  message une fois l'inscription confirmée ; plus rien après annulation (liste et CSV). La preuve de l'information donnée à
+  l'inscrit (date et version du texte) demande deux colonnes : migration à prévoir.
+- **Équipement, visibilité (A02-12)** : une seule condition « visible au public » pour la liste, les similaires, le comparateur
+  et le devis.
+- **Équipement, catalogue (A08-2)** : prix affiché calculé en SQL (`displayPriceSql`, mêmes règles que `displayPrice` : les
+  modifier ensemble) ; filtres, tri, total et pages en base, sans plafond de 2 000 produits.
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.
