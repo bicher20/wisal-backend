@@ -50,6 +50,7 @@ export const API_DEFS: ContentDef[] = [
   // Notes enregistrées
   a('api.credits.note_cv', 'Crédits : note d’un CV débloqué ({profil} = titre du profil)', 'CV débloqué : {profil}', { vars: ['profil'], path: '/espace/credits' }),
   a('api.credits.note_pack', 'Crédits : note d’un pack payé ({pack} = nom du pack)', 'Pack {pack} payé par carte', { vars: ['pack'], path: '/espace/credits' }),
+  a('api.credits.note_pack_rembourse', 'Crédits : note de reprise d’un pack remboursé ({pack} = nom du pack)', 'Pack {pack} remboursé : crédits non utilisés repris', { vars: ['pack'], path: '/espace/credits' }),
   a('api.commande.annulee_wisal', 'Commande : motif d’annulation par l’équipe (sans motif saisi)', 'Annulée par Wisal', { path: '/espace/commandes' }),
   a('api.commande.paiement_recu', 'Reçu PDF : mode de paiement (paiement à la livraison encaissé)', 'à la livraison — encaissé'),
   a('api.commande.paiement_livraison', 'Reçu PDF : mode de paiement (à la livraison)', 'à la livraison'),

@@ -13,7 +13,7 @@ import { PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { isCardPaymentAvailable } from '../payments/payments.service.js';
-import { addCredits, getBalance, ledger } from './credits.service.js';
+import { adjustCredits, getBalance, ledger, withCreditRequestLock } from './credits.service.js';
 
 /** Côté utilisateur : solde, historique, packs disponibles et coûts. */
 export const creditsRouter = Router();
@@ -31,23 +31,26 @@ creditsRouter.get('/', requireAuth, async (req, res) => {
 /** Crédits épuisés : demande de crédits supplémentaires → lead pour l'équipe Wisal (une demande ouverte à la fois). */
 creditsRouter.post('/request', requireAuth, validate({ body: z.strictObject({ packKey: z.string().max(30).optional(), message: z.string().trim().max(1000).optional() }) }), async (req, res) => {
   const userId = req.auth!.userId;
-  const open = await db
-    .select({ id: leads.id })
-    .from(leads)
-    .innerJoin(leadStages, eq(leadStages.id, leads.stageId))
-    .where(and(eq(leads.requesterId, userId), eq(leads.type, 'demande_credits'), eq(leadStages.kind, 'open')));
-  if (open.length) throw AppError.conflict('REQUEST_PENDING', 'Une demande de crédits est déjà en cours : l’équipe Wisal vous recontacte.');
   const packs = await getSetting(db, 'credits.packs');
   const pack = req.body.packKey ? packs.find((p) => p.key === req.body.packKey) : undefined;
   if (req.body.packKey && !pack) throw AppError.badRequest('INVALID_PACK', 'Pack inconnu.');
-  const lead = await createLead(db, userId, {
-    rubric: 'account',
-    type: 'demande_credits',
-    message: req.body.message,
-    data: { balance: await getBalance(db, userId), pack: pack ?? null },
-    source: {},
-    partnerConsent: false,
+  const lead = await withCreditRequestLock(userId, async () => {
+    const open = await db
+      .select({ id: leads.id })
+      .from(leads)
+      .innerJoin(leadStages, eq(leadStages.id, leads.stageId))
+      .where(and(eq(leads.requesterId, userId), eq(leads.type, 'demande_credits'), eq(leadStages.kind, 'open')));
+    if (open.length) return null;
+    return createLead(db, userId, {
+      rubric: 'account',
+      type: 'demande_credits',
+      message: req.body.message,
+      data: { balance: await getBalance(db, userId), pack: pack ?? null },
+      source: {},
+      partnerConsent: false,
+    });
   });
+  if (!lead) throw AppError.conflict('REQUEST_PENDING', 'Une demande de crédits est déjà en cours : l’équipe Wisal vous recontacte.');
   res.status(201).json({ reference: lead.reference });
 });
 
@@ -81,10 +84,9 @@ adminCreditsRouter.post(
       const pack = (await getSetting(db, 'credits.packs')).find((p) => p.key === packKey);
       if (!pack || pack.credits !== amount) throw AppError.badRequest('INVALID_PACK', 'Pack inconnu ou montant différent du pack.');
     }
-    if (amount < 0 && (await getBalance(db, userId)) + amount < 0) throw AppError.badRequest('NEGATIVE_BALANCE', 'Le solde ne peut pas devenir négatif.');
-    await addCredits(db, { userId, amount, reason: packKey ? 'purchase' : 'admin_adjustment', referenceId: `admin:${randomUUID()}`, note, channel, createdById: req.auth!.userId });
+    const balance = await adjustCredits(db, { userId, amount, reason: packKey ? 'purchase' : 'admin_adjustment', referenceId: `admin:${randomUUID()}`, note, channel, createdById: req.auth!.userId });
     await notify(db, { userId, type: 'credits.updated', ...(await notifText(db, amount > 1 ? 'credits_ajoutes' : amount === 1 ? 'credit_ajoute' : 'credits_ajustes', { nombre: amount })), link: '/espace/credits' });
     await audit(db, { actorId: req.auth!.userId, action: 'credits.adjusted', targetType: 'user', targetId: userId, meta: { amount, channel, packKey: packKey ?? null }, ip: req.ip });
-    res.status(201).json({ balance: await getBalance(db, userId) });
+    res.status(201).json({ balance });
   },
 );

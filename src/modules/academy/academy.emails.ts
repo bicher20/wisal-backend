@@ -9,6 +9,8 @@ import { renderMail } from '../emails/emails.templates.js';
  * morceaux de phrases (lieu, tarif, échéance) dans Libellés et listes → E-mails. Ce fichier prépare les variables.
  */
 const fmt = (d: Date) => new Intl.DateTimeFormat('fr-FR', { dateStyle: 'full', timeStyle: 'short', timeZone: 'Africa/Casablanca' }).format(d);
+/** Date d'une session telle qu'écrite dans les messages. */
+export const sessionDate = fmt;
 const price = (n: number | null | undefined) => (n ? `${new Intl.NumberFormat('fr-FR').format(n)} MAD` : textOf('email.formation.gratuit'));
 const courseLink = (c: Pick<AcademyCourse, 'slug'>) => `${env.WEB_URL}/academy/${c.slug}`;
 const mySpace = `${env.WEB_URL}/espace/academy`;

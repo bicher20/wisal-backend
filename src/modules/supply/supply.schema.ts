@@ -124,6 +124,8 @@ export const ORDER_TRANSITIONS = {
   cancelled: [],
 } as const;
 
+export const restockInput = z.strictObject({ note: z.string().trim().max(500).optional() });
+
 export const orderStatusInput = z.strictObject({
   status: z.enum(['confirmed', 'shipped', 'delivered', 'cancelled']),
   note: z.string().trim().max(500).optional(),
