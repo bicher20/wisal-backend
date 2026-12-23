@@ -138,7 +138,7 @@ async function joinRepeated(tx: DbOrTx, who: string | GuestContact, input: LeadI
         same(leads.subjectType, input.subjectType),
         input.subjectId ? eq(leads.subjectId, input.subjectId) : same(leads.message, input.message),
         same(leads.city, input.city),
-        sql`${leads.data} = ${JSON.stringify(input.data)}::jsonb`,
+        sql`${leads.data} = ${JSON.stringify(input.data ?? {})}::jsonb`,
         isNull(leads.closedAt),
         gt(leads.createdAt, new Date(Date.now() - hours * 3600_000)),
       ),
