@@ -218,21 +218,33 @@ export async function updateSession(db: Db, userId: string, sessionId: string, i
     // Nouvelle date : les rappels déjà envoyés ne comptent plus
     const moved = next.startsAt.getTime() !== s!.startsAt.getTime();
     const relocated = moved || next.endsAt.getTime() !== s!.endsAt.getTime() || (['city', 'venue', 'onlineUrl'] as const).some((k) => next[k] !== s![k]);
+    const active = await tx
+      .select({ id: academyRegistrations.id, userId: academyRegistrations.userId, status: academyRegistrations.status, paidOnline: academyRegistrations.paidOnline })
+      .from(academyRegistrations)
+      .where(and(eq(academyRegistrations.sessionId, sessionId), inArray(academyRegistrations.status, ['confirmed', 'waitlisted', 'pending_payment'])));
+    if (moved && next.startsAt <= new Date() && active.length) throw AppError.conflict('SESSION_IN_PAST', 'Des personnes sont inscrites : la nouvelle date doit être à venir. Pour ne pas tenir cette session, annulez-la.');
     const [u] = await tx.update(academySessions).set({ ...input, ...(moved ? { reminder7SentAt: null, reminder1SentAt: null } : {}) }).where(eq(academySessions.id, sessionId)).returning();
     // Capacité augmentée : la liste d'attente avance automatiquement
     const promoted = await promoteWaitlist(tx, u!);
     await audit(tx, { actorId: userId, action: 'academy.session_updated', targetType: 'academy_session', targetId: sessionId, meta: { fields: Object.keys(input), promoted: promoted.length } });
-    return { session: u!, promoted, relocated };
+    // Date changée après paiement : accepter le report ou être remboursé (CGV, article 8). L'équipe le sait en même temps.
+    const paid = moved ? active.filter((r) => r.paidOnline && r.status === 'confirmed') : [];
+    if (paid.length) {
+      await notifyRefundDue(tx, 'academy_registration', paid.map((r) => r.id), c.title, 'postponed');
+      const t = await notifText(tx, 'formation_session_reportee', { formation: c.title, date: mails.sessionDate(u!.startsAt) });
+      await notify(tx, paid.map((r) => ({ userId: r.userId, type: 'academy.session_postponed', title: t.title, body: t.body, link: '/espace/academy' })));
+    }
+    return { session: u!, promoted, relocated, told: paid.map((r) => r.id) };
   }).then(async (r) => {
     await notifyPromoted(db, r.promoted);
     // Les promus viennent de recevoir la session à jour
-    if (r.relocated) await notifySessionChanged(db, c, r.session, r.promoted.map((p) => p.registrationId)).catch((err: unknown) => logger.error({ err, sessionId }, 'Messages de modification de session'));
+    if (r.relocated) await notifySessionChanged(db, c, r.session, r.promoted.map((p) => p.registrationId), r.told).catch((err: unknown) => logger.error({ err, sessionId }, 'Messages de modification de session'));
     return r.session;
   });
 }
 
 /** Date, lieu ou lien modifiés : notification aux places réservées, et e-mail aux confirmés avec les informations à jour. */
-async function notifySessionChanged(db: Db, c: AcademyCourse, s: AcademySession, exceptIds: string[]) {
+async function notifySessionChanged(db: Db, c: AcademyCourse, s: AcademySession, exceptIds: string[], alreadyTold: string[]) {
   if (s.endsAt <= new Date()) return;
   const regs = (
     await db
@@ -242,7 +254,7 @@ async function notifySessionChanged(db: Db, c: AcademyCourse, s: AcademySession,
       .where(and(eq(academyRegistrations.sessionId, s.id), inArray(academyRegistrations.status, ['confirmed', 'waitlisted', 'pending_payment'])))
   ).filter((r) => !exceptIds.includes(r.id));
   const { title } = await notifText(db, 'formation_session_modifiee');
-  await notify(db, regs.map((r) => ({ userId: r.userId, type: 'academy.session_updated', title, body: c.title, link: '/espace/academy' })));
+  await notify(db, regs.filter((r) => !alreadyTold.includes(r.id)).map((r) => ({ userId: r.userId, type: 'academy.session_updated', title, body: c.title, link: '/espace/academy' })));
   for (const r of regs.filter((x) => x.status === 'confirmed')) await sendMail({ to: r.email, ...(await mails.registrationEmail(db, { firstName: r.firstName, course: c, session: s, status: r.status, paidOnline: r.paidOnline })), tag: 'academy_registration' });
 }
 
@@ -720,13 +732,14 @@ export async function notifyRegistrationCancelled(db: Db, r: { userId: string; c
 }
 
 /** Prévient l'autre partie : le participant si l'organisateur a agi, l'organisateur si le participant a annulé. */
-async function tellOthers(db: Db, c: AcademyCourse, r: typeof academyRegistrations.$inferSelect, byParticipant: boolean) {
+async function tellOthers(db: Db, c: AcademyCourse, r: typeof academyRegistrations.$inferSelect, from: string, byParticipant: boolean) {
   if (r.status === 'cancelled' && byParticipant) {
     const { title } = await notifText(db, 'formation_annulation_participant');
     const managers = await courseManagers(db, c);
     await notify(db, managers.map((m) => ({ userId: m.id, type: 'academy.registration_cancelled', title, body: c.title, link: `/espace/academy/organisateur/${c.id}` })));
   } else if (r.status === 'cancelled') await notifyRegistrationCancelled(db, r);
-  else if (r.status === 'confirmed') {
+  else if (r.status === 'confirmed' && ['waitlisted', 'pending_payment'].includes(from)) {
+    // (une correction de pointage, de « présent » à « confirmé », n'est pas une confirmation)
     await notify(db, { userId: r.userId, type: 'academy.registration_confirmed', title: (await notifText(db, 'formation_inscription_confirmee')).title, body: c.title, link: '/espace/academy' });
     const [u] = await db.select({ email: users.email, firstName: users.firstName }).from(users).where(eq(users.id, r.userId));
     const [s] = r.sessionId ? await db.select().from(academySessions).where(eq(academySessions.id, r.sessionId)) : [];
@@ -757,7 +770,7 @@ export async function setRegistrationStatus(db: Db, actorId: string, registratio
     const s = reg.sessionId ? (await tx.select().from(academySessions).where(eq(academySessions.id, reg.sessionId)).for('update'))[0]! : null;
     const [cur] = await tx.select().from(academyRegistrations).where(eq(academyRegistrations.id, registrationId)).for('update');
     const from = cur!.status;
-    if (from === status) return { reg: cur!, promoted: [] as Promoted[], changed: false };
+    if (from === status) return { reg: cur!, promoted: [] as Promoted[], from, changed: false };
     if (from === 'cancelled') throw AppError.conflict('CANCELLED', 'Inscription annulée.');
     const holdsSeat = (st: string) => ['confirmed', 'attended', 'no_show', 'pending_payment'].includes(st);
     if (status === 'attended' || status === 'no_show') {
@@ -787,10 +800,10 @@ export async function setRegistrationStatus(db: Db, actorId: string, registratio
     await audit(tx, { actorId, action: 'academy.registration_status', targetType: 'academy_registration', targetId: registrationId, meta: { from, to: status, byManager: isManager && !isOwner, paidOnline: cur!.paidOnline } });
     // Remboursement éventuel (conditions de vente) : à la main de l'équipe, qui doit le savoir
     if (status === 'cancelled' && cur!.paidOnline) await notifyRefundDue(tx, 'academy_registration', [registrationId], course.title);
-    return { reg: u!, promoted, changed: true };
+    return { reg: u!, promoted, from, changed: true };
   });
   await notifyPromoted(db, res.promoted);
-  if (res.changed) await tellOthers(db, course, res.reg, isOwner).catch((err: unknown) => logger.error({ err, registrationId }, 'Messages de changement d’inscription'));
+  if (res.changed) await tellOthers(db, course, res.reg, res.from, isOwner).catch((err: unknown) => logger.error({ err, registrationId }, 'Messages de changement d’inscription'));
   return res.reg;
 }
 

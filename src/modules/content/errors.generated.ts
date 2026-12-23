@@ -12,6 +12,7 @@ export const ERROR_MESSAGES: GeneratedError[] = [
   {"key":"erreur.4681b78d2a","codes":["INVALID_STATUS"],"message":"Cette formation vient d’être traitée.","vars":[],"modules":["academy"]},
   {"key":"erreur.e3e95fb743","codes":["CANNOT_PAY"],"message":"Cette inscription ne peut plus être payée en ligne.","vars":[],"modules":["academy"]},
   {"key":"erreur.e4c94cf66e","codes":["ORGANIZATION_REQUIRED"],"message":"Choisissez l’organisme de formation qui propose cette formation.","vars":[],"modules":["academy"]},
+  {"key":"erreur.154a226fe4","codes":["SESSION_IN_PAST"],"message":"Des personnes sont inscrites : la nouvelle date doit être à venir. Pour ne pas tenir cette session, annulez-la.","vars":[],"modules":["academy"]},
   {"key":"erreur.273b0ba710","codes":["COURSE_HAS_ATTENDEES"],"message":"Des personnes sont inscrites à une session à venir : annulez d’abord cette session (elles seront prévenues), puis archivez la formation.","vars":[],"modules":["academy"]},
   {"key":"erreur.6801421582","codes":["ARCHIVED"],"message":"Formation archivée : restaurez-la avant de la modifier.","vars":[],"modules":["academy"]},
   {"key":"erreur.09349a6e6e","codes":["NOT_FOUND"],"message":"Formation introuvable.","vars":[],"modules":["academy","admin-content","listings"]},

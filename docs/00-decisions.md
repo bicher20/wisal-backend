@@ -967,6 +967,9 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Academy, session modifiée (A03-9)** : date, lieu ou lien changés → notification aux inscrits, e-mail aux confirmés, rappels
   J-7 et J-1 relancés si la date change. Archivage refusé (`COURSE_HAS_ATTENDEES`) tant qu'une session à venir a des
   inscrits ; les rappels partent même si la formation n'est plus publiée (la session a toujours lieu).
+- **Academy, session payée reportée (CGV, article 8)** : l'équipe reçoit une alerte par paiement ; l'inscrit apprend qu'il peut
+  garder sa place ou demander le remboursement intégral en annulant son inscription. Texte à relire par Marouane. Une session
+  avec des inscrits ne peut pas être déplacée dans le passé (`SESSION_IN_PAST`).
 - **Academy, coordonnées (A03-4)** : une inscription annulée n'apparaît plus dans la liste ni le CSV de
   l'organisateur. **Décidé le 23/12/2026** : nom seul en liste d'attente ou en attente de paiement ; e-mail, téléphone et
   message une fois l'inscription confirmée ; plus rien après annulation (liste et CSV). La preuve de l'information donnée à
