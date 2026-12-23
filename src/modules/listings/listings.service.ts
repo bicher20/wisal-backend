@@ -180,6 +180,9 @@ export async function updateListing(db: Db, listing: Listing, patch: Partial<Lis
     if (!l) throw AppError.notFound('Annonce introuvable.');
     if (l.status === 'archived') throw AppError.conflict('ARCHIVED', 'Annonce archivée.');
     const merged = { ...rest, ...location, ...(patch.details ? { details: fusionnerDetails(l.details, patch.details) } : {}) };
+    // Comme à la création : pas de prix sans unité, même quand un seul des deux change (R6)
+    const priced = { ...l, ...rest };
+    if (l.rubric === 'immo' && (rest.price !== undefined || rest.priceUnit !== undefined) && priced.price !== null && !priced.priceUnit) throw AppError.badRequest('PRICE_UNIT_REQUIRED', 'Précisez l’unité du prix.');
     const backToReview = await needsReview(tx, l);
     const [u] = await tx
       .update(listings)
