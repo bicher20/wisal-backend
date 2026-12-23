@@ -187,19 +187,26 @@ export async function applicationTimeline(db: Db, applicationId: string) {
 }
 
 export async function withdraw(db: Db, candidateId: string, applicationId: string) {
-  const [a] = await db.select().from(jobApplications).where(eq(jobApplications.id, applicationId));
-  if (!a || a.candidateId !== candidateId) throw AppError.notFound('Candidature introuvable.');
-  if (['hired', 'rejected', 'withdrawn'].includes(a.status)) throw AppError.conflict('INVALID_STATUS', 'Cette candidature ne peut plus être retirée.');
-  await changeStatus(db, a, 'withdrawn', candidateId);
+  // Verrou : le retrait aboutit même si le recruteur ouvre ou déplace la candidature au même moment
+  await db.transaction(async (tx) => {
+    const [a] = await tx.select().from(jobApplications).where(eq(jobApplications.id, applicationId)).for('update');
+    if (!a || a.candidateId !== candidateId) throw AppError.notFound('Candidature introuvable.');
+    if (['hired', 'rejected', 'withdrawn'].includes(a.status)) throw AppError.conflict('INVALID_STATUS', 'Cette candidature ne peut plus être retirée.');
+    await changeStatus(tx, a, 'withdrawn', candidateId);
+  });
 }
 
-async function changeStatus(db: DbOrTx, a: typeof jobApplications.$inferSelect, to: AppStatus, actorId: string, note?: string) {
-  await db
+/** Change l'étape seulement si la candidature est encore à celle qui a été lue ; sinon rien n'est écrit et renvoie `false`. */
+async function changeStatus(db: DbOrTx, a: typeof jobApplications.$inferSelect, to: AppStatus, actorId: string, note?: string): Promise<boolean> {
+  const changed = await db
     .update(jobApplications)
     .set({ status: to, statusChangedAt: new Date(), ...(note !== undefined ? { recruiterNote: note } : {}) })
-    .where(eq(jobApplications.id, a.id));
+    .where(and(eq(jobApplications.id, a.id), eq(jobApplications.status, a.status)))
+    .returning({ id: jobApplications.id });
+  if (!changed.length) return false;
   // Simple mise à jour de la note : pas de nouvelle étape dans l'historique
   if (a.status !== to) await db.insert(jobApplicationEvents).values({ applicationId: a.id, actorId, fromStatus: a.status, toStatus: to });
+  return true;
 }
 
 // ------------------------------------------------------------------ Côté recruteur
@@ -237,7 +244,9 @@ export async function jobApplicationsFor(db: Db, listing: Listing, userId: strin
     .from(jobApplications)
     .where(eq(jobApplications.listingId, listing.id))
     .groupBy(jobApplications.status);
-  return { items: rows, counts: Object.fromEntries(counts.map((c) => [c.status, c.n])) };
+  // Candidature retirée : le recruteur garde la trace (nom, date), plus rien du profil
+  const items = rows.map((r) => (r.status === 'withdrawn' ? { ...r, headline: null, experienceLevel: null, city: null } : r));
+  return { items, counts: Object.fromEntries(counts.map((c) => [c.status, c.n])) };
 }
 
 async function loadApplicationForRecruiter(db: Db, applicationId: string, userId: string) {
@@ -250,21 +259,25 @@ async function loadApplicationForRecruiter(db: Db, applicationId: string, userId
 
 /** Détail d'une candidature pour le recruteur. La première ouverture la marque « vue ». */
 export async function applicationForRecruiter(db: Db, applicationId: string, userId: string) {
-  const { a, listing } = await loadApplicationForRecruiter(db, applicationId, userId);
-  if (a.status === 'submitted') await changeStatus(db, a, 'viewed', userId);
+  const { a: read, listing } = await loadApplicationForRecruiter(db, applicationId, userId);
+  if (read.status === 'submitted') await changeStatus(db, read, 'viewed', userId);
+  // Relue après l'écriture : le candidat a pu la retirer entre-temps
+  const [a] = await db.select().from(jobApplications).where(eq(jobApplications.id, read.id));
+  if (!a) throw AppError.notFound('Candidature introuvable.');
+  const withdrawn = a.status === 'withdrawn';
   const candidate = await getUser(db, a.candidateId);
-  const profile = await getProfile(db, a.candidateId);
+  const profile = withdrawn ? null : await getProfile(db, a.candidateId);
   return {
     id: a.id,
-    status: a.status === 'submitted' ? 'viewed' : a.status,
+    status: a.status,
     createdAt: a.createdAt,
-    coverLetter: a.coverLetter,
+    coverLetter: withdrawn ? null : a.coverLetter,
     recruiterNote: a.recruiterNote,
     job: { id: listing.id, title: listing.title, slug: listing.slug },
-    // Postuler vaut consentement : le recruteur voit les coordonnées et le profil complet du candidat
-    candidate: { id: candidate.id, firstName: candidate.firstName, lastName: candidate.lastName, email: candidate.email, phone: candidate.phone },
+    // Postuler vaut consentement : le recruteur voit les coordonnées et le profil complet du candidat. Retirer sa candidature y met fin.
+    candidate: { id: candidate.id, firstName: candidate.firstName, lastName: candidate.lastName, email: withdrawn ? null : candidate.email, phone: withdrawn ? null : candidate.phone },
     profile: profile && profile.visibility !== 'hidden' ? fullProfile(profile) : null,
-    cv: await cvMeta(db, a.cvDocumentId),
+    cv: withdrawn ? null : await cvMeta(db, a.cvDocumentId),
     timeline: await applicationTimeline(db, a.id),
   };
 }
@@ -277,7 +290,11 @@ export async function setApplicationStatus(db: Db, applicationId: string, userId
   await refreshContentCache(db);
   const statusLabel = listLabels('statut.candidature', APPLICATION_STATUSES)[to];
   await db.transaction(async (tx) => {
-    await changeStatus(tx, a, to, userId, note);
+    if (!(await changeStatus(tx, a, to, userId, note))) {
+      const [now] = await tx.select({ status: jobApplications.status }).from(jobApplications).where(eq(jobApplications.id, a.id));
+      if (now?.status === 'withdrawn') throw AppError.conflict('WITHDRAWN', 'Le candidat a retiré sa candidature.');
+      throw AppError.conflict('STATUS_CHANGED', 'Cette candidature vient de changer d’étape : rechargez la page.');
+    }
     await audit(tx, { actorId: userId, action: 'career.application_status', targetType: 'job_application', targetId: a.id, meta: { from: a.status, to } });
     if (to !== a.status && to !== 'viewed') {
       await notify(tx, { userId: a.candidateId, type: 'career.application_status', title: (await notifText(tx, 'emploi_statut', { statut: statusLabel })).title, body: listing.title, link: '/espace/career/candidatures' });
@@ -299,6 +316,7 @@ export async function setApplicationStatus(db: Db, applicationId: string, userId
 
 export async function applicationCvLink(db: Db, applicationId: string, userId: string) {
   const { a } = await loadApplicationForRecruiter(db, applicationId, userId);
+  if (a.status === 'withdrawn') throw AppError.conflict('WITHDRAWN', 'Le candidat a retiré sa candidature.');
   return signedLink(a.cvDocumentId, userId);
 }
 

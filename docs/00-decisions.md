@@ -940,6 +940,9 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   vérification, comme un texte modifié, sauf structure approuvée ; supprimer ou réordonner reste libre. Le site est
   revalidé dans tous les cas. L'équipe Wisal n'est pas concernée. Revente de matériel : une photo ajoutée **ou supprimée**
   renvoie en vérification et retire le badge « Vérifié par Wisal ». La réponse d'envoi indique le nouveau `status`.
+- **Candidature retirée** : le retrait met fin à l'accès du recruteur (coordonnées, lettre, profil, CV ; lien du CV refusé
+  en 409 `WITHDRAWN`). Il garde le nom, la date et sa note. Un retrait est définitif : une étape n'est écrite que si la
+  candidature est encore à celle qui a été lue. Le fichier du CV reste stocké jusqu'à la purge (effacement immédiat : à décider).
 
 ## Liens et ressources du projet
 

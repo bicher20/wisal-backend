@@ -12,7 +12,7 @@
    - Salaire masquable (`details.salaryVisible`), niveau d'expérience et temps de travail filtrables.
 2. **Publication** réservée aux structures qui recrutent : praticien/cabinet, laboratoire, fournisseur, organisme de formation (+ équipe Wisal).
 3. **Candidature** sur la plateforme uniquement (pas d'email direct) avec CV obligatoire : celui du profil ou un fichier joint (antivirus, 25 Mo). Une candidature par offre. Le CV joint est figé.
-4. **Pipeline recruteur** : envoyée → vue (automatique à l'ouverture) → présélectionnée → entretien → proposition → recrutée / non retenue ; le candidat peut retirer sa candidature. Le candidat reçoit un email aux étapes importantes (pas pour « vue »). Note privée du recruteur jamais montrée au candidat.
+4. **Pipeline recruteur** : envoyée → vue (automatique à l'ouverture) → présélectionnée → entretien → proposition → recrutée / non retenue ; le candidat peut retirer sa candidature : le recruteur n'a alors plus accès à ses coordonnées, à sa lettre, à son profil ni à son CV. Le candidat reçoit un email aux étapes importantes (pas pour « vue »). Note privée du recruteur jamais montrée au candidat.
 5. **Confidentialité du profil candidat** — 3 niveaux, **défaut le plus protecteur** :
    - `applications_only` (défaut) : visible seulement par les recruteurs auxquels il postule ;
    - `searchable` (opt-in) : présent dans la CVthèque, **anonyme** (ni nom, ni email, ni téléphone, ni employeurs) jusqu'au déblocage ;
