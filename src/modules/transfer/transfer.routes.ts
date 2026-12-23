@@ -191,9 +191,10 @@ transferRouter.get('/my-listings/:id/access-requests', requireAuth, validate({ p
 transferRouter.post(
   '/my-listings/:id/access-requests/:requestId',
   requireAuth,
-  validate({ params: z.object({ id: z.uuid(), requestId: z.uuid() }), body: z.strictObject({ decision: z.enum(['approve', 'decline']) }) }),
+  validate({ params: z.object({ id: z.uuid(), requestId: z.uuid() }), body: z.strictObject({ decision: z.enum(['approve', 'decline', 'revoke']) }) }),
   async (req, res) => {
     const l = await loadEditable(String(req.params.id), req.auth!.userId);
+    if (req.body.decision === 'revoke') return void res.json(await svc.revokeAccess(db, String(req.params.requestId), req.auth!.userId, l.id));
     // Jamais la ligne entière : elle contient l'adresse IP et le navigateur du repreneur (preuve de l'engagement)
     const r = await svc.sellerDecide(db, l, String(req.params.requestId), req.body.decision, req.auth!.userId);
     res.json({ id: r.id, status: r.status });
@@ -224,6 +225,7 @@ adminTransferRouter.get('/access-requests', validate({ query: z.object({ status:
   res.json({ items: await svc.listRequests(db, { status: q.status }) });
 });
 
-adminTransferRouter.post('/access-requests/:id', validate({ params: idParams, body: z.strictObject({ decision: z.enum(['prequalify', 'decline']) }) }), async (req, res) => {
+adminTransferRouter.post('/access-requests/:id', validate({ params: idParams, body: z.strictObject({ decision: z.enum(['prequalify', 'decline', 'revoke']) }) }), async (req, res) => {
+  if (req.body.decision === 'revoke') return void res.json(await svc.revokeAccess(db, String(req.params.id), req.auth!.userId));
   res.json(await svc.staffReview(db, String(req.params.id), req.body.decision, req.auth!.userId));
 });

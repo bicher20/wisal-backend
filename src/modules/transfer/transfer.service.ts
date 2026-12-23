@@ -99,6 +99,24 @@ export async function sellerDecide(db: Db, listing: Listing, requestId: string, 
   });
 }
 
+/**
+ * Fermeture d'un accès déjà ouvert, par le cédant ou l'équipe Wisal : la demande passe à « refusée » et le droit de lecture
+ * est retiré. Possible quel que soit le statut de l'annonce (cession retirée, discussions rompues).
+ */
+export async function revokeAccess(db: Db, requestId: string, actorId: string, listingId?: string) {
+  return db.transaction(async (tx) => {
+    const [req] = await tx.select().from(accessRequests).where(and(eq(accessRequests.id, requestId), listingId ? eq(accessRequests.listingId, listingId) : undefined)).for('update');
+    if (!req) throw AppError.notFound('Demande introuvable.');
+    if (req.status !== 'approved') throw AppError.conflict('NOT_APPROVED', 'Seul un accès ouvert peut être fermé.');
+    const l = await getListingOr404(tx, req.listingId);
+    await tx.update(accessRequests).set({ status: 'declined', decidedById: actorId, decidedAt: new Date() }).where(eq(accessRequests.id, req.id));
+    await enqueueTuples(tx, { deletes: [{ user: userRef(req.buyerId), relation: 'viewer', object: roomRef(l.id) }] });
+    await notify(tx, { userId: req.buyerId, type: 'transfer.access_revoked', title: (await notifText(tx, 'cession_dossier_ferme')).title, body: l.title });
+    await audit(tx, { actorId, action: 'transfer.access_revoked', targetType: 'access_request', targetId: req.id, meta: { listingId: l.id, buyerId: req.buyerId } });
+    return { id: req.id, status: 'declined' as const };
+  });
+}
+
 /** Accès en lecture à la data room : propriétaire, éditeurs autorisés, ou repreneur approuvé. */
 export async function assertRoomAccess(db: Db, listing: Listing, userId: string): Promise<'editor' | 'viewer'> {
   if (listing.ownerId === userId || (await check(userId, 'can_edit', `listing:${listing.id}`))) return 'editor';
@@ -107,6 +125,8 @@ export async function assertRoomAccess(db: Db, listing: Listing, userId: string)
     .from(accessRequests)
     .where(and(eq(accessRequests.listingId, listing.id), eq(accessRequests.buyerId, userId)));
   if (req?.status === 'approved') return 'viewer';
+  // Demande refusée ou accès fermé : refus immédiat, sans attendre le retrait du droit par la file (outbox)
+  if (req) throw AppError.forbidden('Accès au dossier réservé aux repreneurs approuvés.');
   if (await check(userId, 'can_view', roomRef(listing.id))) return 'viewer';
   throw AppError.forbidden('Accès au dossier réservé aux repreneurs approuvés.');
 }

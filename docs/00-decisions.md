@@ -960,6 +960,9 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   depuis, 409 `LISTING_CHANGED` et l'annonce reste en attente. Champ facultatif tant que l'ancien admin est en service.
 - **Demandes d'accès au dossier** : le cédant ne voit plus une demande écartée par l'équipe avant pré-qualification (lue dans le
   journal d'audit, faute de colonne dédiée) ; la réponse à sa décision ne contient plus que `id` et `status`.
+- **Révocation de l'accès au dossier** : le cédant et l'équipe Wisal peuvent fermer un accès ouvert (`decision: 'revoke'` sur les
+  deux routes de décision), même annonce retirée. La demande passe à « refusée », le droit est retiré, le repreneur est
+  prévenu, l'action est au journal. Un lien déjà émis reste valable jusqu'à 5 minutes. Fermeture automatique au retrait de l'annonce : à décider.
 
 ## Liens et ressources du projet
 

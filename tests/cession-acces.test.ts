@@ -74,3 +74,43 @@ describe('demandes d’accès vues par le cédant (A01-15, A01-17)', () => {
     expect(await seen()).toEqual([1, 1]);
   });
 });
+
+describe('révocation de l’accès au dossier (A15-3)', () => {
+  it.each(['cédant', 'équipe'] as const)('par le %s : liste et nouveau lien refusés tout de suite, journal et notification', async (who) => {
+    const { seller, buyer, l, id, staff, decide } = await room();
+    const [doc] = await db.insert(documents).values({ contextType: 'data_room', contextId: l.id, storageKey: 'x', filename: 'bilan.pdf', mime: 'application/pdf', sizeBytes: 1, sha256: 'x', uploadedById: seller.id }).returning();
+    // Rien à révoquer tant que l'accès n'est pas ouvert
+    expect((await staff('revoke')).status).toBe(409);
+    await staff('prequalify').expect(200);
+    expect((await decide('revoke')).status).toBe(409);
+    await decide('approve').expect(200);
+    await flushOutbox();
+    const list = () => buyer.get(`/api/transfer/listings/${l.id}/documents`);
+    const link = () => buyer.get(`/api/transfer/documents/${doc!.id}/link`);
+    expect([(await list()).status, (await link()).status]).toEqual([200, 200]);
+    // Annonce retirée : le cédant peut encore fermer le dossier
+    await db.update(listings).set({ status: 'archived' }).where(eq(listings.id, l.id));
+
+    const res = who === 'cédant' ? await decide('revoke') : await staff('revoke');
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('declined');
+    // Avant même le retrait du droit OpenFGA (file d'attente), puis après
+    expect([(await list()).status, (await link()).status]).toEqual([403, 403]);
+    await flushOutbox();
+    expect([(await list()).status, (await link()).status]).toEqual([403, 403]);
+    const { check } = await import('../src/modules/authz/authz.service.js');
+    expect(await check(buyer.id, 'can_view', `data_room:${l.id}`)).toBe(false);
+    expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'transfer.access_revoked'))).toMatchObject([{ targetId: id }]);
+    expect((await buyer.get('/api/notifications')).body.items.map((n: { type: string }) => n.type)).toContain('transfer.access_revoked');
+    expect((await buyer.get('/api/transfer/my-requests')).body.items[0].status).toBe('declined');
+    expect((await seller.get('/api/transfer/my-access-requests')).body.items).toHaveLength(1);
+  });
+
+  it('un tiers ne révoque pas', async () => {
+    const { buyer, l, id, staff, decide } = await room();
+    await staff('prequalify');
+    await decide('approve').expect(200);
+    expect((await buyer.post(`/api/transfer/my-listings/${l.id}/access-requests/${id}`, { decision: 'revoke' })).status).toBe(403);
+    expect((await buyer.post(`/api/admin/transfer/access-requests/${id}`, { decision: 'revoke' })).status).toBe(403);
+  });
+});

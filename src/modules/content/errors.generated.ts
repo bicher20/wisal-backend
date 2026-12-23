@@ -461,6 +461,7 @@ export const ERROR_MESSAGES: GeneratedError[] = [
   {"key":"erreur.6df20831e7","codes":["OWN_LISTING"],"message":"Il s’agit de votre propre annonce.","vars":[],"modules":["transfer"]},
   {"key":"erreur.81fbf64025","codes":["NDA_OUTDATED"],"message":"L’engagement de confidentialité a été mis à jour : relisez-le avant d’accepter.","vars":[],"modules":["transfer"]},
   {"key":"erreur.c8684f38df","codes":["FORBIDDEN"],"message":"Réservé aux praticiens (cession) et aux repreneurs (recherche).","vars":[],"modules":["transfer"]},
+  {"key":"erreur.0077b361d9","codes":["NOT_APPROVED"],"message":"Seul un accès ouvert peut être fermé.","vars":[],"modules":["transfer"]},
   {"key":"erreur.11a9a48251","codes":["ALREADY_REQUESTED"],"message":"Vous avez déjà demandé l’accès à ce dossier.","vars":[],"modules":["transfer"]},
   {"key":"erreur.1024ef286f","codes":["UNSUPPORTED_FILE"],"message":"Format non accepté : JPEG, PNG, WebP ou AVIF uniquement.","vars":[],"modules":["uploads"]},
   {"key":"erreur.626c93b9cd","codes":["INVALID_IMAGE"],"message":"Image illisible ou corrompue.","vars":[],"modules":["uploads"]},
