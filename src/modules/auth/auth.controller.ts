@@ -106,13 +106,14 @@ export async function mfaEnable(req: Request, res: Response) {
 
 export async function refresh(req: Request, res: Response) {
   const token = req.cookies?.[REFRESH_COOKIE];
-  if (typeof token !== 'string' || !token) throw AppError.unauthorized('Session expirée. Reconnectez-vous.');
   try {
+    if (typeof token !== 'string' || !token) throw AppError.unauthorized('Session expirée. Reconnectez-vous.');
     const tokens = await rotateSession(db, token, ctx(req));
     setAuthCookies(res, tokens.accessToken, tokens.refreshToken);
     res.json({ ok: true });
   } catch (err) {
-    clearAuthCookies(res);
+    // Session finie : cookies effacés, le visiteur continue sans jeton expiré. Panne : gardés, la session est peut-être bonne
+    if (err instanceof AppError && err.status === 401) clearAuthCookies(res);
     throw err;
   }
 }

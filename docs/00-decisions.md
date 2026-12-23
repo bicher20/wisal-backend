@@ -932,6 +932,12 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   `JWT_SECRET` (HMAC-SHA-256) ; rien de plus n'est conservé en base. Au-delà, ou si le remplaçant a servi : vol probable,
   toute la connexion est révoquée, comme avant. Trace `auth.refresh_replayed`. Se déconnecter, ou fermer une session de la
   liste, révoque la connexion entière (session en cours et remplaçantes) : aucun délai de grâce après une révocation.
+- **Jeton d'accès expiré** (S-2). Le cookie `wisal_at` dure 30 jours, comme celui de renouvellement ; le jeton qu'il contient garde ses
+  15 minutes. Une route ouverte à tous qui reçoit un jeton bien signé mais expiré répond **401 `TOKEN_EXPIRED`** au lieu de
+  servir un client connecté comme un visiteur (panier vide, commande sans compte). Jeton absent, illisible ou session
+  révoquée : visiteur. Un renouvellement refusé (401) efface les cookies, même sans jeton de renouvellement ; une panne ne
+  les efface plus. **À mettre en ligne avec ou après le site** qui sait renouveler puis recommencer (lot F1). Le tableau des
+  cookies de la politique de confidentialité indique encore 15 minutes pour `wisal_at` : à corriger (contenu juridique).
 
 ## Liens et ressources du projet
 

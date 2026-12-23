@@ -18,7 +18,8 @@ const base: CookieOptions = {
 };
 
 export function setAuthCookies(res: Response, accessToken: string, refreshToken: string): void {
-  res.cookie(ACCESS_COOKIE, accessToken, { ...base, httpOnly: true, path: '/', maxAge: ACCESS_TTL_SEC * 1000 });
+  // Le cookie vit plus longtemps que le jeton (15 min) : l'API voit un jeton expiré et répond « à renouveler », au lieu de prendre un client pour un visiteur
+  res.cookie(ACCESS_COOKIE, accessToken, { ...base, httpOnly: true, path: '/', maxAge: REFRESH_TTL_SEC * 1000 });
   // Le jeton de renouvellement n'est envoyé qu'aux routes d'authentification
   res.cookie(REFRESH_COOKIE, refreshToken, { ...base, httpOnly: true, path: '/api/auth', maxAge: REFRESH_TTL_SEC * 1000 });
 }
