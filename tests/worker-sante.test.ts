@@ -97,6 +97,21 @@ describe('santé du worker : progression réelle (A09-4)', () => {
     expect(b.suivi.evaluer({ visuels: 4 }).etat).toBe('ok');
   });
 
+  it('tâche `leads` plus longue que prévu : signalée, sans relance tant que la file avance ; tous les emplacements bloqués : bloqué (E4)', async () => {
+    const b = banc();
+    const fins = [b.lancerTache('leads', 'db-vacuum')];
+    b.avancer(3 * 60 * MIN);
+    b.vivant();
+    expect(b.suivi.evaluer({}).etat).toBe('ok');
+    expect(b.suivi.tropLongues()).toEqual(['leads : tâche « db-vacuum » en cours depuis 180 min']);
+    fins.push(b.lancerTache('leads', 'search-alerts'));
+    b.avancer(61 * MIN);
+    b.suivi.passeOutbox();
+    expect(b.suivi.evaluer({})).toEqual({ etat: 'bloque', raisons: ['leads : tâche « db-vacuum » en cours depuis 241 min', 'leads : tâche « search-alerts » en cours depuis 61 min'] });
+    for (const f of fins) await f();
+    expect(b.suivi.tropLongues()).toEqual([]);
+  });
+
   it('tous les emplacements `leads` occupés : le battement attend, le worker reste sain', async () => {
     const b = banc();
     b.vivant();
@@ -215,6 +230,24 @@ describe('témoin : fichier et état publié', () => {
     m.avancer(20 * MIN);
     await m.temoin.passer();
     expect(m.relances).toEqual([]);
+  });
+
+  it('retour de la base après une longue panne : quinze minutes pour repartir, pas de relance immédiate (E2)', async () => {
+    let base = false;
+    const m = monter({ dependances: async () => base });
+    m.vivant();
+    m.avancer(4 * MIN);
+    for (let i = 0; i < 20; i++) {
+      m.avancer(MIN);
+      expect(await m.temoin.passer()).toBe('bloque');
+    }
+    base = true;
+    m.avancer(2000);
+    await m.temoin.passer();
+    expect(m.relances).toEqual([]);
+    m.avancer(15 * MIN); // toujours bloqué alors que tout répond : là, relance
+    await m.temoin.passer();
+    expect(m.relances).toHaveLength(1);
   });
 });
 

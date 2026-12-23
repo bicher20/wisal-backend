@@ -7,7 +7,8 @@
  * - outbox : fin d'une passe dont les transactions ont abouti, même avec des messages en échec ;
  * - file `leads` : tâche « battement » planifiée chaque minute et exécutée par le consommateur ;
  * - autres files : si des tâches attendent, l'une d'elles a commencé ou fini récemment. Une file vide est saine ;
- * - une tâche longue est un travail en cours, pas un blocage, jusqu'à la durée maximale de sa file.
+ * - une tâche longue est un travail en cours. Au-delà de la durée maximale de sa file, elle est signalée au journal ; elle ne
+ *   compte comme un blocage que si tous les emplacements sont dans ce cas : relancer couperait la tâche et la reprendrait.
  */
 import { rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -77,14 +78,24 @@ export class SuiviWorker {
     return [...this.files.values()].flatMap((s) => [...s.actives.values()].map((t) => `${s.f.nom}:${t.nom}`));
   }
 
+  private longues(s: Suivi): string[] {
+    const t = this.horloge();
+    return [...s.actives.values()].filter((a) => t - a.depuis > s.f.tacheMaxMs).map((a) => `${s.f.nom} : tâche « ${a.nom} » en cours depuis ${Math.round((t - a.depuis) / MIN)} min`);
+  }
+
+  /** Tâches au-delà de la durée prévue pour leur file. */
+  tropLongues(): string[] {
+    return [...this.files.values()].flatMap((s) => this.longues(s));
+  }
+
   /** `enAttente` : nombre de tâches prêtes par file, lu dans Redis à l'instant. */
   evaluer(enAttente: Record<string, number>): Evaluation {
     const t = this.horloge();
     const raisons: string[] = [];
     if (t - (this.outboxA ?? this.debutA) > SEUIL_OUTBOX_MS) raisons.push('outbox : aucune passe terminée');
     for (const s of this.files.values()) {
-      const trop = [...s.actives.values()].filter((a) => t - a.depuis > s.f.tacheMaxMs);
-      for (const a of trop) raisons.push(`${s.f.nom} : tâche « ${a.nom} » en cours depuis ${Math.round((t - a.depuis) / MIN)} min`);
+      const longues = this.longues(s);
+      if (longues.length >= s.f.concurrence) raisons.push(...longues);
       const occupee = s.actives.size >= s.f.concurrence;
       if (s.f.battement) {
         if (!occupee && t - (this.battementA ?? this.debutA) > s.f.seuilMs) raisons.push(`${s.f.nom} : battement non exécuté`);
@@ -126,6 +137,7 @@ export class TemoinWorker {
   private dernier: EtatWorker | null = null;
   private bloqueDepuis: number | null = null;
   private arrete = false;
+  private longues = 0;
   /** Fin de la passe en cours : les passes et l'arrêt attendent leur tour. */
   private enCours: Promise<unknown> = Promise.resolve();
   private readonly fichier: string;
@@ -169,10 +181,14 @@ export class TemoinWorker {
     if (e.etat === 'ok') await (this.o.ecrire ?? ((f) => writeFile(f, new Date().toISOString())))(this.fichier).catch((err: unknown) => logger.error({ err }, 'Témoin du worker non écrit'));
     else if (e.etat !== 'dependance') await this.effacer();
     await this.annoncer(e.etat, e.raisons);
-    if (e.etat !== 'bloque') this.bloqueDepuis = null;
+    const longues = this.o.suivi.tropLongues();
+    if (longues.length > this.longues) logger.error({ longues }, 'Tâche plus longue que prévu');
+    this.longues = longues.length;
+    // Base ou Redis en panne : le blocage vient d'elles. Le délai repart de zéro à leur retour
+    if (e.etat !== 'bloque' || !(await this.o.dependances())) this.bloqueDepuis = null;
     else {
       this.bloqueDepuis ??= this.horloge();
-      if (this.horloge() - this.bloqueDepuis >= (this.o.relanceMs ?? RELANCE_MS) && (await this.o.dependances())) this.o.relancer(e.raisons);
+      if (this.horloge() - this.bloqueDepuis >= (this.o.relanceMs ?? RELANCE_MS)) this.o.relancer(e.raisons);
     }
     return e.etat;
   }
