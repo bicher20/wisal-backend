@@ -91,13 +91,19 @@ async function routeAssignee(tx: DbOrTx, rubric: Rubric, city?: string): Promise
 }
 
 /** Compte de l'équipe désactivé : ses demandes ouvertes reviennent « à attribuer » (reprises par l'automatisation lead_routing). */
-export async function releaseLeads(tx: DbOrTx, userId: string, actorId: string): Promise<number> {
+export async function releaseLeads(tx: DbOrTx, userId: string, actorId: string, reason: 'account_disabled' | 'access_removed' = 'account_disabled'): Promise<number> {
   const released = await tx.update(leads).set({ assigneeId: null }).where(and(eq(leads.assigneeId, userId), isNull(leads.closedAt))).returning({ id: leads.id });
   if (!released.length) return 0;
-  await tx.insert(leadEvents).values(released.map((l) => ({ leadId: l.id, type: 'assigned' as const, actorId, meta: { from: userId, to: null, reason: 'account_disabled' } })));
+  await tx.insert(leadEvents).values(released.map((l) => ({ leadId: l.id, type: 'assigned' as const, actorId, meta: { from: userId, to: null, reason } })));
   // OpenFGA refuse plus de 100 droits par écriture
   for (let i = 0; i < released.length; i += 100) await enqueueTuples(tx, { deletes: released.slice(i, i + 100).map((l) => ({ user: userRef(userId), relation: 'assignee', object: leadRef(l.id) })) });
   return released.length;
+}
+
+/** Accès modifiés : ceux de `ids` qui ne peuvent plus recevoir de demande (ni accès direct, ni rôle) rendent leurs demandes ouvertes. */
+export async function releaseLostSales(tx: DbOrTx, ids: string[], actorId: string): Promise<void> {
+  const valid = await activeSales(tx, ids);
+  for (const id of ids) if (!valid.has(id)) await releaseLeads(tx, id, actorId, 'access_removed');
 }
 
 /** Coordonnées d'un visiteur sans compte. */
