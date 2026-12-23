@@ -419,8 +419,10 @@ export async function searchCandidates(
 export async function candidateForRecruiter(db: Db, recruiterId: string, candidateId: string) {
   await assertRecruiter(db, recruiterId);
   const p = await getProfile(db, candidateId);
-  if (!p || p.visibility === 'hidden') throw AppError.notFound('Profil introuvable.');
+  if (!p) throw AppError.notFound('Profil introuvable.');
+  // Un déblocage est conservé même si le candidat se masque ensuite (décision du 23/12/2026) ; supprimer son compte y met fin
   const unlocked = await isUnlocked(db, recruiterId, candidateId);
+  if (p.visibility === 'hidden' && !unlocked) throw AppError.notFound('Profil introuvable.');
   const applicant = !unlocked && (await isApplicantOf(db, candidateId, recruiterId));
   if (!unlocked && !applicant) {
     if (p.visibility !== 'searchable') throw AppError.notFound('Profil introuvable.');

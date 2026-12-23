@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/db/client.js';
-import { candidateProfiles, documents, jobApplicationEvents, jobApplications } from '../src/db/schema.js';
+import { candidateProfiles, cvUnlocks, documents, jobApplicationEvents, jobApplications } from '../src/db/schema.js';
 import { CONTENT_INDEX } from '../src/modules/content/content.registry.js';
 import { account, makeListing } from './annonces.helpers.js';
 import { agent, resetDb } from './helpers.js';
@@ -100,5 +100,30 @@ describe('texte « Candidatures seulement » (A03-11)', () => {
   it('dit que les recruteurs qui ont déjà débloqué le profil le voient encore', () => {
     const d = CONTENT_INDEX.get('espace.emploi.seuls_les_recruteurs_a_qui_vous_postulez');
     expect(JSON.stringify(d)).toContain('ou qui ont déjà débloqué votre profil');
+  });
+});
+
+describe('profil déjà débloqué (A03-11)', () => {
+  it('reste lisible si le candidat se masque ; jamais pour un autre recruteur ; coupé par la suppression du compte', async () => {
+    const recruiter = await account('cabinet@example.ma');
+    const other = await account('autre@example.ma');
+    const cand = await account('candidate@example.ma', { accountType: 'candidate', organizationName: undefined });
+    await db.insert(candidateProfiles).values({ userId: cand.id, headline: 'Assistante', profession: 'dental_assistant', experienceLevel: 'junior', city: 'Fès', visibility: 'searchable' });
+    await db.insert(cvUnlocks).values({ recruiterId: recruiter.id, candidateId: cand.id, creditsSpent: 1 });
+    const view = async (a: typeof recruiter) => { const r = await a.get(`/api/career/candidates/${cand.id}`); return [r.status, r.body.access]; };
+    for (const visibility of ['applications_only', 'hidden'] as const) {
+      await db.update(candidateProfiles).set({ visibility });
+      expect(await view(recruiter)).toEqual([200, 'unlocked']);
+      expect((await view(other))[0]).toBe(404);
+    }
+    const { deleteAccount } = await import('../src/modules/account/account.service.js');
+    await deleteAccount(db, cand.id, cand.user.password);
+    expect((await view(recruiter))[0]).toBe(404);
+    expect((await recruiter.get(`/api/career/candidates/${cand.id}/cv-link`)).status).toBe(404);
+  });
+
+  it('le texte « Masqué » le dit au candidat', () => {
+    const text = JSON.stringify(CONTENT_INDEX.get('espace.emploi.votre_profil_n_est_visible_par_personne'));
+    expect(text).toContain('Les recruteurs qui l’ont déjà débloqué le voient encore, sauf si vous supprimez votre compte.');
   });
 });
