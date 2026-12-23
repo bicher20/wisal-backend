@@ -945,6 +945,11 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   simulation par défaut puis `--appliquer`, à lancer une fois après la mise en ligne.
 - **Équipe de recrutement** (A03-10). L'API est complète (membres : `/api/account/organizations/:id/members`, recruteurs :
   `/api/career/organizations/:id/recruiters`) et couverte par les tests, retrait compris. L'écran « Équipe » du site reste à faire.
+- **Centre de notifications de l'équipe** (A07-5). Chacun ne lit que les catégories que son rôle permet : demandes, rappels en retard et
+  messages (`can_manage_leads`), modération (`can_moderate`), remboursements (`can_manage_orders`) ; résumés, quotas, sauvegardes et
+  alertes techniques pour tous. Vaut pour la liste, le filtre, le compteur et « tout lu ». Une catégorie ajoutée sans être
+  classée n'est lue que par les super admins. Le journal des envois ne renvoie plus le contenu des e-mails, et masque
+  l'objet d'une catégorie que le rôle ne peut pas lire. `docs/securite.md` fait foi ; `notifications-admin.md` est aligné.
 
 ## Liens et ressources du projet
 
