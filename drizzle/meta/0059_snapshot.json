@@ -1,5 +1,5 @@
 {
-  "id": "fcb173bc-6b09-430d-9a92-245097fdf58c",
+  "id": "529fb662-87f9-4ace-949e-4cb7f98d6abb",
   "prevId": "4770aee1-7127-4481-be6d-512f38364e07",
   "version": "7",
   "dialect": "postgresql",
@@ -14116,7 +14116,8 @@
         "referral_referee",
         "purchase",
         "admin_adjustment",
-        "spend"
+        "spend",
+        "refund"
       ]
     },
     "public.lead_event_type": {
@@ -14372,7 +14373,8 @@
         "weekly_report",
         "backup_alert",
         "moderation_queue",
-        "system_alert"
+        "system_alert",
+        "payment_refund"
       ]
     },
     "public.application_status": {

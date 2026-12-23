@@ -959,7 +959,12 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Résumé quotidien** (A06-14) : journée du Maroc, changement d'heure compris.
 - **Tests** : la préparation n'efface qu'une base locale dont le nom contient « test » entre séparateurs (A14-7) ;
   `tests/worker-fumee.test.ts` lance le vrai worker (A14-2).
-- **Migration 0059** : cinq colonnes de suivi sur `outbox`, valeur `system_alert` des catégories de l'équipe. Additive.
+- **« À la une » : débit seulement si l'annonce peut être mise en avant** (C-2). En ligne ou en vérification, et non échue, contrôlé
+  sous verrou au rappel de la banque. Sinon rien n'est débité et la commande est close.
+- **Trois modèles d'e-mail** (C-3) : `academy_registration_cancelled`, `academy_session_changed`, `refund_review`. Pas encore envoyés :
+  l'appel depuis Academy et les paiements suit la fusion du lot B2.
+- **Migration 0059** : cinq colonnes de suivi sur `outbox`, valeurs `system_alert` et `payment_refund` des catégories de
+  l'équipe, valeur `refund` des motifs de crédits (C-4 ; ces deux dernières ne sont pas encore utilisées). Additive.
 
 ## Liens et ressources du projet
 

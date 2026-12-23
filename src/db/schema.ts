@@ -227,6 +227,7 @@ export const creditReason = pgEnum('credit_reason', [
   'purchase',
   'admin_adjustment',
   'spend',
+  'refund',
 ]);
 
 /** Grand livre des crédits : le solde est la somme des montants. Jamais de mise à jour, seulement des ajouts. */
