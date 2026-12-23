@@ -8,6 +8,7 @@ import {
   academySessions,
   candidateProfiles,
   creditTransactions,
+  documents,
   emailDeliveries,
   jobApplications,
   labProfiles,
@@ -36,9 +37,10 @@ import { getBalance } from '../credits/credits.service.js';
 import { publicLeadData } from '../leads/leads.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { setRegistrationStatus } from '../academy/academy.service.js';
-import { myUnlocks, removeProfileCv, withdraw } from '../career/career.service.js';
+import { myUnlocks, withdraw } from '../career/career.service.js';
 import { detachMember } from '../organizations/organizations.members.js';
 import { closeAllAccess } from '../transfer/transfer.access.js';
+import { releaseDocumentFiles, supprimerDocuments } from '../documents/documents.service.js';
 
 export async function updateProfile(db: Db, userId: string, data: { firstName?: string; lastName?: string; phone?: string }) {
   const [u] = await db.update(users).set(data).where(eq(users.id, userId)).returning();
@@ -328,8 +330,6 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
     const others = await db.select({ n: sql<number>`count(*)::int` }).from(memberships).where(and(inArray(memberships.organizationId, owned.map((o) => o.orgId)), ne(memberships.userId, userId)));
     if ((others[0]?.n ?? 0) > 0) throw AppError.conflict('TRANSFER_OWNERSHIP', 'Transférez d’abord la propriété de vos structures aux autres membres.');
   }
-  // CV du profil candidat (fichier privé) : supprimé, sauf s'il est joint à une candidature déjà envoyée (gardée par le recruteur)
-  await removeProfileCv(db, userId);
   const removed = await db.transaction(async (tx) => {
     await tx
       .update(users)
@@ -367,7 +367,13 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
     // Cessions : plus aucun repreneur n'ouvre le dossier d'un compte supprimé
     for (const l of archived) await closeAllAccess(tx, l, actorId);
     // Profil candidat (CVthèque), alertes et inscription à la newsletter : effacés (loi 09-08, minimisation)
-    await tx.delete(candidateProfiles).where(eq(candidateProfiles.userId, userId));
+    const [profile] = await tx.delete(candidateProfiles).where(eq(candidateProfiles.userId, userId)).returning({ cv: candidateProfiles.cvDocumentId });
+    // CV du profil (fichier privé) : supprimé, sauf s'il est joint à une candidature déjà envoyée (gardée par le recruteur)
+    const cv = profile?.cv ? await supprimerDocuments(tx, and(eq(documents.id, profile.cv), sql`not exists (select 1 from job_applications a where a.cv_document_id = ${documents.id})`), actorId) : [];
+    // Coordonnées saisies sans connexion (R2) : demandes rattachées au compte, et celles restées à la même adresse vérifiée. Une
+    // demande garde toujours un compte ou une adresse (contrainte) : celle du compte anonymisé
+    await tx.update(leads).set({ guestName: null, guestEmail: null, guestPhone: null }).where(eq(leads.requesterId, userId));
+    if (u.emailVerifiedAt) await tx.update(leads).set({ guestName: null, guestPhone: null, guestEmail: `supprime-${userId}@wisal.invalid` }).where(and(isNull(leads.requesterId), sql`lower(${leads.guestEmail}) = ${u.email.toLowerCase()}`));
     await tx.delete(savedSearches).where(eq(savedSearches.userId, userId));
     await tx.delete(newsletterSubscribers).where(sql`lower(${newsletterSubscribers.email}) = ${u.email.toLowerCase()}`);
     // Journal des e-mails (tech-07) : l'adresse est remplacée par celle du compte anonymisé (ligne gardée pour les
@@ -391,8 +397,10 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
         .set({ verificationStatus: 'rejected', rejectionReason: 'Compte supprimé : structure retirée de la file de validation.' })
         .where(inArray(organizations.id, alone.map((o) => o.id)));
     await audit(tx, { actorId, action: actorId === null ? 'account.anonymized_inactive' : 'account.deleted', targetType: 'user', targetId: userId, ...(actorId !== null && actorId !== userId ? { meta: { byStaff: true, ...(meta ?? {}) } } : {}) });
-    return { live, tags: [...(labs.length ? RUBRIC_WRITE_TAGS.lab : []), ...(pros.length ? RUBRIC_WRITE_TAGS.designbuild : [])] };
+    return { live, cv, tags: [...(labs.length ? RUBRIC_WRITE_TAGS.lab : []), ...(pros.length ? RUBRIC_WRITE_TAGS.designbuild : [])] };
   });
+  // Fichier effacé seulement une fois la suppression validée (R9)
+  await releaseDocumentFiles(db, removed.cv.map((d) => d.storageKey)).catch((err: unknown) => logger.error({ err, userId }, 'Compte supprimé : CV à reprendre par le ménage'));
   await cancelCommitments(db, userId, actorId);
   // Annonces retirées avec le compte : le site les retire tout de suite
   await revalidateListings(removed.live);

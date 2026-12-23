@@ -1207,6 +1207,22 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Retrait d'une pièce**. Projet : par le praticien. Devis : le PDF seulement, par le professionnel. Bon de laboratoire : par le côté qui l'a déposée. Toujours
   tant que le dossier est ouvert, et journalisé.
 
+### Suites de la contre-expertise (R1 à R9) — 23/12/2026
+
+- **Clôture d'un projet** (R1, R7). Devis, transmission, avancement et annulation prennent le même verrou : un devis ne rouvre jamais un projet clôturé, son PDF
+  est effacé. Une annulation par l'équipe prévient les professionnels sollicités, comme celle du praticien.
+- **Projet transmis sans consentement** (R4). Le professionnel reçoit la ville et le besoin structuré ; ni coordonnées, ni message libre, ni pièces. Le CRM garde une
+  note (`project_forwarded`), pas « transmis au partenaire ». Le message libre suit donc les coordonnées et les pièces, y compris après une annulation.
+- **Compte supprimé** (R2). Plus rien de personnel chez le professionnel. Nom, e-mail et téléphone saisis sans connexion sont effacés des demandes du compte et de
+  celles envoyées avec son adresse vérifiée. Le CV est effacé dans la même transaction que le compte, son fichier après.
+- **Départ d'un administrateur** (R3, remplace la règle des cessions de B5, E2). Sans structure à lui, tout ce qu'il a publié pour la structure passe au responsable,
+  cession comprise. S'il possède une autre structure et n'a pas choisi, l'annonce lui reste ; le responsable et l'équipe (file de modération) sont prévenus.
+- **Consentement d'une demande renvoyée** (R5). Le dernier choix compte. Case décochée : l'accord précédent est retiré, sa date reste dans l'historique, le
+  demandeur et le commercial sont prévenus. Case cochée : l'accord s'ajoute pour un compte connecté ; un visiteur ouvre une nouvelle demande.
+- **Prix immobilier** (R6). `PRICE_UNIT_REQUIRED` si une modification laisse un prix sans unité.
+- **Attribution** (R8). Les comptes candidats sont verrouillés en partage : une désactivation simultanée attend, puis libère la demande.
+- **Lien signé** (R9). Il reste valable 5 minutes après une suspension, une annulation ou un retrait d'accès : risque accepté, le lien est lié au compte qui l'a demandé.
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.
