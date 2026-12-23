@@ -978,6 +978,9 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   la demande revient à « pré-qualifiée », il est prévenu et lui seul redonne l'accord (403 `SELLER_CONSENT_REQUIRED` pour
   l'équipe ; même règle après un retrait de l'annonce). Jamais après un refus, ni tant que l'annonce est retirée. `reopenable`,
   dans les listes, suit cette règle selon la personne qui lit. Un compte de l'équipe agit pour l'équipe, sauf sur sa propre annonce.
+- **Dossiers d'avant cette mise à jour** (sans migration, d'après le journal) : une cession retirée, dépubliée ou renvoyée en
+  correction puis resoumise reste suspendue jusqu'à son approbation ; un accord donné avant le dernier retrait de l'annonce ne
+  compte plus et la demande s'affiche « pré-qualifiée », à confirmer par le cédant.
 - **Rémunération masquée** : le salaire maximum et son unité ne sont plus dans la fiche publique d'une offre qui les masque ; le tri
   par salaire place ces offres en dernier. Le recruteur les voit toujours.
 - **CVthèque, profil déjà débloqué** : le recruteur garde l'accès si le candidat passe ensuite en « Candidatures seulement » ou en

@@ -5,6 +5,8 @@ import { audit } from '../audit/audit.service.js';
 import { enqueueTuples, userRef } from '../authz/authz.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 
+type AccessStatus = typeof accessRequests.$inferSelect.status;
+
 export const roomRef = (listingId: string) => `data_room:${listingId}`;
 
 /**
@@ -14,6 +16,15 @@ export const roomRef = (listingId: string) => `data_room:${listingId}`;
  * (submitListing) : elle reste suspendue jusqu'à l'approbation.
  */
 export const roomOpen = (l: Pick<Listing, 'status' | 'expiresAt'>) => ['published', 'pending_review'].includes(l.status) && !!l.expiresAt && l.expiresAt > new Date();
+
+/**
+ * Annonces d'avant le 23/12/2026, que le code d'alors n'a ni suspendues ni fermées : le journal le dit, sans migration.
+ * - soumise de nouveau (retirée, dépubliée ou renvoyée en correction) et pas encore approuvée : dossier suspendu ;
+ * - accord antérieur au dernier retrait de l'annonce : il ne compte plus, la demande vaut « pré-qualifiée ».
+ * Sans effet sur les annonces traitées par le code actuel (submitListing efface la date, closeAllAccess change la demande).
+ */
+export const resubmittedSql = sql<boolean>`(select o.status = 'pending_review' and coalesce((select a.action from audit_logs a where a.target_type = 'listing' and a.target_id = o.id::text and a.action in ('listing.submitted', 'listing.approved', 'listing.auto_published', 'listing.publish_by_staff') order by a.created_at desc limit 1) = 'listing.submitted', false) from listings o where o.id = access_requests.listing_id)`;
+export const requestStatusSql = sql<AccessStatus>`(case when access_requests.status = 'approved' and exists (select 1 from audit_logs a where a.target_type = 'listing' and a.target_id = access_requests.listing_id::text and a.action in ('listing.archived', 'listing.archive_by_staff', 'listing.trashed') and a.created_at > access_requests.decided_at) then 'prequalified'::access_request_status else access_requests.status end)`;
 
 /** Prévient le repreneur accepté : lien vers le dossier s'il est consultable ; sinon, dit qu'il le sera à la remise en ligne. */
 export async function notifyAccepted(tx: DbOrTx, l: Pick<Listing, 'id' | 'title' | 'status' | 'expiresAt'>, buyerId: string) {

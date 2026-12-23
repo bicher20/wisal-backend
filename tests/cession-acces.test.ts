@@ -356,3 +356,37 @@ describe('accord donné pendant une suspension (R2)', () => {
     expect(waiting[0]).toMatchObject({ title: 'Demande acceptée : dossier consultable à la remise en ligne de la cession', link: null });
   });
 });
+
+describe('cessions retirées ou resoumises avant la mise à jour (R3)', () => {
+  const log = async (listingId: string, ...actions: string[]) => {
+    for (const action of actions) await db.insert(auditLogs).values({ action, targetType: 'listing', targetId: listingId });
+  };
+  it('dépubliée puis resoumise, date encore valable : suspendue jusqu’à l’approbation', async () => {
+    const { buyer, l, staff, decide } = await room();
+    await staff('prequalify').expect(200);
+    await decide('approve').expect(200);
+    await log(l.id, 'listing.submitted', 'listing.approved', 'listing.unpublish_by_staff', 'listing.submitted', 'listing.updated');
+    await db.update(listings).set({ status: 'pending_review' }).where(eq(listings.id, l.id));
+    const docs = () => buyer.get(`/api/transfer/listings/${l.id}/documents`);
+    expect((await docs()).body.code).toBe('ROOM_SUSPENDED');
+    expect((await buyer.get('/api/transfer/my-requests')).body.items[0]).toMatchObject({ status: 'approved', suspended: true });
+    const mod = await staffAgent('nadia@wisal.ma', 'moderator');
+    await mod.post(`/api/admin/moderation/listings/${l.id}/decision`, { decision: 'approve' }).expect(200);
+    expect((await docs()).status).toBe(200);
+  });
+
+  it('retirée puis remise en ligne : l’ancien accord ne compte plus, le cédant le redonne', async () => {
+    const { seller, sales, buyer, l, staff, decide } = await room();
+    await staff('prequalify').expect(200);
+    await decide('approve').expect(200);
+    await log(l.id, 'listing.archived', 'listing.submitted', 'listing.approved');
+    const docs = async () => (await buyer.get(`/api/transfer/listings/${l.id}/documents`)).status;
+    expect(await docs()).toBe(403);
+    expect((await buyer.get('/api/transfer/my-requests')).body.items[0]).toMatchObject({ status: 'prequalified', suspended: false });
+    expect((await seller.get('/api/transfer/my-access-requests')).body.items[0].status).toBe('prequalified');
+    expect((await sales.get('/api/admin/transfer/access-requests?status=prequalified')).body.items).toHaveLength(1);
+    expect((await sales.get('/api/admin/transfer/access-requests?status=approved')).body.items).toHaveLength(0);
+    await decide('approve').expect(200);
+    expect(await docs()).toBe(200);
+  });
+});
