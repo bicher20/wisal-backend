@@ -4,7 +4,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../src/db/client.js';
 import { auditLogs, sessions, users } from '../src/db/schema.js';
 import { ACCESS_TTL_SEC, REFRESH_TTL_SEC } from '../src/modules/auth/cookies.js';
+import { revokeAllSessions, rotateSession } from '../src/modules/auth/session.service.js';
 import { agent, app, login, registeredAgent, resetDb } from './helpers.js';
+import { during } from './simultane.js';
 
 /** Renouvellement de la session : réponse perdue (S-1), jeton d'accès expiré sur une route ouverte à tous (S-2). */
 beforeEach(resetDb);
@@ -104,6 +106,45 @@ async function connected2() {
   const ag = await agent();
   return value(await login(ag, EMAIL, 'MotDePasse2026'), 'wisal_rt')!;
 }
+
+describe('rejeux limités et révocations simultanées (B5, E1 et E9)', () => {
+  const trace = async (action: string) => (await db.select().from(auditLogs).where(eq(auditLogs.action, action))).length;
+
+  it('trois réponses perdues en 24 h au plus ; la quatrième révoque toute la connexion et reste au journal', async () => {
+    const { rt, refresh } = await connected();
+    let current = rt;
+    for (let i = 0; i < 3; i++) {
+      await refresh(current).expect(200);
+      // Requêtes simultanées pour un même renouvellement : un seul incident
+      const [again] = await Promise.all([refresh(current).expect(200), refresh(current).expect(200)]);
+      expect(await trace('auth.refresh_replayed')).toBe(i + 1);
+      current = value(again!, 'wisal_rt')!;
+    }
+    await refresh(current).expect(200);
+    await refresh(current).expect(401);
+    expect(await active()).toHaveLength(0);
+    expect([await trace('auth.refresh_replay_limit'), await trace('auth.refresh_reuse_detected')]).toEqual([1, 1]);
+  });
+
+  it('les incidents de plus de 24 h, ou d’une autre connexion, ne comptent pas', async () => {
+    const { rt, refresh } = await connected();
+    const [s] = await active();
+    const old = (familyId: string, createdAt: Date) => ({ action: 'auth.refresh_replayed', targetType: 'session_family', targetId: familyId, meta: { sessionId: crypto.randomUUID() }, createdAt });
+    await db.insert(auditLogs).values([1, 2, 3].flatMap(() => [old(s!.familyId, new Date(Date.now() - 25 * 3600_000)), old(crypto.randomUUID(), new Date())]));
+    await refresh(rt).expect(200);
+    await refresh(rt).expect(200);
+  });
+
+  it.each(['déconnexion', 'toutes les sessions'])('%s pendant un renouvellement : la session tout juste créée est révoquée aussi', async (kind) => {
+    const { rt, send } = await connected();
+    const uid = (await active())[0]!.userId;
+    await during(
+      (tx) => rotateSession(tx as typeof db, rt, {}),
+      () => (kind === 'déconnexion' ? send('post', '/api/auth/logout', { wisal_rt: rt }).then(() => undefined) : revokeAllSessions(db, uid)),
+    );
+    expect(await active()).toHaveLength(0);
+  });
+});
 
 describe('jeton d’accès expiré sur une route ouverte à tous (S-2)', () => {
   const maxAge = (res: request.Response, name: string) => Number(/Max-Age=(\d+)/.exec(setCookie(res, name) ?? '')?.[1]);

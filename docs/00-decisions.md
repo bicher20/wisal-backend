@@ -1032,6 +1032,14 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   et le devis.
 - **Équipement, catalogue (A08-2)** : prix affiché calculé en SQL (`displayPriceSql`, mêmes règles que `displayPrice` : les
   modifier ensemble) ; filtres, tri, total et pages en base, sans plafond de 2 000 produits.
+- **Rejeu d'un jeton : trois incidents au plus** (contrôle B5, E1). Par connexion et sur 24 heures, trois renouvellements au plus peuvent
+  perdre leur réponse ; au quatrième, toute la connexion est révoquée (`auth.refresh_replay_limit` puis
+  `auth.refresh_reuse_detected` au journal). Compté dans le journal d'audit, donc sans Redis. Plusieurs requêtes simultanées pour un
+  même renouvellement ne font qu'un incident. **Tant que l'admin n'a pas `session-refresh.ts` (lot M1)**, il renouvelle souvent en
+  double : une session d'admin ouverte en continu peut alors se fermer après environ une heure (avant S-1 : dès le
+  premier double renouvellement).
+- **Révocation pendant un renouvellement** (E9). Renouveler et révoquer verrouillent le compte, puis la session : la session créée au même
+  instant est révoquée aussi (déconnexion, toutes les sessions, mot de passe changé).
 
 ## Liens et ressources du projet
 

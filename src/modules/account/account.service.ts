@@ -66,7 +66,7 @@ export async function revokeOwnSession(db: Db, userId: string, sessionId: string
   const [s] = await db.select({ familyId: sessions.familyId }).from(sessions).where(and(eq(sessions.id, sessionId), eq(sessions.userId, userId)));
   if (!s) throw AppError.notFound('Session introuvable.');
   // Renouvelée depuis l'affichage de la liste : c'est la connexion entière qui est fermée
-  await revokeFamily(db, s.familyId);
+  await revokeFamily(db, userId, s.familyId);
 }
 
 // ------------------------------------------------------------------ Organisations (plusieurs cabinets par compte, membres)

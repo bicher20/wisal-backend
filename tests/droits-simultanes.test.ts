@@ -1,9 +1,10 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { db, type DbOrTx } from '../src/db/client.js';
+import { type DbOrTx, db } from '../src/db/client.js';
 import { memberships, organizations, staffGrants, staffRoleMembers, staffRoles, users } from '../src/db/schema.js';
 import { check, enqueueTuples, orgRef, PLATFORM, userRef } from '../src/modules/authz/authz.service.js';
 import { flushOutbox, registeredAgent, resetDb, staffAgent } from './helpers.js';
+import { during } from './simultane.js';
 
 /**
  * Deux changements de droits en même temps (contrôle B3, E7) : une première connexion a modifié la ligne sans avoir encore
@@ -12,22 +13,6 @@ import { flushOutbox, registeredAgent, resetDb, staffAgent } from './helpers.js'
 beforeEach(resetDb);
 
 const userId = async (email: string) => (await db.select().from(users).where(eq(users.email, email)))[0]!.id;
-
-/** `first` reste non validée jusqu'à ce que `second` attende un verrou (seconde connexion), puis les deux se terminent. */
-async function during<T>(first: (tx: DbOrTx) => Promise<unknown>, second: () => PromiseLike<T>): Promise<T> {
-  let result: Promise<T> | undefined;
-  await db.transaction(async (tx) => {
-    await first(tx);
-    result = Promise.resolve(second());
-    for (let i = 0; i < 400; i++) {
-      const { rows } = await db.execute<{ n: number }>(sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`);
-      if (rows[0]!.n > 0) return;
-      await new Promise((r) => setTimeout(r, 25));
-    }
-    throw new Error('la seconde demande n’a jamais attendu la première');
-  });
-  return result!;
-}
 
 async function cabinet() {
   const amal = await registeredAgent();

@@ -1,9 +1,9 @@
 import { createHmac, randomUUID } from 'node:crypto';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, gt, isNull, sql } from 'drizzle-orm';
 import { jwtVerify, SignJWT } from 'jose';
 import { env } from '../../config/env.js';
 import type { Db, DbOrTx } from '../../db/client.js';
-import { sessions, users } from '../../db/schema.js';
+import { auditLogs, sessions, users } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { generateToken, hashToken, safeEqual } from '../../shared/utils/crypto.js';
 import { audit } from '../audit/audit.service.js';
@@ -17,6 +17,8 @@ type Ctx = { ip?: string | undefined; userAgent?: string | undefined };
 
 /** Un jeton tout juste remplacé reste accepté ce temps-là : la réponse a pu se perdre (délai, onglet fermé, coupure). */
 export const REFRESH_GRACE_SEC = 30;
+/** Réponses perdues admises par connexion sur 24 h. Au-delà : un voleur suit peut-être la session à chaque renouvellement (B5, E1). */
+export const REFRESH_REPLAYS_PER_DAY = 3;
 
 const storedAgent = (ctx: Ctx) => ctx.userAgent?.slice(0, 400) ?? null;
 
@@ -70,6 +72,20 @@ export async function createSession(
 }
 
 /**
+ * Session d'un jeton de renouvellement, sous verrou : le compte d'abord, puis la session, dans cet ordre partout. Une
+ * révocation attend donc un renouvellement en cours et voit la session qu'il vient de créer (B5, E9).
+ */
+async function lockByToken(tx: DbOrTx, tokenHash: string) {
+  const [found] = await tx.select({ userId: sessions.userId }).from(sessions).where(eq(sessions.refreshTokenHash, tokenHash));
+  const user = found && (await lockUser(tx, found.userId));
+  if (!user) return null;
+  const [session] = await tx.select().from(sessions).where(eq(sessions.refreshTokenHash, tokenHash)).for('update');
+  return session ? { session, user } : null;
+}
+
+const lockUser = async (tx: DbOrTx, userId: string) => (await tx.select({ id: users.id, kind: users.kind, status: users.status }).from(users).where(eq(users.id, userId)).for('no key update'))[0];
+
+/**
  * Rotation du jeton de renouvellement. Réutilisation d'un ancien jeton = vol probable :
  * toute la famille de sessions est révoquée. Seule exception : voir `replayed`.
  */
@@ -78,12 +94,7 @@ export async function rotateSession(db: Db, refreshToken: string, ctx: Ctx): Pro
   const expired = () => AppError.unauthorized('Session expirée. Reconnectez-vous.');
   // La transaction renvoie un résultat au lieu de lever : une révocation pour réutilisation doit être validée (commit)
   const outcome = await db.transaction(async (tx) => {
-    const [row] = await tx
-      .select({ session: sessions, user: { id: users.id, kind: users.kind, status: users.status } })
-      .from(sessions)
-      .innerJoin(users, eq(users.id, sessions.userId))
-      .where(eq(sessions.refreshTokenHash, tokenHash))
-      .for('update');
+    const row = await lockByToken(tx, tokenHash);
     if (!row) return { kind: 'invalid' as const };
     const { session, user } = row;
 
@@ -113,7 +124,9 @@ export async function rotateSession(db: Db, refreshToken: string, ctx: Ctx): Pro
 /**
  * Jeton remplacé il y a moins de 30 secondes, par le même navigateur, et dont le remplaçant n'a encore jamais servi à un
  * renouvellement ni été révoqué : la réponse s'est perdue, le même remplaçant est rendu. Aucune session n'est créée.
- * Dans tous les autres cas (déconnexion, compte désactivé, remplaçant déjà utilisé, délai passé) : null.
+ * Dans tous les autres cas (déconnexion, compte désactivé, remplaçant déjà utilisé, délai passé, trop de rejeux) : null.
+ * Rejeux comptés dans le journal d'audit, par connexion et par renouvellement : plusieurs requêtes simultanées pour un même
+ * renouvellement (admin actuel) n'en font qu'un.
  */
 async function replayed(tx: DbOrTx, session: typeof sessions.$inferSelect, user: { id: string; kind: 'customer' | 'staff'; status: string }, refreshToken: string, ctx: Ctx): Promise<Tokens | null> {
   if (!session.replacedById || !session.revokedAt || user.status !== 'active') return null;
@@ -122,7 +135,18 @@ async function replayed(tx: DbOrTx, session: typeof sessions.$inferSelect, user:
   if (!next || next.revokedAt || next.expiresAt < new Date() || next.userAgent !== storedAgent(ctx)) return null;
   const token = successorToken(refreshToken, next.id);
   if (!safeEqual(hashToken(token), next.refreshTokenHash)) return null;
-  await audit(tx, { actorId: user.id, action: 'auth.refresh_replayed', targetType: 'session', targetId: next.id, ip: ctx.ip });
+  const seen = await tx
+    .selectDistinct({ id: sql<string>`${auditLogs.meta}->>'sessionId'` })
+    .from(auditLogs)
+    .where(and(eq(auditLogs.targetType, 'session_family'), eq(auditLogs.targetId, next.familyId), eq(auditLogs.action, 'auth.refresh_replayed'), gt(auditLogs.createdAt, new Date(Date.now() - 24 * 3600_000))));
+  if (!seen.some((x) => x.id === next.id)) {
+    const trace = { actorId: user.id, targetType: 'session_family', targetId: next.familyId, meta: { sessionId: next.id }, ip: ctx.ip };
+    if (seen.length >= REFRESH_REPLAYS_PER_DAY) {
+      await audit(tx, { ...trace, action: 'auth.refresh_replay_limit' });
+      return null;
+    }
+    await audit(tx, { ...trace, action: 'auth.refresh_replayed' });
+  }
   return { accessToken: await signAccess(user.id, next.id, user.kind), refreshToken: token, sessionId: next.id };
 }
 
@@ -169,15 +193,23 @@ export async function revokeSession(db: DbOrTx, sessionId: string): Promise<void
 
 /** Déconnexion : toute la famille du jeton. Son remplaçant peut exister sans que le navigateur l'ait reçu. */
 export async function revokeSessionByRefresh(db: DbOrTx, refreshToken: string): Promise<void> {
-  const [s] = await db.select({ familyId: sessions.familyId }).from(sessions).where(eq(sessions.refreshTokenHash, hashToken(refreshToken)));
-  if (s) await revokeFamily(db, s.familyId);
+  await db.transaction(async (tx) => {
+    const row = await lockByToken(tx, hashToken(refreshToken));
+    if (row) await revokeFamily(tx, row.session.userId, row.session.familyId);
+  });
 }
 
 /** Révoque une connexion entière : la session en cours et celles qui l'ont remplacée. */
-export async function revokeFamily(db: DbOrTx, familyId: string): Promise<void> {
-  await db.update(sessions).set({ revokedAt: new Date() }).where(and(eq(sessions.familyId, familyId), isNull(sessions.revokedAt)));
+export async function revokeFamily(db: DbOrTx, userId: string, familyId: string): Promise<void> {
+  await db.transaction(async (tx) => {
+    await lockUser(tx, userId);
+    await tx.update(sessions).set({ revokedAt: new Date() }).where(and(eq(sessions.familyId, familyId), isNull(sessions.revokedAt)));
+  });
 }
 
 export async function revokeAllSessions(db: DbOrTx, userId: string): Promise<void> {
-  await db.update(sessions).set({ revokedAt: new Date() }).where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt)));
+  await db.transaction(async (tx) => {
+    await lockUser(tx, userId);
+    await tx.update(sessions).set({ revokedAt: new Date() }).where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt)));
+  });
 }
