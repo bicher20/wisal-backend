@@ -50,7 +50,8 @@ const FILS = ['-threads', '2'];
 function panneServeur(err: unknown): AppError | null {
   const e = err as { code?: unknown; killed?: boolean; signal?: string | null; stderr?: unknown };
   const panne = e.code === 'ENOENT' || e.code === 'ENOSPC' || e.code === 'EACCES' || e.killed || e.signal || /No space left on device|Cannot allocate memory/i.test(String(e.stderr ?? ''));
-  logger[panne ? 'error' : 'warn']({ err }, panne ? 'Vidéo : conversion impossible sur ce serveur' : 'Vidéo refusée par ffmpeg');
+  if (panne) logger.error({ err }, 'Vidéo : conversion impossible sur ce serveur');
+  else logger.warn({ err }, 'Vidéo refusée par ffmpeg');
   return panne ? new AppError(503, 'VIDEO_UNAVAILABLE', 'La conversion des vidéos est momentanément indisponible. Réessayez plus tard ; si cela continue, prévenez l’équipe technique.') : null;
 }
 
