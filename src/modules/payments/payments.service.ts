@@ -245,7 +245,7 @@ export async function expireAbandonedPayments(db: Db): Promise<number> {
       await handlers.get(p.payableType)?.onFailed?.(tx, p.payableId, expired!, 'expired');
       await logEvent(tx, { paymentId: id, reference: p.reference, source: 'expire', outcome: 'expired', payload: {} });
       n++;
-    });
+    }).catch((err: unknown) => logger.error({ err, paymentId: id }, 'Expiration d’un paiement : reprise au prochain passage')); // les autres continuent
   }
   for (const [type, h] of handlers) await h.sweep?.(db, new Date()).catch((err: unknown) => logger.error({ err, payableType: type }, 'Réservations sans paiement en cours'));
   return n;

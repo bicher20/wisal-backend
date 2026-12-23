@@ -934,7 +934,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   pré-autorisation n'est pas capturée. L'échec d'un ancien paiement ne touche pas la commande si un autre est en cours.
   Doublon historique : rembourser le paiement en trop laisse la commande « payée ».
 - **Refus de carte sans suite (A02-4)** : la tâche `payments-expire` libère aussi les commandes sans paiement ouvert dont le
-  délai du dernier paiement est dépassé (`PayableHandler.sweep`) : commande annulée, stock et code promo rendus.
+  délai du dernier paiement est dépassé (`PayableHandler.sweep`) : commande annulée, stock et code promo rendus. Une erreur sur
+  un paiement est journalisée et n'arrête pas les suivants.
 - **Commande (A02-5, A02-15, A02-16)** : panier verrouillé puis relu (un double envoi donne une seule commande) ; variantes
   réservées et rendues dans l'ordre des identifiants ; code à usage unique et SKU déjà pris : 409 lisible, plus de 500.
 - **Remboursement à examiner (A02-9, partie sans décision de A02-6)** : une commande remboursée ne peut plus être confirmée ni
