@@ -27,13 +27,19 @@ async function handOverListings(tx: DbOrTx, orgId: string, userId: string, owner
 }
 
 /**
+ * Membres de la structure, lus sous verrou et toujours dans le même ordre. À appeler avant tout changement de rôle ou retrait :
+ * les droits à retirer se déduisent de l'état lu ici ; un état périmé laisserait un droit ouvert dans OpenFGA (B3, E7).
+ */
+export const lockMembers = (tx: DbOrTx, orgId: string) => tx.select().from(memberships).where(eq(memberships.organizationId, orgId)).orderBy(memberships.userId).for('update');
+
+/**
  * Départ d'un membre, seul chemin de retrait (espace client et équipe Wisal). Tout ce que la personne tenait de la structure
  * tombe dans la même transaction : adhésion, droit de recruteur, annonces publiées pour la structure (candidatures, CV et
  * dossier de cession compris). Ses annonces personnelles ne changent pas.
  */
 export async function detachMember(tx: DbOrTx, orgId: string, userId: string): Promise<{ role: string; listings: string[] }> {
-  // Toutes les adhésions sont verrouillées : un transfert de propriété simultané ne laisse pas la structure sans propriétaire
-  const members = await tx.select().from(memberships).where(eq(memberships.organizationId, orgId)).orderBy(memberships.userId).for('update');
+  // Verrou sur toutes les adhésions : un transfert de propriété simultané ne laisse pas la structure sans propriétaire
+  const members = await lockMembers(tx, orgId);
   const member = members.find((m) => m.userId === userId);
   if (!member) throw AppError.notFound('Membre introuvable.');
   if (member.role === 'owner') throw AppError.badRequest('OWNER_REMOVAL', 'Le propriétaire ne peut pas être retiré : transférez d’abord la propriété.');

@@ -22,7 +22,7 @@ import { revokeAllSessions } from '../auth/session.service.js';
 import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
 import { renderMail } from '../emails/emails.templates.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
-import { detachMember } from '../organizations/organizations.members.js';
+import { detachMember, lockMembers } from '../organizations/organizations.members.js';
 import { auditChange } from './admin-content.audit.js';
 
 const like = (q: string) => `%${q.replace(/[%_\\]/g, '')}%`;
@@ -375,10 +375,11 @@ export async function setMember(db: Db, orgId: string, input: z.infer<typeof mem
   const u = await customerOr404(db, input.userId);
   if (u.status !== 'active' || u.deletionRequestedAt) throw AppError.badRequest('USER_NOT_ACTIVE', 'Ce compte n’est pas actif.');
   await db.transaction(async (tx) => {
-    const [current] = await tx.select().from(memberships).where(and(eq(memberships.organizationId, orgId), eq(memberships.userId, u.id)));
+    const members = await lockMembers(tx, orgId);
+    const current = members.find((m) => m.userId === u.id);
     if (current?.role === 'owner' && input.role !== 'owner') throw AppError.badRequest('OWNER_REQUIRED', 'Désignez d’abord un autre propriétaire (transfert de propriété).');
     if (input.role === 'owner') {
-      const owners = await tx.select().from(memberships).where(and(eq(memberships.organizationId, orgId), eq(memberships.role, 'owner'), ne(memberships.userId, u.id)));
+      const owners = members.filter((m) => m.role === 'owner' && m.userId !== u.id);
       for (const o of owners) {
         await tx.update(memberships).set({ role: 'admin' }).where(and(eq(memberships.organizationId, orgId), eq(memberships.userId, o.userId)));
         await enqueueTuples(tx, { deletes: [{ user: userRef(o.userId), relation: 'owner', object: orgRef(orgId) }], writes: [{ user: userRef(o.userId), relation: 'admin', object: orgRef(orgId) }] });

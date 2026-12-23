@@ -148,6 +148,8 @@ export async function removeMember(db: Db, actorId: string, orgId: string, membe
   if (target.role === 'admin' && actor.role !== 'owner') throw AppError.forbidden();
   await db.transaction(async (tx) => {
     const left = await detachMember(tx, orgId, memberId);
+    // Rôle relu sous verrou : la personne a pu être nommée administratrice entre-temps
+    if (left.role === 'admin' && actor.role !== 'owner') throw AppError.forbidden();
     await audit(tx, { actorId, action: 'organization.member_removed', targetType: 'organization', targetId: orgId, meta: { memberId, listings: left.listings } });
   });
 }

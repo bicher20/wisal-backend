@@ -973,6 +973,9 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Gardes de l'administration** (S-7, A07-11). `tests/authz.test.ts` lit dans Express toutes les routes sous `/api/admin` et vérifie en les
   appelant : 401 sans session, 403 pour un client, avant tout contrôle de saisie. Aucun nombre de routes n'est plus écrit à
   la main : le test fait foi.
+- **Changements de droits simultanés** (contrôle B3, E7). Retrait et changement de rôle d'un membre de structure, rôles personnalisés et
+  accès de l'équipe lisent l'état actuel **sous verrou** avant d'en déduire les droits OpenFGA à retirer. Sans cela, deux
+  modifications au même instant pouvaient laisser ouvert un droit que l'écran ne montrait plus.
 
 ## Liens et ressources du projet
 
