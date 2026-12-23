@@ -218,20 +218,24 @@ export async function cancelSession(db: Db, userId: string, sessionId: string, r
     .where(and(eq(academySessions.id, sessionId), eq(academySessions.status, 'scheduled')))
     .returning();
   if (!s) throw AppError.conflict('CANCELLED', 'Session déjà annulée.');
-  const regs = await db
-    .select({ email: users.email, firstName: users.firstName, userId: users.id, id: academyRegistrations.id, status: academyRegistrations.status, paidOnline: academyRegistrations.paidOnline })
+  const found = await db
+    .select({ email: users.email, firstName: users.firstName, userId: users.id, id: academyRegistrations.id, status: academyRegistrations.status })
     .from(academyRegistrations)
     .innerJoin(users, eq(users.id, academyRegistrations.userId))
-    .where(and(eq(academyRegistrations.sessionId, sessionId), inArray(academyRegistrations.status, ['confirmed', 'waitlisted', 'pending_payment'])));
+    .where(and(eq(academyRegistrations.sessionId, sessionId), inArray(academyRegistrations.status, ['confirmed', 'waitlisted', 'pending_payment'])))
+    .orderBy(academyRegistrations.id);
   // Places réservées en attente de paiement : annulées, et la banque ne capturera plus le paiement en cours
-  const unpaid = regs.filter((r) => r.status === 'pending_payment');
+  // (la session est déjà annulée : `canCapture` refuse aussi). Un paiement validé juste avant reste une inscription payée.
+  const unpaid = found.filter((r) => r.status === 'pending_payment').map((r) => r.id);
   if (unpaid.length) {
     await db.transaction(async (tx) => {
-      await tx.update(academyRegistrations).set({ status: 'cancelled', cancelledAt: new Date(), paymentDueAt: null }).where(inArray(academyRegistrations.id, unpaid.map((r) => r.id)));
       // rien-en-dur: motif interne d'annulation d'un paiement (journal des paiements de l'équipe)
-      for (const r of unpaid) await cancelPendingPayments(tx, 'academy_registration', r.id, 'Session annulée');
+      for (const id of unpaid) await cancelPendingPayments(tx, 'academy_registration', id, 'Session annulée');
+      await tx.update(academyRegistrations).set({ status: 'cancelled', cancelledAt: new Date(), paymentDueAt: null }).where(and(inArray(academyRegistrations.id, unpaid), eq(academyRegistrations.status, 'pending_payment')));
     });
   }
+  const paid = found.length ? await db.select({ id: academyRegistrations.id }).from(academyRegistrations).where(and(inArray(academyRegistrations.id, found.map((r) => r.id)), eq(academyRegistrations.paidOnline, true), eq(academyRegistrations.status, 'confirmed'))) : [];
+  const regs = found.map((r) => ({ ...r, paidOnline: paid.some((p) => p.id === r.id) }));
   await audit(db, { actorId: userId, action: 'academy.session_cancelled', targetType: 'academy_session', targetId: sessionId, meta: { reason, registrants: regs.length, paidOnline: regs.filter((r) => r.paidOnline).length } });
   const nt = await notifText(db, 'formation_session_annulee');
   await notify(db, regs.map((r) => ({ userId: r.userId, type: 'academy.session_cancelled', title: nt.title, body: c.title, link: '/espace/academy' })));
@@ -515,15 +519,20 @@ export async function enrollElearning(db: Db, userId: string, courseId: string, 
  */
 export async function payRegistration(db: Db, userId: string, registrationId: string) {
   return db.transaction(async (tx) => {
+    const [mine] = await tx.select({ userId: academyRegistrations.userId }).from(academyRegistrations).where(eq(academyRegistrations.id, registrationId));
+    if (mine?.userId !== userId) throw AppError.notFound('Inscription introuvable.');
+    // Même ordre que le rappel de la banque : paiement, puis inscription. Un rappel arrivé avant l'a déjà confirmée (refus ci-dessous).
+    // rien-en-dur: motif interne d'annulation d'un paiement (journal des paiements de l'équipe)
+    const replaced = 'Remplacé par un nouveau paiement';
+    await cancelPendingPayments(tx, 'academy_registration', registrationId, replaced);
     const [r] = await tx.select().from(academyRegistrations).where(eq(academyRegistrations.id, registrationId)).for('update');
-    if (!r || r.userId !== userId) throw AppError.notFound('Inscription introuvable.');
+    if (!r) throw AppError.notFound('Inscription introuvable.');
     if (r.status !== 'pending_payment' || !r.paymentDueAt || r.paymentDueAt <= new Date()) throw AppError.conflict('CANNOT_PAY', 'Cette inscription ne peut plus être payée en ligne.');
     const [c] = await tx.select().from(academyCourses).where(eq(academyCourses.id, r.courseId));
     const s = r.sessionId ? (await tx.select().from(academySessions).where(eq(academySessions.id, r.sessionId)))[0] : null;
     const price = s ? s.price : (c?.elearningPrice ?? 0);
     if (!c || price <= 0 || (s && (s.status !== 'scheduled' || s.startsAt <= new Date()))) throw AppError.conflict('CANNOT_PAY', 'Cette inscription ne peut plus être payée en ligne.');
-    // rien-en-dur: motif interne d'annulation d'un paiement (journal des paiements de l'équipe)
-    await cancelPendingPayments(tx, 'academy_registration', r.id, 'Remplacé par un nouveau paiement');
+    await cancelPendingPayments(tx, 'academy_registration', r.id, replaced, { skipLocked: true });
     const p = await startRegistrationPayment(tx, r.id, userId, price);
     return { reference: p.reference, form: p.form };
   });
@@ -632,6 +641,12 @@ export async function setRegistrationStatus(db: Db, actorId: string, registratio
   // Seuls le participant et l'organisateur (y compris l'équipe Wisal pour ses formations) passent ici
 
   const res = await db.transaction(async (tx) => {
+    // En attente de paiement → confirmée par l'organisateur (règlement reçu hors ligne) ou annulée : la banque ne capturera plus.
+    // Paiement verrouillé avant la session et l'inscription, comme le rappel de la banque (pas d'interblocage).
+    // rien-en-dur: motif interne d'annulation d'un paiement (journal des paiements de l'équipe)
+    const motive = status === 'confirmed' ? 'Confirmée par l’organisateur' : 'Inscription annulée';
+    const closesPayment = status === 'confirmed' || status === 'cancelled';
+    if (closesPayment) await cancelPendingPayments(tx, 'academy_registration', registrationId, motive);
     const s = reg.sessionId ? (await tx.select().from(academySessions).where(eq(academySessions.id, reg.sessionId)).for('update'))[0]! : null;
     const [cur] = await tx.select().from(academyRegistrations).where(eq(academyRegistrations.id, registrationId)).for('update');
     const from = cur!.status;
@@ -646,9 +661,7 @@ export async function setRegistrationStatus(db: Db, actorId: string, registratio
       if (s.capacity !== null && s.seatsTaken >= s.capacity) throw AppError.conflict('FULL', 'Session complète : augmentez la capacité pour confirmer.');
       await tx.update(academySessions).set({ seatsTaken: sql`${academySessions.seatsTaken} + 1` }).where(eq(academySessions.id, s.id));
     }
-    // En attente de paiement → confirmée par l'organisateur (règlement reçu hors ligne) ou annulée : la banque ne capturera plus
-    // rien-en-dur: motif interne d'annulation d'un paiement (journal des paiements de l'équipe)
-    if (from === 'pending_payment') await cancelPendingPayments(tx, 'academy_registration', registrationId, status === 'confirmed' ? 'Confirmée par l’organisateur' : 'Inscription annulée');
+    if (from === 'pending_payment' && closesPayment) await cancelPendingPayments(tx, 'academy_registration', registrationId, motive, { skipLocked: true });
     const [u] = await tx
       .update(academyRegistrations)
       .set({

@@ -947,6 +947,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   la banque) : ils sont renvoyés dans `refundDetails` et journalisés. Commande de pack : statut `refunded`.
 - **Crédits (A02-17, A06-10)** : attribution et retrait par l'équipe sous le même verrou qu'une dépense ; une seule demande de
   crédits ouverte, les envois simultanés étant départagés par un verrou Redis court.
+- **Academy, verrous (A15-8)** : nouveau paiement, changement de statut et annulation de session suivent l'ordre ci-dessus ; une
+  inscription payée pendant l'annulation de la session reste « payée » et part en remboursement à examiner.
 
 ## Liens et ressources du projet
 
