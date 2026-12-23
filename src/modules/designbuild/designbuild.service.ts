@@ -26,6 +26,7 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { slugify, uniqueSlug } from '../../shared/utils/slug.js';
 import { env } from '../../config/env.js';
 import { audit } from '../audit/audit.service.js';
+import { deleteDocument, getDocument } from '../documents/documents.service.js';
 import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
 import { createLead, type GuestContact } from '../leads/leads.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
@@ -592,6 +593,28 @@ export async function declineRequest(db: Db, userId: string, forwardId: string, 
   const row = await requestWithLead(db, f.requestId);
   await db.update(projectForwards).set({ status: 'declined', declineReason: reason, respondedAt: new Date() }).where(eq(projectForwards.id, f.id));
   await db.insert(leadEvents).values({ leadId: row.r.leadId, type: 'note', actorId: userId, meta: { kind: 'pro_declined', forwardId: f.id, reason } });
+}
+
+/** Le praticien retire une pièce de son projet, tant qu'il n'est ni annulé ni terminé (journalisé). */
+export async function removeProjectDocument(db: Db, userId: string, requestId: string, docId: string) {
+  await assertRequester(db, userId, requestId);
+  await removeDocumentOf(db, userId, docId, 'project_request', requestId);
+}
+
+/** Le professionnel retire le PDF de son devis ; montant, délai et message restent. Même limite que pour l'envoyer. */
+export async function removeQuoteDocument(db: Db, userId: string, forwardId: string, docId: string) {
+  const { f, role } = await forwardForMember(db, userId, forwardId);
+  if (role === 'member') throw AppError.forbidden('Réservé aux administrateurs de la structure.');
+  const { r } = await requestWithLead(db, f.requestId);
+  if (r.status === 'cancelled' || r.status === 'completed') throw AppError.badRequest('CLOSED', 'Cette demande est clôturée.');
+  await removeDocumentOf(db, userId, docId, 'project_quote', forwardId);
+  await db.update(projectQuotes).set({ documentId: null }).where(and(eq(projectQuotes.forwardId, forwardId), eq(projectQuotes.documentId, docId)));
+}
+
+async function removeDocumentOf(db: Db, actorId: string, docId: string, contextType: string, contextId: string) {
+  const doc = await getDocument(db, docId);
+  if (doc.contextType !== contextType || doc.contextId !== contextId) throw AppError.notFound('Document introuvable.');
+  await deleteDocument(db, doc.id, { actorId });
 }
 
 // ================================================================ Accès aux documents (pièces du projet, devis PDF)

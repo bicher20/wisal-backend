@@ -1204,6 +1204,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Manques signalés par l'admin** (lot M1). La modération lit les reventes d'équipement (`GET /api/admin/equip/products`, produits des praticiens seulement,
   A10-4). Campus : `null` efface lieu, fin, organisateur et lien ; dates contrôlées avant l'écriture ; début jamais effacé (A03-17).
   Fournitures : `expectedStock` facultatif, 409 `STOCK_CHANGED` avec `details.stock` (A02-7) ; recherche `q` par nom, marque ou référence (A02-10).
+- **Retrait d'une pièce**. Projet : par le praticien. Devis : le PDF seulement, par le professionnel. Bon de laboratoire : par le côté qui l'a déposée. Toujours
+  tant que le dossier est ouvert, et journalisé.
 
 ## Liens et ressources du projet
 

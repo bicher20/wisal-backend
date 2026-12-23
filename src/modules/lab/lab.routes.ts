@@ -11,7 +11,7 @@ import { requireAuth } from '../../shared/middlewares/auth.js';
 import { labOrderLimiter } from '../../shared/middlewares/rateLimit.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
-import { documentMaxBytes, getDocument, listDocuments, signedLink, storeDocument } from '../documents/documents.service.js';
+import { deleteDocument, documentMaxBytes, getDocument, listDocuments, signedLink, storeDocument } from '../documents/documents.service.js';
 import { MAX_IMAGE_BYTES } from '../uploads/images.js';
 import { LAB_MAX_FILE_BYTES, LAB_MAX_FILES_PER_ORDER, MATERIALS, ORDER_STATUSES, SHADE_SYSTEMS, WORK_CATEGORIES, WORK_TYPES, DECIDUOUS_TEETH, PERMANENT_TEETH } from './lab.constants.js';
 import { cancelSchema, createOrderSchema, directoryQuery, labProfileSchema, messageSchema, ordersQuery, statusSchema } from './lab.schema.js';
@@ -153,6 +153,17 @@ labRouter.post('/orders/:id/files', requireAuth, validate({ params: id }), fileU
     { limit: 'lab', allow3d: true, allowOffice: false },
   );
   res.status(201).json({ id: doc.id, filename: doc.filename, mime: doc.mime, sizeBytes: doc.sizeBytes });
+});
+
+/** Pièce retirée par le côté qui l'a déposée (cabinet ou laboratoire), tant que le bon est ouvert (journalisé). */
+labRouter.delete('/orders/:id/files/:docId', requireAuth, validate({ params: z.object({ id: z.uuid(), docId: z.uuid() }) }), async (req, res) => {
+  const { order, role } = await loadOrderAsParty(db, req.auth!.userId, String(req.params.id));
+  const doc = await getDocument(db, String(req.params.docId));
+  if (doc.contextType !== 'lab_order' || doc.contextId !== order.id) throw AppError.notFound('Document introuvable.');
+  if ((doc.uploadedById === order.dentistId) !== role.isDentist) throw AppError.forbidden('Seul le cabinet ou le laboratoire qui a déposé cette pièce peut la retirer.');
+  if (order.status === 'cancelled' || order.status === 'delivered') throw AppError.conflict('ORDER_CLOSED', 'Ce bon de travail est clôturé.');
+  await deleteDocument(db, doc.id, { actorId: req.auth!.userId });
+  res.status(204).end();
 });
 
 /** Lien de téléchargement signé (5 min, lié à l'utilisateur), après contrôle des droits sur le bon ; accès journalisé au téléchargement. */
