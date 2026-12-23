@@ -1,5 +1,5 @@
 import { and, desc, eq, gte, ilike, inArray, isNull, lt, lte, or, sql, type SQL } from 'drizzle-orm';
-import type { Db } from '../../db/client.js';
+import type { Db, DbOrTx } from '../../db/client.js';
 import {
   accessRequests,
   auditLogs,
@@ -25,13 +25,19 @@ import { enqueueTuples, PLATFORM, userRef } from '../authz/authz.service.js';
 import { hashPassword } from '../auth/password.js';
 import { issueOtp } from '../auth/otp.service.js';
 import { revokeAllSessions } from '../auth/session.service.js';
-import { releaseLeads } from '../leads/leads.service.js';
+import { releaseLeads, releaseLostSales } from '../leads/leads.service.js';
 import { resetTotp } from '../mfa/mfa.service.js';
 
 /** Relations de la plateforme attribuables (voir authz/model.fga). */
 export const PLATFORM_RELATIONS = ['super_admin', 'moderator', 'sales', 'editor', 'notifications_manager', 'staff'] as const;
 export type PlatformRelation = (typeof PLATFORM_RELATIONS)[number];
 const roleRef = (id: string) => `role:${id}`;
+
+/**
+ * Accès d'une personne et contenu d'un rôle : une modification à la fois. Sinon, deux retraits simultanés croiraient chacun
+ * que l'autre accès donne encore le droit commercial, et les demandes resteraient à une personne qui ne peut plus les lire.
+ */
+const lockStaffAccess = (tx: DbOrTx) => tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('wisal.staff_access', 0))`);
 
 // ------------------------------------------------------------------ Équipe Wisal
 
@@ -92,6 +98,7 @@ export async function updateStaffAccess(db: Db, userId: string, input: { relatio
     throw AppError.badRequest('SELF_DEMOTION', 'Vous ne pouvez pas retirer votre propre rôle de super admin.');
   }
   await db.transaction(async (tx) => {
+    await lockStaffAccess(tx);
     // Verrou sur la personne : ses rôles et accès sont lus puis remplacés sans qu'une autre modification s'intercale
     await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for('update');
     const t = tx as unknown as Db;
@@ -109,6 +116,7 @@ export async function updateStaffAccess(db: Db, userId: string, input: { relatio
       writes: toAdd.map((id) => ({ user: userRef(userId), relation: 'assignee', object: roleRef(id) })),
       deletes: toRemove.map((id) => ({ user: userRef(userId), relation: 'assignee', object: roleRef(id) })),
     });
+    await releaseLostSales(tx, [userId], actorId);
   });
 }
 
@@ -130,6 +138,7 @@ export async function listStaff(db: Db) {
 export async function upsertRole(db: Db, input: { key: string; name: string; description?: string | undefined; relations: PlatformRelation[] }, actorId: string, id?: string) {
   if (input.relations.includes('super_admin')) throw AppError.badRequest('FORBIDDEN_RELATION', 'Le rôle super admin ne s’attribue qu’individuellement.');
   return db.transaction(async (tx) => {
+    await lockStaffAccess(tx);
     let previous: string[] = [];
     let role;
     if (id) {
@@ -149,6 +158,10 @@ export async function upsertRole(db: Db, input: { key: string; name: string; des
       writes: add.map((relation) => ({ user: `${roleRef(r.id)}#assignee`, relation, object: PLATFORM })),
       deletes: remove.map((relation) => ({ user: `${roleRef(r.id)}#assignee`, relation, object: PLATFORM })),
     });
+    if (remove.length) {
+      const members = await tx.select({ id: staffRoleMembers.userId }).from(staffRoleMembers).where(eq(staffRoleMembers.roleId, r.id));
+      await releaseLostSales(tx, members.map((m) => m.id), actorId);
+    }
     await audit(tx, { actorId, action: id ? 'staff.role_updated' : 'staff.role_created', targetType: 'staff_role', targetId: r.id, meta: { relations: input.relations } });
     return r;
   });
