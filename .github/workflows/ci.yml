@@ -3,18 +3,21 @@ name: CI
 on:
   push:
     branches: [main]
-    paths-ignore: ['docs/rubriques/**', 'README.md', 'AGENTS.md']
   pull_request:
-    paths-ignore: ['docs/rubriques/**', 'README.md', 'AGENTS.md']
   workflow_dispatch:
 
 env:
+  # Version et empreinte SHA-256 de l'archive linux_amd64 vont ensemble (empreinte inscrite ici, pas lue depuis la release)
   OPENFGA_VERSION: 1.18.1
+  OPENFGA_SHA256: a5b53556d47b80226190aa0087561ea114a2487f68cc2210dbfc1c11d21bcbe4
   FGA_CLI_VERSION: 0.7.13
+  FGA_CLI_SHA256: de043bdee6318680125ea1f6160422389ec254411ea23c170e92dc101952ae31
 
 concurrency:
   # Économie de minutes GitHub Actions : un nouveau push annule l'exécution en cours sur la même branche/PR (jamais sur main).
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  # Hors PR, un groupe par branche et par commit : dans un groupe commun, GitHub annule l'exécution en attente dès qu'une
+  # autre arrive, et un lancement manuel depuis une branche au même commit annulerait celle de main.
+  group: ci-${{ github.event.pull_request.number || format('{0}-{1}', github.ref, github.sha) }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
@@ -22,6 +25,7 @@ jobs:
     # Runner auto-hébergé (wisal-deploy : scripts/installer-runner-github.sh) si la variable de dépôt RUNNER vaut « self-hosted » ;
     # sinon machines GitHub. Une PR venant d'un fork ne tourne jamais sur le serveur.
     runs-on: ${{ vars.RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","wisal"]') || 'ubuntu-latest' }}
+    timeout-minutes: 40
     services:
       postgres:
         # PostGIS : même PostgreSQL 16 et même base Alpine que l'ancienne image (voir docs/rubriques/postgis.md)
@@ -37,18 +41,23 @@ jobs:
         image: redis:7-alpine
         ports: ["6379:6379"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
           cache: npm
       - run: npm ci
 
-      - name: Outils OpenFGA (serveur et CLI officiels)
+      - name: Outils OpenFGA (serveur et CLI officiels, empreintes vérifiées)
         run: |
+          set -euo pipefail
           mkdir -p bin
-          curl -fsSL "https://github.com/openfga/openfga/releases/download/v${OPENFGA_VERSION}/openfga_${OPENFGA_VERSION}_linux_amd64.tar.gz" | tar xz -C bin openfga
-          curl -fsSL "https://github.com/openfga/cli/releases/download/v${FGA_CLI_VERSION}/fga_${FGA_CLI_VERSION}_linux_amd64.tar.gz" | tar xz -C bin fga
+          curl -fsSL -o "$RUNNER_TEMP/openfga.tar.gz" "https://github.com/openfga/openfga/releases/download/v${OPENFGA_VERSION}/openfga_${OPENFGA_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/fga.tar.gz" "https://github.com/openfga/cli/releases/download/v${FGA_CLI_VERSION}/fga_${FGA_CLI_VERSION}_linux_amd64.tar.gz"
+          echo "${OPENFGA_SHA256}  $RUNNER_TEMP/openfga.tar.gz" | sha256sum -c -
+          echo "${FGA_CLI_SHA256}  $RUNNER_TEMP/fga.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/openfga.tar.gz" -C bin openfga
+          tar -xzf "$RUNNER_TEMP/fga.tar.gz" -C bin fga
           echo "$PWD/bin" >> "$GITHUB_PATH"
 
       - name: Lint
@@ -70,7 +79,17 @@ jobs:
       - name: ffmpeg et qpdf (vidéos de la médiathèque, PDF ; présents aussi dans l'image Docker) + pdftotext (tests de lisibilité)
         # Sur le runner auto-hébergé (sans sudo), ces outils sont préinstallés par installer-runner-github.sh
         if: runner.environment == 'github-hosted'
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg qpdf poppler-utils
+        # Un miroir de paquets lent a bloqué cette étape près de 30 minutes (23/12/2026) : délai par essai, trois essais
+        timeout-minutes: 15
+        run: |
+          for essai in 1 2 3; do
+            if sudo timeout -k 10 90 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o DPkg::Lock::Timeout=30 update -q \
+              && sudo timeout -k 10 140 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o DPkg::Lock::Timeout=30 install -y -q --no-install-recommends ffmpeg qpdf poppler-utils; then exit 0; fi
+            echo "::warning::Installation des paquets système : essai $essai en échec"
+            sudo dpkg --configure -a || true
+          done
+          echo "::error::ffmpeg, qpdf ou poppler-utils n'ont pas pu être installés après trois essais"
+          exit 1
       - name: Tests
         run: npm test
         env:
@@ -93,20 +112,27 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v5
-      - uses: docker/setup-buildx-action@v3
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      # Deux exécutions de main peuvent se chevaucher : seule celle du dernier commit déplace « latest »
+      - name: Dernier commit de main ?
+        id: main
+        run: |
+          set -euo pipefail
+          tete=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$tete" = "$GITHUB_SHA" ]; then echo "dernier=oui" >> "$GITHUB_OUTPUT"; else echo "dernier=non" >> "$GITHUB_OUTPUT"; fi
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - if: github.ref == 'refs/heads/main'
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           push: ${{ github.ref == 'refs/heads/main' }}
           tags: |
-            ghcr.io/bicher20/wisal-backend:latest
             ghcr.io/bicher20/wisal-backend:${{ github.sha }}
+            ${{ steps.main.outputs.dernier == 'oui' && 'ghcr.io/bicher20/wisal-backend:latest' || '' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
