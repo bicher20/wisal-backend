@@ -952,7 +952,7 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   reporté par ce choix.
 - **E-mails : pas de doublon, pas de perte silencieuse** (A09-8, A09-9, A09-11). Clé d'idempotence Resend = ligne du journal ; une erreur
   du journal après l'envoi ne fait plus renvoyer. Une ligne absente de la file est remise si son contenu est conservé et date de
-  moins de 48 heures, sinon marquée « échec ». `sendMail` accepte `cle` : un lot repris n'envoie pas deux fois.
+  moins de 23 heures (Resend oublie la clé après 24 heures), sinon marquée « échec ». `sendMail` accepte `cle` : un lot repris n'envoie pas deux fois.
 - **Tâches récurrentes** (A09-7, A09-10, A09-12, A03-3). Planifications contrôlées toutes les deux minutes et remises si Redis a perdu
   ses données ; un élément en erreur n'arrête pas un balayage ; un nom de tâche inconnu est un échec visible ; les
   catégories de l'admin sont chargées avant la première tâche, puis toutes les 30 s ; arrêt forcé à 25 s.
@@ -961,10 +961,21 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   `tests/worker-fumee.test.ts` lance le vrai worker (A14-2).
 - **« À la une » : débit seulement si l'annonce peut être mise en avant** (C-2). En ligne ou en vérification, et non échue, contrôlé
   sous verrou au rappel de la banque. Sinon rien n'est débité et la commande est close.
-- **Trois modèles d'e-mail** (C-3) : `academy_registration_cancelled`, `academy_session_changed`, `refund_review`. Pas encore envoyés :
-  l'appel depuis Academy et les paiements suit la fusion du lot B2.
+- **E-mails écrits avec l'action qu'ils annoncent.** `inscrireMail` finalise l'e-mail et l'inscrit au journal dans la transaction ;
+  `envoyerInscrits` le met en file après. La reprise générale suffit : la reprise propre aux sessions annulées est supprimée.
+- **Trois modèles d'e-mail** (C-3) : `academy_registration_cancelled` (annulée par un autre, ou remboursée), `academy_session_changed`
+  (tous les inscrits ; choix « garder ma place ou être remboursé » si payé par carte et date changée ; lien de connexion aux
+  confirmés seulement), `refund_review` (équipe).
+- **Remboursements à examiner** : catégorie d'équipe `payment_refund`, mêmes destinataires que le résumé quotidien par défaut.
+  Aussi pour une « À la une » payée dont l'annonce est ensuite refusée. Jamais de remboursement automatique.
+- **Alertes techniques** : sans destinataire réglé, elles vont aux super administrateurs, même si le résumé quotidien est coupé.
+- **Rappels de formation** : session marquée après tous ses inscrits ; clé d'unicité par rappel, session, date et inscrit.
+- **Commandes** : l'équipe est prévenue (centre de notifications) si le client annule une commande à la livraison déjà confirmée ;
+  une commande remise en stock ne passe plus « livrée ». **E-learning** retiré pendant le paiement : aucun débit.
+- **Une requête à la fois dans une transaction** : `Promise.all` y est interdit à partir de pg 9 (`tests/requetes-paralleles.test.ts`).
+- **Tâche trop longue** : signalée au journal ; le worker n'est relancé que si tous les emplacements de la file sont bloqués.
 - **Migration 0059** : cinq colonnes de suivi sur `outbox`, valeurs `system_alert` et `payment_refund` des catégories de
-  l'équipe, valeur `refund` des motifs de crédits (C-4 ; ces deux dernières ne sont pas encore utilisées). Additive.
+  l'équipe, valeur `refund` des motifs de crédits (C-4). Additive.
 
 ## 23/12/2026 — Paiements, fournitures, crédits, Academy, équipement : corrections du lot B2
 

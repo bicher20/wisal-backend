@@ -2,8 +2,9 @@ import { eq, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/db/client.js';
-import { listingPromotions, listings, payments, promotionOrders, users } from '../src/db/schema.js';
+import { listingPromotions, listings, payments, promotionOrders, staffNotifications, users } from '../src/db/schema.js';
 import { computeHash } from '../src/modules/payments/cmi.js';
+import { expireAbandonedPayments } from '../src/modules/payments/payments.service.js';
 import { setSetting } from '../src/modules/settings/settings.service.js';
 import { app, registeredAgent, resetDb } from './helpers.js';
 
@@ -56,6 +57,21 @@ describe('capture d’une « À la une »', () => {
     await db.update(listings).set({ status: 'pending_review' }).where(eq(listings.id, a.id));
     expect((await a.rappel()).text).toBe('ACTION=POSTAUTH');
     expect(await etat()).toEqual({ paiement: 'paid', commande: 'paid', promos: 1 });
+  });
+
+  it('payée pendant une vérification, puis annonce refusée : remboursement à examiner, une seule fois (E9)', async () => {
+    const a = await achat();
+    await db.update(listings).set({ status: 'pending_review' }).where(eq(listings.id, a.id));
+    expect((await a.rappel()).text).toBe('ACTION=POSTAUTH');
+    const alertes = async () => (await db.select().from(staffNotifications)).filter((n) => n.link === '/paiements');
+    await expireAbandonedPayments(db);
+    expect(await alertes()).toHaveLength(0); // la vérification peut encore aboutir
+    await db.update(listings).set({ status: 'rejected', rejectionReason: 'Photos non conformes' }).where(eq(listings.id, a.id));
+    await expireAbandonedPayments(db);
+    await expireAbandonedPayments(db);
+    const [p] = await db.select().from(payments);
+    expect(await alertes()).toEqual([expect.objectContaining({ title: expect.stringContaining(p!.reference), summary: expect.stringContaining('Plateau médical') })]);
+    expect(p!.status).toBe('paid'); // jamais de remboursement automatique
   });
 
   it('retrait simultané : le rappel attend la fin du retrait, puis refuse', async () => {

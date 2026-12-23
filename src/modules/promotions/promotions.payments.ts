@@ -7,7 +7,7 @@
  */
 import { revalidateListingIds, revalidateListingIdsDansTransaction } from '../listings/listings.revalidate.js';
 import { textOf } from '../content/content.service.js';
-import { and, desc, eq, inArray, max } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, max } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { listingPromotions, listings, promotionOrders, users } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
@@ -15,7 +15,9 @@ import { audit } from '../audit/audit.service.js';
 import { assertCanEdit, getListingOr404, ownerSpacePath } from '../listings/listings.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { createPayment, hasLivePayment, isCardPaymentAvailable, registerPayable } from '../payments/payments.service.js';
+import { notifyRefundDue } from '../payments/payments.refunds.js';
 import { getSetting } from '../settings/settings.service.js';
+import { envoyerInscrits } from '../../shared/email/mailer.js';
 import { fmt } from '../../shared/utils/message.js';
 
 const DAY = 86_400_000;
@@ -98,7 +100,23 @@ async function canBeFeatured(tx: DbOrTx, listingId: string): Promise<boolean> {
   return !!l && (l.status === 'published' || l.status === 'pending_review') && (!l.expiresAt || l.expiresAt > new Date());
 }
 
+/**
+ * « À la une » payée, puis annonce refusée avant la fin de la période : remboursement à examiner, signalé une seule fois.
+ * Jamais de remboursement automatique : l'annonce peut encore être corrigée et remise en ligne.
+ */
+async function signalerRefusees(db: Db, now: Date): Promise<number> {
+  const rows = await db
+    .select({ id: promotionOrders.id, label: promotionOrders.label, title: listings.title, reason: listings.rejectionReason })
+    .from(promotionOrders)
+    .innerJoin(listings, eq(listings.id, promotionOrders.listingId))
+    .innerJoin(listingPromotions, eq(listingPromotions.id, promotionOrders.promotionId))
+    .where(and(eq(promotionOrders.status, 'paid'), eq(listings.status, 'rejected'), gt(listingPromotions.endsAt, now)));
+  for (const r of rows) await envoyerInscrits(await db.transaction((tx) => notifyRefundDue(tx, 'promotion', [r.id], `${r.title} (${r.label})`, { kind: 'refused', reason: r.reason })));
+  return rows.length;
+}
+
 registerPayable('promotion', {
+  sweep: signalerRefusees,
   async canCapture(tx, orderId) {
     const [o] = await tx.select({ status: promotionOrders.status, listingId: promotionOrders.listingId }).from(promotionOrders).where(eq(promotionOrders.id, orderId)).for('update');
     if (o?.status !== 'pending') return false;
