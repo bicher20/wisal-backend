@@ -948,6 +948,10 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   l'écriture (409 si l'annonce a changé entre-temps).
 - **Corbeille** : l'annonceur ne republie plus une annonce que l'équipe a mise à la corbeille (409 `IN_TRASH`) ; la purge ne
   supprime jamais une annonce qui n'est plus archivée (elle reste dans la corbeille, visible par l'équipe).
+- **Alertes de recherche** : chaque alerte est traitée à part ; un échec est journalisé (`Alerte de recherche non envoyée`,
+  avec son identifiant) et repris au passage suivant. Zone de carte et contour dessiné sont enregistrés en texte ; les
+  alertes déjà enregistrées sous l'ancienne forme restent lues. Une alerte hebdomadaire en pause, ou d'un compte
+  suspendu, n'envoie plus d'e-mail.
 
 ## Liens et ressources du projet
 
