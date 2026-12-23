@@ -457,6 +457,7 @@ export const ERROR_MESSAGES: GeneratedError[] = [
   {"key":"erreur.af0c8ec303","codes":["MERGED"],"message":"Une catégorie fusionnée ne peut pas être restaurée.","vars":[],"modules":["taxonomy"]},
   {"key":"erreur.0823e26289","codes":["HAS_CHILDREN"],"message":"Une catégorie qui a des sous-catégories ne peut pas devenir sous-catégorie.","vars":[],"modules":["taxonomy"]},
   {"key":"erreur.08465b4f1e","codes":["NO_RECIPIENTS"],"message":"Ajoutez au moins un destinataire avant d’envoyer un test.","vars":[],"modules":["team-notifications"]},
+  {"key":"erreur.4edbf04436","codes":["FORBIDDEN"],"message":"Ces e-mails citent des membres : seul un super admin en choisit les destinataires.","vars":[],"modules":["team-notifications"]},
   {"key":"erreur.d00edb288e","codes":["FORBIDDEN"],"message":"Accès au dossier réservé aux repreneurs approuvés.","vars":[],"modules":["transfer"]},
   {"key":"erreur.59b222ab8d","codes":["NOT_A_SALE"],"message":"Cette annonce est une recherche : contactez l’équipe Wisal.","vars":[],"modules":["transfer"]},
   {"key":"erreur.8b7402fbfd","codes":["NOT_PREQUALIFIED"],"message":"Cette demande doit d’abord être pré-qualifiée par l’équipe Wisal.","vars":[],"modules":["transfer"]},

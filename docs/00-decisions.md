@@ -1054,6 +1054,9 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Codes bloqués pour la journée** (contrôle B5, E5). L'e-mail l'explique à la place du code (modèle `otp_blocked`) ; l'écran ne change pas.
 - **Durée des réponses** (E6). Mot de passe oublié, code de connexion, renvoi et vérification d'un code répondent en 700 ms au moins, adresse
   connue ou non ; un code juste n'attend pas.
+- **Notifications de l'équipe** (contrôle B5, E7). Les remboursements à examiner, encore rangés en modération, sont lus aussi par qui gère les
+  commandes. Les destinataires des catégories qui citent des membres sont choisis par un super admin (403 sinon) ; le
+  gestionnaire de notifications garde l'activation et les catégories techniques.
 
 ## Liens et ressources du projet
 

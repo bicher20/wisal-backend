@@ -1,4 +1,4 @@
-import { and, count, desc, eq, getTableColumns, gte, inArray, isNull, lte, notExists, sql, type SQL } from 'drizzle-orm';
+import { and, count, desc, eq, getTableColumns, gte, inArray, isNull, lte, notExists, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { emailDeliveries, staffNotificationReads, staffNotifications } from '../../db/schema.js';
 import { EMAIL_MAX_ATTEMPTS, sendMail, type Mail } from '../../shared/email/mailer.js';
@@ -63,6 +63,11 @@ export function configWarnings(config: TeamConfig): ConfigWarning[] {
 
 export async function updateCategory(db: Db, category: TeamCategory, input: CategoryConfig, actorId: string, ip?: string) {
   const current = await getTeamConfig(db);
+  // Choisir qui reçoit les e-mails, c'est donner à lire les messages et demandes des membres : super admin seulement (B5, E7)
+  const same = [...input.recipients].sort().join() === [...current[category].recipients].sort().join();
+  if (rightOf(category) !== null && !same && !(await check(actorId, 'can_manage_settings', PLATFORM))) {
+    throw AppError.forbidden('Ces e-mails citent des membres : seul un super admin en choisit les destinataires.');
+  }
   const next: TeamConfig = { ...current, ...(await setSetting(db, 'notifications.team', { ...current, [category]: input }, actorId)) };
   await audit(db, { actorId, action: 'notifications.team_updated', targetType: 'setting', targetId: `notifications.team.${category}`, meta: { before: current[category], after: next[category] }, ip });
   return next;
@@ -147,6 +152,16 @@ const CATEGORY_RIGHT: Record<string, string | null> = {
 /** Catégorie ajoutée sans avoir été classée ici : super admins seulement. */
 const rightOf = (c: TeamCategory) => (c in CATEGORY_RIGHT ? CATEGORY_RIGHT[c]! : 'can_manage_settings');
 
+/**
+ * Condition de lecture du centre de notifications. Les remboursements à examiner sont encore rangés dans la file de modération
+ * (payments.refunds.ts, en attendant la catégorie `payment_refund`) : ils suivent le droit sur les commandes, pas la modération seule.
+ */
+async function readableEvents(userId: string): Promise<SQL> {
+  const allowed = inArray(staffNotifications.category, await readableCategories(userId));
+  if (!(await check(userId, 'can_manage_orders', PLATFORM))) return allowed;
+  return or(allowed, and(eq(staffNotifications.category, 'moderation_queue'), sql`${staffNotifications.payload} ?& array['paymentId', 'payableType']`))!;
+}
+
 /** Catégories que ce membre de l'équipe peut lire. */
 async function readableCategories(userId: string): Promise<TeamCategory[]> {
   const rights = [...new Set(TEAM_CATEGORIES.map(rightOf))];
@@ -156,7 +171,7 @@ async function readableCategories(userId: string): Promise<TeamCategory[]> {
 
 export async function listFeed(db: Db, userId: string, f: { category?: TeamCategory | undefined; unread?: boolean | undefined; limit: number; offset: number }) {
   const read = db.select({ x: sql`1` }).from(staffNotificationReads).where(and(eq(staffNotificationReads.notificationId, staffNotifications.id), eq(staffNotificationReads.userId, userId)));
-  const readable = inArray(staffNotifications.category, await readableCategories(userId));
+  const readable = await readableEvents(userId);
   const where: SQL[] = [readable];
   if (f.category) where.push(eq(staffNotifications.category, f.category));
   if (f.unread) where.push(notExists(read));
@@ -187,7 +202,7 @@ export async function listFeed(db: Db, userId: string, f: { category?: TeamCateg
 }
 
 export async function markRead(db: Db, userId: string, ids: string[] | 'all') {
-  const readable = inArray(staffNotifications.category, await readableCategories(userId));
+  const readable = await readableEvents(userId);
   const targets = (await db.select({ id: staffNotifications.id }).from(staffNotifications).where(ids === 'all' ? readable : and(readable, inArray(staffNotifications.id, ids)))).map((r) => r.id);
   if (targets.length === 0) return;
   await db

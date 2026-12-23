@@ -2,7 +2,8 @@ import { eq } from 'drizzle-orm';
 import { importPKCS8, SignJWT } from 'jose';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/db/client.js';
-import { emailDeliveries, staffNotifications, users } from '../src/db/schema.js';
+import { emailDeliveries, otpCodes, staffNotifications, users } from '../src/db/schema.js';
+import { dureeUniforme, plancher } from '../src/modules/auth/duree.js';
 import { notifyTeam } from '../src/modules/team-notifications/team-notifications.service.js';
 import { setSetting } from '../src/modules/settings/settings.service.js';
 import { devOutbox } from '../src/shared/email/mailer.js';
@@ -41,6 +42,27 @@ describe('centre de notifications de l’équipe : chacun voit ce que son rôle 
     expect((await sales.get(FEED)).body.unread).toBe(3);
     expect(await categories(await staffAgent('nadia@wisal.ma', 'moderator'))).toEqual(['moderation_queue', 'weekly_report']);
     expect(await categories(await staffAgent('sara@wisal.ma', 'super_admin'))).toEqual(['chat_message', 'moderation_queue', 'new_lead', 'weekly_report']);
+  });
+
+  it('un commercial voit les remboursements à examiner, pas le reste de la modération (B5, E7)', async () => {
+    await db.insert(staffNotifications).values([
+      { category: 'moderation_queue', title: 'Remboursement à examiner', payload: { kind: 'cancelled', paymentId: 'x', payableType: 'supply_order' }, emailOutcome: 'skipped_disabled' },
+      { category: 'moderation_queue', title: 'Vérification en attente : Dr Untel', emailOutcome: 'skipped_disabled' },
+    ]);
+    const sales = await staffAgent('karim@wisal.ma', 'sales');
+    const feed = await sales.get(FEED);
+    expect([feed.body.items.map((i: { title: string }) => i.title), feed.body.unread]).toEqual([['Remboursement à examiner'], 1]);
+    expect(await categories(await staffAgent('redac@wisal.ma', 'editor'))).toEqual([]);
+  });
+
+  it('les destinataires d’une catégorie qui cite des membres sont choisis par un super admin (B5, E7)', async () => {
+    const admin = await staffAgent('sara@wisal.ma', 'super_admin');
+    const manager = await staffAgent('lina@wisal.ma', 'notifications_manager');
+    const put = (ag: typeof admin, category: string, body: object) => ag.a.put(`/api/admin/team-notifications/settings/${category}`).set('X-CSRF-Token', ag.csrf).send(body);
+    await put(admin, 'chat_message', { enabled: true, recipients: ['equipe@wisal.ma'] }).expect(200);
+    for (const recipients of [['equipe@wisal.ma', 'lina@wisal.ma'], []]) expect((await put(manager, 'chat_message', { enabled: true, recipients })).status).toBe(403);
+    await put(manager, 'chat_message', { enabled: false, recipients: ['equipe@wisal.ma'] }).expect(200);
+    await put(manager, 'backup_alert', { enabled: true, recipients: ['lina@wisal.ma'] }).expect(200);
   });
 
   it('le journal des envois ne montre ni le contenu des e-mails ni l’objet d’une conversation au gestionnaire de notifications', async () => {
@@ -84,6 +106,49 @@ describe('codes par e-mail : rien ne dit qu’un compte existe (A07-6)', () => {
     expect(await answers('/api/auth/login/code/verify', 'inconnu@example.ma')).toEqual(unknown);
     expect(await answers('/api/auth/verify-email', 'attente@example.ma')).toEqual(unknown);
     expect(await answers('/api/auth/verify-email', EMAIL)).toEqual(unknown);
+  });
+});
+
+describe('codes bloqués et durée des réponses (B5, E5 et E6)', () => {
+  it('plafond quotidien atteint : l’e-mail l’explique, sans code ; la réponse à l’écran ne change pas', async () => {
+    await registeredAgent();
+    const id = await userId(EMAIL);
+    const ag = await agent();
+    const normal = await ag.post('/api/auth/forgot-password', { email: 'inconnu@example.ma' });
+    for (const [purpose, path] of [['reset_password', '/api/auth/forgot-password'], ['login_code', '/api/auth/login/code']] as const) {
+      await db.insert(otpCodes).values(Array.from({ length: 4 }, () => ({ userId: id, purpose, codeHash: 'x', attempts: 5, expiresAt: new Date(), consumedAt: new Date() })));
+      devOutbox.length = 0;
+      const res = await ag.post(path, { email: EMAIL });
+      expect([res.status, res.body]).toEqual([normal.status, normal.body]);
+      expect(devOutbox.map((m) => [m.to, m.tag])).toEqual([[EMAIL, 'otp_blocked']]);
+      expect(devOutbox[0]!.text).toContain('aucun code n’est accepté');
+      expect(devOutbox[0]!.subject + devOutbox[0]!.text).not.toMatch(/\b\d{6}\b/);
+    }
+  });
+
+  it('même durée plancher, que l’adresse soit connue ou non ; un code juste n’attend pas', async () => {
+    await registeredAgent();
+    const ag = await agent();
+    plancher.ms = 8000;
+    try {
+      const time = async (path: string, body: object) => {
+        const t = Date.now();
+        await ag.post(path, body);
+        return Date.now() - t;
+      };
+      const calls = [EMAIL, 'inconnu@example.ma'].flatMap((email) => [
+        time('/api/auth/forgot-password', { email }),
+        time('/api/auth/login/code', { email }),
+        time('/api/auth/resend-verification', { email }),
+        time('/api/auth/verify-email', { email, code: '000000' }),
+        time('/api/auth/login/code/verify', { email, code: '000000' }),
+        time('/api/auth/reset-password', { email, code: '000000', password: 'NouveauMotDePasse2026' }),
+      ]);
+      for (const ms of await Promise.all(calls)) expect(ms).toBeGreaterThanOrEqual(8000);
+      expect(await dureeUniforme(async () => 'ok', { succes: false })).toBe('ok');
+    } finally {
+      plancher.ms = 0;
+    }
   });
 });
 
