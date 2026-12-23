@@ -28,6 +28,7 @@ export const HISTORY_DEFS: ContentDef[] = [
   h('historique.commande.paiement_expire', 'Commande : paiement non finalisé à temps', 'Paiement non finalisé dans le délai', COMMANDE),
   h('historique.commande.paiement_invalide', 'Commande : paiement invalide', 'Paiement invalide', COMMANDE),
   h('historique.commande.paiement_refuse', 'Commande : paiement refusé par la banque', 'Paiement refusé par la banque', COMMANDE),
+  h('historique.commande.remise_en_stock', 'Commande : retour reçu, articles remis en stock par l’équipe', 'Retour reçu et contrôlé', COMMANDE),
   h('historique.commande.rembourse', 'Commande : remboursement effectué', 'Remboursement effectué', COMMANDE),
 ];
 

@@ -27,6 +27,7 @@ import {
   mergeSchema,
   orderAccessQuery,
   orderStatusInput,
+  restockInput,
   payAgainSchema,
   productInput,
   productUpdate,
@@ -327,4 +328,7 @@ adminSupplyRouter.get('/orders/:code', orders, validate({ params: code }), async
 });
 adminSupplyRouter.post('/orders/:code/status', orders, validate({ params: code, body: orderStatusInput }), async (req, res) => {
   res.json(await svc.adminSetStatus(db, String(req.params.code).toUpperCase(), req.body, req.auth!.userId));
+});
+adminSupplyRouter.post('/orders/:code/restock', orders, validate({ params: code, body: restockInput }), async (req, res) => {
+  res.json(await svc.restockOrder(db, String(req.params.code).toUpperCase(), req.body.note, req.auth!.userId, req.ip));
 });
