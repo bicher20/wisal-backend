@@ -960,6 +960,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   l'organisateur. **En attente de Marouane** : quelles coordonnées montrer, et à partir de quand.
 - **Équipement, visibilité (A02-12)** : une seule condition « visible au public » pour la liste, les similaires, le comparateur
   et le devis.
+- **Équipement, catalogue (A08-2)** : prix affiché calculé en SQL (`displayPriceSql`, mêmes règles que `displayPrice` : les
+  modifier ensemble) ; filtres, tri, total et pages en base, sans plafond de 2 000 produits.
 
 ## Liens et ressources du projet
 
