@@ -22,6 +22,7 @@ import { check, enqueueTuples, orgRef, PLATFORM } from '../authz/authz.service.j
 import { createLead } from '../leads/leads.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { cancelPendingPayments, createPayment, isCardPaymentAvailable } from '../payments/payments.service.js';
+import { notifyRefundDue } from '../payments/payments.refunds.js';
 import { getSetting } from '../settings/settings.service.js';
 import * as mails from './academy.emails.js';
 import type { CatalogQuery } from './academy.schema.js';
@@ -236,6 +237,7 @@ export async function cancelSession(db: Db, userId: string, sessionId: string, r
   }
   const paid = found.length ? await db.select({ id: academyRegistrations.id }).from(academyRegistrations).where(and(inArray(academyRegistrations.id, found.map((r) => r.id)), eq(academyRegistrations.paidOnline, true), eq(academyRegistrations.status, 'confirmed'))) : [];
   const regs = found.map((r) => ({ ...r, paidOnline: paid.some((p) => p.id === r.id) }));
+  await notifyRefundDue(db, 'academy_registration', paid.map((p) => p.id), c.title);
   await audit(db, { actorId: userId, action: 'academy.session_cancelled', targetType: 'academy_session', targetId: sessionId, meta: { reason, registrants: regs.length, paidOnline: regs.filter((r) => r.paidOnline).length } });
   const nt = await notifText(db, 'formation_session_annulee');
   await notify(db, regs.map((r) => ({ userId: r.userId, type: 'academy.session_cancelled', title: nt.title, body: c.title, link: '/espace/academy' })));
@@ -633,6 +635,21 @@ export async function notifyRegistrationCancelled(db: Db, r: { userId: string; c
   await notify(db, { userId: r.userId, type: 'academy.registration_cancelled', title: (await notifText(db, 'formation_inscription_annulee')).title, body: c.title, link: '/espace/academy' });
 }
 
+/** Prévient l'autre partie : le participant si l'organisateur a agi, l'organisateur si le participant a annulé. */
+async function tellOthers(db: Db, c: AcademyCourse, r: typeof academyRegistrations.$inferSelect, byParticipant: boolean) {
+  if (r.status === 'cancelled' && byParticipant) {
+    const { title } = await notifText(db, 'formation_annulation_participant');
+    const managers = await courseManagers(db, c);
+    await notify(db, managers.map((m) => ({ userId: m.id, type: 'academy.registration_cancelled', title, body: c.title, link: `/espace/academy/organisateur/${c.id}` })));
+  } else if (r.status === 'cancelled') await notifyRegistrationCancelled(db, r);
+  else if (r.status === 'confirmed') {
+    await notify(db, { userId: r.userId, type: 'academy.registration_confirmed', title: (await notifText(db, 'formation_inscription_confirmee')).title, body: c.title, link: '/espace/academy' });
+    const [u] = await db.select({ email: users.email, firstName: users.firstName }).from(users).where(eq(users.id, r.userId));
+    const [s] = r.sessionId ? await db.select().from(academySessions).where(eq(academySessions.id, r.sessionId)) : [];
+    if (u) await sendMail({ to: u.email, ...(await mails.registrationEmail(db, { firstName: u.firstName, course: c, session: s ?? null, status: r.status, paidOnline: r.paidOnline })), tag: 'academy_registration' });
+  }
+}
+
 /**
  * Changement de statut d'une inscription. Le participant peut seulement annuler la sienne ;
  * l'organisateur peut aussi confirmer (depuis la liste d'attente), marquer présent ou absent.
@@ -656,7 +673,7 @@ export async function setRegistrationStatus(db: Db, actorId: string, registratio
     const s = reg.sessionId ? (await tx.select().from(academySessions).where(eq(academySessions.id, reg.sessionId)).for('update'))[0]! : null;
     const [cur] = await tx.select().from(academyRegistrations).where(eq(academyRegistrations.id, registrationId)).for('update');
     const from = cur!.status;
-    if (from === status) return { reg: cur!, promoted: [] as Promoted[] };
+    if (from === status) return { reg: cur!, promoted: [] as Promoted[], changed: false };
     if (from === 'cancelled') throw AppError.conflict('CANCELLED', 'Inscription annulée.');
     const holdsSeat = (st: string) => ['confirmed', 'attended', 'no_show', 'pending_payment'].includes(st);
     if (status === 'attended' || status === 'no_show') {
@@ -684,9 +701,12 @@ export async function setRegistrationStatus(db: Db, actorId: string, registratio
       promoted = await promoteWaitlist(tx, after!);
     }
     await audit(tx, { actorId, action: 'academy.registration_status', targetType: 'academy_registration', targetId: registrationId, meta: { from, to: status, byManager: isManager && !isOwner, paidOnline: cur!.paidOnline } });
-    return { reg: u!, promoted };
+    // Remboursement éventuel (conditions de vente) : à la main de l'équipe, qui doit le savoir
+    if (status === 'cancelled' && cur!.paidOnline) await notifyRefundDue(tx, 'academy_registration', [registrationId], course.title);
+    return { reg: u!, promoted, changed: true };
   });
   await notifyPromoted(db, res.promoted);
+  if (res.changed) await tellOthers(db, course, res.reg, isOwner).catch((err: unknown) => logger.error({ err, registrationId }, 'Messages de changement d’inscription'));
   return res.reg;
 }
 

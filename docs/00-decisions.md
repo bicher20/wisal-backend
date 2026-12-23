@@ -951,6 +951,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   inscription payée pendant l'annulation de la session reste « payée » et part en remboursement à examiner.
 - **Academy, remboursement (A03-12)** : la place rendue va au premier de la liste d'attente, qui est prévenu ; le participant
   remboursé l'est aussi.
+- **Academy, messages (A03-8)** : le participant est prévenu quand l'organisateur confirme ou annule, l'organisateur quand le
+  participant annule, l'équipe quand l'inscription annulée était payée en ligne.
 
 ## Liens et ressources du projet
 
