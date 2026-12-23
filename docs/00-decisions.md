@@ -1188,6 +1188,7 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   seulement par un professionnel qui a envoyé un devis. Le maximum de transmissions est compté sous verrou. Une fiche dont la
   structure n'a aucun compte actif ne reçoit plus de demande.
 - **Demande de projet sans compte** (A04-3). Le professionnel ne voit que les coordonnées saisies, même si l'adresse est celle d'un compte.
+- **Projet annulé par le praticien** (A04-11). Les professionnels sollicités (sauf ceux qui ont décliné) et le commercial sont prévenus ; événement au CRM.
 
 ## Liens et ressources du projet
 

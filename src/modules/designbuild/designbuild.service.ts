@@ -419,9 +419,27 @@ export async function getMyProject(db: Db, userId: string, requestId: string) {
 export async function cancelMyProject(db: Db, userId: string, requestId: string) {
   const row = await requestWithLead(db, requestId);
   if (row.requesterId !== userId) throw AppError.notFound('Demande introuvable.');
-  if (row.r.status === 'completed' || row.r.status === 'cancelled') throw AppError.badRequest('CLOSED', 'Cette demande est déjà clôturée.');
-  await db.update(projectRequests).set({ status: 'cancelled' }).where(eq(projectRequests.id, requestId));
-  await addEvent(db, requestId, 'cancelled', userId, { key: 'historique.projet.annulee' });
+  await db.transaction(async (tx) => {
+    const [now] = await tx.select({ status: projectRequests.status }).from(projectRequests).where(eq(projectRequests.id, requestId)).for('update');
+    if (!now || now.status === 'completed' || now.status === 'cancelled') throw AppError.badRequest('CLOSED', 'Cette demande est déjà clôturée.');
+    await tx.update(projectRequests).set({ status: 'cancelled' }).where(eq(projectRequests.id, requestId));
+    await addEvent(tx, requestId, 'cancelled', userId, { key: 'historique.projet.annulee' });
+    // Plus aucun devis attendu : les professionnels sollicités (sauf ceux qui ont décliné) et le commercial le savent (A04-11)
+    await tx.insert(leadEvents).values({ leadId: row.r.leadId, type: 'note', actorId: userId, meta: { kind: 'project_cancelled', requestId } });
+    const pros = await tx
+      .select({ userId: memberships.userId, forwardId: projectForwards.id })
+      .from(projectForwards)
+      .innerJoin(proProfiles, eq(proProfiles.id, projectForwards.profileId))
+      .innerJoin(memberships, eq(memberships.organizationId, proProfiles.organizationId))
+      .innerJoin(users, eq(users.id, memberships.userId))
+      .where(and(eq(projectForwards.requestId, requestId), ne(projectForwards.status, 'declined'), ne(proProfiles.status, 'suspended'), eq(users.status, 'active')));
+    const text = await notifText(tx, 'projet_annule', { reference: row.reference });
+    const [lead] = await tx.select({ assigneeId: leads.assigneeId }).from(leads).where(eq(leads.id, row.r.leadId));
+    await notify(tx, [
+      ...pros.map((p) => ({ userId: p.userId, type: 'project.cancelled', ...text, link: `/espace/pro/demandes/${p.forwardId}` })),
+      ...(lead?.assigneeId ? [{ userId: lead.assigneeId, type: 'project.cancelled', ...text, link: `/crm/leads/${row.r.leadId}` }] : []),
+    ]);
+  });
 }
 
 /** Dépôt de pièces (plans, photos du local) : réservé au demandeur connecté. */

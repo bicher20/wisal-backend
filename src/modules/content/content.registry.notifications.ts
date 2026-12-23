@@ -47,6 +47,8 @@ export const NOTIFICATION_DEFS: ContentDef[] = [
   text('notif.emploi_profil_consulte.titre', G, 'Emploi : profil consulté par un recruteur — titre', 'Un recruteur a consulté votre profil', { max: 200 }),
   text('notif.projet_devis.titre', G, 'Aménagement et travaux : nouveau devis reçu (texte = rubrique et référence) — titre', 'Nouveau devis reçu', { max: 200 }),
   text('notif.projet_transmis.titre', G, 'Aménagement et travaux : demande transmise au professionnel (texte = rubrique et ville) — titre', 'Nouvelle demande de projet', { max: 200 }),
+  text('notif.projet_annule.titre', G, 'Aménagement et travaux : projet annulé par le praticien (aux professionnels sollicités et au commercial) — titre', 'Projet annulé : {reference}', { max: 200, vars: ['reference'] }),
+  text('notif.projet_annule.texte', G, 'Aménagement et travaux : projet annulé par le praticien (aux professionnels sollicités et au commercial) — texte', 'Le praticien a annulé sa demande : aucun devis n’est plus attendu.', { max: 500, multiline: true }),
   text('notif.projet_in_progress.titre', G, 'Aménagement et travaux : projet en cours — titre', 'Votre projet avance', { max: 200 }),
   text('notif.projet_in_progress.texte', G, 'Aménagement et travaux : projet en cours — texte', 'Votre projet est en cours de réalisation.', { max: 500, multiline: true }),
   text('notif.projet_completed.titre', G, 'Aménagement et travaux : projet terminé — titre', 'Votre projet avance', { max: 200 }),
