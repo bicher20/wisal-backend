@@ -933,6 +933,9 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   ignorent les prix masqués (toujours en dernier, dans les deux sens).
 - **Export du compte** : les demandes sortent par colonnes choisies, sans commercial attribué ni annonceur ; les
   candidatures sans la note privée du recruteur ; les annonces sans l'identifiant du modérateur.
+- **« À la une » pendant une vérification** : la tâche horaire ne termine plus la mise en avant d'une annonce en
+  vérification ; elle reprend à l'approbation. La date de fin n'est pas repoussée du temps de vérification (à décider par
+  le client).
 
 ## Liens et ressources du projet
 
