@@ -9,6 +9,7 @@ import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { and, asc, avg, count, desc, eq, gte, ilike, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import {
+  staffNotifications,
   supplyCartItems,
   supplyCarts,
   supplyCategories,
@@ -32,7 +33,9 @@ import {
 } from '../../db/schema.js';
 import { storage } from '../../shared/storage/storage.js';
 import { AppError } from '../../shared/utils/AppError.js';
+import { envoyerInscrits, type Mail } from '../../shared/email/mailer.js';
 import { logger } from '../../shared/utils/logger.js';
+import { teamText } from '../notifications/notifications.service.js';
 import { createLead } from '../leads/leads.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { cancelPendingPayments, createPayment, hasLivePayment, isCardPaymentAvailable, paidPaymentsFor, registerPayable } from '../payments/payments.service.js';
@@ -670,17 +673,22 @@ const isCancellable = (o: Order) => o.status === 'pending' || o.status === 'conf
 const isRestockable = (o: Order) => (o.status === 'shipped' || o.status === 'delivered') && !o.stockReleased;
 
 export async function cancelByCustomer(db: Db, code: string, viewer: Viewer, reason?: string) {
-  const order = await db.transaction(async (tx) => {
+  const { order, mails } = await db.transaction(async (tx) => {
     const o = await findOrderForViewer(tx, code, viewer);
     // rien-en-dur: motif interne d'annulation d'un paiement (journal des paiements de l'équipe)
     const locked = await lockForPaymentChange(tx, o.id, 'Commande annulée par le client');
     if (!isCancellable(locked!)) throw AppError.conflict('CANNOT_CANCEL', 'Cette commande ne peut plus être annulée en ligne : contactez-nous.');
     await releaseStock(tx, locked!);
-    await notifyRefundDue(tx, 'supply_order', [o.id], o.code);
+    const mails = await notifyRefundDue(tx, 'supply_order', [o.id], o.code, { reason });
+    // À la livraison et déjà confirmée : le colis est peut-être en préparation (par carte, l'alerte de remboursement suffit)
+    if (locked!.status === 'confirmed' && locked!.paymentMethod === 'cod') {
+      await tx.insert(staffNotifications).values({ category: 'new_lead', ...(await teamText(tx, 'equipe.commande_annulee', { code: o.code, montant: formatMad(o.totalCents) })), link: '/supply/commandes', payload: { orderCode: o.code }, emailOutcome: 'skipped_disabled' });
+    }
     const [u] = await tx.update(supplyOrders).set({ status: 'cancelled', cancelReason: reason ?? 'Annulée par le client', paymentState: locked!.paymentState === 'pending' ? 'failed' : locked!.paymentState }).where(eq(supplyOrders.id, o.id)).returning();
     await tx.insert(supplyOrderEvents).values({ orderId: o.id, status: 'cancelled', ...(reason ? { note: reason } : { messageKey: 'historique.commande.annulee_client' }), actorId: viewer.userId ?? null });
-    return u!;
+    return { order: u!, mails };
   });
+  await envoyerInscrits(mails);
   await sendOrderEmail(db, order, 'cancelled').catch(() => undefined);
   return orderView(db, order);
 }
@@ -770,7 +778,8 @@ registerPayable('supply_order', {
   },
   async afterPaid(db, orderId) {
     const [o] = await db.select().from(supplyOrders).where(eq(supplyOrders.id, orderId));
-    if (o?.paymentState === 'paid') await afterOrderConfirmedForTeam(db, o);
+    // Annulée entre la capture et ici : pas de « Commande reçue » ni de demande au CRM
+    if (o?.paymentState === 'paid' && o.status === 'confirmed') await afterOrderConfirmedForTeam(db, o);
   },
   async onFailed(tx, orderId, payment, reason) {
     const [o] = await tx.select().from(supplyOrders).where(eq(supplyOrders.id, orderId)).for('update');
@@ -833,7 +842,8 @@ const statusLabel = (s: Order['status']) => listLabels('statut.commande', { [s]:
 const NEXT: Record<Order['status'], Order['status'][]> = { pending: ['confirmed', 'cancelled'], confirmed: ['shipped', 'cancelled'], shipped: ['delivered'], delivered: [], cancelled: [] };
 
 export async function adminSetStatus(db: Db, code: string, input: { status: Order['status']; note?: string; trackingNumber?: string }, actorId: string) {
-  const order = await db.transaction(async (tx) => {
+  const { order, mails } = await db.transaction(async (tx) => {
+    let mails: Mail[] = [];
     const [found] = await tx.select({ id: supplyOrders.id }).from(supplyOrders).where(eq(supplyOrders.code, code));
     // rien-en-dur: motif interne d'annulation d'un paiement (journal des paiements de l'équipe)
     if (found && input.status === 'cancelled') await lockForPaymentChange(tx, found.id, 'Commande annulée par l’équipe');
@@ -842,9 +852,11 @@ export async function adminSetStatus(db: Db, code: string, input: { status: Orde
     if (!NEXT[o.status].includes(input.status)) throw AppError.conflict('INVALID_TRANSITION', fmt('Passage de « {de} » à « {vers} » impossible.', { de: statusLabel(o.status), vers: statusLabel(input.status) }));
     if (input.status === 'confirmed' && o.paymentMethod === 'cmi' && o.paymentState !== 'paid') throw AppError.conflict('NOT_PAID', 'Cette commande par carte n’est pas encore payée.');
     if (o.paymentState === 'refunded' && ['confirmed', 'shipped'].includes(input.status)) throw AppError.conflict('ORDER_REFUNDED', 'Cette commande a été remboursée : annulez-la pour remettre ses articles en stock.');
+    // Colis revenu et remis en stock : « livrée » compterait une commande à la livraison comme payée
+    if (input.status === 'delivered' && o.stockReleased) throw AppError.conflict('ORDER_RESTOCKED', 'Les articles de cette commande ont été remis en stock : elle ne peut plus être marquée livrée.');
     if (input.status === 'cancelled') {
       await releaseStock(tx, o);
-      await notifyRefundDue(tx, 'supply_order', [o.id], o.code);
+      mails = await notifyRefundDue(tx, 'supply_order', [o.id], o.code, { reason: input.note });
     }
     const patch: Partial<Order> = { status: input.status };
     if (input.trackingNumber) patch.trackingNumber = input.trackingNumber;
@@ -856,8 +868,9 @@ export async function adminSetStatus(db: Db, code: string, input: { status: Orde
     if (input.status === 'delivered' && o.paymentMethod === 'cod') patch.paymentState = 'paid';
     const [u] = await tx.update(supplyOrders).set(patch).where(eq(supplyOrders.id, o.id)).returning();
     await tx.insert(supplyOrderEvents).values({ orderId: o.id, status: input.status, note: input.note ?? null, actorId });
-    return u!;
+    return { order: u!, mails };
   });
+  await envoyerInscrits(mails);
   const kind = order.status === 'confirmed' ? 'confirmed' : order.status === 'shipped' ? 'shipped' : order.status === 'delivered' ? 'delivered' : 'cancelled';
   await sendOrderEmail(db, order, kind).catch((err) => logger.error({ err }, 'Email de suivi de commande'));
   return adminGetOrder(db, code);

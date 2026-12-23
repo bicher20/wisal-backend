@@ -9,8 +9,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../src/db/client.js';
 import { auditLogs, creditPackOrders, creditTransactions, payments, staffNotifications, supplyOrders, supplyPromoCodes, supplyVariants, users } from '../src/db/schema.js';
 import { computeHash } from '../src/modules/payments/cmi.js';
-import { expireAbandonedPayments } from '../src/modules/payments/payments.service.js';
+import { expireAbandonedPayments, suitesDuPaiement } from '../src/modules/payments/payments.service.js';
 import { setSetting } from '../src/modules/settings/settings.service.js';
+import { devOutbox } from '../src/shared/email/mailer.js';
 import { redis } from '../src/shared/jobs/redis.js';
 import { agent, app, registeredAgent, resetDb, staffAgent, verrouTenu } from './helpers.js';
 
@@ -360,6 +361,41 @@ describe('Annulation et remboursement avant ou après expédition (A02-6)', () =
     expect((await db.select().from(auditLogs)).filter((a) => a.action === 'supply.order_restocked')).toHaveLength(1);
   });
 
+  it('commande à la livraison déjà confirmée, annulée par le client : l’équipe est prévenue ; pas encore confirmée : non', async () => {
+    const sales = await staffAgent('karim@wisal.ma', 'sales');
+    const s = await shop(sales);
+    const v = await visitor();
+    const commander = async () => (await (await cart([{ variantId: s.m, qty: 1 }]))()).body.order.code as string;
+    const alertes = async (code: string) => (await db.select().from(staffNotifications)).filter((n) => n.title.includes(code) && n.title.includes('annulée'));
+    const [neuve, prete] = [await commander(), await commander()];
+    await sales.post(`/api/admin/supply/orders/${prete}/status`, { status: 'confirmed' }).expect(200);
+    for (const code of [neuve, prete]) expect((await v.cancel(code)).status).toBe(200);
+    expect(await alertes(neuve)).toHaveLength(0);
+    expect(await alertes(prete)).toEqual([expect.objectContaining({ link: '/supply/commandes' })]);
+  });
+
+  it('commande annulée entre la capture et ses suites : pas de « Commande reçue » ni de demande au CRM', async () => {
+    const s = await shop(await staffAgent('karim@wisal.ma', 'sales'));
+    const o = await cardOrder(s.m);
+    await approve(o.reference, o.amount);
+    expect((await (await visitor()).cancel(o.code)).status).toBe(200);
+    devOutbox.length = 0;
+    await suitesDuPaiement(db, await paymentOf(o.reference));
+    expect(devOutbox.map((m) => m.subject)).toEqual([]);
+  });
+
+  it('colis refusé et remis en stock : la commande ne peut plus passer « livrée »', async () => {
+    const sales = await staffAgent('karim@wisal.ma', 'sales');
+    const s = await shop(sales);
+    const code = (await (await cart([{ variantId: s.m, qty: 1 }]))()).body.order.code as string;
+    const statut = (status: string) => sales.post(`/api/admin/supply/orders/${code}/status`, { status }).then((r) => r);
+    for (const st of ['confirmed', 'shipped']) expect((await statut(st)).status).toBe(200);
+    await sales.post(`/api/admin/supply/orders/${code}/restock`, { note: 'Colis refusé' }).expect(200);
+    const res = await statut('delivered');
+    expect([res.status, res.body.code]).toEqual([409, 'ORDER_RESTOCKED']);
+    expect(await orderOf(code)).toMatchObject({ status: 'shipped', paymentState: 'unpaid' });
+  });
+
   it('commandes que la libération automatique doit épargner', async () => {
     const boss = await staffAgent('sara@wisal.ma', 'super_admin');
     const s = await shop(await staffAgent('karim@wisal.ma', 'sales'));
@@ -415,6 +451,7 @@ describe('Crédits', () => {
     const r1 = await boss.post(`/api/admin/payments/${first}/refund`, { note: 'Demande sous 14 jours' });
     expect(r1.body).toMatchObject({ status: 'refunded', refundDetails: { creditsTaken: 20, creditsMissing: 0 } });
     expect(await balance(id)).toBe(5);
+    expect((await db.select().from(creditTransactions)).find((t) => t.amount === -20)?.reason).toBe('refund');
     expect((await boss.post(`/api/admin/payments/${first}/refund`, { note: 'Deuxième clic' })).status).toBe(409);
     expect(await balance(id)).toBe(5);
 

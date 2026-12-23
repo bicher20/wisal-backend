@@ -180,13 +180,16 @@ export async function handleCallback(db: Db, params: Record<string, string>): Pr
   const failed = failedNow as { payableType: string; motif: 'refuse' | 'montant' | 'non_capturable' } | null;
   if (done) trackServerEvent('paiement_reussi', { objet: done.payableType, revenue: done.amountCents / 100, currency: 'MAD' });
   else if (failed) trackServerEvent('paiement_echoue', { objet: failed.payableType, motif: failed.motif });
-  if (done) {
-    await handlers
-      .get(done.payableType)
-      ?.afterPaid?.(db, done.payableId)
-      .catch((err: unknown) => logger.error({ err, reference }, 'Suites du paiement'));
-  }
+  if (done) await suitesDuPaiement(db, done);
   return ok;
+}
+
+/** Après la validation du paiement : messages et demande au CRM. Une erreur ici ne remet pas le paiement en cause. */
+export async function suitesDuPaiement(db: Db, p: Pick<Payment, 'payableType' | 'payableId' | 'reference'>): Promise<void> {
+  await handlers
+    .get(p.payableType)
+    ?.afterPaid?.(db, p.payableId)
+    .catch((err: unknown) => logger.error({ err, reference: p.reference }, 'Suites du paiement'));
 }
 
 /**

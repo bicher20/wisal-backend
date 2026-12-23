@@ -396,6 +396,7 @@ export const ERROR_MESSAGES: GeneratedError[] = [
   {"key":"erreur.39a66b9d81","codes":["PAYMENT_METHOD_DISABLED"],"message":"Le paiement à la livraison n’est pas proposé.","vars":[],"modules":["supply"]},
   {"key":"erreur.0a3604c7ce","codes":["INVALID_PROMO"],"message":"Le plafond d’utilisations est inférieur aux utilisations déjà faites.","vars":[],"modules":["supply"]},
   {"key":"erreur.20aa656807","codes":["ALREADY_RESTOCKED"],"message":"Les articles de cette commande ont déjà été remis en stock.","vars":[],"modules":["supply"]},
+  {"key":"erreur.2698e42412","codes":["ORDER_RESTOCKED"],"message":"Les articles de cette commande ont été remis en stock : elle ne peut plus être marquée livrée.","vars":[],"modules":["supply"]},
   {"key":"erreur.c64aa35087","codes":["CITY_NOT_SERVED"],"message":"Nous ne livrons pas encore cette ville.","vars":[],"modules":["supply"]},
   {"key":"erreur.a7a74e8582","codes":["INVALID_TRANSITION"],"message":"Passage de « {de} » à « {vers} » impossible.","vars":["de","vers"],"modules":["supply"]},
   {"key":"erreur.7524ee42b0","codes":["NOT_FOUND"],"message":"Produit indisponible.","vars":[],"modules":["supply"]},
