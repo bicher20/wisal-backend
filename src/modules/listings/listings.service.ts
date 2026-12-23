@@ -148,6 +148,11 @@ async function isTrusted(db: DbOrTx, listing: Listing): Promise<boolean> {
   return org?.s === 'approved';
 }
 
+/** Une annonce en ligne (ou expirée, donc prolongeable en un clic) modifiée repasse en modération, sauf annonceur de confiance. */
+async function needsReview(db: DbOrTx, listing: Listing): Promise<boolean> {
+  return ['published', 'expired'].includes(listing.status) && !(await isTrusted(db, listing));
+}
+
 function publishValues() {
   const now = new Date();
   return { status: 'published' as const, publishedAt: now, expiresAt: new Date(now.getTime() + LISTING_TTL_DAYS * 24 * 3600_000), expiryReminderAt: null, rejectionReason: null };
@@ -233,33 +238,67 @@ export async function archiveListing(db: Db, listing: Listing, actorId: string) 
 
 // ------------------------------------------------------------------ Photos
 
-export async function addPhotos(db: Db, listing: Listing, files: Buffer[]) {
+/**
+ * Photos changées par l'annonceur (`ownerActorId`) : la date de modification avance (la modération décide sur la version
+ * qu'elle a vue) et une photo ajoutée suit la même règle qu'un texte modifié. À appeler avant d'écrire les photos : le
+ * verrou de l'annonce précède celui de la clé étrangère (pas d'interblocage entre deux envois simultanés).
+ * Renvoie l'annonce telle qu'elle était juste avant.
+ */
+async function ownerChangesPhotos(tx: DbOrTx, listingId: string, actorId: string, added: boolean) {
+  const [l] = await tx.select().from(listings).where(eq(listings.id, listingId)).for('update');
+  if (!l) throw AppError.notFound('Annonce introuvable.');
+  const backToReview = added && (await needsReview(tx, l));
+  await tx.update(listings).set({ updatedAt: new Date(), ...(backToReview ? { status: 'pending_review' as const } : {}) }).where(eq(listings.id, l.id));
+  await audit(tx, { actorId, action: 'listing.photos_changed', targetType: 'listing', targetId: l.id, meta: { added, backToReview } });
+  return l;
+}
+
+/** Photos d'une annonce en ligne changées : la fiche et les listes en cache du site ne montrent plus l'ancien état. */
+async function revalidatePhotos(listing: Listing) {
+  if (listing.status === 'published') await revalidateListings([listing]);
+}
+
+/** `ownerActorId` : envoi par l'annonceur (voir ownerChangesPhotos). Absent : équipe Wisal, statut inchangé. */
+export async function addPhotos(db: Db, listing: Listing, files: Buffer[], ownerActorId?: string) {
   const [{ n }] = (await db.select({ n: count() }).from(listingPhotos).where(eq(listingPhotos.listingId, listing.id))) as [{ n: number }];
   if (n + files.length > MAX_PHOTOS) throw AppError.badRequest('TOO_MANY_PHOTOS', fmt('{max} photos maximum par annonce.', { max: MAX_PHOTOS }));
   const imgOpts = await imageOptions();
   const processed = await Promise.all(files.map((f) => processImage(f, imgOpts, { widths: true }))); // tout ou rien : une image refusée annule l'envoi
-  const rows = [];
+  const rows: (typeof listingPhotos.$inferInsert)[] = [];
   for (const [i, img] of processed.entries()) {
     const key = `listings/${listing.id}/${randomUUID()}`;
     await putImage(storage, key, img);
     rows.push({ listingId: listing.id, storageKey: key, width: img.width, height: img.height, position: n + i, variants: img.variantInfo });
   }
-  return db.insert(listingPhotos).values(rows).returning();
+  const { before, photos } = await db.transaction(async (tx) => {
+    const before = ownerActorId ? await ownerChangesPhotos(tx, listing.id, ownerActorId, true) : listing;
+    return { before, photos: await tx.insert(listingPhotos).values(rows).returning() };
+  });
+  await revalidatePhotos(before);
+  return photos;
 }
 
-export async function deletePhoto(db: Db, listing: Listing, photoId: string) {
-  const [p] = await db.delete(listingPhotos).where(and(eq(listingPhotos.id, photoId), eq(listingPhotos.listingId, listing.id))).returning();
-  if (!p) throw AppError.notFound('Photo introuvable.');
+export async function deletePhoto(db: Db, listing: Listing, photoId: string, ownerActorId?: string) {
+  const { before, p } = await db.transaction(async (tx) => {
+    const before = ownerActorId ? await ownerChangesPhotos(tx, listing.id, ownerActorId, false) : listing;
+    const [row] = await tx.delete(listingPhotos).where(and(eq(listingPhotos.id, photoId), eq(listingPhotos.listingId, listing.id))).returning();
+    if (!row) throw AppError.notFound('Photo introuvable.');
+    return { before, p: row };
+  });
   // Grande taille, vignette et toutes les variantes (WebP, AVIF)
   for (const k of imageFileKeys(p.storageKey)) await storage.delete('public', k);
+  await revalidatePhotos(before);
 }
 
-export async function reorderPhotos(db: Db, listing: Listing, ids: string[]) {
-  await db.transaction(async (tx) => {
+export async function reorderPhotos(db: Db, listing: Listing, ids: string[], ownerActorId?: string) {
+  const before = await db.transaction(async (tx) => {
+    const l = ownerActorId ? await ownerChangesPhotos(tx, listing.id, ownerActorId, false) : listing;
     for (const [i, id] of ids.entries()) {
       await tx.update(listingPhotos).set({ position: i }).where(and(eq(listingPhotos.id, id), eq(listingPhotos.listingId, listing.id)));
     }
+    return l;
   });
+  await revalidatePhotos(before);
 }
 
 export type PublicPhoto = { id: string; large: string; small: string; width: number; height: number; variants: PublicVariant[] };

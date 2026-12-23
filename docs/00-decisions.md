@@ -936,6 +936,10 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **« À la une » pendant une vérification** : la tâche horaire ne termine plus la mise en avant d'une annonce en
   vérification ; elle reprend à l'approbation. La date de fin n'est pas repoussée du temps de vérification (à décider par
   le client).
+- **Photos de l'annonceur** : une photo ajoutée à une annonce en ligne ou expirée (Immobilier, Cession) la renvoie en
+  vérification, comme un texte modifié, sauf structure approuvée ; supprimer ou réordonner reste libre. Le site est
+  revalidé dans tous les cas. L'équipe Wisal n'est pas concernée. Revente de matériel : une photo ajoutée **ou supprimée**
+  renvoie en vérification et retire le badge « Vérifié par Wisal ». La réponse d'envoi indique le nouveau `status`.
 
 ## Liens et ressources du projet
 
