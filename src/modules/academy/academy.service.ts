@@ -627,6 +627,12 @@ export async function notifyPromoted(db: Db, list: Promoted[]) {
   }
 }
 
+/** Au participant : son inscription a été annulée par quelqu'un d'autre (organisme, remboursement constaté par l'équipe). */
+export async function notifyRegistrationCancelled(db: Db, r: { userId: string; courseId: string }) {
+  const c = await courseOr404(db, r.courseId);
+  await notify(db, { userId: r.userId, type: 'academy.registration_cancelled', title: (await notifText(db, 'formation_inscription_annulee')).title, body: c.title, link: '/espace/academy' });
+}
+
 /**
  * Changement de statut d'une inscription. Le participant peut seulement annuler la sienne ;
  * l'organisateur peut aussi confirmer (depuis la liste d'attente), marquer présent ou absent.

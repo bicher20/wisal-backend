@@ -949,6 +949,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   crédits ouverte, les envois simultanés étant départagés par un verrou Redis court.
 - **Academy, verrous (A15-8)** : nouveau paiement, changement de statut et annulation de session suivent l'ordre ci-dessus ; une
   inscription payée pendant l'annulation de la session reste « payée » et part en remboursement à examiner.
+- **Academy, remboursement (A03-12)** : la place rendue va au premier de la liste d'attente, qui est prévenu ; le participant
+  remboursé l'est aussi.
 
 ## Liens et ressources du projet
 

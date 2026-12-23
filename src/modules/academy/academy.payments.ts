@@ -11,7 +11,7 @@ import { academyCourses, academyRegistrations, academySessions } from '../../db/
 import { logger } from '../../shared/utils/logger.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { hasLivePayment, registerPayable } from '../payments/payments.service.js';
-import { afterRegistration, notifyPromoted, promoteWaitlist } from './academy.service.js';
+import { afterRegistration, notifyPromoted, notifyRegistrationCancelled, promoteWaitlist } from './academy.service.js';
 
 registerPayable('academy_registration', {
   async canCapture(tx, registrationId) {
@@ -40,13 +40,23 @@ registerPayable('academy_registration', {
   // Refus de la carte : la place reste réservée jusqu'au délai, le participant peut réessayer depuis son espace.
   // Abandon : la tâche expireUnpaidRegistrations annule l'inscription (une fois qu'aucun paiement n'est plus en cours).
   async onRefunded(tx, registrationId) {
+    // Session puis inscription, comme les autres chemins
+    const [r0] = await tx.select({ sessionId: academyRegistrations.sessionId }).from(academyRegistrations).where(eq(academyRegistrations.id, registrationId));
+    const s = r0?.sessionId ? (await tx.select().from(academySessions).where(eq(academySessions.id, r0.sessionId)).for('update'))[0] : null;
     const [r] = await tx.select().from(academyRegistrations).where(eq(academyRegistrations.id, registrationId)).for('update');
     if (!r || r.status === 'cancelled') return;
-    const s = r.sessionId ? (await tx.select().from(academySessions).where(eq(academySessions.id, r.sessionId)).for('update'))[0] : null;
+    let promoted: Awaited<ReturnType<typeof promoteWaitlist>> = [];
     await tx.update(academyRegistrations).set({ status: 'cancelled', cancelledAt: new Date() }).where(eq(academyRegistrations.id, registrationId));
     if (s && ['confirmed', 'attended', 'no_show', 'pending_payment'].includes(r.status)) {
-      await tx.update(academySessions).set({ seatsTaken: sql`greatest(${academySessions.seatsTaken} - 1, 0)` }).where(eq(academySessions.id, s.id));
+      const [after] = await tx.update(academySessions).set({ seatsTaken: sql`greatest(${academySessions.seatsTaken} - 1, 0)` }).where(eq(academySessions.id, s.id)).returning();
+      promoted = await promoteWaitlist(tx, after!);
     }
+    return {
+      afterCommit: async (db) => {
+        await notifyPromoted(db, promoted);
+        await notifyRegistrationCancelled(db, r);
+      },
+    };
   },
   async describe(db, registrationId) {
     const [row] = await db

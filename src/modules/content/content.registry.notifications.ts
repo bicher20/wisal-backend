@@ -83,6 +83,7 @@ export const NOTIFICATION_DEFS: ContentDef[] = [
   text('notif.formation_inscrit_attente.titre', G, 'Formation : nouvel inscrit en liste d’attente (à l’organisateur, texte = titre) — titre', 'Nouvelle inscription en liste d’attente', { max: 200 }),
   text('notif.formation_place.titre', G, 'Formation : place libérée, inscription confirmée (texte = titre) — titre', 'Une place s’est libérée', { max: 200 }),
   text('notif.formation_place_a_payer.titre', G, 'Formation : place libérée, à payer pour confirmer (texte = titre) — titre', 'Une place s’est libérée : réglez pour la confirmer', { max: 200 }),
+  text('notif.formation_inscription_annulee.titre', G, 'Formation : inscription annulée par l’organisateur ou remboursée (au participant, texte = titre) — titre', 'Votre inscription a été annulée', { max: 200 }),
   text('notif.message_equipe.titre', G, 'Messagerie : nouveau message (au membre de l’équipe attribué, texte = début du message) — titre', 'Nouveau message : {objet}', { max: 200, vars: ['objet'] }),
   text('notif.message_reponse.titre', G, 'Messagerie : l’équipe a répondu (texte = objet) — titre', 'L’équipe Wisal vous a répondu', { max: 200 }),
   text('notif.equipe.message.titre', G, 'Équipe : nouveau message d’un utilisateur (texte = début du message) — titre', 'Nouveau message — {objet}', { max: 200, vars: ['objet'] }),
