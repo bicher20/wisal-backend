@@ -54,6 +54,9 @@ describe('rapprochement du journal et de la file (A09-9)', () => {
     const id = await ligne({ priority: 'business' });
     expect(await reconcilierEmails(db, queue)).toEqual({ remis: 1, repares: 0, echecs: 0 });
     expect(await reconcilierEmails(db, queue)).toEqual({ remis: 0, repares: 0, echecs: 0 });
+    const veille = await ligne({}, 22 * h);
+    await reconcilierEmails(db, queue);
+    expect(await queue.getJob(veille)).toBeTruthy();
     const job = await queue.getJob(id);
     expect(job!.data).toMatchObject({ to: 'a@example.ma', subject: 'S', deliveryId: id, prepared: true });
     expect(job!.opts.priority).toBe(2);
@@ -61,7 +64,7 @@ describe('rapprochement du journal et de la file (A09-9)', () => {
 
   it('code à usage unique ou e-mail trop ancien : échec visible, jamais envoyé', async () => {
     const code = await ligne({ template: 'login_otp', payload: null });
-    const vieux = await ligne({}, 72 * h);
+    const vieux = await ligne({}, 25 * h); // clé d'unicité de Resend oubliée après 24 heures : un second envoi serait possible
     const recent = await ligne({}, 60_000);
     expect(await reconcilierEmails(db, queue)).toEqual({ remis: 0, repares: 0, echecs: 2 });
     expect([(await lire(code)).status, (await lire(vieux)).status, (await lire(recent)).status]).toEqual(['failed', 'failed', 'queued']);

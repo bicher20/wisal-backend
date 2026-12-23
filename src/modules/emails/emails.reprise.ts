@@ -7,8 +7,11 @@ import { normalizePriority } from '../../shared/email/policy.js';
 import { logger } from '../../shared/utils/logger.js';
 
 const DELAI_MS = 15 * 60_000;
-/** Au-delà, l'e-mail n'est plus envoyé tout seul : il est marqué « échec » et l'équipe peut le renvoyer depuis l'admin. */
-const AGE_MAX_MS = 48 * 3600_000;
+/**
+ * Resend oublie la clé d'unicité après 24 heures : une reprise plus tardive pourrait envoyer deux fois (marge d'une heure).
+ * Au-delà, l'e-mail n'est plus envoyé tout seul : il est marqué « échec » et l'équipe peut le renvoyer depuis l'admin.
+ */
+const AGE_MAX_MS = 23 * 3600_000;
 const PAGE = 200;
 
 type Ligne = typeof emailDeliveries.$inferSelect;
@@ -70,7 +73,7 @@ export async function reconcilierEmails(db: Db, queue: Queue, now = new Date()):
           await queue.add('send', mailDe(l), optionsEnvoi(l.priority, l.id));
           bilan.remis++;
         } else {
-          await marquer(l, { status: 'failed', lastError: l.payload ? 'Absent de la file depuis plus de 48 heures : à renvoyer si l’e-mail est encore utile' : 'Absent de la file, contenu non conservé : non envoyé' });
+          await marquer(l, { status: 'failed', lastError: l.payload ? 'Absent de la file depuis plus de 23 heures : à renvoyer si l’e-mail est encore utile' : 'Absent de la file, contenu non conservé : non envoyé' });
           bilan.echecs++;
         }
       }
