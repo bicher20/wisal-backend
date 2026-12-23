@@ -1,7 +1,7 @@
 import { resolveStaffTags, setContentTags, tagFilterConditions, tagsOf, tagsOfOne } from '../tags/tags.service.js';
 import { isActiveCode } from '../taxonomy/taxonomy.cache.js';
 import { randomUUID } from 'node:crypto';
-import { and, arrayContains, asc, count, desc, eq, ilike, inArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, arrayContains, asc, count, desc, eq, ilike, inArray, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import {
   documents,
@@ -302,6 +302,7 @@ export async function createProject(db: Db, who: string | GuestContact, input: C
       .where(and(inArray(proProfiles.id, input.wishedProfileIds), eq(proProfiles.status, 'published'), arrayContains(proProfiles.rubrics, [input.rubric])));
     wished = rows.map((r) => r.id);
   }
+  let project: { id: string } | undefined;
   const lead = await createLead(db, who, {
     rubric: input.rubric,
     type: LEAD_TYPES[input.rubric],
@@ -311,14 +312,24 @@ export async function createProject(db: Db, who: string | GuestContact, input: C
     data: { details: input.details, listingId: input.listingId ?? null, wishedProfileIds: wished },
     source: input.source,
     partnerConsent: input.partnerConsent,
+  }, {
+    // Double envoi : même projet, sauf s'il a été annulé ou terminé entre-temps
+    repeat: async (tx, previous) => {
+      [project] = await tx.select({ id: projectRequests.id }).from(projectRequests).where(and(eq(projectRequests.leadId, previous.id), notInArray(projectRequests.status, ['cancelled', 'completed'])));
+      return Boolean(project);
+    },
+    // Demande et projet dans la même transaction : jamais d'accusé de réception pour un projet absent
+    within: async (tx, l) => {
+      const [req] = await tx
+        .insert(projectRequests)
+        .values({ leadId: l.id, rubric: input.rubric, details: input.details, city: input.city, listingId: input.listingId ?? null, wishedProfileIds: wished })
+        .returning();
+      await tx.update(leads).set({ subjectId: req!.id }).where(eq(leads.id, l.id));
+      await addEvent(tx, req!.id, 'received', typeof who === 'string' ? who : null, { key: 'historique.projet.recue' });
+      project = req;
+    },
   });
-  const [req] = await db
-    .insert(projectRequests)
-    .values({ leadId: lead.id, rubric: input.rubric, details: input.details, city: input.city, listingId: input.listingId ?? null, wishedProfileIds: wished })
-    .returning();
-  await db.update(leads).set({ subjectId: req!.id }).where(eq(leads.id, lead.id));
-  await addEvent(db, req!.id, 'received', typeof who === 'string' ? who : null, { key: 'historique.projet.recue' });
-  return { id: req!.id, reference: lead.reference, leadId: lead.id };
+  return { id: project!.id, reference: lead.reference, leadId: lead.id };
 }
 
 /** Demande + lead associé ; le demandeur (compte) est celui du lead. */

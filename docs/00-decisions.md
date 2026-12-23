@@ -1177,6 +1177,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   `leads.duplicateWindowHours`, 0 pour désactiver) : la nouvelle rejoint la première, avec un événement (`repeated_request`) et
   une notification au responsable ; même référence en réponse, pas de second accusé. Sans objet désigné, le message doit être
   le même. Un visiteur ne rejoint que ses propres envois sans compte (mêmes nom, e-mail et téléphone). Commandes et inscriptions : exclues.
+- **Demande et dossier ensemble** (A06-9). `createLead` accepte `within` : le projet, ou la demande d'accès à un dossier de cession, est écrit dans la
+  même transaction que la demande. Échec : ni demande, ni e-mail.
 
 ## Liens et ressources du projet
 
