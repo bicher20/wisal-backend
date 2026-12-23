@@ -965,6 +965,11 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   e-mail ne part vers un domaine `.invalid` (comptes supprimés).
 - **Export du compte** (A03-16) : inscriptions aux formations (`academyRegistrations`) et structures qui ont débloqué le profil
   (`profileUnlocks`) ajoutées.
+- **Retour arrière des migrations** (A08-3). Drizzle ne compare que la date de la dernière migration appliquée : une migration plus
+  ancienne retirée du journal n'est jamais rejouée. Le démarrage s'arrête donc si le journal de la base a un trou, en
+  nommant les migrations absentes ; un fichier modifié après application est seulement signalé, des lignes en plus (image
+  plus ancienne) sont acceptées. Les scripts de `drizzle/rollback/` refusent de s'exécuter si leur migration n'est pas la
+  dernière, et retirent tous leur ligne du journal. Dans les autres cas : restaurer une sauvegarde complète.
 
 ## Liens et ressources du projet
 

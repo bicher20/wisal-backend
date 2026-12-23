@@ -7,6 +7,15 @@
 -- Les pages par blocs créées par 0042 restent (le site d'avant les ignore) ; la fusion #53 n'est pas défaite (données justes).
 BEGIN;
 
+-- Valable seulement si la migration 0043 est la DERNIÈRE appliquée : Drizzle ne rejoue jamais une migration plus ancienne que
+-- la dernière de son journal. Refusé sinon ; dans ce cas, restaurer une sauvegarde complète (docs/09-deploiement.md).
+SELECT set_config('wisal.retour_arriere', :'when_0043', true);
+DO $garde$ BEGIN
+  IF (SELECT max(created_at) FROM drizzle.__drizzle_migrations) IS DISTINCT FROM current_setting('wisal.retour_arriere')::bigint THEN
+    RAISE EXCEPTION 'Retour arrière refusé : la migration 0043 n''est pas la dernière appliquée. Restaurez une sauvegarde.';
+  END IF;
+END $garde$;
+
 DROP VIEW IF EXISTS "equip_categories";
 DROP VIEW IF EXISTS "supply_categories";
 DROP VIEW IF EXISTS "media_categories";
