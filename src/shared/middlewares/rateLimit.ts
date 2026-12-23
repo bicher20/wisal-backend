@@ -11,7 +11,7 @@ import { logger } from '../utils/logger.js';
  * Panne de Redis (décision du 22/12/2026, docs/00-decisions.md) :
  * - « open » : la limite est suspendue et la requête passe (panne journalisée) — API publique, formulaires, recherche ;
  * - « closed » : la requête est refusée en 503 (SERVICE_UNAVAILABLE) — connexion, inscription, mots de passe et codes
- *   de vérification : sans compteur, une attaque par force brute ne serait plus freinée.
+ *   de vérification : sans compteur, une attaque par force brute ne serait plus freinée ; génération d'images payante.
  * Sans ce choix, toute erreur du store remontait au gestionnaire d'erreurs : 500 sur toute l'API (limite globale).
  */
 export type StoreFailureMode = 'open' | 'closed';
@@ -309,14 +309,21 @@ export const tagsLimiter = rateLimit({
   keyGenerator: (req) => ipKeyGenerator(req.ip ?? ''),
 });
 
-/** Studio visuel : 20 générations d'images par heure et par membre de l'équipe (appels payants ou coûteux en calcul). */
-export const visuelsLimiter = rateLimit({
-  windowMs: 60 * 60 * 1000,
-  limit: isTest ? 1000 : 20,
-  standardHeaders: 'draft-8',
-  legacyHeaders: false,
-  message,
-  ...redisBacked('visuels', 'open'),
-  skipFailedRequests: true,
-  keyGenerator: (req) => (req as { auth?: { userId: string } }).auth?.userId ?? ipKeyGenerator(req.ip ?? ''),
-});
+/**
+ * Studio visuel : 20 générations d'images par heure et par membre de l'équipe (appels payants ou coûteux en calcul).
+ * « closed » : sans compteur (Redis arrêté), aucune génération n'est lancée (A11-2). Le budget mensuel, tenu en base,
+ * reste la borne de dépense.
+ */
+export function createVisuelsLimiter(limit = isTest ? 1000 : 20, send?: SendCommand) {
+  return rateLimit({
+    windowMs: 60 * 60 * 1000,
+    limit,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message,
+    ...redisBacked('visuels', 'closed', send),
+    skipFailedRequests: true,
+    keyGenerator: (req) => (req as { auth?: { userId: string } }).auth?.userId ?? ipKeyGenerator(req.ip ?? ''),
+  });
+}
+export const visuelsLimiter = createVisuelsLimiter();

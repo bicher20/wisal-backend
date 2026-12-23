@@ -129,15 +129,14 @@ export const blockSchema = z.discriminatedUnion('type', [
 /** Pages d'accueil de rubrique (blocs autour du contenu fonctionnel) : adresse « rubrique-<clé> ». */
 export const RUBRIC_PAGE_PREFIX = 'rubrique-';
 
-export const seoSchema = z
-  .strictObject({
-    title: text(70).optional(),
-    description: text(170).optional(),
-    ogImage: mediaKey.optional(),
-    noindex: z.boolean().default(false),
-    canonical: href.optional(),
-  })
-  .default({ noindex: false });
+const seoFields = z.strictObject({
+  title: text(70).optional(),
+  description: text(170).optional(),
+  ogImage: mediaKey.optional(),
+  noindex: z.boolean().default(false),
+  canonical: href.optional(),
+});
+export const seoSchema = seoFields.default({ noindex: false });
 
 export const LOCALES = ['fr', 'ar', 'en'] as const;
 export type Locale = (typeof LOCALES)[number];
@@ -171,7 +170,13 @@ export const createPageSchema = z.strictObject({
   blocks: pageFields.blocks.default([]),
 });
 /** La langue et le type ne changent pas après création (créer une traduction = nouvelle page, même adresse). */
-export const updatePageSchema = z.strictObject({ ...pageFields, seo: seoSchema }).omit({ type: true, locale: true }).partial();
+const basePageSchema = z.strictObject({ version: z.number().int().min(1), draftUpdatedAt: z.coerce.date().nullable() });
+/** État de la page lu à l'ouverture de l'éditeur (facultatif) : l'enregistrement est refusé (409) s'il a changé. */
+export type BasePage = z.output<typeof basePageSchema>;
+/** `seo` sans valeur par défaut : absent, le référencement enregistré reste inchangé (A04-10). */
+export const updatePageSchema = z.strictObject({ ...pageFields, seo: seoFields, base: basePageSchema }).omit({ type: true, locale: true }).partial();
+/** Corps facultatif de « Publier le brouillon ». */
+export const publishDraftSchema = z.strictObject({ base: basePageSchema.optional() }).default({});
 
 export const publishSchema = z.strictObject({ action: z.enum(['publish', 'schedule', 'unpublish', 'archive']), publishAt: z.coerce.date().optional() }).refine((v) => v.action !== 'schedule' || (v.publishAt && v.publishAt > new Date()), { path: ['publishAt'], message: 'Date de publication future obligatoire.' });
 

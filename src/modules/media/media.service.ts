@@ -6,6 +6,7 @@ import { cmsPages, mediaArticleMeta, mediaCategories, users } from '../../db/sch
 import { storage } from '../../shared/storage/storage.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
+import { nouvelleAdresse, pageDeplacee } from '../cms/cms.adresses.js';
 import { createCatalogCategory, deleteCatalogCategory, resolveCatalogSlug, updateCatalogCategory } from '../taxonomy/catalog.js';
 import type { ArticleType } from './media.schema.js';
 import { textMatch, textRank } from '../search/search.sql.js';
@@ -112,7 +113,10 @@ export async function getArticle(db: Db, type: ArticleType, slug: string) {
     .leftJoin(mediaCategories, eq(mediaCategories.id, mediaArticleMeta.categoryId))
     .leftJoin(users, eq(users.id, cmsPages.authorId))
     .where(and(eq(cmsPages.type, type), eq(cmsPages.slug, slug), eq(cmsPages.status, 'published'), eq(cmsPages.locale, 'fr')));
-  if (!p) throw AppError.notFound('Article introuvable.');
+  if (!p) {
+    const vers = await nouvelleAdresse(db, type, slug);
+    throw vers ? pageDeplacee(vers) : AppError.notFound('Article introuvable.');
+  }
   // Les blocs image (et l'image d'un bandeau) portent une clé de stockage : on ajoute leurs adresses publiques
   const blocks = ((Array.isArray(p.page.blocks) ? p.page.blocks : []) as Block[]).map((b) => (typeof b.image === 'string' ? { ...b, imageUrl: cover(b.image) } : b));
   const faq = blocks.filter((b) => b.type === 'faq').flatMap((b) => (b.items as { question: string; answer: string }[]) ?? []);
