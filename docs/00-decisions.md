@@ -953,6 +953,9 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   remboursé l'est aussi.
 - **Academy, messages (A03-8)** : le participant est prévenu quand l'organisateur confirme ou annule, l'organisateur quand le
   participant annule, l'équipe quand l'inscription annulée était payée en ligne.
+- **Academy, session modifiée (A03-9)** : date, lieu ou lien changés → notification aux inscrits, e-mail aux confirmés, rappels
+  J-7 et J-1 relancés si la date change. Archivage refusé (`COURSE_HAS_ATTENDEES`) tant qu'une session à venir a des
+  inscrits ; les rappels partent même si la formation n'est plus publiée (la session a toujours lieu).
 
 ## Liens et ressources du projet
 
