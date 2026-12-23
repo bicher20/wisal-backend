@@ -42,17 +42,31 @@ export interface ImageGenerationProvider {
  * il ne contient jamais de clé, d'en-tête ni de corps de réponse brut.
  */
 export class ErreurFournisseur extends Error {
-  constructor(message: string) {
+  /**
+   * `imagesFacturees` : images peut-être facturées par cet essai (A11-2). Une réponse reçue, un délai dépassé ou une coupure
+   * comptent ; un refus HTTP ou une connexion jamais établie ne comptent pas. Absent : toutes les images demandées.
+   */
+  constructor(
+    message: string,
+    readonly imagesFacturees?: number,
+  ) {
     super(message);
     this.name = 'ErreurFournisseur';
   }
 }
 
-/** Erreur réseau ou délai dépassé, traduite sans détail technique (ni URL ni clé). */
-export function erreurReseau(err: unknown, signal: AbortSignal): ErreurFournisseur {
+/** Erreurs qui prouvent que la demande n'est jamais partie. */
+const JAMAIS_ENVOYEE = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT']);
+
+/**
+ * Erreur réseau ou délai dépassé, traduite sans détail technique (ni URL ni clé). `recues` : images déjà obtenues pendant cet
+ * essai ; `enCours` : images de l'appel interrompu, comptées sauf si la demande n'est jamais partie.
+ */
+export function erreurReseau(err: unknown, signal: AbortSignal, recues: number, enCours: number): ErreurFournisseur {
   if (err instanceof ErreurFournisseur) return err;
-  if (signal.aborted) return new ErreurFournisseur('Délai dépassé : le fournisseur n’a pas répondu à temps.');
-  return new ErreurFournisseur('Fournisseur injoignable.');
+  const code = (err as { cause?: { code?: string } }).cause?.code;
+  if (signal.aborted) return new ErreurFournisseur('Délai dépassé : le fournisseur n’a pas répondu à temps.', recues + enCours);
+  return new ErreurFournisseur('Fournisseur injoignable.', recues + (code && JAMAIS_ENVOYEE.has(code) ? 0 : enCours));
 }
 
 /** Image base64 (avec ou sans préfixe data:) → octets. */

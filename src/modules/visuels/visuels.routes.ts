@@ -1,3 +1,4 @@
+import { pipeline } from 'node:stream/promises';
 import { Router } from 'express';
 import { z } from 'zod';
 import { db } from '../../db/client.js';
@@ -59,8 +60,8 @@ adminVisuelsRouter.get('/:id/variantes/:numero/apercu', validate({ params: z.obj
   res.setHeader('Cache-Control', 'private, no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Disposition', 'inline');
-  flux.on('error', () => res.destroy());
-  flux.pipe(res);
+  // Ferme le fichier si le client coupe, et la connexion si la lecture échoue
+  await pipeline(flux, res).catch(() => res.destroy());
 });
 
 adminVisuelsRouter.post(

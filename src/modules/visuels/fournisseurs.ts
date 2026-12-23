@@ -83,14 +83,14 @@ export const sdcppProvider: ImageGenerationProvider = {
         signal: d.signal,
       });
     } catch (err) {
-      throw erreurReseau(err, d.signal);
+      throw erreurReseau(err, d.signal, 0, d.variantes);
     }
-    if (!res.ok) throw new ErreurFournisseur(`Le serveur de génération a répondu ${res.status}.`);
+    if (!res.ok) throw new ErreurFournisseur(`Le serveur de génération a répondu ${res.status}.`, 0);
     let json: unknown;
     try {
       json = await res.json();
     } catch (err) {
-      if (d.signal.aborted) throw erreurReseau(err, d.signal);
+      if (d.signal.aborted) throw erreurReseau(err, d.signal, 0, d.variantes);
       throw new ErreurFournisseur('Réponse illisible du serveur de génération.');
     }
     const p = reponseSdcpp.safeParse(json);
@@ -138,19 +138,26 @@ export const openaiProvider: ImageGenerationProvider = {
           signal: d.signal,
         });
       } catch (err) {
-        throw erreurReseau(err, d.signal);
+        throw erreurReseau(err, d.signal, n, 1);
       }
-      if (!res.ok) throw new ErreurFournisseur(`L’API d’images a répondu ${res.status}.`);
+      if (!res.ok) throw new ErreurFournisseur(`L’API d’images a répondu ${res.status}.`, n);
+      // À partir d'ici, cette image a été produite : elle compte même si sa réponse est inutilisable
       const p = reponseOpenai.safeParse(await res.json().catch(() => null));
       const item = p.success ? p.data.data[0] : undefined;
       if (item?.b64_json) fichiers.push(depuisBase64(item.b64_json));
       else if (item?.url) {
         const img = await fetch(item.url, { signal: d.signal }).catch((err: unknown) => {
-          throw erreurReseau(err, d.signal);
+          throw erreurReseau(err, d.signal, n + 1, 0);
         });
-        if (!img.ok) throw new ErreurFournisseur('Image de l’API d’images introuvable.');
-        fichiers.push(Buffer.from(await img.arrayBuffer()));
-      } else throw new ErreurFournisseur('Réponse inattendue de l’API d’images (aucune image).');
+        if (!img.ok) throw new ErreurFournisseur('Image de l’API d’images introuvable.', n + 1);
+        fichiers.push(
+          Buffer.from(
+            await img.arrayBuffer().catch((err: unknown) => {
+              throw erreurReseau(err, d.signal, n + 1, 0);
+            }),
+          ),
+        );
+      } else throw new ErreurFournisseur('Réponse inattendue de l’API d’images (aucune image).', n + 1);
     }
     return { fichiers, modele, parametres: { size, n: d.variantes } };
   },

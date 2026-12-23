@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { and, desc, eq, ilike, inArray, lt, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
-import { cmsPages, mediaAssets, settings } from '../../db/schema.js';
+import { adCampaigns, cmsPages, mediaAssets, settings } from '../../db/schema.js';
 import { cmsTags, requestSiteRevalidation } from '../../shared/revalidate.js';
 import { storage } from '../../shared/storage/storage.js';
 import { AppError } from '../../shared/utils/AppError.js';
+import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
-import { imageFileKeys, processImage, publicVariants, putImage, variantFileKeys } from '../uploads/images.js';
+import { referencesUuids } from '../stockage/references.js';
+import { imageFileKeys, processImage, publicVariants, putImage } from '../uploads/images.js';
 import { processVideo } from './video.js';
 import { db } from '../../db/client.js';
 import { getSetting } from '../settings/settings.service.js';
@@ -43,18 +45,32 @@ function publicView(a: Asset) {
 }
 export type PublicMedia = ReturnType<typeof publicView>;
 
-async function storeFiles(key: string, kind: 'image' | 'video', buffer: Buffer) {
+type Fichier = { cle: string; data: Buffer; type: string };
+type Infos = Pick<Asset, 'width' | 'height' | 'bytes' | 'durationS' | 'variants'>;
+
+/** Traite (réencode) un envoi sans rien écrire : fichiers à enregistrer et caractéristiques pour la base. */
+async function preparer(key: string, kind: 'image' | 'video', buffer: Buffer): Promise<{ fichiers: Fichier[]; infos: Infos }> {
   if (kind === 'video') {
     const v = await processVideo(buffer, (await getSetting(db, 'storage.limits')).videoMb * 1024 * 1024);
-    await storage.put('public', `${key}.mp4`, v.mp4, 'video/mp4');
-    await storage.put('public', `${key}-poster.webp`, v.poster, 'image/webp');
-    return { width: v.width, height: v.height, bytes: v.mp4.length, durationS: v.durationS, variants: null };
+    return {
+      fichiers: [
+        { cle: `${key}.mp4`, data: v.mp4, type: 'video/mp4' },
+        { cle: `${key}-poster.webp`, data: v.poster, type: 'image/webp' },
+      ],
+      infos: { width: v.width, height: v.height, bytes: v.mp4.length, durationS: v.durationS, variants: null },
+    };
   }
   const img = await processImage(buffer, undefined, { widths: true });
-  // Remplacement à clé identique : les variantes de l'ancienne image (largeurs plus grandes) ne doivent pas survivre
-  for (const k of variantFileKeys(key)) await storage.delete('public', k).catch(() => undefined);
-  await putImage(storage, key, img);
-  return { width: img.width, height: img.height, bytes: img.large.length, durationS: null, variants: img.variantInfo };
+  const fichiers: Fichier[] = [];
+  await putImage({ put: async (_v, cle, data, type) => void fichiers.push({ cle, data, type }) }, key, img);
+  return { fichiers, infos: { width: img.width, height: img.height, bytes: img.large.length, durationS: null, variants: img.variantInfo } };
+}
+
+async function lireFichier(cle: string): Promise<Buffer | null> {
+  if (!(await storage.exists('public', cle))) return null;
+  const morceaux: Buffer[] = [];
+  for await (const m of await storage.get('public', cle)) morceaux.push(m as Buffer);
+  return Buffer.concat(morceaux);
 }
 
 /** Provenance d'un média généré (studio visuel) : enregistrée avec le média pour la traçabilité. */
@@ -63,38 +79,72 @@ export type Provenance = Pick<typeof mediaAssets.$inferInsert, 'origine' | 'four
 /** Envoi d'une image ou d'une vidéo : traitée (réencodée), enregistrée dans la médiathèque. */
 export async function uploadAsset(db: Db, buffer: Buffer, kind: 'image' | 'video', meta: { title?: string | undefined; alt?: string | undefined }, actorId: string, provenance?: Provenance) {
   const key = `cms/${randomUUID()}`;
-  const info = await storeFiles(key, kind, buffer);
-  const [a] = await db
-    .insert(mediaAssets)
-    .values({ key, kind, title: meta.title?.trim() ?? '', alt: meta.alt?.trim() ?? '', ...info, ...provenance, createdById: actorId })
-    .returning();
+  const { fichiers, infos } = await preparer(key, kind, buffer);
+  let a: Asset | undefined;
+  try {
+    for (const f of fichiers) await storage.put('public', f.cle, f.data, f.type);
+    [a] = await db
+      .insert(mediaAssets)
+      .values({ key, kind, title: meta.title?.trim() ?? '', alt: meta.alt?.trim() ?? '', ...infos, ...provenance, createdById: actorId })
+      .returning();
+  } catch (err) {
+    await removeFiles({ key, kind });
+    throw err;
+  }
   await audit(db, { actorId, action: 'media.uploaded', targetType: 'media', targetId: a!.id, meta: { kind, key, origine: a!.origine } });
   return { id: a!.id, ...publicView(a!) };
 }
 
 // ------------------------------------------------------------------ Utilisations
 
-/** Pages et réglages qui utilisent un média (blocs, couverture, image de partage, réglages SEO). */
+/** Où une page cite un média : version en ligne, brouillon enregistré, version de l'historique (restaurable). */
+export type LieuUsage = 'en_ligne' | 'brouillon' | 'version';
+
+/**
+ * Pages (en ligne, brouillon, versions restaurables), réglages et publicités qui utilisent un média. Une page compte une
+ * fois, quel que soit le nombre d'endroits ; `lieux` les précise.
+ */
 export async function usagesOf(db: DbOrTx, key: string) {
-  const needle = `"${key}"`;
-  const pages = await db
-    .select({ id: cmsPages.id, type: cmsPages.type, slug: cmsPages.slug, locale: cmsPages.locale, title: cmsPages.title, status: cmsPages.status })
+  const cite = (col: SQL | { getSQL: () => SQL }) => sql<boolean>`position(${key} in coalesce(${col}::text, '')) > 0`;
+  const enLigne = sql<boolean>`(${cite(cmsPages.coverKey)} or ${cite(cmsPages.blocks)} or ${cite(cmsPages.seo)})`;
+  const brouillon = cite(cmsPages.draft);
+  // Alias écrits à la main : Drizzle n'écrit pas le nom de table des colonnes dans une sous-requête corrélée
+  const version = sql<boolean>`exists (select 1 from cms_page_versions v where v.page_id = cms_pages.id and position(${key} in v.snapshot::text) > 0)`;
+  const rows = await db
+    .select({ id: cmsPages.id, type: cmsPages.type, slug: cmsPages.slug, locale: cmsPages.locale, title: cmsPages.title, status: cmsPages.status, enLigne, brouillon, version })
     .from(cmsPages)
-    .where(or(eq(cmsPages.coverKey, key), sql`position(${needle} in ${cmsPages.blocks}::text) > 0`, sql`position(${needle} in ${cmsPages.seo}::text) > 0`));
-  const sets = await db.select({ key: settings.key }).from(settings).where(sql`position(${needle} in ${settings.value}::text) > 0`);
-  return { pages, settings: sets.map((s) => s.key), count: pages.length + sets.length };
+    .where(or(enLigne, brouillon, version));
+  const pages = rows.map(({ enLigne: l, brouillon: b, version: v, ...p }) => ({ ...p, lieux: [...(l ? ['en_ligne'] : []), ...(b ? ['brouillon'] : []), ...(v ? ['version'] : [])] as LieuUsage[] }));
+  const sets = await db.select({ key: settings.key }).from(settings).where(cite(settings.value));
+  const publicites = await db.select({ id: adCampaigns.id, title: adCampaigns.title }).from(adCampaigns).where(eq(adCampaigns.imageKey, key));
+  return { pages, settings: sets.map((s) => s.key), publicites, count: pages.length + sets.length + publicites.length };
 }
 
-/** Nombre d'utilisations de chaque clé (une requête par table). */
+/** Nombre d'utilisations de chaque clé, compté comme `usagesOf` (une requête par table). */
 async function usageCounts(db: DbOrTx, keys: string[]): Promise<Map<string, number>> {
   const counts = new Map(keys.map((k) => [k, 0]));
   if (!keys.length) return counts;
-  const rows = await db.select({ cover: cmsPages.coverKey, text: sql<string>`${cmsPages.blocks}::text || ${cmsPages.seo}::text` }).from(cmsPages);
+  const pages = await db.select({ id: cmsPages.id, text: sql<string>`concat_ws(' ', ${cmsPages.coverKey}, ${cmsPages.blocks}::text, ${cmsPages.seo}::text, ${cmsPages.draft}::text)` }).from(cmsPages);
+  // Clés seulement : les 30 versions de chaque page ne sont pas chargées en entier
+  const versions = await db.execute<{ id: string; k: string }>(sql`select distinct v.page_id as id, m[1] as k from cms_page_versions v, lateral regexp_matches(v.snapshot::text, '(cms/[0-9a-f-]{36})', 'g') m`);
+  const parPage = new Map(pages.map((p) => [p.id, new Set(p.text.match(MEDIA_KEY_RE) ?? [])]));
+  for (const v of versions.rows) parPage.get(v.id)?.add(v.k);
   const sets = await db.select({ text: sql<string>`${settings.value}::text` }).from(settings);
-  for (const r of [...rows.map((x) => ({ text: `${x.text}"${x.cover ?? ''}"` })), ...sets]) {
-    for (const k of new Set(r.text.match(MEDIA_KEY_RE) ?? [])) if (counts.has(k)) counts.set(k, counts.get(k)! + 1);
+  const ads = await db.select({ k: adCampaigns.imageKey }).from(adCampaigns);
+  for (const cites of [...parPage.values(), ...sets.map((x) => new Set(x.text.match(MEDIA_KEY_RE) ?? [])), ...ads.map((x) => new Set(x.k ? [x.k] : []))]) {
+    for (const k of cites) if (counts.has(k)) counts.set(k, counts.get(k)! + 1);
   }
   return counts;
+}
+
+/**
+ * Dernier contrôle avant un effacement définitif (A10-3) : toute autre table qui cite le média le garde (e-mail,
+ * lettre d'information, menu, texte modifiable, rubrique future…), même si `usagesOf` ne la connaît pas.
+ */
+async function citesAilleurs(db: DbOrTx, assets: Pick<Asset, 'key'>[]): Promise<Set<string>> {
+  const uuidDe = (key: string) => key.slice('cms/'.length);
+  const refs = await referencesUuids(db, assets.map((a) => uuidDe(a.key)), ['media_assets', 'visuel_generations']);
+  return new Set(assets.filter((a) => refs.has(uuidDe(a.key))).map((a) => a.key));
 }
 
 // ------------------------------------------------------------------ Médiathèque (admin)
@@ -124,7 +174,7 @@ export async function assetDetail(db: Db, id: string) {
 /** Le site sert aussitôt la nouvelle version des pages qui utilisent ce média. */
 async function revalidateUsers(db: DbOrTx, key: string) {
   const u = await usagesOf(db, key);
-  const tags = u.pages.filter((p) => p.status === 'published').flatMap(cmsTags);
+  const tags = u.pages.filter((p) => p.status === 'published' && p.lieux.includes('en_ligne')).flatMap(cmsTags);
   if (u.settings.length) tags.push('seo-rubrics');
   await requestSiteRevalidation([...new Set(tags)]);
 }
@@ -165,14 +215,38 @@ export async function removeCaptions(db: Db, id: string, actorId: string) {
   return publicView(u!);
 }
 
-/** Remplacement partout : le nouveau fichier prend la place de l'ancien (même clé), version incrémentée. */
+/**
+ * Remplacement partout : le nouveau fichier prend la place de l'ancien (même clé), version incrémentée.
+ * Tous les fichiers sont écrits avant de changer la base, et les variantes en trop retirées seulement après (A11-7) : une
+ * adresse annoncée existe toujours. Écriture en échec : les fichiers déjà remplacés sont remis. Deux remplacements du même
+ * média passent l'un après l'autre (ligne verrouillée).
+ */
 export async function replaceAsset(db: Db, id: string, buffer: Buffer, actorId: string) {
   const a = await getAsset(db, id);
-  const info = await storeFiles(a.key, a.kind, buffer);
-  const [u] = await db.update(mediaAssets).set({ ...info, version: a.version + 1 }).where(eq(mediaAssets.id, id)).returning();
-  await audit(db, { actorId, action: 'media.replaced', targetType: 'media', targetId: id, meta: { version: u!.version } });
+  const { fichiers, infos } = await preparer(a.key, a.kind, buffer);
+  const u = await db.transaction(async (tx) => {
+    const [courant] = await tx.select({ id: mediaAssets.id }).from(mediaAssets).where(eq(mediaAssets.id, id)).for('update');
+    if (!courant) throw AppError.notFound('Média introuvable.');
+    const anciens: { cle: string; data: Buffer | null }[] = [];
+    try {
+      for (const f of fichiers) {
+        const data = await lireFichier(f.cle);
+        await storage.put('public', f.cle, f.data, f.type); // écriture atomique : en échec, l'ancien fichier est intact
+        anciens.push({ cle: f.cle, data });
+      }
+      const [r] = await tx.update(mediaAssets).set({ ...infos, version: sql`${mediaAssets.version} + 1` }).where(eq(mediaAssets.id, id)).returning();
+      return r!;
+    } catch (err) {
+      for (const x of anciens) await (x.data ? storage.put('public', x.cle, x.data, 'application/octet-stream') : storage.delete('public', x.cle)).catch((e: unknown) => logger.error({ err: e, key: x.cle }, 'Média : ancien fichier non remis après un remplacement en échec'));
+      throw err;
+    }
+  });
+  const ecrits = new Set(fichiers.map((f) => f.cle));
+  // Variantes que la nouvelle image n'a plus ; les sous-titres d'une vidéo restent en place
+  for (const cle of files(a)) if (!ecrits.has(cle) && !cle.endsWith('.vtt')) await storage.delete('public', cle).catch((err: unknown) => logger.warn({ err, key: cle }, 'Ancienne variante non effacée'));
+  await audit(db, { actorId, action: 'media.replaced', targetType: 'media', targetId: id, meta: { version: u.version } });
   await revalidateUsers(db, a.key);
-  return publicView(u!);
+  return publicView(u);
 }
 
 async function removeFiles(a: Pick<Asset, 'key' | 'kind'>) {
@@ -183,7 +257,11 @@ async function removeFiles(a: Pick<Asset, 'key' | 'kind'>) {
 export async function deleteAsset(db: Db, id: string, actorId: string) {
   const a = await getAsset(db, id);
   const u = await usagesOf(db, a.key);
-  if (u.count) throw AppError.conflict('MEDIA_IN_USE', u.count > 1 ? fmt('Média utilisé ({n} pages) : retirez-le de ces pages ou remplacez-le.', { n: u.count }) : fmt('Média utilisé ({n} page) : retirez-le de ces pages ou remplacez-le.', { n: u.count }));
+  const visibles = u.pages.filter((p) => p.lieux.some((l) => l !== 'version')).length;
+  if (visibles) throw AppError.conflict('MEDIA_IN_USE', visibles > 1 ? fmt('Média utilisé ({n} pages) : retirez-le de ces pages ou remplacez-le.', { n: visibles }) : fmt('Média utilisé ({n} page) : retirez-le de ces pages ou remplacez-le.', { n: visibles }));
+  if (u.publicites.length) throw AppError.conflict('MEDIA_IN_USE', fmt('Média utilisé par la publicité « {titre} » : changez son image ou remplacez le média.', { titre: u.publicites[0]!.title }));
+  if (u.pages.length) throw AppError.conflict('MEDIA_IN_USE', fmt('Média cité par une ancienne version de la page « {titre} », encore restaurable : remplacez-le au lieu de le supprimer.', { titre: u.pages[0]!.title }));
+  if (u.count || (await citesAilleurs(db, [a])).size) throw AppError.conflict('MEDIA_IN_USE', 'Média utilisé dans les réglages ou un autre contenu : retirez-le ou remplacez-le.');
   await db.delete(mediaAssets).where(eq(mediaAssets.id, id));
   await removeFiles(a);
   await audit(db, { actorId, action: 'media.deleted', targetType: 'media', targetId: id, meta: { key: a.key } });
@@ -197,7 +275,9 @@ export async function deleteAsset(db: Db, id: string, actorId: string) {
 export async function cleanupUnused(db: Db, actorId: string | null, dryRun: boolean, olderThanMs = 24 * 3600_000) {
   const rows = await db.select().from(mediaAssets).where(lt(mediaAssets.createdAt, new Date(Date.now() - olderThanMs)));
   const counts = await usageCounts(db, rows.map((r) => r.key));
-  const unused = rows.filter((r) => !counts.get(r.key));
+  const candidats = rows.filter((r) => !counts.get(r.key));
+  const ailleurs = await citesAilleurs(db, candidats);
+  const unused = candidats.filter((r) => !ailleurs.has(r.key));
   if (!dryRun && unused.length) {
     await db.delete(mediaAssets).where(inArray(mediaAssets.id, unused.map((r) => r.id)));
     for (const a of unused) await removeFiles(a);

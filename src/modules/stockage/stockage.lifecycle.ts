@@ -15,12 +15,13 @@ import path from 'node:path';
 import { and, inArray, lt, notInArray } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { candidateProfiles, documents, jobApplications } from '../../db/schema.js';
+import { storage } from '../../shared/storage/storage.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
-import { referencedUuids } from '../automations/automations.ops.js';
-import { releaseDocumentFiles } from '../documents/documents.service.js';
+import { pourFichiersLibres, releaseDocumentFiles, supprimerDocuments } from '../documents/documents.service.js';
 import { cleanupUnused } from '../mediatheque/mediatheque.service.js';
 import { getSetting } from '../settings/settings.service.js';
+import { referencedUuids } from './references.js';
 
 const D = 24 * 3600_000;
 export const QUARANTINE_DIR = 'quarantaine';
@@ -50,27 +51,23 @@ export async function orphanDocuments(db: Db, opts: { graceDays: number; now: Da
 /** Supprime des documents (lignes) et met leurs fichiers en quarantaine (avec la ligne en JSON, pour restauration). */
 export async function discardDocuments(db: Db, rows: DocRow[], opts: { root: string; day: string; quarantine: boolean }) {
   if (!rows.length) return { count: 0, bytes: 0 };
-  await db.delete(documents).where(inArray(documents.id, rows.map((r) => r.id)));
-  const keys = [...new Set(rows.map((r) => r.storageKey))];
-  const still = new Set((await db.select({ k: documents.storageKey }).from(documents).where(inArray(documents.storageKey, keys))).map((r) => r.k));
-  let bytes = 0;
-  for (const r of rows) {
-    if (opts.quarantine) {
-      const dir = path.join(opts.root, QUARANTINE_DIR, opts.day, 'documents');
-      await mkdir(dir, { recursive: true });
-      await writeFile(path.join(dir, `${r.id}.json`), JSON.stringify(r));
-    }
-    if (still.has(r.storageKey)) continue; // fichier partagé avec un autre document (dédoublonnage) : gardé
-    still.add(r.storageKey);
-    bytes += r.storedBytes ?? r.sizeBytes;
-    if (opts.quarantine) {
-      const src = path.join(opts.root, 'private', r.storageKey);
-      const dest = path.join(opts.root, QUARANTINE_DIR, opts.day, 'private', r.storageKey);
-      await mkdir(path.dirname(dest), { recursive: true });
-      await rename(src, dest).catch(() => undefined);
-    }
+  await db.transaction((tx) => supprimerDocuments(tx, inArray(documents.id, rows.map((r) => r.id)), null));
+  const quarantaine = path.join(opts.root, QUARANTINE_DIR, opts.day);
+  if (opts.quarantine) {
+    await mkdir(path.join(quarantaine, 'documents'), { recursive: true });
+    for (const r of rows) await writeFile(path.join(quarantaine, 'documents', `${r.id}.json`), JSON.stringify(r));
   }
-  if (!opts.quarantine) await releaseDocumentFiles(db, keys);
+  // Fichier partagé avec un autre document (dédoublonnage) : gardé
+  const keys = rows.map((r) => r.storageKey);
+  const libres = opts.quarantine
+    ? await pourFichiersLibres(db, keys, async (k) => {
+        const dest = path.join(quarantaine, 'private', k);
+        await mkdir(path.dirname(dest), { recursive: true });
+        await rename(path.join(opts.root, 'private', k), dest).catch((err: unknown) => logger.warn({ err, key: k }, 'Document non déplacé en quarantaine'));
+      })
+    : await pourFichiersLibres(db, keys, (k) => storage.delete('private', k).catch((err: unknown) => logger.warn({ err, key: k }, 'Fichier de document non effacé')));
+  const poids = new Map(rows.map((r) => [r.storageKey, r.storedBytes ?? r.sizeBytes]));
+  const bytes = libres.reduce((n, k) => n + (poids.get(k) ?? 0), 0);
   return { count: rows.length, bytes };
 }
 
@@ -88,11 +85,8 @@ export async function expireApplications(db: Db, months: number, now: Date) {
   const inProfile = (await db.select({ id: candidateProfiles.cvDocumentId }).from(candidateProfiles).where(inArray(candidateProfiles.cvDocumentId, cvIds))).map((r) => r.id!);
   const inApps = (await db.select({ id: jobApplications.cvDocumentId }).from(jobApplications).where(inArray(jobApplications.cvDocumentId, cvIds))).map((r) => r.id);
   const keep = [...new Set([...inProfile, ...inApps])];
-  const docs = await db
-    .delete(documents)
-    .where(and(inArray(documents.id, cvIds), keep.length ? notInArray(documents.id, keep) : undefined))
-    .returning({ key: documents.storageKey });
-  await releaseDocumentFiles(db, docs.map((d) => d.key));
+  const docs = await db.transaction((tx) => supprimerDocuments(tx, and(inArray(documents.id, cvIds), keep.length ? notInArray(documents.id, keep) : undefined), null));
+  await releaseDocumentFiles(db, docs.map((d) => d.storageKey));
   await audit(db, { actorId: null, action: 'career.applications_expired', targetType: 'career', meta: { applications: gone.length, documents: docs.length, months } });
   return { applications: gone.length, documents: docs.length };
 }

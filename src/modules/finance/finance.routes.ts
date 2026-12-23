@@ -10,7 +10,7 @@ import { requireAuth } from '../../shared/middlewares/auth.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { check, PLATFORM } from '../authz/authz.service.js';
-import { getDocument, listDocuments, MAX_DOCUMENT_BYTES, signedLink, storeDocument } from '../documents/documents.service.js';
+import { deleteDocument, getDocument, listDocuments, MAX_DOCUMENT_BYTES, signedLink, storeDocument } from '../documents/documents.service.js';
 import { createLead } from '../leads/leads.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { capacitySchema, FINANCE_OBJECTS, FINANCE_TYPES, financeRequestSchema, simulateSchema, SITUATIONS } from './finance.schema.js';
@@ -63,7 +63,7 @@ financeRouter.post('/requests', requireAuth, validate({ body: financeRequestSche
 
 /** Demandeur ou équipe Wisal autorisée sur le lead. */
 async function assertLeadDocAccess(leadId: string, userId: string) {
-  const [lead] = await db.select({ id: leads.id, requesterId: leads.requesterId, rubric: leads.rubric }).from(leads).where(eq(leads.id, leadId));
+  const [lead] = await db.select({ id: leads.id, requesterId: leads.requesterId, rubric: leads.rubric, closedAt: leads.closedAt }).from(leads).where(eq(leads.id, leadId));
   if (!lead || lead.rubric !== 'finance') throw AppError.notFound('Demande introuvable.');
   if (lead.requesterId === userId) return lead;
   if ((await check(userId, 'can_manage_leads', PLATFORM)) || (await check(userId, 'can_manage', `lead:${lead.id}`))) return lead;
@@ -81,6 +81,17 @@ financeRouter.post('/requests/:id/documents', requireAuth, validate({ params: z.
 financeRouter.get('/requests/:id/documents', requireAuth, validate({ params: z.object({ id: z.uuid() }) }), async (req, res) => {
   const lead = await assertLeadDocAccess(String(req.params.id), req.auth!.userId);
   res.json({ items: await listDocuments(db, 'lead', lead.id) });
+});
+
+/** Le demandeur retire une pièce déposée par erreur ou à remplacer, tant que sa demande n'est pas clôturée (journalisé). */
+financeRouter.delete('/requests/:id/documents/:docId', requireAuth, validate({ params: z.object({ id: z.uuid(), docId: z.uuid() }) }), async (req, res) => {
+  const lead = await assertLeadDocAccess(String(req.params.id), req.auth!.userId);
+  if (lead.requesterId !== req.auth!.userId) throw AppError.forbidden('Seul le demandeur retire ses pièces.');
+  if (lead.closedAt) throw AppError.conflict('REQUEST_CLOSED', 'Cette demande est clôturée : ses pièces ne peuvent plus être retirées.');
+  const doc = await getDocument(db, String(req.params.docId));
+  if (doc.contextType !== 'lead' || doc.contextId !== lead.id) throw AppError.notFound('Document introuvable.');
+  await deleteDocument(db, doc.id, { actorId: req.auth!.userId });
+  res.status(204).end();
 });
 
 financeRouter.get('/documents/:docId/link', requireAuth, validate({ params: z.object({ docId: z.uuid() }) }), async (req, res) => {

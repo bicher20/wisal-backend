@@ -30,7 +30,7 @@ import {
   documents,
   type Listing,
 } from '../../db/schema.js';
-import { releaseDocumentFiles } from '../documents/documents.service.js';
+import { releaseDocumentFiles, supprimerDocuments } from '../documents/documents.service.js';
 import { storage } from '../../shared/storage/storage.js';
 import { cmsTags, requestSiteRevalidation } from '../../shared/revalidate.js';
 import { AppError } from '../../shared/utils/AppError.js';
@@ -411,10 +411,7 @@ async function purgeListing(db: Db, t: typeof contentTrash.$inferSelect, actorId
     if (impact.paidOrders > 0) throw AppError.conflict('HAS_PAYMENTS', 'Annonce liée à un paiement « À la une » : elle reste archivée pour la comptabilité.');
     const photos = await tx.select().from(listingPhotos).where(eq(listingPhotos.listingId, t.targetId));
     // Documents rattachés à l'annonce (data room de cession, CV joints aux candidatures) : effacés avec elle (stockage léger)
-    const docs = await tx
-      .delete(documents)
-      .where(and(inArray(documents.contextType, ['data_room', 'career_application']), eq(documents.contextId, t.targetId)))
-      .returning({ key: documents.storageKey });
+    const docs = await supprimerDocuments(tx, and(inArray(documents.contextType, ['data_room', 'career_application']), eq(documents.contextId, t.targetId)), actorId);
     await tx.delete(listings).where(eq(listings.id, t.targetId)); // photos, favoris, candidatures, demandes d'accès, mises en avant : en cascade
     await tx.delete(contentTrash).where(eq(contentTrash.id, t.id));
     if (l) {
@@ -426,7 +423,7 @@ async function purgeListing(db: Db, t: typeof contentTrash.$inferSelect, actorId
       });
     }
     await auditChange(tx, { actorId, action: 'listing.purged', targetType: 'listing', targetId: t.targetId, ip, extra: { title: t.title, rubric: t.rubric, automatic: actorId === null, impact, documents: docs.length } });
-    return { docKeys: docs.map((d) => d.key), photos };
+    return { docKeys: docs.map((d) => d.storageKey), photos };
   });
   await releaseDocumentFiles(db, docKeys);
   // Grande taille, vignette et variantes de largeur (WebP, AVIF)

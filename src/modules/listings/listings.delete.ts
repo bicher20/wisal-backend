@@ -8,7 +8,7 @@
  * Droit : relation OpenFGA `can_delete` (propriétaire uniquement ; ni l'agence, ni l'équipe Wisal).
  * Effets : fichiers effacés du stockage, droits retirés (outbox), revalidation immédiate du site, entrée d'audit.
  */
-import { releaseDocumentFiles } from '../documents/documents.service.js';
+import { releaseDocumentFiles, supprimerDocuments } from '../documents/documents.service.js';
 import { and, count, eq, inArray, ne, sql } from 'drizzle-orm';
 import { listLabels } from '../content/content.service.js';
 import type { Db, DbOrTx } from '../../db/client.js';
@@ -203,10 +203,7 @@ async function deleteListingOnce(db: Db, listingId: string, actorId: string, ip?
         { blockers: d.blockers },
       );
     const photos = await tx.select({ key: listingPhotos.storageKey }).from(listingPhotos).where(eq(listingPhotos.listingId, l.id));
-    const docs = await tx
-      .delete(documents)
-      .where(and(eq(documents.contextType, 'data_room'), eq(documents.contextId, l.id)))
-      .returning({ key: documents.storageKey });
+    const docs = await supprimerDocuments(tx, and(eq(documents.contextType, 'data_room'), eq(documents.contextId, l.id)), actorId);
     await tx.delete(listings).where(eq(listings.id, l.id));
     await enqueueTuples(tx, {
       deletes: [
@@ -223,7 +220,7 @@ async function deleteListingOnce(db: Db, listingId: string, actorId: string, ip?
         // Grande taille, vignette et variantes de largeur (WebP, AVIF)
         ...photos.flatMap((p) => imageFileKeys(p.key).map((key) => ({ bucket: 'public' as const, key }))),
       ],
-      docKeys: docs.map((x) => x.key),
+      docKeys: docs.map((x) => x.storageKey),
     };
   });
   await removeFiles(files);
