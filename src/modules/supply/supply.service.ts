@@ -299,14 +299,13 @@ async function linesFor(db: DbOrTx, items: { variantId: string; qty: number }[])
     );
   const byId = new Map(rows.map((r) => [r.v.id, r]));
   const productIds = [...new Set(rows.map((r) => r.p.id))];
-  const [flash, tiers, images] = await Promise.all([
-    activeFlash(db, productIds),
-    tiersFor(
-      db,
-      rows.map((r) => r.v.id),
-    ),
-    imagesFor(db, productIds),
-  ]);
+  // L'une après l'autre : dans une transaction, une connexion n'accepte qu'une requête à la fois
+  const flash = await activeFlash(db, productIds);
+  const tiers = await tiersFor(
+    db,
+    rows.map((r) => r.v.id),
+  );
+  const images = await imagesFor(db, productIds);
   return items
     .filter((i) => byId.has(i.variantId))
     .map((i) => {
