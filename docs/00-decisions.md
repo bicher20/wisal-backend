@@ -965,6 +965,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   prévenu, l'action est au journal. Un lien déjà émis reste valable jusqu'à 5 minutes. Fermeture automatique au retrait de l'annonce : à décider.
 - **Rémunération masquée** : le salaire maximum et son unité ne sont plus dans la fiche publique d'une offre qui les masque ; le tri
   par salaire place ces offres en dernier. Le recruteur les voit toujours.
+- **CVthèque, « Candidatures seulement »** : le texte montré au candidat dit que les recruteurs qui ont déjà débloqué son profil
+  le voient encore. Couper cet accès payé reste une décision du client.
 
 ## Liens et ressources du projet
 

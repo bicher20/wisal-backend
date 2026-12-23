@@ -332,7 +332,7 @@ export const SITE_DEFS: ContentDef[] = [
   text('espace.emploi.remplacer', 'espace', 'Emploi (candidat et recruteur) : « Remplacer »', 'Remplacer', { max: 120, path: '/espace/career' }),
   text('espace.emploi.remuneration', 'espace', 'Emploi (candidat et recruteur) : « Rémunération »', 'Rémunération', { max: 120, path: '/espace/career' }),
   text('espace.emploi.retirer', 'espace', 'Emploi (candidat et recruteur) : « Retirer »', 'Retirer', { max: 120, path: '/espace/career' }),
-  text('espace.emploi.seuls_les_recruteurs_a_qui_vous_postulez', 'espace', 'Emploi (candidat et recruteur) : « Seuls les recruteurs à qui vous postulez voient votre profil et vot… »', 'Seuls les recruteurs à qui vous postulez voient votre profil et votre CV.', { max: 150, path: '/espace/career' }),
+  text('espace.emploi.seuls_les_recruteurs_a_qui_vous_postulez', 'espace', 'Emploi (candidat et recruteur) : « Seuls les recruteurs à qui vous postulez voient votre profil et vot… »', 'Seuls les recruteurs à qui vous postulez, ou qui ont déjà débloqué votre profil, voient votre profil et votre CV.', { max: 150, path: '/espace/career' }),
   text('espace.emploi.solde_actuel', 'espace', 'Emploi (candidat et recruteur) : « Solde actuel : »', 'Solde actuel :', { max: 120, path: '/espace/career' }),
   text('espace.emploi.specialites', 'espace', 'Emploi (candidat et recruteur) : « Spécialités »', 'Spécialités', { max: 120, path: '/espace/career' }),
   text('espace.emploi.suivant', 'espace', 'Emploi (candidat et recruteur) : « Suivant »', 'Suivant', { max: 120, path: '/espace/career' }),

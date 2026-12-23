@@ -95,3 +95,10 @@ describe('rémunération masquée (A03-5)', () => {
     expect(titles).toEqual(['affiché', 'affiché par défaut', job.title]);
   });
 });
+
+describe('texte « Candidatures seulement » (A03-11)', () => {
+  it('dit que les recruteurs qui ont déjà débloqué le profil le voient encore', () => {
+    const d = CONTENT_INDEX.get('espace.emploi.seuls_les_recruteurs_a_qui_vous_postulez');
+    expect(JSON.stringify(d)).toContain('ou qui ont déjà débloqué votre profil');
+  });
+});
