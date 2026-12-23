@@ -38,6 +38,7 @@ import { trashOf } from '../admin-content/admin-content.trash.js';
 import { imageFileKeys } from '../uploads/images.js';
 import { cancelPendingPayments } from '../payments/payments.service.js';
 import { check, enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
+import { closeAllAccess } from '../transfer/transfer.access.js';
 import { revalidateListings } from './listings.revalidate.js';
 
 /** Ce qui empêche la suppression définitive (l'annonce peut toujours être retirée). */
@@ -265,6 +266,8 @@ export async function republishListing(db: Db, listing: Listing, actorId: string
     // Mise à la corbeille par l'équipe : seule l'équipe la restaure (sinon la purge effacerait l'annonce republiée)
     if (await trashOf(tx, 'listing', listing.id)) throw AppError.conflict('IN_TRASH', 'Cette annonce a été retirée par l’équipe Wisal : contactez-nous pour la remettre en ligne.');
     const [row] = await tx.update(listings).set({ status: 'draft' }).where(and(eq(listings.id, listing.id), eq(listings.status, 'archived'))).returning();
+    // Annonce retirée avant la fermeture automatique : ses anciens accès ne reviennent pas avec elle
+    if (row) await closeAllAccess(tx, row, actorId);
     return row;
   });
   if (!u) throw AppError.conflict('INVALID_STATUS', 'Seule une annonce retirée peut être republiée.');

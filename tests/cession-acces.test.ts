@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/db/client.js';
-import { accessRequests, auditLogs, documents, listings } from '../src/db/schema.js';
+import { accessRequests, auditLogs, documents, listingPhotos, listings } from '../src/db/schema.js';
 import { setSetting } from '../src/modules/settings/settings.service.js';
 import { NDA_VERSION } from '../src/modules/transfer/transfer.nda.js';
 import { account, DAY, makeListing, reload } from './annonces.helpers.js';
@@ -88,8 +88,6 @@ describe('révocation de l’accès au dossier (A15-3)', () => {
     const list = () => buyer.get(`/api/transfer/listings/${l.id}/documents`);
     const link = () => buyer.get(`/api/transfer/documents/${doc!.id}/link`);
     expect([(await list()).status, (await link()).status]).toEqual([200, 200]);
-    // Annonce retirée : le cédant peut encore fermer le dossier
-    await db.update(listings).set({ status: 'archived' }).where(eq(listings.id, l.id));
 
     const res = who === 'cédant' ? await decide('revoke') : await staff('revoke');
     expect(res.status).toBe(200);
@@ -112,5 +110,63 @@ describe('révocation de l’accès au dossier (A15-3)', () => {
     await decide('approve').expect(200);
     expect((await buyer.post(`/api/transfer/my-listings/${l.id}/access-requests/${id}`, { decision: 'revoke' })).status).toBe(403);
     expect((await buyer.post(`/api/admin/transfer/access-requests/${id}`, { decision: 'revoke' })).status).toBe(403);
+  });
+});
+
+describe('cession retirée : fermeture de tous les accès (A15-3)', () => {
+  const back = { archive: 'republish', corbeille: 'restore', équipe: 'publish' } as const;
+  it.each(['archive', 'corbeille', 'équipe'] as const)('%s : statut et droits retirés, documents et journal gardés ; remise en ligne : nouvel accord du cédant', async (how) => {
+    const { seller, buyer, l, staff, decide } = await room();
+    const second = await account('second@example.ma', { accountType: 'buyer', organizationName: undefined });
+    const other = await makeListing(seller.id, { rubric: 'transfer' });
+    // Deux accès ouverts sur la cession, un autre sur une autre cession du même cédant (jamais touché)
+    await staff('prequalify').expect(200);
+    await decide('approve').expect(200);
+    const base = { ndaVersion: NDA_VERSION, ndaAcceptedAt: new Date(), status: 'approved' as const };
+    await db.insert(accessRequests).values([{ ...base, listingId: l.id, buyerId: second.id }, { ...base, listingId: other.id, buyerId: second.id }]);
+    await db.insert(documents).values({ contextType: 'data_room', contextId: l.id, storageKey: 'x', filename: 'bilan.pdf', mime: 'application/pdf', sizeBytes: 1, sha256: 'x', uploadedById: seller.id });
+    await db.insert(listingPhotos).values({ listingId: l.id, storageKey: 'p', width: 1, height: 1, position: 0 });
+    await flushOutbox();
+    const { check } = await import('../src/modules/authz/authz.service.js');
+    const docs = (a: typeof buyer) => a.get(`/api/transfer/listings/${l.id}/documents`).then((r) => r.status);
+    expect([await docs(buyer), await docs(second), await check(buyer.id, 'can_view', `data_room:${l.id}`)]).toEqual([200, 200, true]);
+
+    const mod = await staffAgent('nadia@wisal.ma', 'moderator');
+    const admin = `/api/admin/content/listings/${l.id}`;
+    if (how === 'archive') await seller.post(`/api/transfer/my-listings/${l.id}/archive`).expect(200);
+    if (how === 'corbeille') await mod.a.delete(admin).set('X-CSRF-Token', mod.csrf).send({ reason: 'Cession terminée' }).expect(200);
+    if (how === 'équipe') await mod.post(`${admin}/status`, { action: 'archive', reason: 'Cession terminée' }).expect(200);
+
+    const rows = await db.select().from(accessRequests);
+    expect(rows.filter((r) => r.listingId === l.id).map((r) => r.status)).toEqual(['prequalified', 'prequalified']);
+    expect(rows.find((r) => r.listingId === other.id)!.status).toBe('approved');
+    expect([await docs(buyer), await docs(second), await docs(seller)]).toEqual([403, 403, 200]);
+    await flushOutbox();
+    expect(await check(buyer.id, 'can_view', `data_room:${l.id}`)).toBe(false);
+    expect(await db.select().from(documents)).toHaveLength(1);
+    expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'transfer.access_revoked'))).toHaveLength(2);
+    expect((await buyer.get('/api/notifications')).body.items.map((n: { type: string }) => n.type)).toContain('transfer.access_revoked');
+    // Annonce retirée : pas de nouvel accord possible
+    expect((await decide('approve')).body.code).toBe('LISTING_ARCHIVED');
+
+    if (how === 'archive') await seller.post(`/api/transfer/my-listings/${l.id}/${back.archive}`).expect(200);
+    if (how === 'corbeille') await mod.post(`${admin}/${back.corbeille}`).expect(200);
+    if (how === 'équipe') await mod.post(`${admin}/status`, { action: back.équipe }).expect(200);
+    expect(await docs(buyer)).toBe(403);
+    await decide('approve').expect(200);
+    await flushOutbox();
+    expect([await docs(buyer), await docs(second)]).toEqual([200, 403]);
+  });
+
+  it('cession retirée avant cette règle : dossier fermé tout de suite, accès non rétabli par la remise en ligne', async () => {
+    const { seller, buyer, l, staff, decide } = await room();
+    await staff('prequalify').expect(200);
+    await decide('approve').expect(200);
+    await db.insert(listingPhotos).values({ listingId: l.id, storageKey: 'p', width: 1, height: 1, position: 0 });
+    await db.update(listings).set({ status: 'archived' }).where(eq(listings.id, l.id));
+    const docs = async () => (await buyer.get(`/api/transfer/listings/${l.id}/documents`)).status;
+    expect(await docs()).toBe(403);
+    await seller.post(`/api/transfer/my-listings/${l.id}/republish`).expect(200);
+    expect(await docs()).toBe(403);
   });
 });

@@ -43,6 +43,7 @@ import { resolveUserTags, setContentTags, tagsOfOne } from '../tags/tags.service
 import { imageFileKeys } from '../uploads/images.js';
 import { auditChange } from './admin-content.audit.js';
 import { MORE_TRASH_TYPES } from './admin-content.trash-types.js';
+import { closeAllAccess } from '../transfer/transfer.access.js';
 import { putInTrash, trashDays, trashOf } from './admin-content.trash.js';
 
 export { trashDays };
@@ -352,7 +353,12 @@ export async function setListingStatus(db: Db, id: string, action: ListingAction
   } else {
     values = { status: 'archived' };
   }
-  const [after] = await db.update(listings).set(values).where(eq(listings.id, id)).returning();
+  const after = await db.transaction(async (tx) => {
+    const [u] = await tx.update(listings).set(values).where(eq(listings.id, id)).returning();
+    // Cession retirée, ou remise en ligne après un retrait : le cédant doit (re)donner son accord à chaque repreneur
+    if (action === 'archive' || before.status === 'archived') await closeAllAccess(tx, u!, actorId);
+    return u!;
+  });
   await auditChange(db, { actorId, action: `listing.${action}_by_staff`, targetType: 'listing', targetId: id, before: before as unknown as Record<string, unknown>, after: after as unknown as Record<string, unknown>, ip, extra: reason ? { reason } : undefined });
   const msg: Record<ListingAction, string> = { publish: 'listing.published', unpublish: 'listing.unpublished', request_changes: 'listing.rejected', archive: 'listing.archived' };
   await notify(db, { userId: before.ownerId, type: msg[action], title: (await notifText(db, `annonce_${action}`)).title, body: reason ?? before.title, link: OWNER_LINK[rubric](id) });
@@ -365,6 +371,7 @@ export async function trashListing(db: Db, id: string, reason: string | undefine
   const after = await db.transaction(async (tx) => {
     await putInTrash(tx, { targetType: 'listing', targetId: id, rubric: before.rubric, title: before.title, previousStatus: before.status, reason, snapshot: before, actorId });
     const [u] = await tx.update(listings).set({ status: 'archived' }).where(eq(listings.id, id)).returning();
+    await closeAllAccess(tx, u!, actorId);
     await auditChange(tx, { actorId, action: 'listing.trashed', targetType: 'listing', targetId: id, before: { status: before.status }, after: { status: 'archived' }, ip, extra: { reason: reason ?? null, purgeInDays: await trashDays(tx) } });
     return u!;
   });
@@ -382,6 +389,7 @@ export async function restoreListing(db: Db, id: string, actorId: string, ip?: s
   const after = await db.transaction(async (tx) => {
     await tx.delete(contentTrash).where(eq(contentTrash.id, t.id));
     const [u] = await tx.update(listings).set(values).where(eq(listings.id, id)).returning();
+    await closeAllAccess(tx, u!, actorId);
     await auditChange(tx, { actorId, action: 'listing.restored', targetType: 'listing', targetId: id, before: { status: before.status }, after: { status: u!.status }, ip });
     return u!;
   });

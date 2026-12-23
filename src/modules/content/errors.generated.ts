@@ -455,6 +455,7 @@ export const ERROR_MESSAGES: GeneratedError[] = [
   {"key":"erreur.0823e26289","codes":["HAS_CHILDREN"],"message":"Une catégorie qui a des sous-catégories ne peut pas devenir sous-catégorie.","vars":[],"modules":["taxonomy"]},
   {"key":"erreur.08465b4f1e","codes":["NO_RECIPIENTS"],"message":"Ajoutez au moins un destinataire avant d’envoyer un test.","vars":[],"modules":["team-notifications"]},
   {"key":"erreur.d00edb288e","codes":["FORBIDDEN"],"message":"Accès au dossier réservé aux repreneurs approuvés.","vars":[],"modules":["transfer"]},
+  {"key":"erreur.ee1a685f77","codes":["LISTING_ARCHIVED"],"message":"Cette annonce est retirée : remettez-la en ligne avant d’ouvrir l’accès au dossier.","vars":[],"modules":["transfer"]},
   {"key":"erreur.59b222ab8d","codes":["NOT_A_SALE"],"message":"Cette annonce est une recherche : contactez l’équipe Wisal.","vars":[],"modules":["transfer"]},
   {"key":"erreur.8b7402fbfd","codes":["NOT_PREQUALIFIED"],"message":"Cette demande doit d’abord être pré-qualifiée par l’équipe Wisal.","vars":[],"modules":["transfer"]},
   {"key":"erreur.1fda4c21a9","codes":["ALREADY_DECIDED"],"message":"Demande déjà traitée.","vars":[],"modules":["transfer"]},

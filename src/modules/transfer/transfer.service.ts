@@ -9,9 +9,10 @@ import { createLead } from '../leads/leads.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { getListingOr404 } from '../listings/listings.service.js';
+import { roomRef } from './transfer.access.js';
 import { NDA_VERSION } from './transfer.nda.js';
 
-export const roomRef = (listingId: string) => `data_room:${listingId}`;
+export { roomRef };
 
 async function liveTransfer(db: Db, listingId: string): Promise<Listing> {
   const l = await getListingOr404(db, listingId);
@@ -79,6 +80,9 @@ export async function staffReview(db: Db, requestId: string, decision: 'prequali
 /** Étape 2 — le cédant (ou l'équipe Wisal) ouvre la data room au repreneur pré-qualifié. */
 export async function sellerDecide(db: Db, listing: Listing, requestId: string, decision: 'approve' | 'decline', actorId: string) {
   return db.transaction(async (tx) => {
+    // Annonce verrouillée avant la demande, comme au retrait (closeAllAccess) : pas d'accord donné pendant la fermeture
+    const [l] = await tx.select({ status: listings.status }).from(listings).where(eq(listings.id, listing.id)).for('update');
+    if (decision === 'approve' && l?.status === 'archived') throw AppError.conflict('LISTING_ARCHIVED', 'Cette annonce est retirée : remettez-la en ligne avant d’ouvrir l’accès au dossier.');
     const [req] = await tx.select().from(accessRequests).where(and(eq(accessRequests.id, requestId), eq(accessRequests.listingId, listing.id))).for('update');
     if (!req) throw AppError.notFound('Demande introuvable.');
     if (req.status !== 'prequalified') throw AppError.conflict('NOT_PREQUALIFIED', 'Cette demande doit d’abord être pré-qualifiée par l’équipe Wisal.');
@@ -120,6 +124,8 @@ export async function revokeAccess(db: Db, requestId: string, actorId: string, l
 /** Accès en lecture à la data room : propriétaire, éditeurs autorisés, ou repreneur approuvé. */
 export async function assertRoomAccess(db: Db, listing: Listing, userId: string): Promise<'editor' | 'viewer'> {
   if (listing.ownerId === userId || (await check(userId, 'can_edit', `listing:${listing.id}`))) return 'editor';
+  // Cession retirée : dossier fermé à tous les repreneurs, y compris pour un accès ouvert avant cette règle
+  if (listing.status === 'archived') throw AppError.forbidden('Accès au dossier réservé aux repreneurs approuvés.');
   const [req] = await db
     .select({ status: accessRequests.status })
     .from(accessRequests)

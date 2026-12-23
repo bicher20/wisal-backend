@@ -960,9 +960,12 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   depuis, 409 `LISTING_CHANGED` et l'annonce reste en attente. Champ facultatif tant que l'ancien admin est en service.
 - **Demandes d'accès au dossier** : le cédant ne voit plus une demande écartée par l'équipe avant pré-qualification (lue dans le
   journal d'audit, faute de colonne dédiée) ; la réponse à sa décision ne contient plus que `id` et `status`.
-- **Révocation de l'accès au dossier** : le cédant et l'équipe Wisal peuvent fermer un accès ouvert (`decision: 'revoke'` sur les
-  deux routes de décision), même annonce retirée. La demande passe à « refusée », le droit est retiré, le repreneur est
-  prévenu, l'action est au journal. Un lien déjà émis reste valable jusqu'à 5 minutes. Fermeture automatique au retrait de l'annonce : à décider.
+- **Fermeture de l'accès au dossier** : le cédant et l'équipe Wisal peuvent fermer un accès ouvert à tout moment
+  (`decision: 'revoke'` sur les deux routes de décision) ; la demande passe à « refusée ». Quand la cession est archivée ou mise
+  à la corbeille, **tous** les accès se ferment seuls et les demandes reviennent à « pré-qualifiée » : après une remise en ligne,
+  le cédant redonne son accord, repreneur par repreneur (409 `LISTING_ARCHIVED` tant qu'elle est retirée). Une cession vendue
+  se retire par l'archivage : il n'y a pas de statut « vendue ». Le droit est retiré, le repreneur prévenu, l'action journalisée ;
+  documents et journal restent au cédant et à l'équipe. Un lien déjà émis reste valable jusqu'à 5 minutes.
 - **Rémunération masquée** : le salaire maximum et son unité ne sont plus dans la fiche publique d'une offre qui les masque ; le tri
   par salaire place ces offres en dernier. Le recruteur les voit toujours.
 - **CVthèque, « Candidatures seulement »** : le texte montré au candidat dit que les recruteurs qui ont déjà débloqué son profil

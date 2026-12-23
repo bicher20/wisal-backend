@@ -15,6 +15,7 @@ import type { Rubric } from '../leads/leads.schema.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { imageFileKeys, imageOptions, processImage, publicVariants, putImage, type PublicVariant } from '../uploads/images.js';
+import { closeAllAccess } from '../transfer/transfer.access.js';
 import { revalidateListings } from './listings.revalidate.js';
 import { listingDeletability } from './listings.delete.js';
 import { defaultSeed, pickFeatured, type PromotionKind } from '../promotions/promotions.service.js';
@@ -253,10 +254,14 @@ export async function renewListing(db: Db, listing: Listing, actorId: string) {
 }
 
 export async function archiveListing(db: Db, listing: Listing, actorId: string) {
-  const [u] = await db.update(listings).set({ status: 'archived' }).where(eq(listings.id, listing.id)).returning();
-  await audit(db, { actorId, action: 'listing.archived', targetType: 'listing', targetId: listing.id });
+  const u = await db.transaction(async (tx) => {
+    const [row] = await tx.update(listings).set({ status: 'archived' }).where(eq(listings.id, listing.id)).returning();
+    await closeAllAccess(tx, row!, actorId);
+    await audit(tx, { actorId, action: 'listing.archived', targetType: 'listing', targetId: listing.id });
+    return row!;
+  });
   if (listing.status === 'published') await revalidateListings([listing]);
-  return u!;
+  return u;
 }
 
 // ------------------------------------------------------------------ Photos
