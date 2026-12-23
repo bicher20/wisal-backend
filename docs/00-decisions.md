@@ -957,6 +957,9 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   `account_email_changed`, priorité « critique »), avec la nouvelle adresse en partie masquée et un lien vers la page Contact.
 - **Connexion Google** (A07-10). Un compte déjà lié à une identité Google n'est plus relié à une autre qui porte la même adresse :
   `409 GOOGLE_ACCOUNT_MISMATCH`, avec renvoi vers la connexion par code. Trace `auth.google_mismatch`.
+- **Invitation d'un membre de l'équipe** (A10-2). Le bouton mène à `/mot-de-passe-oublie` du site, seule page où choisir son mot de passe
+  avec le code et en redemander un (comme l'invitation d'un client) ; l'e-mail donne ensuite l'adresse de l'administration
+  (variable `adminUrl`). La page `/activer` de l'admin n'a jamais existé.
 
 ## Liens et ressources du projet
 

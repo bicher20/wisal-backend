@@ -59,10 +59,11 @@ export async function inviteStaff(db: Db, input: { email: string; firstName: str
     return u!;
   });
   const code = await issueOtp(db, user.id, 'reset_password');
-  const link = `${env.ADMIN_URL}/activer?email=${encodeURIComponent(user.email)}`;
+  // Page du site, la seule où choisir son mot de passe avec un code et en redemander un (comme l'invitation d'un client)
+  const link = `${env.WEB_URL}/mot-de-passe-oublie?email=${encodeURIComponent(user.email)}`;
   await sendMail({
     to: user.email,
-    ...(await renderMail(db, 'staff_invite', { firstName: user.firstName, code, link })),
+    ...(await renderMail(db, 'staff_invite', { firstName: user.firstName, code, link, adminUrl: env.ADMIN_URL })),
     tag: 'staff_invite',
   });
   return user;

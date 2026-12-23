@@ -138,9 +138,9 @@ const DEFS: EmailDef[] = [
     label: 'Invitation d’un membre de l’équipe',
     when: 'Un administrateur invite une personne dans l’équipe Wisal.',
     audience: 'user',
-    vars: [FIRST, CODE, v('link', 'Lien de la page d’activation (fixé par le code)', 'https://admin.wisal.ma/activer')],
+    vars: [FIRST, CODE, v('link', 'Lien de la page « Mot de passe oublié » du site (fixé par le code)', 'https://wisal.ma/mot-de-passe-oublie'), v('adminUrl', 'Adresse de l’administration, où se connecter ensuite', 'https://admin.wisal.ma')],
     subject: 'Invitation à rejoindre l’équipe Wisal',
-    body: `<p>Bonjour {{firstName}},</p><p>Vous êtes invité(e) à rejoindre l’équipe Wisal. Choisissez votre mot de passe avec ce code (valable 10 minutes, un nouveau code peut être demandé depuis la page) :</p><p>{{code}}</p><p>{{bouton}}</p><p>Vous devrez ensuite activer la double authentification.</p>`,
+    body: `<p>Bonjour {{firstName}},</p><p>Vous êtes invité(e) à rejoindre l’équipe Wisal. Choisissez votre mot de passe avec ce code (valable 10 minutes, un nouveau code peut être demandé depuis la page) :</p><p>{{code}}</p><p>{{bouton}}</p><p>Connectez-vous ensuite à l’administration, <a href="{{adminUrl}}">{{adminUrl}}</a>, avec cette adresse e-mail et votre nouveau mot de passe. La double authentification vous sera demandée à la première connexion.</p>`,
     button: { label: 'Activer mon compte', url: '{{link}}' },
   },
 
