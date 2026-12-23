@@ -121,6 +121,34 @@ export async function revokeAccess(db: Db, requestId: string, actorId: string, l
   });
 }
 
+/** Dernière étape journalisée d'une demande : une fermeture individuelle n'a pas de statut propre (« refusée »), le journal la distingue d'un refus. */
+const lastStepSql = sql`(select a.action from audit_logs a where a.target_type = 'access_request' and a.target_id = access_requests.id::text and a.action like 'transfer.access%' order by a.created_at desc limit 1)`;
+const reopenableSql = sql<boolean>`(access_requests.status = 'declined' and coalesce(${lastStepSql} = 'transfer.access_revoked', false))`;
+
+/**
+ * Réouverture d'un accès fermé par erreur, par le cédant ou l'équipe Wisal : seulement pour un repreneur déjà approuvé puis
+ * révoqué (jamais après un refus), et si l'annonce n'est pas retirée.
+ */
+export async function reopenAccess(db: Db, requestId: string, actorId: string, listingId?: string) {
+  const [found] = await db.select({ listingId: accessRequests.listingId }).from(accessRequests).where(and(eq(accessRequests.id, requestId), listingId ? eq(accessRequests.listingId, listingId) : undefined));
+  if (!found) throw AppError.notFound('Demande introuvable.');
+  return db.transaction(async (tx) => {
+    // Même ordre de verrous que sellerDecide et closeAllAccess : annonce puis demande
+    const [l] = await tx.select().from(listings).where(eq(listings.id, found.listingId)).for('update');
+    if (!l) throw AppError.notFound('Annonce introuvable.');
+    if (l.status === 'archived') throw AppError.conflict('LISTING_ARCHIVED', 'Cette annonce est retirée : remettez-la en ligne avant d’ouvrir l’accès au dossier.');
+    const [req] = await tx.select().from(accessRequests).where(eq(accessRequests.id, requestId)).for('update');
+    if (!req) throw AppError.notFound('Demande introuvable.');
+    const [state] = await tx.select({ ok: reopenableSql }).from(accessRequests).where(eq(accessRequests.id, req.id));
+    if (!state?.ok) throw AppError.conflict('NOT_REVOKED', 'Seul un accès ouvert puis fermé peut être rouvert.');
+    await tx.update(accessRequests).set({ status: 'approved', decidedById: actorId, decidedAt: new Date() }).where(eq(accessRequests.id, req.id));
+    await enqueueTuples(tx, { writes: [{ user: userRef(req.buyerId), relation: 'viewer', object: roomRef(l.id) }] });
+    await notify(tx, { userId: req.buyerId, type: 'transfer.access_granted', title: (await notifText(tx, 'cession_dossier_accorde')).title, body: l.title, link: `/transfer/dossier/${l.id}` });
+    await audit(tx, { actorId, action: 'transfer.access_reopened', targetType: 'access_request', targetId: req.id, meta: { listingId: l.id, buyerId: req.buyerId } });
+    return { id: req.id, status: 'approved' as const };
+  });
+}
+
 /** Accès en lecture à la data room (liste et lien d'un document) : propriétaire, éditeurs autorisés, ou repreneur approuvé tant que le dossier est ouvert (roomOpen). */
 export async function assertRoomAccess(db: Db, listing: Listing, userId: string): Promise<'editor' | 'viewer'> {
   if (listing.ownerId === userId || (await check(userId, 'can_edit', `listing:${listing.id}`))) return 'editor';
@@ -190,6 +218,8 @@ export async function listRequests(db: Db, where: { listingId?: string; ownerId?
       listingTitle: listings.title,
       listingSlug: listings.slug,
       status: accessRequests.status,
+      /** Accès fermé individuellement : peut être rouvert (`decision: 'reopen'`). */
+      reopenable: reopenableSql,
       message: accessRequests.message,
       ndaVersion: accessRequests.ndaVersion,
       ndaAcceptedAt: accessRequests.ndaAcceptedAt,

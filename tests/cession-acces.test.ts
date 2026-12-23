@@ -233,3 +233,45 @@ describe('cession hors ligne : accès suspendu (A15-3)', () => {
     expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'transfer.access_revoked'))).toHaveLength(0);
   });
 });
+
+describe('réouverture d’un accès fermé par erreur (A15-3)', () => {
+  it.each(['cédant', 'équipe'] as const)('par le %s : accès et droit rétablis, journal et notification ; jamais après un refus', async (who) => {
+    const { seller, sales, buyer, l, id, staff, decide } = await room();
+    const act = (d: string) => (who === 'cédant' ? decide(d) : staff(d));
+    const { check } = await import('../src/modules/authz/authz.service.js');
+    const docs = async () => (await buyer.get(`/api/transfer/listings/${l.id}/documents`)).status;
+    const requestStatus = async () => (await db.select().from(accessRequests).where(eq(accessRequests.id, id)))[0]!.status;
+    const reopenable = async () => [(await seller.get('/api/transfer/my-access-requests')).body.items[0]?.reopenable, (await sales.get(`/api/admin/transfer/access-requests?status=${await requestStatus()}`)).body.items[0].reopenable];
+    await staff('prequalify').expect(200);
+    expect((await act('reopen')).body.code).toBe('NOT_REVOKED');
+    await decide('approve').expect(200);
+    expect((await act('reopen')).body.code).toBe('NOT_REVOKED');
+    await act('revoke').expect(200);
+    await flushOutbox();
+    expect([await docs(), await reopenable()]).toEqual([403, [true, true]]);
+
+    // Annonce retirée : pas de réouverture
+    await db.update(listings).set({ status: 'archived' }).where(eq(listings.id, l.id));
+    expect((await act('reopen')).body.code).toBe('LISTING_ARCHIVED');
+    await db.update(listings).set({ status: 'published' }).where(eq(listings.id, l.id));
+
+    expect((await act('reopen')).body).toEqual({ id, status: 'approved' });
+    await flushOutbox();
+    expect([await docs(), await check(buyer.id, 'can_view', `data_room:${l.id}`), await reopenable()]).toEqual([200, true, [false, false]]);
+    expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'transfer.access_reopened'))).toMatchObject([{ targetId: id }]);
+    expect((await buyer.get('/api/notifications')).body.items.filter((n: { type: string }) => n.type === 'transfer.access_granted')).toHaveLength(2);
+    expect((await buyer.post(`/api/transfer/my-listings/${l.id}/access-requests/${id}`, { decision: 'reopen' })).status).toBe(403);
+  });
+
+  it('refusée, même après une fermeture automatique : pas de réouverture', async () => {
+    const { seller, l, staff, decide } = await room();
+    await db.insert(listingPhotos).values({ listingId: l.id, storageKey: 'p', width: 1, height: 1, position: 0 });
+    await staff('prequalify').expect(200);
+    await decide('approve').expect(200);
+    await seller.post(`/api/transfer/my-listings/${l.id}/archive`).expect(200);
+    await seller.post(`/api/transfer/my-listings/${l.id}/republish`).expect(200);
+    await decide('decline').expect(200);
+    expect((await decide('reopen')).body.code).toBe('NOT_REVOKED');
+    expect((await staff('reopen')).body.code).toBe('NOT_REVOKED');
+  });
+});

@@ -971,6 +971,9 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   demandes »). Sa demande et ses droits ne changent pas : l'accès revient seul à la remise en ligne. Pendant une simple
   vérification d'une annonce en ligne, l'accès reste ouvert, pour ne pas couper une négociation. Une annonce resoumise après
   correction ou dépublication, ou modifiée après expiration, reste suspendue jusqu'à son approbation.
+- **Réouverture d'un accès fermé par erreur** : le cédant ou l'équipe envoie `decision: 'reopen'` ; l'accès est rétabli, le
+  repreneur prévenu, l'action journalisée. Possible seulement si la dernière étape au journal est une fermeture (`reopenable`
+  dans les listes), jamais après un refus, ni tant que l'annonce est retirée.
 - **Rémunération masquée** : le salaire maximum et son unité ne sont plus dans la fiche publique d'une offre qui les masque ; le tri
   par salaire place ces offres en dernier. Le recruteur les voit toujours.
 - **CVthèque, profil déjà débloqué** : le recruteur garde l'accès si le candidat passe ensuite en « Candidatures seulement » ou en
