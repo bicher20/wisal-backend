@@ -155,6 +155,18 @@ const DEFS: EmailDef[] = [
     body: '<p>Bonjour {{firstName}},</p><p>L’équipe Wisal a créé votre compte à votre demande. Choisissez votre mot de passe avec ce code (valable 10 minutes) :</p><p>{{code}}</p><p><a href="{{link}}">Choisir mon mot de passe</a> (vous pourrez y demander un nouveau code).</p><p>Vous pouvez aussi vous connecter avec un code reçu par e-mail. En utilisant votre compte, vous acceptez les conditions d’utilisation et la politique de confidentialité de Wisal.</p>',
   },
 
+  {
+    key: 'account_email_changed',
+    group: 'account',
+    label: 'Adresse e-mail changée par l’équipe (à l’ancienne adresse)',
+    when: 'L’équipe remplace l’adresse d’un compte (Comptes). Envoyé à l’ancienne adresse, pour que le titulaire puisse réagir.',
+    audience: 'user',
+    vars: [FIRST, v('newEmail', 'Nouvelle adresse, en partie masquée', 'd•••@exemple.ma'), v('link', 'Lien de la page Contact (fixé par le code)', 'https://wisal.ma/contact')],
+    subject: 'L’adresse e-mail de votre compte Wisal a changé',
+    body: '<p>Bonjour {{firstName}},</p><p>L’équipe Wisal a remplacé l’adresse e-mail de votre compte. La nouvelle adresse est <strong>{{newEmail}}</strong> ; celle-ci ne permet plus de se connecter.</p><p>Si vous n’avez pas demandé ce changement, prévenez-nous tout de suite.</p><p>{{bouton}}</p>',
+    button: { label: 'Contacter l’équipe Wisal', url: '{{link}}' },
+  },
+
   // ------------------------------------------------------------------ Demandes (leads)
   {
     key: 'lead_ack',

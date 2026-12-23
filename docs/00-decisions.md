@@ -953,6 +953,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Codes par e-mail** (A07-6). Confirmation, connexion par code et mot de passe oublié : un code bloqué (5 essais, ou 20 par jour) répond comme
   un code faux ou une adresse inconnue, `400 OTP_INVALID`, « Code invalide ou expiré. Demandez un nouveau code. ». Le blocage
   reste appliqué et noté au journal d'audit. La seconde étape après un mot de passe juste garde `OTP_LOCKED`.
+- **Adresse changée par l'équipe** (A07-8). L'ancienne adresse reçoit à chaque fois un e-mail de sécurité (modèle modifiable
+  `account_email_changed`, priorité « critique »), avec la nouvelle adresse en partie masquée et un lien vers la page Contact.
 
 ## Liens et ressources du projet
 

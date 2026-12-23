@@ -11,6 +11,7 @@ import { env } from '../../config/env.js';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { auditLogs, listings, memberships, organizations, organizationType, users } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
+import { logger } from '../../shared/utils/logger.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { generateReferralCode, generateToken } from '../../shared/utils/crypto.js';
 import { anonymizeAccount } from '../account/account.service.js';
@@ -224,6 +225,18 @@ export async function createUser(db: Db, input: z.infer<typeof createUserBody>, 
   return user;
 }
 
+/** « d•••@exemple.ma » : assez pour reconnaître sa propre adresse, sans livrer celle d'une autre personne. */
+const maskEmail = (value: string) => value.replace(/^(.)[^@]*/, '$1•••');
+
+async function warnFormerAddress(db: Db, former: { email: string; firstName: string }, newEmail: string) {
+  await sendMail({
+    to: former.email,
+    ...(await renderMail(db, 'account_email_changed', { firstName: former.firstName, newEmail: maskEmail(newEmail), link: `${env.WEB_URL}/contact` })),
+    tag: 'account_email_changed',
+    priority: 'critical',
+  });
+}
+
 export async function updateUser(db: Db, id: string, data: z.infer<typeof updateUserBody>, actorId: string, ip?: string) {
   const before = await customerOr404(db, id);
   if (before.deletionRequestedAt) throw AppError.conflict('ERASED', 'Ce compte a été anonymisé : il ne se modifie plus.');
@@ -237,7 +250,11 @@ export async function updateUser(db: Db, id: string, data: z.infer<typeof update
   const pick = (u: typeof before) => ({ email: u.email, firstName: u.firstName, lastName: u.lastName, phone: u.phone, accountType: u.accountType });
   await auditChange(db, { actorId, action: 'user.updated_by_staff', targetType: 'user', targetId: id, before: pick(before), after: pick(after!), ip });
   // Changement d'adresse : sessions fermées (la connexion se refait avec la nouvelle adresse), client prévenu dans son espace
-  if (emailChanged) await revokeAllSessions(db, id);
+  if (emailChanged) {
+    await revokeAllSessions(db, id);
+    // L'ancienne adresse est prévenue : seul moyen pour le titulaire de découvrir une prise de contrôle. Le changement est déjà fait : un échec d'envoi ne l'annule pas
+    await warnFormerAddress(db, before, after!.email).catch((err: unknown) => logger.error({ err, userId: id }, 'Ancienne adresse non prévenue du changement'));
+  }
   await notify(db, { userId: id, type: 'account.updated_by_staff', ...(await notifText(db, emailChanged ? 'compte_modifie_email' : 'compte_modifie', { email: after!.email })), link: '/espace/profil' });
   return after!;
 }
