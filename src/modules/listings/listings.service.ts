@@ -107,7 +107,8 @@ export async function createListing(
       .from(memberships)
       .where(and(eq(memberships.userId, ownerId), inArray(memberships.role, ['owner', 'admin'])))
       .limit(1);
-    const contactMode = await getSetting(tx, 'listings.defaultContactMode');
+    // Cession anonyme : le contact passe toujours par l'équipe Wisal, quel que soit le réglage par défaut
+    const contactMode = rubric === 'transfer' ? ('wisal' as const) : await getSetting(tx, 'listings.defaultContactMode');
     const [l] = await tx
       .insert(listings)
       .values({
@@ -528,7 +529,7 @@ export async function getListingBySlug(db: Db, rubric: Rubric, slug: string, vie
     details: l.details,
     lat: l.rubric === 'transfer' ? null : roundCoord(l.lat),
     lng: l.rubric === 'transfer' ? null : roundCoord(l.lng),
-    contactMode: l.contactMode,
+    contactMode: l.rubric === 'transfer' ? ('wisal' as const) : l.contactMode,
     photos,
     // Prix réel pour l'annonceur (une cession peut masquer son prix au public)
     ...(canEdit ? { ownerPrice: l.price, status: l.status, rejectionReason: l.rejectionReason, addressPrivate: l.addressPrivate, viewsCount: l.viewsCount, contactsCount: l.contactsCount, expiresAt: l.expiresAt } : {}),
@@ -582,16 +583,19 @@ export async function contactListing(
   return lead;
 }
 
-/** Téléphone de l'annonceur : seulement si l'équipe Wisal a activé le contact direct, et pour un utilisateur connecté. */
+/** Téléphone de l'annonceur : utilisateur connecté, annonce en ligne, contact direct activé par l'équipe Wisal ; jamais pour une cession (anonyme). */
 export async function revealPhone(db: Db, listingId: string, viewerId: string, ip?: string) {
   const l = await getListingOr404(db, listingId);
-  if (l.status !== 'published' || l.contactMode !== 'direct') throw AppError.forbidden('Contact via l’équipe Wisal uniquement pour cette annonce.');
+  const live = l.status === 'published' && !!l.expiresAt && l.expiresAt > new Date();
+  if (!live || l.contactMode !== 'direct' || l.rubric === 'transfer') throw AppError.forbidden('Contact via l’équipe Wisal uniquement pour cette annonce.');
   const [owner] = await db.select({ phone: users.phone, firstName: users.firstName }).from(users).where(eq(users.id, l.ownerId));
   await audit(db, { actorId: viewerId, action: 'listing.phone_revealed', targetType: 'listing', targetId: l.id, ip });
   return owner!;
 }
 
 export async function setContactMode(db: Db, listingId: string, mode: 'wisal' | 'direct', actorId: string) {
+  const l = await getListingOr404(db, listingId);
+  if (l.rubric === 'transfer' && mode === 'direct') throw AppError.conflict('ANONYMOUS_LISTING', 'Une cession reste anonyme : le contact passe toujours par l’équipe Wisal.');
   const [u] = await db.update(listings).set({ contactMode: mode }).where(eq(listings.id, listingId)).returning();
   if (!u) throw AppError.notFound('Annonce introuvable.');
   await audit(db, { actorId, action: 'listing.contact_mode', targetType: 'listing', targetId: listingId, meta: { mode } });

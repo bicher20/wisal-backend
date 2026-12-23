@@ -1,0 +1,56 @@
+import { eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { db } from '../src/db/client.js';
+import { accessRequests, auditLogs, documents, listings } from '../src/db/schema.js';
+import { setSetting } from '../src/modules/settings/settings.service.js';
+import { NDA_VERSION } from '../src/modules/transfer/transfer.nda.js';
+import { account, DAY, makeListing, reload } from './annonces.helpers.js';
+import { flushOutbox, resetDb, staffAgent } from './helpers.js';
+
+beforeEach(resetDb);
+
+describe('téléphone de l’annonceur (A01-7)', () => {
+  it('jamais pour une cession, même en contact direct ; Immo en direct inchangé ; annonce échue refusée', async () => {
+    const seller = await account('cedant@example.ma');
+    const viewer = await account('curieux@example.ma');
+    const mod = await staffAgent('nadia@wisal.ma', 'moderator');
+    const cession = await makeListing(seller.id, { rubric: 'transfer', contactMode: 'direct' });
+    const immo = await makeListing(seller.id, { contactMode: 'direct' });
+    const stale = await makeListing(seller.id, { contactMode: 'direct', expiresAt: new Date(Date.now() - DAY) });
+    const phone = (id: string) => viewer.get(`/api/immo/listings/${id}/phone`);
+    expect((await phone(cession.id)).status).toBe(403);
+    expect((await phone(stale.id)).status).toBe(403);
+    expect((await phone(immo.id)).body.phone).toBeTruthy();
+    expect((await viewer.get(`/api/transfer/listings/${cession.slug}`)).body.contactMode).toBe('wisal');
+
+    const mode = (id: string, m: string) => mod.post(`/api/admin/moderation/listings/${id}/contact-mode`, { mode: m });
+    expect((await mode(cession.id, 'direct')).status).toBe(409);
+    expect((await mode(cession.id, 'wisal')).status).toBe(200);
+    expect((await mode(immo.id, 'direct')).status).toBe(200);
+  });
+
+  it('contact direct par défaut : une nouvelle cession reste en contact Wisal', async () => {
+    await setSetting(db, 'listings.defaultContactMode', 'direct', null as unknown as string);
+    const seller = await account('cedant@example.ma');
+    const r = await seller.post('/api/transfer/my-listings', { transaction: 'full_sale', category: 'general', title: 'Cabinet d’omnipratique à céder', description: 'Cabinet installé depuis 18 ans, deux fauteuils, assistante formée, bail commercial récent.', city: 'Rabat' });
+    expect(r.status).toBe(201);
+    expect((await reload(r.body.id)).contactMode).toBe('wisal');
+  });
+});
+
+async function room() {
+  const seller = await account('cedant@example.ma');
+  const sales = await staffAgent('karim@wisal.ma', 'sales');
+  const buyer = await account('repreneur@example.ma', { accountType: 'buyer', organizationName: undefined, firstName: 'Repreneur' });
+  const l = await makeListing(seller.id, { rubric: 'transfer' });
+  const req = await buyer.post(`/api/transfer/listings/${l.id}/access`, { message: 'Chirurgien-dentiste, projet d’installation à Casablanca.', acceptNda: true, ndaVersion: NDA_VERSION });
+  expect(req.status).toBe(201);
+  const id = req.body.id as string;
+  const staff = (decision: string) => sales.post(`/api/admin/transfer/access-requests/${id}`, { decision });
+  const decide = (decision: string) => seller.post(`/api/transfer/my-listings/${l.id}/access-requests/${id}`, { decision });
+  const seen = async () => [
+    (await seller.get('/api/transfer/my-access-requests')).body.items.length as number,
+    (await seller.get(`/api/transfer/my-listings/${l.id}/access-requests`)).body.items.length as number,
+  ];
+  return { seller, sales, buyer, l, id, staff, decide, seen };
+}
