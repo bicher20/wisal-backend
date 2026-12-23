@@ -6,9 +6,10 @@ import request from 'supertest';
 import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/db/client.js';
-import { academyCourses, academyRegistrations, academySessions, notifications, payments, staffNotifications, users } from '../src/db/schema.js';
-import { runReminders } from '../src/modules/academy/academy.service.js';
+import { academyCourses, academyRegistrations, academySessions, emailDeliveries, notifications, payments, staffNotifications, users } from '../src/db/schema.js';
+import { commitSessionCancellation, runReminders } from '../src/modules/academy/academy.service.js';
 import { computeHash } from '../src/modules/payments/cmi.js';
+import { expireAbandonedPayments } from '../src/modules/payments/payments.service.js';
 import { devOutbox } from '../src/shared/email/mailer.js';
 import { app, flushOutbox, registeredAgent, resetDb, staffAgent, verrouTenu } from './helpers.js';
 
@@ -208,7 +209,127 @@ describe('Academy : personnes prévenues (A03-8, A03-9)', () => {
   });
 });
 
-describe('Academy : coordonnées (A03-4, partie sans décision)', () => {
+describe('Academy : session annulée ou reportée, inscrits payés', () => {
+  const cancelUrl = (id: string) => `/api/academy/manage/sessions/${id}/cancel`;
+  const reason = { reason: 'Formateur indisponible' };
+
+  it('annulation interrompue avant la validation : rien n’est annulé, un nouvel essai réussit', async () => {
+    const { org, sessionId } = await course();
+    const r = await register(await attendee(), sessionId, true);
+    await db.execute(sql`create or replace function test_refus() returns trigger language plpgsql as $$ begin raise exception 'panne simulée'; end $$`);
+    await db.execute(sql`create trigger test_refus before insert on staff_notifications for each row execute function test_refus()`);
+    try {
+      expect((await org.post(cancelUrl(sessionId), reason)).status).toBe(500);
+    } finally {
+      await db.execute(sql`drop trigger test_refus on staff_notifications`);
+    }
+    expect((await db.select().from(academySessions))[0]!.status).toBe('scheduled');
+    await org.post(cancelUrl(sessionId), reason).expect(200);
+    expect(await refundAlerts(r.reference)).toHaveLength(1);
+  });
+
+  it('arrêt juste après la validation : alerte et notifications déjà écrites, e-mails repris par la tâche, sans doublon', async () => {
+    const { org, sessionId } = await course({ capacity: 1 });
+    const [a, b] = [await attendee(), await attendee()];
+    const r = await register(a, sessionId, true);
+    await register(b, sessionId);
+    devOutbox.length = 0;
+    const [boss] = await db.select({ id: users.id }).from(users).where(eq(users.email, org.user.email as string));
+    await commitSessionCancellation(db, boss!.id, sessionId, reason.reason); // l'API s'arrête ici : aucun e-mail
+    expect(devOutbox).toHaveLength(0);
+    expect(await refundAlerts(r.reference)).toHaveLength(1);
+    for (const x of [a, b]) expect((await notifs(x.user.email as string)).filter((i) => i.type === 'academy.session_cancelled')).toHaveLength(1);
+
+    await expireAbandonedPayments(db); // trop tôt : l'API est peut-être encore en train d'envoyer
+    expect(devOutbox).toHaveLength(0);
+    await db.update(emailDeliveries).set({ createdAt: new Date(Date.now() - 11 * 60_000) }).where(eq(emailDeliveries.template, 'academy_session_cancelled'));
+    await expireAbandonedPayments(db);
+    await expireAbandonedPayments(db);
+    for (const x of [a, b]) expect(mailsTo(x.user.email as string)).toEqual([expect.stringContaining('annulée')]);
+    expect(devOutbox[0]!.text).toContain(reason.reason);
+    expect((await org.post(cancelUrl(sessionId), reason)).status).toBe(409);
+    // Le participant annule ensuite lui-même : pas de second signalement
+    await a.post(`/api/academy/registrations/${r.id}/cancel`).expect(200);
+    expect(await refundAlerts(r.reference)).toHaveLength(1);
+  });
+
+  it('annulation normale : un seul e-mail par inscrit, même après la tâche de reprise', async () => {
+    const { org, sessionId } = await course({ price: 0 });
+    const a = await attendee();
+    await register(a, sessionId);
+    devOutbox.length = 0;
+    await org.post(cancelUrl(sessionId), reason).expect(200);
+    await db.update(emailDeliveries).set({ createdAt: new Date(Date.now() - 11 * 60_000) });
+    await expireAbandonedPayments(db);
+    expect(mailsTo(a.user.email as string)).toHaveLength(1);
+  });
+
+  it('session payée reportée : équipe prévenue, inscrit informé de son choix ; lieu seul modifié : pas d’alerte', async () => {
+    const { org, sessionId } = await course();
+    const [a, b] = [await attendee(), await attendee()];
+    const paid = await register(a, sessionId, true);
+    await register(b, sessionId); // pas encore payée
+    const patch = (body: object) => org.a.patch(`/api/academy/manage/sessions/${sessionId}`).set('X-CSRF-Token', org.csrf).send(body).then((r) => r);
+    expect((await patch({ venue: 'Palais des congrès' })).status).toBe(200);
+    expect(await refundAlerts(paid.reference)).toHaveLength(0);
+    expect((await patch({ startsAt: inDays(20), endsAt: inDays(20.3) })).status).toBe(200);
+    const [alert] = await refundAlerts(paid.reference);
+    expect(alert).toMatchObject({ title: expect.stringContaining('Session payée reportée'), link: '/paiements' });
+    const told = (await notifs(a.user.email as string)).find((x) => x.type === 'academy.session_postponed');
+    expect(told?.body).toMatch(/garder votre place/);
+    expect(told?.body).toMatch(/remboursement intégral/);
+    expect((await notifs(b.user.email as string)).some((x) => x.type === 'academy.session_postponed')).toBe(false);
+    // Il choisit le remboursement : il annule, l'équipe a le remboursement à faire
+    await a.post(`/api/academy/registrations/${paid.id}/cancel`).expect(200);
+    expect((await refundAlerts(paid.reference)).filter((x) => x.title.startsWith('Remboursement'))).toHaveLength(1);
+  });
+
+  it('session avec inscrits : pas de déplacement dans le passé (archivage contourné)', async () => {
+    const { org, courseId, sessionId } = await course({ price: 0 });
+    const a = await attendee();
+    const r = await register(a, sessionId);
+    const back = () => org.a.patch(`/api/academy/manage/sessions/${sessionId}`).set('X-CSRF-Token', org.csrf).send({ startsAt: inDays(-2), endsAt: inDays(-1) }).then((x) => x);
+    const refused = await back();
+    expect([refused.status, refused.body.code]).toEqual([409, 'SESSION_IN_PAST']);
+    expect((await org.post(`/api/academy/manage/courses/${courseId}/archive`)).body.code).toBe('COURSE_HAS_ATTENDEES');
+    await a.post(`/api/academy/registrations/${r.id}/cancel`).expect(200);
+    expect((await back()).status).toBe(200); // plus personne : correction libre
+  });
+
+  it('pointage corrigé de « présent » à « confirmé » : aucun message de confirmation', async () => {
+    const { org, sessionId } = await course({ price: 0 });
+    const a = await attendee();
+    const r = await register(a, sessionId);
+    await db.update(academySessions).set({ startsAt: new Date(Date.now() - 3600_000) }).where(eq(academySessions.id, sessionId));
+    devOutbox.length = 0;
+    for (const status of ['attended', 'confirmed']) await org.post(`/api/academy/manage/registrations/${r.id}/status`, { status }).expect(200);
+    expect(devOutbox).toHaveLength(0);
+    expect((await notifs(a.user.email as string)).some((x) => x.type === 'academy.registration_confirmed')).toBe(false);
+  });
+});
+
+describe('Academy : coordonnées (A03-4)', () => {
+  it('nom seul tant que l’inscription n’est pas confirmée ; e-mail, téléphone et message ensuite (liste et CSV)', async () => {
+    const { org, sessionId } = await course({ capacity: 2 });
+    const [paid, pending, waiting] = [await attendee(), await attendee(), await attendee()];
+    await register(paid, sessionId, true);
+    const p = await register(pending, sessionId);
+    const w = await register(waiting, sessionId);
+    expect([p.status, w.status]).toEqual(['pending_payment', 'waitlisted']);
+    const view = async () => {
+      const { items } = (await org.get(`/api/academy/manage/sessions/${sessionId}/registrations`)).body as { items: Record<string, string | null>[] };
+      return { by: (s: string) => items.find((i) => i.status === s), csv: (await org.get(`/api/academy/manage/sessions/${sessionId}/registrations.csv`)).text };
+    };
+    const before = await view();
+    expect(before.by('confirmed')).toMatchObject({ email: paid.user.email, phone: expect.any(String), message: expect.any(String) });
+    for (const s of ['pending_payment', 'waitlisted']) expect(before.by(s)).toMatchObject({ firstName: expect.any(String), lastName: expect.any(String), email: null, phone: null, message: null });
+    expect(before.csv).toContain(paid.user.email);
+    for (const x of [pending, waiting]) expect(before.csv).not.toContain(x.user.email);
+    expect(await approve(p.reference)).toBe(POSTAUTH);
+    expect((await view()).csv).toContain(pending.user.email);
+  });
+
+
   it('une inscription annulée disparaît de la liste et du CSV de l’organisme', async () => {
     const { org, sessionId } = await course({ price: 0 });
     const [a, b] = [await attendee(), await attendee()];

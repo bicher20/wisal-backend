@@ -755,7 +755,11 @@ export async function sessionRegistrations(db: Db, userId: string, sessionId: st
   return {
     course: { id: c.id, title: c.title },
     session: s,
-    items: rows.map((x) => ({ id: x.r.id, status: x.r.status, message: x.r.message, createdAt: x.r.createdAt, promotedAt: x.r.promotedAt, paidOnline: x.r.paidOnline, paymentDueAt: x.r.paymentDueAt, firstName: x.firstName, lastName: x.lastName, email: x.email, phone: x.phone })),
+    items: rows.map((x) => {
+      // Coordonnées et message : seulement une fois l'inscription confirmée (nom seul en attente)
+      const confirmed = ['confirmed', 'attended', 'no_show'].includes(x.r.status);
+      return { id: x.r.id, status: x.r.status, message: confirmed ? x.r.message : null, createdAt: x.r.createdAt, promotedAt: x.r.promotedAt, paidOnline: x.r.paidOnline, paymentDueAt: x.r.paymentDueAt, firstName: x.firstName, lastName: x.lastName, email: confirmed ? x.email : null, phone: confirmed ? x.phone : null };
+    }),
   };
 }
 

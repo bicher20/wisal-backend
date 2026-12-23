@@ -960,8 +960,10 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Academy, session modifiée (A03-9)** : date, lieu ou lien changés → notification aux inscrits, e-mail aux confirmés, rappels
   J-7 et J-1 relancés si la date change. Archivage refusé (`COURSE_HAS_ATTENDEES`) tant qu'une session à venir a des
   inscrits ; les rappels partent même si la formation n'est plus publiée (la session a toujours lieu).
-- **Academy, coordonnées (A03-4, partie sans décision)** : une inscription annulée n'apparaît plus dans la liste ni le CSV de
-  l'organisateur. **En attente de Marouane** : quelles coordonnées montrer, et à partir de quand.
+- **Academy, coordonnées (A03-4)** : une inscription annulée n'apparaît plus dans la liste ni le CSV de
+  l'organisateur. **Décidé le 23/12/2026** : nom seul en liste d'attente ou en attente de paiement ; e-mail, téléphone et
+  message une fois l'inscription confirmée ; plus rien après annulation (liste et CSV). La preuve de l'information donnée à
+  l'inscrit (date et version du texte) demande deux colonnes : migration à prévoir.
 - **Équipement, visibilité (A02-12)** : une seule condition « visible au public » pour la liste, les similaires, le comparateur
   et le devis.
 - **Équipement, catalogue (A08-2)** : prix affiché calculé en SQL (`displayPriceSql`, mêmes règles que `displayPrice` : les
