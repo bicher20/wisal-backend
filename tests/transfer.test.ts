@@ -151,7 +151,11 @@ describe('outils', () => {
     expect(res.status).toBe(201);
     const [lead] = await db.select().from(leads).where(eq(leads.rubric, 'finance'));
     expect(lead?.type).toBe('financement_reprise');
-    expect((lead?.data as { askingPrice: number }).askingPrice).toBe(1_200_000);
+    // Prix masqué : l'équipe le garde, le demandeur ne le relit jamais (prix affiché : tests/cession-prix-masque.test.ts)
+    expect(lead?.data).toMatchObject({ askingPrice: 1_200_000, askingPriceVisible: false });
+    const mine = await buyer.get(`/api/leads/mine/${lead!.id}`);
+    expect(mine.status).toBe(200);
+    expect(JSON.stringify(mine.body)).not.toMatch(/askingPrice|1200000/);
   });
 
   it('formules de rémunération et NDA publics', async () => {

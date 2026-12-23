@@ -182,6 +182,13 @@ describe('suggestions GET /api/search/suggest', () => {
     const cities = await pub.get('/api/search/suggest?q=casa');
     expect(cities.body.cities).toEqual([{ name: 'Casablanca', count: 1 }]);
     expect((await pub.get('/api/search/suggest?q=marakech')).body.cities).toEqual([{ name: 'Marrakech', count: 1 }]);
+    // Casse différente : une seule ville, les deux annonces comptées ; une ville sans rapport n'est pas proposée
+    await db.update(listings).set({ status: 'published' }).where(eq(listings.id, a.id));
+    await db.update(listings).set({ city: 'CASABLANCA' }).where(eq(listings.id, a.id));
+    const merged = await pub.get('/api/search/suggest?q=casa&rubric=immo');
+    expect(merged.body.cities).toHaveLength(1);
+    expect(merged.body.cities[0].name.toLowerCase()).toBe('casablanca');
+    expect(merged.body.cities[0].count).toBe(2);
     // Validation Zod
     expect((await pub.get('/api/search/suggest?q=a')).status).toBe(400);
     expect((await pub.get('/api/search/suggest?q=plateau&rubric=career')).status).toBe(400);
