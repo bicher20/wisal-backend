@@ -1,7 +1,7 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/db/client.js';
-import { academyCourses, academyRegistrations, academySessions, candidateProfiles, cvUnlocks, emailDeliveries, jobApplications, jobApplicationEvents, listings, organizations, users } from '../src/db/schema.js';
+import { academyCourses, academyRegistrations, academySessions, auditLogs, candidateProfiles, cvUnlocks, emailDeliveries, jobApplications, jobApplicationEvents, listings, organizations, payments, staffNotifications, users } from '../src/db/schema.js';
 import { devOutbox, sendMail } from '../src/shared/email/mailer.js';
 import { flushOutbox, registeredAgent, resetDb } from './helpers.js';
 
@@ -57,6 +57,46 @@ describe('suppression du compte (A03-13)', () => {
     expect(apps.map((a) => a.status).sort()).toEqual(['rejected', 'withdrawn']);
     expect((await db.select().from(jobApplicationEvents)).map((e) => e.toStatus)).toEqual(['withdrawn']);
     expect(devOutbox.filter((m) => m.to === 'salma@example.ma' || m.to.endsWith('@wisal.invalid'))).toEqual([]);
+  });
+
+  it('suppression en échec : rien n’a été annulé ; une annulation en erreur n’empêche pas la suppression et reste au journal (B5, E4)', async () => {
+    const { next, salma } = await scene();
+    const erase = () => salma.a.delete('/api/account').set('X-CSRF-Token', salma.csrf).send({ password: 'MotDePasse2026', confirm: 'SUPPRIMER' });
+    const status = async () => (await db.select().from(academyRegistrations).where(and(eq(academyRegistrations.sessionId, next.id), eq(academyRegistrations.userId, salma.id))))[0]!.status;
+    await db.execute(sql`alter table users add constraint essai_echec check (last_name <> 'supprimé') not valid`);
+    try {
+      expect((await erase()).status).toBe(500);
+    } finally {
+      await db.execute(sql`alter table users drop constraint essai_echec`);
+    }
+    expect(await status()).toBe('confirmed');
+    expect((await db.select().from(jobApplications)).map((a) => a.status).sort()).toEqual(['interview', 'rejected']);
+
+    await db.execute(sql`alter table job_applications add constraint essai_echec check (status <> 'withdrawn') not valid`);
+    try {
+      await erase().expect(204);
+    } finally {
+      await db.execute(sql`alter table job_applications drop constraint essai_echec`);
+    }
+    expect(await status()).toBe('cancelled');
+    expect((await db.select().from(users).where(eq(users.id, salma.id)))[0]!.status).toBe('disabled');
+    const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'account.commitment_failed'));
+    expect(log).toMatchObject({ targetType: 'job_application', meta: { userId: salma.id } });
+  });
+
+  it('e-learning confirmé et accessible : gardé, sans remboursement à examiner ; payé mais jamais accessible : signalé', async () => {
+    const { ownerId, salma } = await scene();
+    const course = async (slug: string, elearningUrl: string | null) => (await db.insert(academyCourses).values({ createdById: ownerId, slug, title: slug, summary: 's', description: 'd', theme: 'implantologie', format: 'elearning', status: 'published', elearningUrl, elearningPrice: 500 } as typeof academyCourses.$inferInsert).returning())[0]!;
+    const [open, shut] = [await course('ouvert', 'https://exemple.ma/cours'), await course('sans-acces', null)];
+    for (const c of [open, shut]) {
+      const [r] = await db.insert(academyRegistrations).values({ courseId: c.id, userId: salma.id, status: 'confirmed', paidOnline: true }).returning();
+      await db.insert(payments).values({ reference: `PAY-${c.slug}`, payableType: 'academy_registration', payableId: r!.id, userId: salma.id, amountCents: 50_000, status: 'paid', paidAt: new Date(), payerEmail: 'salma@example.ma', expiresAt: new Date() } as typeof payments.$inferInsert);
+    }
+    await salma.a.delete('/api/account').set('X-CSRF-Token', salma.csrf).send({ password: 'MotDePasse2026', confirm: 'SUPPRIMER' }).expect(204);
+    const regs = await db.select().from(academyRegistrations).where(eq(academyRegistrations.paidOnline, true));
+    expect(Object.fromEntries(regs.map((r) => [r.courseId, r.status]))).toEqual({ [open.id]: 'confirmed', [shut.id]: 'cancelled' });
+    const refunds = (await db.select().from(staffNotifications)).map((n) => (n.payload as { reference?: string }).reference).filter(Boolean);
+    expect(refunds).toEqual(['PAY-sans-acces']);
   });
 
   it('aucun e-mail ne part vers l’adresse d’un compte supprimé', async () => {

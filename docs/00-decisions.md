@@ -1048,6 +1048,9 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   structure. Le responsable est un compte **actif** (propriétaire, sinon plus ancien administrateur, E8) ; sans responsable, l'annonce
   est détachée. `structures-reprise` liste chaque annonce, ancien et nouveau titulaire ; les cas douteux (`aDecider`) ne sont jamais modifiés.
 - **Pendant un retrait** (E3), nommer un recruteur ou créer une annonce attend la fin du retrait, puis voit que la personne est partie.
+- **Suppression d'un compte** (contrôle B5, E4). Les engagements sont annulés après la suppression validée, un par un ; un échec n'arrête rien et
+  reste au journal (`account.commitment_failed`) pour être repris à la main. Un e-learning confirmé et accessible est gardé : service
+  rendu, aucun remboursement signalé. Sans adresse d'accès, il est annulé et l'équipe voit le remboursement à examiner.
 
 ## Liens et ressources du projet
 

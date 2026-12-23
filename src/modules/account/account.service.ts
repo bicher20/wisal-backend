@@ -23,6 +23,7 @@ import {
   users,
 } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
+import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
 import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
 import { hashPassword, verifyPassword } from '../auth/password.js';
@@ -244,21 +245,42 @@ export async function deleteAccount(db: Db, userId: string, password: string) {
 }
 
 /**
- * Engagements en cours d'un compte qui va être supprimé (A03-13), par les mêmes chemins que si la personne les annulait :
- * inscriptions à venir (la place revient à la liste d'attente, l'organisme voit l'annulation) et candidatures ouvertes.
+ * Engagements en cours d'un compte supprimé (A03-13), par les mêmes chemins que si la personne les annulait : inscriptions à
+ * venir (la place revient à la liste d'attente, l'organisme voit l'annulation) et candidatures ouvertes.
+ * Après la suppression validée : si elle échoue, rien n'a été annulé. Une annulation en erreur n'arrête pas les autres ; elle
+ * est écrite au journal d'audit pour être reprise à la main (B5, E4).
+ * E-learning confirmé et accessible : le service est rendu, l'inscription reste. Sans adresse d'accès, il ne l'est pas : elle est
+ * annulée, et l'équipe voit le remboursement à examiner si elle était payée.
  */
-async function cancelCommitments(db: Db, userId: string) {
+async function cancelCommitments(db: Db, userId: string, actorId: string | null) {
   const registrations = await db
     .select({ id: academyRegistrations.id })
     .from(academyRegistrations)
+    .innerJoin(academyCourses, eq(academyCourses.id, academyRegistrations.courseId))
     .leftJoin(academySessions, eq(academySessions.id, academyRegistrations.sessionId))
-    .where(and(eq(academyRegistrations.userId, userId), inArray(academyRegistrations.status, ['confirmed', 'waitlisted', 'pending_payment']), or(isNull(academyRegistrations.sessionId), gt(academySessions.startsAt, new Date()))));
-  for (const r of registrations) await setRegistrationStatus(db, userId, r.id, 'cancelled');
+    .where(
+      and(
+        eq(academyRegistrations.userId, userId),
+        inArray(academyRegistrations.status, ['confirmed', 'waitlisted', 'pending_payment']),
+        or(gt(academySessions.startsAt, new Date()), and(isNull(academyRegistrations.sessionId), or(ne(academyRegistrations.status, 'confirmed'), isNull(academyCourses.elearningUrl)))),
+      ),
+    );
   const applications = await db
     .select({ id: jobApplications.id })
     .from(jobApplications)
     .where(and(eq(jobApplications.candidateId, userId), notInArray(jobApplications.status, ['hired', 'rejected', 'withdrawn'])));
-  for (const a of applications) await withdraw(db, userId, a.id);
+  const steps = [
+    ...registrations.map(({ id }) => ({ targetType: 'academy_registration', id, run: () => setRegistrationStatus(db, userId, id, 'cancelled') })),
+    ...applications.map(({ id }) => ({ targetType: 'job_application', id, run: () => withdraw(db, userId, id) })),
+  ];
+  for (const { targetType, id, run } of steps) {
+    try {
+      await run();
+    } catch (err) {
+      logger.error({ err, userId, targetType, id }, 'Compte supprimé : engagement non annulé');
+      await audit(db, { actorId, action: 'account.commitment_failed', targetType, targetId: id, meta: { userId } });
+    }
+  }
 }
 
 /**
@@ -273,7 +295,6 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
     const others = await db.select({ n: sql<number>`count(*)::int` }).from(memberships).where(and(inArray(memberships.organizationId, owned.map((o) => o.orgId)), ne(memberships.userId, userId)));
     if ((others[0]?.n ?? 0) > 0) throw AppError.conflict('TRANSFER_OWNERSHIP', 'Transférez d’abord la propriété de vos structures aux autres membres.');
   }
-  await cancelCommitments(db, userId);
   // CV du profil candidat (fichier privé) : supprimé, sauf s'il est joint à une candidature déjà envoyée (gardée par le recruteur)
   await removeProfileCv(db, userId);
   const removed = await db.transaction(async (tx) => {
@@ -326,6 +347,7 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
     await audit(tx, { actorId, action: actorId === null ? 'account.anonymized_inactive' : 'account.deleted', targetType: 'user', targetId: userId, ...(actorId !== null && actorId !== userId ? { meta: { byStaff: true, ...(meta ?? {}) } } : {}) });
     return live;
   });
+  await cancelCommitments(db, userId, actorId);
   // Annonces retirées avec le compte : le site les retire tout de suite
   await revalidateListings(removed);
 }
