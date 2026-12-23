@@ -201,6 +201,9 @@ describe('panne d’OpenFGA (A09-2, A09-13)', () => {
   });
 });
 
+// Ces tests vérifient l'état annoncé, pas la rapidité : le délai court des sondes échoue sur un poste très chargé
+(env as { HEALTH_CHECK_TIMEOUT_MS: number }).HEALTH_CHECK_TIMEOUT_MS = 20_000;
+
 describe('échec définitif : visible, signalé, rejouable, acquittable (A09-1)', () => {
   /** Échec définitif réel d'un ancien message (contenu valide, dépassé ou non selon le test). */
   const echec = async (payload: { writes: Tuple[]; deletes: Tuple[] }) => {
