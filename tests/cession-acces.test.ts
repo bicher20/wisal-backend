@@ -54,3 +54,23 @@ async function room() {
   ];
   return { seller, sales, buyer, l, id, staff, decide, seen };
 }
+
+describe('demandes d’accès vues par le cédant (A01-15, A01-17)', () => {
+  it('écartée par l’équipe avant pré-qualification : invisible pour le cédant', async () => {
+    const { staff, seen } = await room();
+    await staff('decline').expect(200);
+    expect(await seen()).toEqual([0, 0]);
+  });
+
+  it('pré-qualifiée puis refusée par le cédant : visible ; la réponse ne contient ni adresse IP ni navigateur', async () => {
+    const { staff, decide, seen, id } = await room();
+    await staff('prequalify').expect(200);
+    expect(await seen()).toEqual([1, 1]);
+    const res = await decide('decline');
+    expect(res.body).toEqual({ id, status: 'declined' });
+    expect(await seen()).toEqual([1, 1]);
+    // Refusée après pré-qualification par un autre membre que le cédant (structure, équipe) : toujours visible
+    await db.update(accessRequests).set({ decidedById: '00000000-0000-4000-8000-000000000000' });
+    expect(await seen()).toEqual([1, 1]);
+  });
+});

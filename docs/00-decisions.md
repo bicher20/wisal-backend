@@ -958,6 +958,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   l'ancienne adresse répond « introuvable », sans redirection, pour ne pas révéler l'ancien titre.
 - **Décision de modération** : l'admin peut envoyer `updatedAt` (version affichée) ; si l'annonce ou ses photos ont changé
   depuis, 409 `LISTING_CHANGED` et l'annonce reste en attente. Champ facultatif tant que l'ancien admin est en service.
+- **Demandes d'accès au dossier** : le cédant ne voit plus une demande écartée par l'équipe avant pré-qualification (lue dans le
+  journal d'audit, faute de colonne dédiée) ; la réponse à sa décision ne contient plus que `id` et `status`.
 
 ## Liens et ressources du projet
 

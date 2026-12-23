@@ -179,15 +179,13 @@ transferRouter.delete('/my-listings/:id', requireAuth, validate({ params: idPara
 
 /** Toutes les demandes d'accès au dossier reçues sur les annonces du cédant (déjà pré-qualifiées par l'équipe Wisal). */
 transferRouter.get('/my-access-requests', requireAuth, async (req, res) => {
-  const all = await svc.listRequests(db, { ownerId: req.auth!.userId });
-  res.json({ items: all.filter((r) => r.status !== 'requested') });
+  res.json({ items: await svc.listRequests(db, { ownerId: req.auth!.userId, forSeller: true }) });
 });
 
 transferRouter.get('/my-listings/:id/access-requests', requireAuth, validate({ params: idParams }), async (req, res) => {
   const l = await loadEditable(String(req.params.id), req.auth!.userId);
   // Le cédant ne voit que les repreneurs déjà pré-qualifiés par l'équipe Wisal
-  const all = await svc.listRequests(db, { listingId: l.id });
-  res.json({ items: all.filter((r) => r.status !== 'requested') });
+  res.json({ items: await svc.listRequests(db, { listingId: l.id, forSeller: true }) });
 });
 
 transferRouter.post(
@@ -196,7 +194,9 @@ transferRouter.post(
   validate({ params: z.object({ id: z.uuid(), requestId: z.uuid() }), body: z.strictObject({ decision: z.enum(['approve', 'decline']) }) }),
   async (req, res) => {
     const l = await loadEditable(String(req.params.id), req.auth!.userId);
-    res.json(await svc.sellerDecide(db, l, String(req.params.requestId), req.body.decision, req.auth!.userId));
+    // Jamais la ligne entière : elle contient l'adresse IP et le navigateur du repreneur (preuve de l'engagement)
+    const r = await svc.sellerDecide(db, l, String(req.params.requestId), req.body.decision, req.auth!.userId);
+    res.json({ id: r.id, status: r.status });
   },
 );
 

@@ -1,7 +1,7 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, ne, or, sql } from 'drizzle-orm';
 import { textOf } from '../content/content.service.js';
 import type { Db } from '../../db/client.js';
-import { accessRequests, listings, users, type Listing } from '../../db/schema.js';
+import { accessRequests, auditLogs, listings, users, type Listing } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
 import { check, enqueueTuples, userRef } from '../authz/authz.service.js';
@@ -130,7 +130,22 @@ export async function myRequests(db: Db, buyerId: string) {
     .limit(200);
 }
 
-export async function listRequests(db: Db, where: { listingId?: string; ownerId?: string; status?: 'requested' | 'prequalified' | 'approved' | 'declined' }) {
+/**
+ * Demandes que le cédant peut voir : pré-qualifiées par l'équipe Wisal, quelle que soit la suite. Une demande écartée
+ * par l'équipe (« declined » sans pré-qualification) ne lui est jamais montrée. La pré-qualification se lit dans le journal ;
+ * une demande refusée par le cédant lui-même l'a forcément été.
+ */
+const visibleToSeller = () =>
+  and(
+    ne(accessRequests.status, 'requested'),
+    or(
+      ne(accessRequests.status, 'declined'),
+      eq(accessRequests.decidedById, listings.ownerId),
+      sql`exists (select 1 from ${auditLogs} where ${auditLogs.targetType} = 'access_request' and ${auditLogs.targetId} = ${accessRequests.id}::text and ${auditLogs.action} = 'transfer.access_prequalified')`,
+    ),
+  );
+
+export async function listRequests(db: Db, where: { listingId?: string; ownerId?: string; forSeller?: boolean; status?: 'requested' | 'prequalified' | 'approved' | 'declined' }) {
   return db
     .select({
       id: accessRequests.id,
@@ -152,6 +167,7 @@ export async function listRequests(db: Db, where: { listingId?: string; ownerId?
         where.listingId ? eq(accessRequests.listingId, where.listingId) : undefined,
         where.ownerId ? eq(listings.ownerId, where.ownerId) : undefined,
         where.status ? eq(accessRequests.status, where.status) : undefined,
+        where.forSeller ? visibleToSeller() : undefined,
       ),
     )
     .orderBy(desc(accessRequests.createdAt));
