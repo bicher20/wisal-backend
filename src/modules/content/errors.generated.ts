@@ -340,6 +340,7 @@ export const ERROR_MESSAGES: GeneratedError[] = [
   {"key":"erreur.9ce5e86712","codes":["COURSE_LINKED"],"message":"Cette formation a reçu {liens} : elle ne peut pas être supprimée, pour garder l’historique des personnes concernées. Vous pouvez l’archiver : elle disparaît du site.","vars":["liens"],"modules":["listings"]},
   {"key":"erreur.098befe5f8","codes":["FORBIDDEN"],"message":"Contact via l’équipe Wisal uniquement pour cette annonce.","vars":[],"modules":["listings"]},
   {"key":"erreur.7cf0244a1f","codes":["LISTING_CHANGED"],"message":"L’annonceur a modifié cette annonce depuis son ouverture : rechargez-la avant de décider.","vars":[],"modules":["listings"]},
+  {"key":"erreur.effb91eda3","codes":["PRICE_UNIT_REQUIRED"],"message":"Précisez l’unité du prix.","vars":[],"modules":["listings"]},
   {"key":"erreur.ed49da0bd5","codes":["FORBIDDEN"],"message":"Seul le propriétaire peut supprimer définitivement.","vars":[],"modules":["listings"]},
   {"key":"erreur.0fa757b545","codes":["INVALID_STATUS"],"message":"Seule une annonce publiée ou expirée peut être prolongée.","vars":[],"modules":["listings"]},
   {"key":"erreur.6c5116fc00","codes":["INVALID_STATUS"],"message":"Seule une annonce retirée peut être republiée.","vars":[],"modules":["listings"]},

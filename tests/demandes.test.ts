@@ -78,12 +78,12 @@ describe('doublons (A06-6)', () => {
   it('deux envois simultanés identiques : une demande, un événement, un seul accusé ; contenu différent : deux demandes', async () => {
     const dr = await registeredAgent();
     devOutbox.length = 0;
-    const [x, y] = await Promise.all([dr.post('/api/leads', body), dr.post('/api/leads', { ...body, partnerConsent: true })]);
-    expect([x.status, y.status]).toEqual([201, 201]);
-    expect(x.body).toEqual(y.body);
+    const [x, y] = await Promise.all([1, 2].map(() => dr.post('/api/leads', { ...body, partnerConsent: true })));
+    expect([x!.status, y!.status]).toEqual([201, 201]);
+    expect(x!.body).toEqual(y!.body);
     const [lead, ...others] = await db.select().from(leads);
     expect(others).toHaveLength(0);
-    // Accord donné dans l'un des deux envois : gardé
+    // Accord donné dans les deux envois : gardé (choix différents : projets-suites.test.ts, R5)
     expect(lead!.partnerConsentAt).toBeInstanceOf(Date);
     const repeats = (await db.select().from(leadEvents)).filter((e) => (e.meta as { kind?: string } | null)?.kind === 'repeated_request');
     expect(repeats).toHaveLength(1);
