@@ -87,3 +87,39 @@ describe('photos d’une revente (A02-11)', () => {
     expect((await o.photo(`/api/equip/my-resales/${p!.id}/photos`)).body.status).toBe('draft');
   });
 });
+
+describe('annonce expirée puis modifiée (A01-3, A15-7)', () => {
+  const NEW = { title: 'Nouveau titre jamais relu par l’équipe' };
+  it.each(['immo', 'transfer', 'career'] as const)('%s : repasse en vérification, prolongation refusée ; non modifiée : prolongée', async (rubric) => {
+    const o = await account('o@example.ma');
+    const base = rubric === 'career' ? '/api/career/my-jobs' : `/api/${rubric}/my-listings`;
+    const expired = { rubric, status: 'expired' as const, expiresAt: new Date(Date.now() - DAY) };
+    const l = await makeListing(o.id, expired);
+    const patched = await o.send('patch', `${base}/${l.id}`, NEW);
+    expect(patched.body.status).toBe('pending_review');
+    expect((await o.post(`${base}/${l.id}/renew`)).status).toBe(409);
+    expect((await reload(l.id)).status).toBe('pending_review');
+    const same = await makeListing(o.id, expired);
+    expect((await o.post(`${base}/${same.id}/renew`)).status).toBe(200);
+    expect((await reload(same.id)).status).toBe('published');
+  });
+
+  it('prolongation avec une annonce lue avant sa mise en vérification ou son retrait : 409, statut inchangé', async () => {
+    const { renewListing } = await import('../src/modules/listings/listings.service.js');
+    const o = await owner();
+    for (const status of ['pending_review', 'archived'] as const) {
+      const old = await makeListing(o.id);
+      await db.update(listings).set({ status }).where(eq(listings.id, old.id));
+      await expect(renewListing(db, old, o.id)).rejects.toMatchObject({ status: 409, code: 'INVALID_STATUS' });
+      expect((await reload(old.id)).status).toBe(status);
+    }
+  });
+
+  it('modification envoyée pendant l’approbation : relue elle aussi', async () => {
+    const { updateListing } = await import('../src/modules/listings/listings.service.js');
+    const o = await owner();
+    const old = await makeListing(o.id, { status: 'pending_review' });
+    await db.update(listings).set({ status: 'published' }).where(eq(listings.id, old.id));
+    expect((await updateListing(db, old, NEW, o.id)).status).toBe('pending_review');
+  });
+});

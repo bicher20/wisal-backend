@@ -159,19 +159,24 @@ function publishValues() {
 }
 
 export async function updateListing(db: Db, listing: Listing, patch: Partial<ListingData>, actorId: string): Promise<Listing> {
-  if (listing.status === 'archived') throw AppError.conflict('ARCHIVED', 'Annonce archivée.');
   const { rest, location } = locationValues(patch);
-  const merged = { ...rest, ...location, ...(patch.details ? { details: { ...(listing.details as object), ...patch.details } } : {}) };
-  // Une annonce publiée modifiée repasse en modération, sauf annonceur de confiance
-  const backToReview = listing.status === 'published' && !(await isTrusted(db, listing));
-  const [updated] = await db
-    .update(listings)
-    .set({ ...merged, ...(backToReview ? { status: 'pending_review' as const } : {}) })
-    .where(eq(listings.id, listing.id))
-    .returning();
-  await audit(db, { actorId, action: 'listing.updated', targetType: 'listing', targetId: listing.id, meta: { backToReview } });
-  if (listing.status === 'published') await revalidateListings([listing, updated!]);
-  return updated!;
+  const { before, updated } = await db.transaction(async (tx) => {
+    // Relue sous verrou : l'annonce a pu être approuvée, expirer ou être retirée depuis sa lecture
+    const [l] = await tx.select().from(listings).where(eq(listings.id, listing.id)).for('update');
+    if (!l) throw AppError.notFound('Annonce introuvable.');
+    if (l.status === 'archived') throw AppError.conflict('ARCHIVED', 'Annonce archivée.');
+    const merged = { ...rest, ...location, ...(patch.details ? { details: { ...(l.details as object), ...patch.details } } : {}) };
+    const backToReview = await needsReview(tx, l);
+    const [u] = await tx
+      .update(listings)
+      .set({ ...merged, updatedAt: new Date(), ...(backToReview ? { status: 'pending_review' as const } : {}) })
+      .where(eq(listings.id, l.id))
+      .returning();
+    await audit(tx, { actorId, action: 'listing.updated', targetType: 'listing', targetId: l.id, meta: { backToReview } });
+    return { before: l, updated: u! };
+  });
+  if (before.status === 'published') await revalidateListings([before, updated]);
+  return updated;
 }
 
 export async function submitListing(db: Db, listing: Listing, actorId: string, opts: { requirePhoto?: boolean } = {}): Promise<Listing> {
@@ -185,11 +190,12 @@ export async function submitListing(db: Db, listing: Listing, actorId: string, o
   const [updated] = await db
     .update(listings)
     .set(trusted ? publishValues() : { status: 'pending_review' })
-    .where(eq(listings.id, listing.id))
+    .where(and(eq(listings.id, listing.id), inArray(listings.status, ['draft', 'rejected'])))
     .returning();
+  if (!updated) throw AppError.conflict('INVALID_STATUS', 'Cette annonce ne peut pas être soumise.');
   await audit(db, { actorId, action: trusted ? 'listing.auto_published' : 'listing.submitted', targetType: 'listing', targetId: listing.id });
-  if (updated!.status === 'published') await revalidateListings([updated!]);
-  return updated!;
+  if (updated.status === 'published') await revalidateListings([updated]);
+  return updated;
 }
 
 export async function moderateListing(db: Db, input: { listingId: string; decision: 'approve' | 'reject'; reason?: string | undefined; actorId: string; ip?: string | undefined }) {
@@ -223,10 +229,16 @@ function moderateListingTx(db: Db, input: { listingId: string; decision: 'approv
 
 export async function renewListing(db: Db, listing: Listing, actorId: string) {
   if (!['published', 'expired'].includes(listing.status) || !listing.publishedAt) throw AppError.conflict('INVALID_STATUS', 'Seule une annonce publiée ou expirée peut être prolongée.');
-  const [u] = await db.update(listings).set({ ...publishValues(), publishedAt: listing.publishedAt }).where(eq(listings.id, listing.id)).returning();
+  // Statut contrôlé aussi à l'écriture : une annonce passée en vérification ou retirée entre-temps ne revient pas en ligne
+  const [u] = await db
+    .update(listings)
+    .set({ ...publishValues(), publishedAt: listing.publishedAt })
+    .where(and(eq(listings.id, listing.id), inArray(listings.status, ['published', 'expired'])))
+    .returning();
+  if (!u) throw AppError.conflict('INVALID_STATUS', 'Seule une annonce publiée ou expirée peut être prolongée.');
   await audit(db, { actorId, action: 'listing.renewed', targetType: 'listing', targetId: listing.id });
-  await revalidateListings([u!]);
-  return u!;
+  await revalidateListings([u]);
+  return u;
 }
 
 export async function archiveListing(db: Db, listing: Listing, actorId: string) {
