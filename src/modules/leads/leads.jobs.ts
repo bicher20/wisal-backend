@@ -4,6 +4,7 @@ import { isTest } from '../../config/env.js';
 import type { Db } from '../../db/client.js';
 import { leads, leadStages } from '../../db/schema.js';
 import { FileProductrice } from '../../shared/jobs/producteur.js';
+import { debutDuJour } from '../../shared/utils/businessHours.js';
 import { logger } from '../../shared/utils/logger.js';
 import { teamText } from '../notifications/notifications.service.js';
 import { notifyTeam } from '../team-notifications/team-notifications.service.js';
@@ -58,9 +59,9 @@ export async function closeLeadsQueue(): Promise<void> {
 
 /** Résumé quotidien envoyé à l'équipe (leads de la veille, ouverts, en retard). */
 export async function sendDailyDigest(db: Db, now = new Date()): Promise<number> {
-  const end = new Date(now);
-  end.setUTCHours(0, 0, 0, 0);
-  const start = new Date(end.getTime() - 24 * 3600_000);
+  // Journée du Maroc, comme la date affichée (A06-14)
+  const end = debutDuJour(now, 'Africa/Casablanca');
+  const start = debutDuJour(now, 'Africa/Casablanca', -1);
   const byRubric = (await db
     .select({ rubric: leads.rubric, n: sql<number>`count(*)::int` })
     .from(leads)
