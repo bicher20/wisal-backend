@@ -4,6 +4,8 @@ import { auditLogs, listings, memberships, organizationRecruiters, organizations
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
 import { enqueueTuples, orgRef, userRef } from '../authz/authz.service.js';
+import { notifText, notify, teamText } from '../notifications/notifications.service.js';
+import { recordTeamEvent } from '../team-notifications/team-notifications.service.js';
 
 const recruiterTuple = (userId: string, orgId: string) => ({ user: userRef(userId), relation: 'recruiter', object: orgRef(orgId) });
 
@@ -44,8 +46,8 @@ export type Doubt = 'cession' | 'possede_une_autre_structure' | 'structure_sans_
 
 /**
  * Annonces de `userId` rattachées à la structure. Avant le 23/12/2026 le rattachement était automatique : une annonce
- * personnelle a pu être liée à la structure d'un autre. Sans choix explicite, elle est « à la structure » seulement si ce n'est
- * pas une cession et si la personne ne possède aucune autre structure ; sinon le doute lui profite.
+ * personnelle a pu être liée à la structure d'un autre. Sans choix explicite, elle est « à la structure » si la personne n'en possède
+ * aucune autre, cession comprise (R3) ; sinon le doute lui profite, et `detachMember` prévient les intéressés.
  */
 async function listingsOf(tx: DbOrTx, orgId: string, userId: string): Promise<{ listing: OrgListing; doubt: Doubt | null }[]> {
   const rows = await tx
@@ -60,7 +62,7 @@ async function listingsOf(tx: DbOrTx, orgId: string, userId: string): Promise<{ 
     .from(auditLogs)
     .where(and(eq(auditLogs.targetType, 'listing'), inArray(auditLogs.targetId, rows.map((l) => l.id)), eq(auditLogs.action, CHOSEN), eq(sql`${auditLogs.meta}->>'organizationId'`, orgId)));
   const chosen = new Set(traces.map((t) => t.id));
-  return rows.map((listing) => ({ listing, doubt: chosen.has(listing.id) ? null : listing.rubric === 'transfer' ? 'cession' : own ? 'possede_une_autre_structure' : null }));
+  return rows.map((listing) => ({ listing, doubt: chosen.has(listing.id) || !own ? null : listing.rubric === 'transfer' ? 'cession' : 'possede_une_autre_structure' }));
 }
 
 /** Qui reprend les annonces : le propriétaire de la structure, à défaut son plus ancien administrateur ; compte actif seulement. */
@@ -122,7 +124,18 @@ export async function detachMember(tx: DbOrTx, orgId: string, userId: string): P
   const kept = all.map((x) => x.listing).filter((l) => !moved.includes(l.id));
   if (heir) await handOver(tx, moved, userId, heir.id);
   await unlink(tx, kept.map((l) => l.id), orgId);
+  if (kept.length) await reportKept(tx, orgId, userId, heir?.id ?? null, kept);
   return { role: member.role, listings: moved, kept: kept.map((l) => l.id), site: kept.filter((l) => l.status === 'published') };
+}
+
+/** Annonces gardées par la personne partie : le responsable de la structure le sait et l'équipe peut trancher (R3). */
+async function reportKept(tx: DbOrTx, orgId: string, userId: string, heirId: string | null, kept: OrgListing[]): Promise<void> {
+  const [org] = await tx.select({ name: organizations.name }).from(organizations).where(eq(organizations.id, orgId));
+  const [u] = await tx.select({ firstName: users.firstName, lastName: users.lastName }).from(users).where(eq(users.id, userId));
+  const titles = kept.slice(0, 3).map((l) => `« ${l.title.slice(0, 80)} »`).join(', ');
+  const vars = { structure: org!.name, membre: `${u!.firstName} ${u!.lastName}`.trim(), annonces: kept.length > 3 ? `${titles} (+${kept.length - 3})` : titles };
+  if (heirId) await notify(tx, { userId: heirId, type: 'organization.listings_kept', ...(await notifText(tx, 'structure_annonces_gardees', vars)), link: '/espace/profil' });
+  await recordTeamEvent(tx, 'moderation_queue', { ...(await teamText(tx, 'equipe.annonces_gardees', vars)), link: '/utilisateurs', payload: { kind: 'listings_kept', organizationId: orgId, memberId: userId, listings: kept.map((l) => l.id) } });
 }
 
 type Person = { id: string; nom: string };

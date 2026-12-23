@@ -364,11 +364,7 @@ adminCampusRouter.post('/events', validate({ body: campusEventSchema }), async (
 });
 
 adminCampusRouter.patch('/events/:id', validate({ params: idParams, body: campusEventPatch }), async (req, res) => {
-  const [e] = await db.update(campusEvents).set(req.body).where(eq(campusEvents.id, String(req.params.id))).returning();
-  if (!e) throw AppError.notFound('Événement introuvable.');
-  if (e.endsAt && e.endsAt < e.startsAt) throw AppError.badRequest('INVALID_DATES', 'La fin doit suivre le début.');
-  await audit(db, { actorId: req.auth!.userId, action: 'campus.event_updated', targetType: 'campus_event', targetId: e.id });
-  res.json(e);
+  res.json(await svc.updateCampusEvent(db, String(req.params.id), req.body, req.auth!.userId));
 });
 
 /** Suppression : corbeille 30 jours (restaurable depuis la corbeille commune ou ici). */

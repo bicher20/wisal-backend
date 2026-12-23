@@ -62,7 +62,7 @@ export const reopenableSql = (viewerId: string) =>
  * conservés, et le cédant peut redonner son accord après une remise en ligne. À appeler dans la transaction qui change le
  * statut de l'annonce, après cette écriture (elle verrouille l'annonce : aucun accord ne peut passer entre les deux).
  */
-export async function closeAllAccess(tx: DbOrTx, l: Pick<Listing, 'id' | 'rubric' | 'title'>, actorId: string) {
+export async function closeAllAccess(tx: DbOrTx, l: Pick<Listing, 'id' | 'rubric' | 'title'>, actorId: string | null) {
   if (l.rubric !== 'transfer') return;
   const closed = await tx
     .update(accessRequests)

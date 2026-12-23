@@ -38,7 +38,8 @@
 | POST | `/orders/:id/cancel` `{ reason }` | praticien (avant fabrication) |
 | GET/POST | `/orders/:id/messages` | praticien et laboratoire (l'équipe lit seulement le bon) |
 | POST | `/orders/:id/files` (multipart `file`) | praticien et laboratoire |
-| GET | `/files/:docId/link` | lien signé 5 min, lié à l'utilisateur ; téléchargement journalisé |
+| DELETE | `/orders/:id/files/:docId` | côté qui a déposé la pièce (cabinet ou laboratoire), bon ouvert |
+| GET | `/files/:docId/link` | praticien et laboratoire ; lien signé 5 min, lié à l'utilisateur ; téléchargement journalisé |
 | GET | `/orders/:id/pdf` | bon de travail imprimable |
 
 Droits : type OpenFGA `lab_order` (`dentist`, `lab` → `member from lab`, `staff from platform`) ; le praticien est contrôlé directement en base (accès immédiat), le reste via OpenFGA ; 404 pour tout bon non accessible.

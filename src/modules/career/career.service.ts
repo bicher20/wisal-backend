@@ -2,11 +2,12 @@ import { listingDeletability } from '../listings/listings.delete.js';
 import { textOf } from '../content/content.service.js';
 import { tagFilterConditions, tagsOf, tagsOfOne } from '../tags/tags.service.js';
 import { termLabel } from '../taxonomy/taxonomy.cache.js';
+import type { z } from 'zod';
 import { and, asc, count, desc, eq, inArray, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm';
 import { env } from '../../config/env.js';
 import type { Db, DbOrTx } from '../../db/client.js';
 import {
-  candidateProfiles,
+  campusEvents, candidateProfiles,
   cvUnlocks,
   jobApplicationEvents,
   jobApplications,
@@ -31,7 +32,7 @@ import { getListingOr404, KEEP_UPDATED_AT } from '../listings/listings.service.j
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { lockMembers } from '../organizations/organizations.members.js';
 import { getSetting } from '../settings/settings.service.js';
-import { APPLICATION_STATUSES, PROFESSIONS, type ProfileInput } from './career.schema.js';
+import { APPLICATION_STATUSES, type campusEventPatch, PROFESSIONS, type ProfileInput } from './career.schema.js';
 
 type AppStatus = keyof typeof APPLICATION_STATUSES;
 type Profile = typeof candidateProfiles.$inferSelect;
@@ -625,4 +626,20 @@ async function remindOwner(db: Db, email: string, o: PendingReminders) {
     tag: 'career_application_reminder',
   });
   await db.update(jobApplications).set({ reminderSentAt: new Date() }).where(inArray(jobApplications.id, o.appIds));
+}
+
+// ------------------------------------------------------------------ Campus
+
+/** Modification d'un événement : les dates sont contrôlées avant l'écriture, avec celles déjà enregistrées (A03-17). */
+export async function updateCampusEvent(db: Db, id: string, patch: z.infer<typeof campusEventPatch>, actorId: string) {
+  return db.transaction(async (tx) => {
+    const [before] = await tx.select().from(campusEvents).where(eq(campusEvents.id, id)).for('update');
+    if (!before) throw AppError.notFound('Événement introuvable.');
+    const { startsAt, endsAt } = { ...before, ...patch };
+    if (endsAt && startsAt && endsAt < startsAt) throw AppError.badRequest('INVALID_DATES', 'La fin doit suivre le début.');
+    if (!Object.keys(patch).length) return before;
+    const [after] = await tx.update(campusEvents).set(patch).where(eq(campusEvents.id, id)).returning();
+    await audit(tx, { actorId, action: 'campus.event_updated', targetType: 'campus_event', targetId: id, meta: { fields: Object.keys(patch) } });
+    return after!;
+  });
 }

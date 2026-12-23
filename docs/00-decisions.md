@@ -1221,6 +1221,61 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   commandes. Les destinataires des catégories qui citent des membres sont choisis par un super admin (403 sinon) ; le
   gestionnaire de notifications garde l'activation et les catégories techniques.
 
+## 23/12/2026 — Demandes, projets, laboratoires et manques de l’admin (lot B5, étape 2)
+
+- **Attribution automatique** (A06-2). Seulement un compte de l'équipe actif et commercial (droit direct ou rôle) ; sinon la règle suivante, sinon la
+  demande reste à attribuer. Désactiver un compte libère ses demandes ouvertes (événement `account_disabled`), reprises par
+  l'automatisation de répartition. Perdre seulement le droit commercial ne retire pas les demandes déjà attribuées.
+- **Doublons de demandes** (A06-6). Même personne, rubrique, type, objet, ville et données, demande encore ouverte de moins de 24 h (réglage
+  `leads.duplicateWindowHours`, 0 pour désactiver) : la nouvelle rejoint la première, avec un événement (`repeated_request`) et
+  une notification au responsable ; même référence en réponse, pas de second accusé. Sans objet désigné, le message doit être
+  le même. Un visiteur ne rejoint que ses propres envois sans compte (mêmes nom, e-mail et téléphone). Commandes et inscriptions : exclues.
+- **Demande et dossier ensemble** (A06-9). `createLead` accepte `within` : le projet, ou la demande d'accès à un dossier de cession, est écrit dans la
+  même transaction que la demande. Échec : ni demande, ni e-mail.
+- **Étapes du CRM** (A10-1). Une étape système (409 `STAGE_REQUIRED`) ou qui contient des demandes ouvertes (409 `STAGE_IN_USE`) ne se désactive pas ; une
+  demande est créée même si « Nouveau » a été masquée avant. « Transmis au partenaire » exige le consentement (A01-14,
+  `NO_PARTNER_CONSENT`). `seenStage`, facultatif : 409 `STAGE_CHANGED` si la demande a bougé depuis l'affichage (A10-9).
+- **Rappel en retard** (A06-16). L'alerte du centre de notifications est écrite avec le marquage « escaladée » ; l'e-mail part ensuite, trois essais.
+- **Professionnel après transmission** (A06-8, à confirmer par Marouane). Fiche suspendue : plus aucun accès aux demandes. Fiche modifiée, donc en
+  vérification : les affaires en cours restent ouvertes. Projet annulé : coordonnées et pièces retirées. Projet terminé : gardées
+  seulement par un professionnel qui a envoyé un devis. Le maximum de transmissions est compté sous verrou. Une fiche dont la
+  structure n'a aucun compte actif ne reçoit plus de demande.
+- **Demande de projet sans compte** (A04-3). Le professionnel ne voit que les coordonnées saisies, même si l'adresse est celle d'un compte.
+- **Projet annulé par le praticien** (A04-11). Les professionnels sollicités (sauf ceux qui ont décliné) et le commercial sont prévenus ; événement au CRM.
+- **Photos d'une fiche professionnelle** (A04-5). Une photo ajoutée à une fiche publiée la renvoie en vérification ; la réponse porte `status`, et la
+  liste de modération porte `photos`.
+- **Bons de laboratoire** (A04-6, A04-4). Messages et pièces : praticien et laboratoire seulement, l'équipe lit le bon. Un laboratoire sans compte actif ne
+  reçoit plus de bon (409 `LAB_UNAVAILABLE`).
+- **Compte supprimé** (décision du 23/12/2026). Ses annonces de structure passent au responsable de la structure et restent en ligne, comme lors d'un
+  retrait ; il quitte la liste des membres. S'il était seul, les fiches laboratoire et professionnelle de sa structure quittent les
+  annuaires (A04-4). Ses cessions sont archivées et leurs dossiers fermés (`closeAllAccess`).
+- **Champ vidé** (S-3, A01-16). Dans une modification d'annonce (Immobilier, Cession, revente, équipe comprise), `null` efface un champ facultatif, détails
+  compris ; absent, il ne change pas. `lat` et `lng` à `null` ensemble effacent toute la position, sans confirmation.
+- **Formation retirée par l'équipe** (S-5). Archivage et corbeille refusés tant que des inscrits attendent une session (`COURSE_HAS_ATTENDEES`), comme pour l'organisateur.
+- **Textes du site** (S-4). Les clés ajoutées par le lot F1 sont modifiables dans l'admin (`content.registry.site-suite.ts`). Règles du site au 23/12/2026 :
+  voir `docs/decisions-front.md` (session partagée, `null` pour effacer, liste indisponible, dossier de cession, panier gardé en cas de panne).
+- **Manques signalés par l'admin** (lot M1). La modération lit les reventes d'équipement (`GET /api/admin/equip/products`, produits des praticiens seulement,
+  A10-4). Campus : `null` efface lieu, fin, organisateur et lien ; dates contrôlées avant l'écriture ; début jamais effacé (A03-17).
+  Fournitures : `expectedStock` facultatif, 409 `STOCK_CHANGED` avec `details.stock` (A02-7) ; recherche `q` par nom, marque ou référence (A02-10).
+- **Retrait d'une pièce**. Projet : par le praticien. Devis : le PDF seulement, par le professionnel. Bon de laboratoire : par le côté qui l'a déposée. Toujours
+  tant que le dossier est ouvert, et journalisé.
+
+### Suites de la contre-expertise (R1 à R9) — 23/12/2026
+
+- **Clôture d'un projet** (R1, R7). Devis, transmission, avancement et annulation prennent le même verrou : un devis ne rouvre jamais un projet clôturé, son PDF
+  est effacé. Une annulation par l'équipe prévient les professionnels sollicités, comme celle du praticien.
+- **Projet transmis sans consentement** (R4). Le professionnel reçoit la ville et le besoin structuré ; ni coordonnées, ni message libre, ni pièces. Le CRM garde une
+  note (`project_forwarded`), pas « transmis au partenaire ». Le message libre suit donc les coordonnées et les pièces, y compris après une annulation.
+- **Compte supprimé** (R2). Plus rien de personnel chez le professionnel. Nom, e-mail et téléphone saisis sans connexion sont effacés des demandes du compte et de
+  celles envoyées avec son adresse vérifiée. Le CV est effacé dans la même transaction que le compte, son fichier après.
+- **Départ d'un administrateur** (R3, remplace la règle des cessions de B5, E2). Sans structure à lui, tout ce qu'il a publié pour la structure passe au responsable,
+  cession comprise. S'il possède une autre structure et n'a pas choisi, l'annonce lui reste ; le responsable et l'équipe (file de modération) sont prévenus.
+- **Consentement d'une demande renvoyée** (R5). Le dernier choix compte. Case décochée : l'accord précédent est retiré, sa date reste dans l'historique, le
+  demandeur et le commercial sont prévenus. Case cochée : l'accord s'ajoute pour un compte connecté ; un visiteur ouvre une nouvelle demande.
+- **Prix immobilier** (R6). `PRICE_UNIT_REQUIRED` si une modification laisse un prix sans unité.
+- **Attribution** (R8). Les comptes candidats sont verrouillés en partage : une désactivation simultanée attend, puis libère la demande.
+- **Lien signé** (R9). Il reste valable 5 minutes après une suspension, une annulation ou un retrait d'accès : risque accepté, le lien est lié au compte qui l'a demandé.
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.

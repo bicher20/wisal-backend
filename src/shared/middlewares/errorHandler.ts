@@ -54,6 +54,13 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
     res.status(413).json({ code: 'PAYLOAD_TOO_LARGE', message: 'Requête trop volumineuse.' });
     return;
   }
+  // Autres refus d'Express lui-même (adresse mal encodée, jeu de caractères inconnu) : erreur du client, pas une panne (A06-13).
+  // Seulement les siens (`expose`, ou URIError du routeur) : le 401 ou le 404 d'un service tiers reste une erreur interne.
+  const status: unknown = err?.status;
+  if ((err?.expose === true || err instanceof URIError) && typeof status === 'number' && status >= 400 && status < 500) {
+    res.status(status).json({ code: 'BAD_REQUEST', message: 'Requête invalide.' });
+    return;
+  }
   logger.error({ err, reqId: req.id }, 'Erreur non gérée');
   res.status(500).json({
     code: 'INTERNAL_ERROR',

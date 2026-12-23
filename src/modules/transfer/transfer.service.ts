@@ -32,31 +32,44 @@ export async function requestAccess(
   const [existing] = await db.select().from(accessRequests).where(and(eq(accessRequests.listingId, l.id), eq(accessRequests.buyerId, input.buyerId)));
   if (existing) throw AppError.conflict('ALREADY_REQUESTED', 'Vous avez déjà demandé l’accès à ce dossier.');
 
-  const lead = await createLead(db, input.buyerId, {
-    rubric: 'transfer',
-    type: 'demande_dossier',
-    subjectType: 'listing',
-    subjectId: l.id,
-    city: l.city,
-    message: input.message,
-    data: { listingTitle: l.title },
-    source: {},
-    partnerConsent: false,
-  });
-  const [req] = await db
-    .insert(accessRequests)
-    .values({
-      listingId: l.id,
-      buyerId: input.buyerId,
+  let req: typeof accessRequests.$inferSelect | undefined;
+  await createLead(
+    db,
+    input.buyerId,
+    {
+      rubric: 'transfer',
+      type: 'demande_dossier',
+      subjectType: 'listing',
+      subjectId: l.id,
+      city: l.city,
       message: input.message,
-      ndaVersion: NDA_VERSION,
-      ndaAcceptedAt: new Date(),
-      ndaIp: input.ip ?? null,
-      ndaUserAgent: input.userAgent?.slice(0, 400) ?? null,
-      leadId: lead.id,
-    })
-    .returning();
-  await audit(db, { actorId: input.buyerId, action: 'transfer.nda_accepted', targetType: 'listing', targetId: l.id, ip: input.ip, meta: { ndaVersion: NDA_VERSION } });
+      data: { listingTitle: l.title },
+      source: {},
+      partnerConsent: false,
+    },
+    {
+      repeat: false, // une seule demande par personne et par dossier (index unique)
+      // Même transaction : deux envois simultanés donnent une demande et un 409, jamais deux demandes dans le CRM (A06-9)
+      within: async (tx, lead) => {
+        [req] = await tx
+          .insert(accessRequests)
+          .values({
+            listingId: l.id,
+            buyerId: input.buyerId,
+            message: input.message,
+            ndaVersion: NDA_VERSION,
+            ndaAcceptedAt: new Date(),
+            ndaIp: input.ip ?? null,
+            ndaUserAgent: input.userAgent?.slice(0, 400) ?? null,
+            leadId: lead.id,
+          })
+          .onConflictDoNothing()
+          .returning();
+        if (!req) throw AppError.conflict('ALREADY_REQUESTED', 'Vous avez déjà demandé l’accès à ce dossier.');
+        await audit(tx, { actorId: input.buyerId, action: 'transfer.nda_accepted', targetType: 'listing', targetId: l.id, ip: input.ip, meta: { ndaVersion: NDA_VERSION } });
+      },
+    },
+  );
   return req!;
 }
 

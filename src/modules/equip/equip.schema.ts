@@ -57,6 +57,9 @@ export const resaleSchema = z.strictObject({
   yearOfPurchase: z.number().int().min(1990, 'Année d’achat : 1990 au plus tôt.').max(2100, 'Année d’achat invalide.').optional(),
 });
 
+/** Modification : `yearOfPurchase: null` efface l'année ; les autres champs sont indispensables ou se vident par un texte vide. */
+export const updateResaleSchema = resaleSchema.partial().extend({ yearOfPurchase: resaleSchema.shape.yearOfPurchase.unwrap().nullable().optional() });
+
 export const categoryInput = z.strictObject({
   parentId: z.uuid().nullable().default(null),
   slug: z.string().trim().regex(/^[a-z0-9-]{2,80}$/),

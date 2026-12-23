@@ -135,14 +135,7 @@ config.get('/stages', async (_req, res) => {
   res.json({ items: await db.select().from(leadStages).orderBy(asc(leadStages.position)) });
 });
 config.post('/stages', validate({ body: stageUpsertSchema }), async (req, res) => {
-  const [row] = await db
-    .insert(leadStages)
-    .values(req.body)
-    .onConflictDoUpdate({ target: leadStages.key, set: { label: req.body.label, position: req.body.position, active: req.body.active, countsAsContact: req.body.countsAsContact } })
-    .returning();
-  // Le type d'une étape système (ouverte / gagnée / perdue) ne change jamais
-  await audit(db, { actorId: req.auth!.userId, action: 'crm.stage_upserted', targetType: 'lead_stage', targetId: row!.id, meta: req.body });
-  res.json(row);
+  res.json(await svc.upsertStage(db, req.body, req.auth!.userId));
 });
 
 config.get('/lost-reasons', async (_req, res) => {

@@ -23,6 +23,7 @@ import * as s from './designbuild.schema.js';
 import * as svc from './designbuild.service.js';
 
 const idParams = z.object({ id: z.uuid() });
+const pieceParams = z.object({ id: z.uuid(), docId: z.uuid() });
 const docUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_DOCUMENT_BYTES, files: 1, fields: 10 } });
 const photoUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_IMAGE_BYTES, files: 10, fields: 12 } });
 
@@ -61,8 +62,8 @@ prosRouter.post('/me/profiles/:id/photos', requireAuth, validate({ params: idPar
   const files = (req.files as Express.Multer.File[] | undefined) ?? [];
   if (files.length === 0) throw AppError.badRequest('NO_FILE', 'Aucune photo reçue.');
   const captions = ([] as string[]).concat((req.body?.captions as string | string[] | undefined) ?? []);
-  const items = await svc.addProPhotos(db, req.auth!.userId, String(req.params.id), files.map((f, i) => ({ buffer: f.buffer, caption: captions[i]?.slice(0, 160) || undefined })));
-  res.status(201).json({ items });
+  const added = await svc.addProPhotos(db, req.auth!.userId, String(req.params.id), files.map((f, i) => ({ buffer: f.buffer, caption: captions[i]?.slice(0, 160) || undefined })));
+  res.status(201).json(added); // { items, status } : « pending » si la fiche publiée repart en vérification
 });
 prosRouter.delete('/me/profiles/:id/photos/:photoId', requireAuth, validate({ params: z.object({ id: z.uuid(), photoId: z.uuid() }) }), async (req, res) => {
   await svc.deleteProPhoto(db, req.auth!.userId, String(req.params.id), String(req.params.photoId));
@@ -90,6 +91,11 @@ prosRouter.post('/me/requests/:id/quote', requireAuth, validate({ params: idPara
       }
     : undefined);
   res.status(201).json(quote);
+});
+/** PDF du devis retiré par le professionnel (envoyé par erreur). */
+prosRouter.delete('/me/requests/:id/documents/:docId', requireAuth, validate({ params: pieceParams }), async (req, res) => {
+  await svc.removeQuoteDocument(db, req.auth!.userId, String(req.params.id), String(req.params.docId));
+  res.status(204).end();
 });
 prosRouter.post('/me/requests/:id/decline', requireAuth, validate({ params: idParams, body: s.declineSchema }), async (req, res) => {
   await svc.declineRequest(db, req.auth!.userId, String(req.params.id), req.body.reason);
@@ -147,6 +153,11 @@ projectsRouter.post('/mine/:id/documents', requireAuth, validate({ params: idPar
   if (!req.file) throw AppError.badRequest('NO_FILE', 'Aucun fichier reçu.');
   const doc = await storeDocument(db, { contextType: 'project_request', contextId: row.r.id, buffer: req.file.buffer, originalName: req.file.originalname, uploadedById: req.auth!.userId });
   res.status(201).json({ id: doc.id, filename: doc.filename, mime: doc.mime, sizeBytes: doc.sizeBytes });
+});
+
+projectsRouter.delete('/mine/:id/documents/:docId', requireAuth, validate({ params: pieceParams }), async (req, res) => {
+  await svc.removeProjectDocument(db, req.auth!.userId, String(req.params.id), String(req.params.docId));
+  res.status(204).end();
 });
 
 /** Lien signé (5 min) vers une pièce du projet ou un devis PDF, après contrôle des droits. */
