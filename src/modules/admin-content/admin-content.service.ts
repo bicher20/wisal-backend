@@ -36,7 +36,7 @@ import { cmsTags, requestSiteRevalidation } from '../../shared/revalidate.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { orgRef, PLATFORM, userRef, enqueueTuples } from '../authz/authz.service.js';
 import { revalidateListings } from '../listings/listings.revalidate.js';
-import { createListing, LISTING_TTL_DAYS } from '../listings/listings.service.js';
+import { createListing, LISTING_TTL_DAYS, slugAfterEdit } from '../listings/listings.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { uniqueSlug } from '../../shared/utils/slug.js';
 import { resolveUserTags, setContentTags, tagsOfOne } from '../tags/tags.service.js';
@@ -307,7 +307,7 @@ export async function updateListingByStaff(db: Db, id: string, raw: Record<strin
   if (organizationId) await checkOrganization(db, before.ownerId, organizationId);
   const [after] = await db
     .update(listings)
-    .set({ ...(rest as Partial<Listing>), ...details, ...(location as Partial<Listing>), ...(organizationId !== undefined ? { organizationId } : {}) })
+    .set({ ...(rest as Partial<Listing>), ...details, ...(location as Partial<Listing>), ...slugAfterEdit(before, rest as Partial<Listing>), ...(organizationId !== undefined ? { organizationId } : {}) })
     .where(eq(listings.id, id))
     .returning();
   if (organizationId !== undefined && organizationId !== before.organizationId) {

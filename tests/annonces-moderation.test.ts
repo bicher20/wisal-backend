@@ -197,3 +197,21 @@ describe('photo de revente jamais visible avant vérification (A02-11)', () => {
     expect(await db.select().from(productPhotos)).toHaveLength(1);
   });
 });
+
+describe('adresse d’une cession corrigée par l’équipe (A01-9)', () => {
+  it('titre corrigé : nouvelle adresse sans l’ancien nom, ancienne et nouvelle revalidées ; Immo et autre champ : inchangée', async () => {
+    const o = await account('cedant@example.ma');
+    const mod = await staffAgent('nadia@wisal.ma', 'moderator');
+    const patch = (id: string, body: object) => mod.a.patch(`/api/admin/content/listings/${id}`).set('X-CSRF-Token', mod.csrf).send({ data: body }).expect(200);
+    const l = await makeListing(o.id, { rubric: 'transfer', title: 'Cabinet Dr Secret à céder', slug: 'cabinet-dr-secret-a-ceder-abc234' });
+    await patch(l.id, { title: 'Cabinet d’omnipratique à céder' });
+    const u = await reload(l.id);
+    expect(u.slug).toMatch(/^cabinet-domnipratique-a-ceder-casablanca-[a-z2-9]{6}$/);
+    expect(requested()).toEqual(expect.arrayContaining([`transfer-listing-${l.slug}`, `transfer-listing-${u.slug}`]));
+    await patch(l.id, { price: 900_000 });
+    expect((await reload(l.id)).slug).toBe(u.slug);
+    const immo = await makeListing(o.id);
+    await patch(immo.id, { title: 'Un autre titre pour ce local' });
+    expect((await reload(immo.id)).slug).toBe(immo.slug);
+  });
+});
