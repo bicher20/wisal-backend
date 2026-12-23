@@ -165,3 +165,16 @@ describe('adresse d’une cession (A01-9)', () => {
     expect((await reload(immo.id)).slug).toBe(immo.slug);
   });
 });
+
+describe('date de modification (A08-5)', () => {
+  it('une visite ou un contact n’est pas une modification', async () => {
+    const o = await owner();
+    const v = await account('visiteur@example.ma');
+    const at = new Date('2026-01-01T10:00:00Z');
+    const l = await makeListing(o.id);
+    await db.update(listings).set({ updatedAt: at }).where(eq(listings.id, l.id));
+    await v.get(`/api/immo/listings/${l.slug}`).expect(200);
+    await v.post(`/api/immo/listings/${l.id}/contact`, { message: 'Bonjour, ce local est-il disponible ?' }).expect(201);
+    expect(await reload(l.id)).toMatchObject({ viewsCount: 1, contactsCount: 1, updatedAt: at });
+  });
+});

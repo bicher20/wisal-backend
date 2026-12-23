@@ -26,7 +26,7 @@ import { renderMail } from '../emails/emails.templates.js';
 import { listLabels, refreshContentCache } from '../content/content.service.js';
 import { getBalance, spendCredits } from '../credits/credits.service.js';
 import { deleteDocument, getDocument, signedLink, storeDocument } from '../documents/documents.service.js';
-import { getListingOr404 } from '../listings/listings.service.js';
+import { getListingOr404, KEEP_UPDATED_AT } from '../listings/listings.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { APPLICATION_STATUSES, PROFESSIONS, type ProfileInput } from './career.schema.js';
@@ -136,7 +136,7 @@ export async function apply(db: Db, candidateId: string, listingId: string, inpu
       .returning();
     if (!a) throw AppError.conflict('ALREADY_APPLIED', 'Vous avez déjà postulé à cette offre.');
     await tx.insert(jobApplicationEvents).values({ applicationId: a.id, actorId: candidateId, fromStatus: null, toStatus: 'submitted' });
-    await tx.update(listings).set({ contactsCount: sql`${listings.contactsCount} + 1` }).where(eq(listings.id, listingId));
+    await tx.update(listings).set({ contactsCount: sql`${listings.contactsCount} + 1`, ...KEEP_UPDATED_AT }).where(eq(listings.id, listingId));
     await notify(tx, { userId: job.ownerId, type: 'career.application', title: (await notifText(tx, 'emploi_candidature')).title, body: job.title, link: `/espace/career/offres/${job.id}` });
     await audit(tx, { actorId: candidateId, action: 'career.applied', targetType: 'listing', targetId: listingId, meta: { applicationId: a.id } });
     return a;

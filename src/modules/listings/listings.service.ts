@@ -23,6 +23,8 @@ import { textMatch, textRank } from '../search/search.sql.js';
 
 export const LISTING_TTL_DAYS = 60;
 export const MAX_PHOTOS = 20;
+/** Compteurs (vues, contacts) : `updated_at` reste la date de la dernière modification du contenu (plan du site, « Mes annonces », modération). */
+export const KEEP_UPDATED_AT = { updatedAt: sql`${listings.updatedAt}` };
 const listingRef = (id: string) => `listing:${id}`;
 
 /** Page de l'espace où l'annonceur retrouve l'annonce (liens des notifications). */
@@ -538,7 +540,7 @@ export async function getListingBySlug(db: Db, rubric: Rubric, slug: string, vie
   let canEdit = false;
   if (viewerId) canEdit = l.ownerId === viewerId || (await check(viewerId, 'can_edit', listingRef(l.id)));
   if (!live && !canEdit) throw AppError.notFound('Annonce introuvable.');
-  if (live && !canEdit && opts.countView !== false) await db.update(listings).set({ viewsCount: sql`${listings.viewsCount} + 1` }).where(eq(listings.id, l.id));
+  if (live && !canEdit && opts.countView !== false) await db.update(listings).set({ viewsCount: sql`${listings.viewsCount} + 1`, ...KEEP_UPDATED_AT }).where(eq(listings.id, l.id));
   const photos = (await photosFor(db, [l.id])).get(l.id) ?? [];
   return {
     ...publicCard({ ...l, orgName: row.orgName, orgVerified: row.orgVerified }, photos),
@@ -595,7 +597,7 @@ export async function contactListing(
     source: input.source,
     partnerConsent: input.partnerConsent,
   }, { ownerId: l.ownerId });
-  await db.update(listings).set({ contactsCount: sql`${listings.contactsCount} + 1` }).where(eq(listings.id, l.id));
+  await db.update(listings).set({ contactsCount: sql`${listings.contactsCount} + 1`, ...KEEP_UPDATED_AT }).where(eq(listings.id, l.id));
   await notify(db, { userId: l.ownerId, type: 'listing.contact', title: (await notifText(db, 'annonce_contact')).title, body: l.title, link: ownerSpacePath(l) });
   return lead;
 }
