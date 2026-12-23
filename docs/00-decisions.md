@@ -956,6 +956,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Academy, session modifiée (A03-9)** : date, lieu ou lien changés → notification aux inscrits, e-mail aux confirmés, rappels
   J-7 et J-1 relancés si la date change. Archivage refusé (`COURSE_HAS_ATTENDEES`) tant qu'une session à venir a des
   inscrits ; les rappels partent même si la formation n'est plus publiée (la session a toujours lieu).
+- **Academy, coordonnées (A03-4, partie sans décision)** : une inscription annulée n'apparaît plus dans la liste ni le CSV de
+  l'organisateur. **En attente de Marouane** : quelles coordonnées montrer, et à partir de quand.
 
 ## Liens et ressources du projet
 

@@ -749,7 +749,8 @@ export async function sessionRegistrations(db: Db, userId: string, sessionId: st
     .select({ r: academyRegistrations, firstName: users.firstName, lastName: users.lastName, email: users.email, phone: users.phone })
     .from(academyRegistrations)
     .innerJoin(users, eq(users.id, academyRegistrations.userId))
-    .where(eq(academyRegistrations.sessionId, sessionId))
+    // Une personne qui a annulé n'a plus à transmettre ses coordonnées à l'organisme (liste et export CSV)
+    .where(and(eq(academyRegistrations.sessionId, sessionId), ne(academyRegistrations.status, 'cancelled')))
     .orderBy(sql`case ${academyRegistrations.status} when 'confirmed' then 0 when 'attended' then 0 when 'no_show' then 1 when 'pending_payment' then 2 when 'waitlisted' then 3 else 4 end`, asc(academyRegistrations.createdAt));
   return {
     course: { id: c.id, title: c.title },
