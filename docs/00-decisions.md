@@ -970,6 +970,9 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   nommant les migrations absentes ; un fichier modifié après application est seulement signalé, des lignes en plus (image
   plus ancienne) sont acceptées. Les scripts de `drizzle/rollback/` refusent de s'exécuter si leur migration n'est pas la
   dernière, et retirent tous leur ligne du journal. Dans les autres cas : restaurer une sauvegarde complète.
+- **Gardes de l'administration** (S-7, A07-11). `tests/authz.test.ts` lit dans Express toutes les routes sous `/api/admin` et vérifie en les
+  appelant : 401 sans session, 403 pour un client, avant tout contrôle de saisie. Aucun nombre de routes n'est plus écrit à
+  la main : le test fait foi.
 
 ## Liens et ressources du projet
 
