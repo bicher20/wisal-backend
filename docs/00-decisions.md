@@ -1196,6 +1196,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Compte supprimé** (décision du 23/12/2026). Ses annonces de structure passent au responsable de la structure et restent en ligne, comme lors d'un
   retrait ; il quitte la liste des membres. S'il était seul, les fiches laboratoire et professionnelle de sa structure quittent les
   annuaires (A04-4). Ses cessions sont archivées et leurs dossiers fermés (`closeAllAccess`).
+- **Champ vidé** (S-3, A01-16). Dans une modification d'annonce (Immobilier, Cession, revente, équipe comprise), `null` efface un champ facultatif, détails
+  compris ; absent, il ne change pas. `lat` et `lng` à `null` ensemble effacent toute la position, sans confirmation.
 
 ## Liens et ressources du projet
 

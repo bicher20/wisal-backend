@@ -352,7 +352,7 @@ export async function resaleDetail(db: Db, p: Product) {
 export async function updateResale(
   db: DbOrTx,
   p: Product,
-  patch: Partial<{ categoryId: string; name: string; brand: string; model: string; description: string; condition: 'used' | 'refurbished'; basePrice: number; yearOfPurchase: number }>,
+  patch: Partial<{ categoryId: string; name: string; brand: string; model: string; description: string; condition: 'used' | 'refurbished'; basePrice: number; yearOfPurchase: number | null }>,
   actorId: string,
 ) {
   if (p.status === 'archived') throw AppError.conflict('ARCHIVED', 'Revente retirée : republiez-la avant de la modifier.');
@@ -360,7 +360,9 @@ export async function updateResale(
   const { yearOfPurchase, ...rest } = patch;
   const specs = { ...((p.specs ?? {}) as Record<string, string>) };
   // rien-en-dur: nom de la caractéristique enregistrée avec l'annonce (donnée affichée telle quelle)
-  if (yearOfPurchase !== undefined) specs['Année d’achat'] = String(yearOfPurchase);
+  if (yearOfPurchase === null) delete specs['Année d’achat'];
+  // rien-en-dur: même caractéristique
+  else if (yearOfPurchase !== undefined) specs['Année d’achat'] = String(yearOfPurchase);
   const backToReview = p.status === 'published' || p.status === 'pending_review';
   const [u] = await db
     .update(products)

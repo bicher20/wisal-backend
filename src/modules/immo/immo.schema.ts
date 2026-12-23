@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { effacable } from '../../shared/validation/effacable.js';
 import { termCode } from '../taxonomy/taxonomy.cache.js';
 import { email, moroccanPhone } from '../auth/auth.schema.js';
 import { geoSearchQuery, normalizeGeoAliases, refineGeo } from '../geo/geo.schema.js';
@@ -74,7 +75,14 @@ export const createImmoSchema = z.strictObject({ ...listingCore, organizationId,
   if (v.price !== undefined && !v.priceUnit) ctx.addIssue({ code: 'custom', path: ['priceUnit'], message: 'Précisez l’unité du prix.' });
   if (v.transaction === 'sale' && v.priceUnit && v.priceUnit !== 'total') ctx.addIssue({ code: 'custom', path: ['priceUnit'], message: 'Une vente s’affiche en prix total.' });
 });
-export const updateImmoSchema = z.strictObject({ ...listingCore, details: immoDetailsSchema.extend({ dentalSuitable: z.boolean().optional() }) }).partial();
+export const updateImmoSchema = z
+  .strictObject({
+    ...effacable(listingCore),
+    placeId: listingCore.placeId,
+    locationConfirmed: listingCore.locationConfirmed,
+    details: z.strictObject({ ...effacable(immoDetailsSchema.shape), dentalSuitable: z.boolean().optional() }),
+  })
+  .partial();
 export type CreateImmoInput = z.infer<typeof createImmoSchema>;
 
 /** Champs de recherche Immo (forme longue) sans contrôle croisé : base réutilisée par les alertes (Zod 4 interdit .omit après un raffinement). */

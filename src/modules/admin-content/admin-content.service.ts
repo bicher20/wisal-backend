@@ -33,6 +33,7 @@ import {
 import { releaseDocumentFiles, supprimerDocuments } from '../documents/documents.service.js';
 import { storage } from '../../shared/storage/storage.js';
 import { cmsTags, requestSiteRevalidation } from '../../shared/revalidate.js';
+import { fusionnerDetails } from '../../shared/validation/effacable.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { orgRef, PLATFORM, userRef, enqueueTuples } from '../authz/authz.service.js';
 import { revalidateListings } from '../listings/listings.revalidate.js';
@@ -252,12 +253,13 @@ export async function getListing(db: Db, id: string) {
 
 /** Position : épingle confirmée obligatoire avec des coordonnées ; seul le place_id Google est conservé. */
 function locationPatch(data: Record<string, unknown>) {
-  const { locationConfirmed, placeId, lat, lng, ...rest } = data as { locationConfirmed?: boolean; placeId?: string; lat?: number; lng?: number } & Record<string, unknown>;
+  const { locationConfirmed, placeId, lat, lng, ...rest } = data as { locationConfirmed?: boolean; placeId?: string; lat?: number | null; lng?: number | null } & Record<string, unknown>;
   if (lat === undefined && lng === undefined) {
     if (placeId !== undefined) throw AppError.badRequest('LOCATION_NOT_CONFIRMED', 'Confirmez la position sur la carte.');
     return { rest, location: {} };
   }
-  if (lat === undefined || lng === undefined) throw AppError.badRequest('INVALID_LOCATION', 'Latitude et longitude vont ensemble.');
+  if (lat === null && lng === null) return { rest, location: { lat: null, lng: null, placeId: null, locationSource: null } };
+  if (lat == null || lng == null) throw AppError.badRequest('INVALID_LOCATION', 'Latitude et longitude vont ensemble.');
   if (locationConfirmed !== true) throw AppError.badRequest('LOCATION_NOT_CONFIRMED', 'Confirmez la position sur la carte.');
   return { rest, location: { lat, lng, placeId: placeId ?? null, locationSource: 'pin_confirmed' } };
 }
@@ -303,7 +305,7 @@ export async function updateListingByStaff(db: Db, id: string, raw: Record<strin
   const schemas = rubricSchemas[before.rubric as ListingRubric];
   const { tags: tagSlugs, ...patch } = schemas.update.parse(raw) as Record<string, unknown> & { tags?: string[] };
   const { rest, location } = locationPatch(patch);
-  const details = rest.details ? { details: { ...(before.details as object), ...(rest.details as object) } } : {};
+  const details = rest.details ? { details: fusionnerDetails(before.details, rest.details as Record<string, unknown>) } : {};
   if (organizationId) await checkOrganization(db, before.ownerId, organizationId);
   const [after] = await db
     .update(listings)

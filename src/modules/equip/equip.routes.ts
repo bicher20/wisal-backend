@@ -21,6 +21,7 @@ import {
   PRICE_MODES,
   quoteSchema,
   resaleSchema,
+  updateResaleSchema,
   SERVICES,
   updateProductSchema,
 } from './equip.schema.js';
@@ -125,9 +126,9 @@ equipRouter.get('/my-resales/:id', requireAuth, validate({ params: idParams }), 
   res.json(await svc.resaleDetail(db, await loadResale(String(req.params.id), req.auth!.userId)));
 });
 
-equipRouter.patch('/my-resales/:id', requireAuth, validate({ params: idParams, body: resaleSchema.partial() }), async (req, res) => {
+equipRouter.patch('/my-resales/:id', requireAuth, validate({ params: idParams, body: updateResaleSchema }), async (req, res) => {
   const p = await loadResale(String(req.params.id), req.auth!.userId);
-  const u = await svc.updateResale(db, p, req.body as Partial<z.infer<typeof resaleSchema>>, req.auth!.userId);
+  const u = await svc.updateResale(db, p, req.body as z.infer<typeof updateResaleSchema>, req.auth!.userId);
   res.json({ id: u.id, status: u.status });
 });
 

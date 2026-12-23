@@ -21,6 +21,7 @@ import { revalidateListings } from './listings.revalidate.js';
 import { listingDeletability } from './listings.delete.js';
 import { defaultSeed, pickFeatured, type PromotionKind } from '../promotions/promotions.service.js';
 import { fmt } from '../../shared/utils/message.js';
+import { fusionnerDetails } from '../../shared/validation/effacable.js';
 import { textMatch, textRank } from '../search/search.sql.js';
 
 export const LISTING_TTL_DAYS = 60;
@@ -70,8 +71,8 @@ type ListingData = {
   city: string;
   district?: string | undefined;
   addressPrivate?: string | undefined;
-  lat?: number | undefined;
-  lng?: number | undefined;
+  lat?: number | null | undefined;
+  lng?: number | null | undefined;
   placeId?: string | undefined;
   locationConfirmed?: boolean | undefined;
   price?: number | undefined;
@@ -94,7 +95,9 @@ function locationValues<T extends Partial<ListingData>>(data: T) {
     if (placeId !== undefined) throw AppError.badRequest('LOCATION_NOT_CONFIRMED', 'Confirmez la position sur la carte.');
     return { rest, location: {} };
   }
-  if (lat === undefined || lng === undefined) throw AppError.badRequest('INVALID_LOCATION', 'Latitude et longitude vont ensemble.');
+  // Repère retiré par l'annonceur : la position entière disparaît, rien à confirmer
+  if (lat === null && lng === null) return { rest, location: { lat: null, lng: null, placeId: null, locationSource: null } };
+  if (lat == null || lng == null) throw AppError.badRequest('INVALID_LOCATION', 'Latitude et longitude vont ensemble.');
   if (locationConfirmed !== true) throw AppError.badRequest('LOCATION_NOT_CONFIRMED', 'Confirmez la position sur la carte.');
   return { rest, location: { lat, lng, placeId: placeId ?? null, locationSource: 'pin_confirmed' as const } };
 }
@@ -176,7 +179,7 @@ export async function updateListing(db: Db, listing: Listing, patch: Partial<Lis
     const [l] = await tx.select().from(listings).where(eq(listings.id, listing.id)).for('update');
     if (!l) throw AppError.notFound('Annonce introuvable.');
     if (l.status === 'archived') throw AppError.conflict('ARCHIVED', 'Annonce archivée.');
-    const merged = { ...rest, ...location, ...(patch.details ? { details: { ...(l.details as object), ...patch.details } } : {}) };
+    const merged = { ...rest, ...location, ...(patch.details ? { details: fusionnerDetails(l.details, patch.details) } : {}) };
     const backToReview = await needsReview(tx, l);
     const [u] = await tx
       .update(listings)
