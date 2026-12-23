@@ -467,15 +467,18 @@ export async function placeOrder(db: Db, owner: CartOwner | null, input: z.infer
   const seller = await effectiveSeller(db);
 
   const result = await db.transaction(async (tx) => {
-    const cart = owner ? await findCart(tx, owner) : null;
+    // Panier verrouillé puis relu : un second envoi du même panier attend, puis le trouve vide (une seule commande)
+    const found = owner ? await findCart(tx, owner) : null;
+    const [cart] = found ? await tx.select().from(supplyCarts).where(eq(supplyCarts.id, found.id)).for('update') : [];
     const items = cart ? await tx.select({ variantId: supplyCartItems.variantId, qty: supplyCartItems.qty }).from(supplyCartItems).where(eq(supplyCartItems.cartId, cart.id)) : [];
     if (!items.length) throw AppError.badRequest('CART_EMPTY', 'Votre panier est vide.');
     const lines = await linesFor(tx, items);
     const unavailable = lines.filter((l) => !l.available);
     if (unavailable.length || lines.length !== items.length) throw AppError.conflict('ITEM_UNAVAILABLE', unavailable[0]?.productName ? fmt('Un article n’est plus disponible : {produit}.', { produit: unavailable[0].productName }) : 'Un article n’est plus disponible : retirez-le du panier.');
 
-    // Réservation atomique du stock : échoue si un autre client a pris les dernières unités entre-temps
-    for (const l of lines) {
+    // Réservation atomique du stock : échoue si un autre client a pris les dernières unités entre-temps.
+    // Toujours dans l'ordre des identifiants : deux paniers aux articles croisés ne se bloquent pas l'un l'autre.
+    for (const l of [...lines].sort((a, b) => (a.variantId < b.variantId ? -1 : 1))) {
       const updated = await tx
         .update(supplyVariants)
         .set({ stock: sql`${supplyVariants.stock} - ${l.qty}` })
@@ -526,8 +529,9 @@ export async function placeOrder(db: Db, owner: CartOwner | null, input: z.infer
     );
     await tx.insert(supplyOrderEvents).values({ orderId: order!.id, status: 'pending', messageKey: input.paymentMethod === 'cmi' ? 'historique.commande.creee_carte' : 'historique.commande.creee_livraison', actorId: userId });
     if (promo && promo.oncePerCustomer) {
-      // Clé primaire (code, client) : deux commandes simultanées avec le même code échouent proprement
-      for (const key of keys) await tx.insert(supplyPromoUsages).values({ promoCodeId: promo.id, customerKey: key, orderId: order!.id });
+      // Clé primaire (code, client) : de deux commandes simultanées avec le même code, la seconde est refusée
+      const used = await tx.insert(supplyPromoUsages).values(keys.map((customerKey) => ({ promoCodeId: promo.id, customerKey, orderId: order!.id }))).onConflictDoNothing().returning({ key: supplyPromoUsages.customerKey });
+      if (used.length < keys.length) throw AppError.conflict('PROMO_ALREADY_USED', 'Vous avez déjà utilisé ce code promo.');
     }
     await tx.delete(supplyCartItems).where(eq(supplyCartItems.cartId, cart!.id));
 
@@ -634,7 +638,8 @@ export async function myOrders(db: Db, userId: string) {
 async function releaseStock(tx: DbOrTx, order: Order) {
   const [flag] = await tx.update(supplyOrders).set({ stockReleased: true }).where(and(eq(supplyOrders.id, order.id), eq(supplyOrders.stockReleased, false))).returning({ id: supplyOrders.id });
   if (!flag) return;
-  for (const i of await orderItems(tx, order.id)) {
+  const items = await orderItems(tx, order.id);
+  for (const i of items.sort((a, b) => ((a.variantId ?? '') < (b.variantId ?? '') ? -1 : 1))) {
     if (i.variantId) await tx.update(supplyVariants).set({ stock: sql`${supplyVariants.stock} + ${i.qty}` }).where(eq(supplyVariants.id, i.variantId));
   }
   if (order.promoCodeId) {

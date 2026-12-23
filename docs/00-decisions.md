@@ -935,6 +935,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   Doublon historique : rembourser le paiement en trop laisse la commande « payée ».
 - **Refus de carte sans suite (A02-4)** : la tâche `payments-expire` libère aussi les commandes sans paiement ouvert dont le
   délai du dernier paiement est dépassé (`PayableHandler.sweep`) : commande annulée, stock et code promo rendus.
+- **Commande (A02-5, A02-15, A02-16)** : panier verrouillé puis relu (un double envoi donne une seule commande) ; variantes
+  réservées et rendues dans l'ordre des identifiants ; code à usage unique et SKU déjà pris : 409 lisible, plus de 500.
 
 ## Liens et ressources du projet
 
