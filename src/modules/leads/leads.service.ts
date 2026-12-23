@@ -48,6 +48,7 @@ const SALES_RELATIONS = ['sales', 'super_admin'];
 /**
  * Parmi `ids`, ceux qui peuvent recevoir une demande : comptes de l'équipe actifs, commerciaux (droit direct ou rôle
  * personnalisé). Lu en base, miroir des droits OpenFGA : aucun appel réseau dans la transaction de création.
+ * Comptes verrouillés en partage : une désactivation simultanée attend l'attribution, puis libère la demande (R8).
  */
 async function activeSales(tx: DbOrTx, ids: string[]): Promise<Set<string>> {
   if (!ids.length) return new Set();
@@ -57,7 +58,7 @@ async function activeSales(tx: DbOrTx, ids: string[]): Promise<Set<string>> {
     .from(staffRoleMembers)
     .innerJoin(staffRoles, eq(staffRoles.id, staffRoleMembers.roleId))
     .where(and(eq(staffRoleMembers.userId, users.id), arrayOverlaps(staffRoles.relations, SALES_RELATIONS)));
-  const rows = await tx.select({ id: users.id }).from(users).where(and(inArray(users.id, ids), eq(users.kind, 'staff'), eq(users.status, 'active'), or(exists(direct), exists(byRole))));
+  const rows = await tx.select({ id: users.id }).from(users).where(and(inArray(users.id, ids), eq(users.kind, 'staff'), eq(users.status, 'active'), or(exists(direct), exists(byRole)))).orderBy(asc(users.id)).for('share');
   return new Set(rows.map((r) => r.id));
 }
 
@@ -121,6 +122,10 @@ type LeadOptions = {
  * événement et une notification au responsable, au lieu d'ouvrir un second dossier. Même personne, rubrique, type, objet,
  * ville et données ; sans objet désigné, même message aussi. Un visiteur ne rejoint que ce qui a été envoyé sans compte avec
  * exactement les mêmes coordonnées, jamais la demande du titulaire de l'adresse.
+ *
+ * Consentement au partage (R5) : le dernier choix compte. Case décochée au nouvel envoi : l'accord donné avant est retiré, avec une
+ * trace, et chacun est prévenu. Case cochée : l'accord s'ajoute pour un compte connecté ; un visiteur, dont l'identité n'est pas
+ * vérifiée, ne peut pas en ajouter un à une demande existante : une nouvelle s'ouvre.
  */
 async function joinRepeated(tx: DbOrTx, who: string | GuestContact, input: LeadInput, hours: number, accept?: (tx: DbOrTx, previous: Lead) => Promise<boolean>): Promise<Lead | null> {
   // Deux envois simultanés : le second attend la validation du premier, puis le retrouve
@@ -147,10 +152,14 @@ async function joinRepeated(tx: DbOrTx, who: string | GuestContact, input: LeadI
     .limit(1)
     .for('update');
   if (!previous || (accept && !(await accept(tx, previous)))) return null;
-  const consentAt = previous.partnerConsentAt ?? (input.partnerConsent ? new Date() : null);
+  if (typeof who !== 'string' && input.partnerConsent && !previous.partnerConsentAt) return null;
+  const consentAt = input.partnerConsent ? (previous.partnerConsentAt ?? new Date()) : null;
+  const withdrawn = input.partnerConsent ? null : previous.partnerConsentAt;
   if (consentAt !== previous.partnerConsentAt) await tx.update(leads).set({ partnerConsentAt: consentAt }).where(eq(leads.id, previous.id));
-  await tx.insert(leadEvents).values({ leadId: previous.id, type: 'note', actorId: typeof who === 'string' ? who : null, body: input.message ?? null, meta: { kind: 'repeated_request', partnerConsent: input.partnerConsent } });
-  if (previous.assigneeId) await notify(tx, { userId: previous.assigneeId, type: 'lead.repeated', ...(await notifText(tx, 'lead_repete', { reference: previous.reference })), link: `/crm/leads/${previous.id}` });
+  await tx.insert(leadEvents).values({ leadId: previous.id, type: 'note', actorId: typeof who === 'string' ? who : null, body: input.message ?? null, meta: { kind: 'repeated_request', partnerConsent: input.partnerConsent, ...(withdrawn ? { consentWithdrawn: withdrawn.toISOString() } : {}) } });
+  const { reference } = previous;
+  if (previous.assigneeId) await notify(tx, { userId: previous.assigneeId, type: withdrawn ? 'lead.consent_withdrawn' : 'lead.repeated', ...(await notifText(tx, withdrawn ? 'lead_accord_retire' : 'lead_repete', { reference })), link: `/crm/leads/${previous.id}` });
+  if (withdrawn && previous.requesterId) await notify(tx, { userId: previous.requesterId, type: 'lead.consent_withdrawn', ...(await notifText(tx, 'demande_accord_retire', { reference })), link: '/espace/demandes' });
   return { ...previous, partnerConsentAt: consentAt };
 }
 
