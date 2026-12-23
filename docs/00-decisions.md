@@ -1199,6 +1199,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Champ vidé** (S-3, A01-16). Dans une modification d'annonce (Immobilier, Cession, revente, équipe comprise), `null` efface un champ facultatif, détails
   compris ; absent, il ne change pas. `lat` et `lng` à `null` ensemble effacent toute la position, sans confirmation.
 - **Formation retirée par l'équipe** (S-5). Archivage et corbeille refusés tant que des inscrits attendent une session (`COURSE_HAS_ATTENDEES`), comme pour l'organisateur.
+- **Textes du site** (S-4). Les clés ajoutées par le lot F1 sont modifiables dans l'admin (`content.registry.site-suite.ts`). Règles du site au 23/12/2026 :
+  voir `docs/decisions-front.md` (session partagée, `null` pour effacer, liste indisponible, dossier de cession, panier gardé en cas de panne).
 
 ## Liens et ressources du projet
 
