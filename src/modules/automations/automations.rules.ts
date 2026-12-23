@@ -68,7 +68,7 @@ const leadUnhandled: RuleRunner = {
     const rows = await db
       .select({ id: leads.id, reference: leads.reference, rubric: leads.rubric, assigneeEmail: users.email, assigneeFirstName: users.firstName })
       .from(leads)
-      .leftJoin(users, eq(users.id, leads.assigneeId))
+      .leftJoin(users, and(eq(users.id, leads.assigneeId), eq(users.status, 'active')))
       .where(and(isNull(leads.firstContactAt), isNull(leads.closedAt), lt(leads.createdAt, new Date(ctx.now.getTime() - hours * H)), gt(leads.createdAt, new Date(ctx.now.getTime() - 30 * D))))
       .limit(500);
     const targets: Target[] = rows.map((l) => ({

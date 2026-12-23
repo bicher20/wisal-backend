@@ -1,8 +1,8 @@
 import { randomInt } from 'node:crypto';
 import { listLabels, textOf } from '../content/content.service.js';
-import { and, asc, desc, eq, gte, ilike, inArray, isNull, lt, lte, or, sql, type SQL } from 'drizzle-orm';
+import { and, arrayOverlaps, asc, desc, eq, exists, gt, gte, ilike, inArray, isNull, lt, lte, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
-import { leadEvents, leadLostReasons, leadRoutingRules, leads, leadStages, staffGrants, users, type Lead } from '../../db/schema.js';
+import { leadEvents, leadLostReasons, leadRoutingRules, leads, leadStages, staffGrants, staffRoleMembers, staffRoles, users, type Lead } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
 import { guestLeadAckEmail, leadAckEmail, leadAlertEmail, leadEscalationEmail, leadRecontactEmail } from './leads.emails.js';
 import { AppError } from '../../shared/utils/AppError.js';
@@ -35,7 +35,29 @@ async function stageByKey(db: DbOrTx, key: string) {
   return stage;
 }
 
-/** Attribution automatique : règle la plus prioritaire (ville exacte avant règle générale), tour de rôle. */
+/** Relations qui donnent `can_manage_leads` (authz/model.fga). */
+const SALES_RELATIONS = ['sales', 'super_admin'];
+
+/**
+ * Parmi `ids`, ceux qui peuvent recevoir une demande : comptes de l'équipe actifs, commerciaux (droit direct ou rôle
+ * personnalisé). Lu en base, miroir des droits OpenFGA : aucun appel réseau dans la transaction de création.
+ */
+async function activeSales(tx: DbOrTx, ids: string[]): Promise<Set<string>> {
+  if (!ids.length) return new Set();
+  const direct = tx.select({ x: sql`1` }).from(staffGrants).where(and(eq(staffGrants.userId, users.id), inArray(staffGrants.relation, SALES_RELATIONS)));
+  const byRole = tx
+    .select({ x: sql`1` })
+    .from(staffRoleMembers)
+    .innerJoin(staffRoles, eq(staffRoles.id, staffRoleMembers.roleId))
+    .where(and(eq(staffRoleMembers.userId, users.id), arrayOverlaps(staffRoles.relations, SALES_RELATIONS)));
+  const rows = await tx.select({ id: users.id }).from(users).where(and(inArray(users.id, ids), eq(users.kind, 'staff'), eq(users.status, 'active'), or(exists(direct), exists(byRole))));
+  return new Set(rows.map((r) => r.id));
+}
+
+/**
+ * Attribution automatique : tour de rôle dans la première règle qui a une personne valable (ville exacte avant règle
+ * générale, puis priorité). Aucune : null, la demande reste à attribuer (A06-2).
+ */
 async function routeAssignee(tx: DbOrTx, rubric: Rubric, city?: string): Promise<string | null> {
   const rules = await tx
     .select()
@@ -47,14 +69,28 @@ async function routeAssignee(tx: DbOrTx, rubric: Rubric, city?: string): Promise
         city ? or(isNull(leadRoutingRules.city), sql`lower(${leadRoutingRules.city}) = ${city.toLowerCase()}`) : isNull(leadRoutingRules.city),
       ),
     )
-    .orderBy(sql`(${leadRoutingRules.city} is null)`, asc(leadRoutingRules.priority))
-    .limit(1)
+    .orderBy(sql`(${leadRoutingRules.city} is null)`, asc(leadRoutingRules.priority), asc(leadRoutingRules.id))
     .for('update');
-  const rule = rules[0];
-  if (!rule || rule.assigneeIds.length === 0) return null;
-  const assignee = rule.assigneeIds[rule.cursor % rule.assigneeIds.length]!;
-  await tx.update(leadRoutingRules).set({ cursor: rule.cursor + 1 }).where(eq(leadRoutingRules.id, rule.id));
-  return assignee;
+  const valid = await activeSales(tx, [...new Set(rules.flatMap((r) => r.assigneeIds))]);
+  for (const rule of rules) {
+    for (let i = 0; i < rule.assigneeIds.length; i++) {
+      const assignee = rule.assigneeIds[(rule.cursor + i) % rule.assigneeIds.length]!;
+      if (!valid.has(assignee)) continue;
+      await tx.update(leadRoutingRules).set({ cursor: rule.cursor + i + 1 }).where(eq(leadRoutingRules.id, rule.id));
+      return assignee;
+    }
+  }
+  return null;
+}
+
+/** Compte de l'équipe désactivé : ses demandes ouvertes reviennent « à attribuer » (reprises par l'automatisation lead_routing). */
+export async function releaseLeads(tx: DbOrTx, userId: string, actorId: string): Promise<number> {
+  const released = await tx.update(leads).set({ assigneeId: null }).where(and(eq(leads.assigneeId, userId), isNull(leads.closedAt))).returning({ id: leads.id });
+  if (!released.length) return 0;
+  await tx.insert(leadEvents).values(released.map((l) => ({ leadId: l.id, type: 'assigned' as const, actorId, meta: { from: userId, to: null, reason: 'account_disabled' } })));
+  // OpenFGA refuse plus de 100 droits par écriture
+  for (let i = 0; i < released.length; i += 100) await enqueueTuples(tx, { deletes: released.slice(i, i + 100).map((l) => ({ user: userRef(userId), relation: 'assignee', object: leadRef(l.id) })) });
+  return released.length;
 }
 
 /** Coordonnées d'un visiteur sans compte. */
@@ -246,8 +282,8 @@ export async function assignLead(db: Db, input: { leadId: string; assigneeId: st
     const [lead] = await tx.select().from(leads).where(eq(leads.id, input.leadId)).for('update');
     if (!lead) throw AppError.notFound('Lead introuvable.');
     if (input.assigneeId) {
-      const [a] = await tx.select({ id: users.id, kind: users.kind }).from(users).where(eq(users.id, input.assigneeId));
-      if (!a || a.kind !== 'staff') throw AppError.badRequest('INVALID_ASSIGNEE', 'Le lead doit être attribué à un membre de l’équipe Wisal.');
+      const [a] = await tx.select({ kind: users.kind, status: users.status }).from(users).where(eq(users.id, input.assigneeId));
+      if (!a || a.kind !== 'staff' || a.status !== 'active') throw AppError.badRequest('INVALID_ASSIGNEE', 'Le lead doit être attribué à un membre de l’équipe Wisal.');
     }
     const [updated] = await tx.update(leads).set({ assigneeId: input.assigneeId }).where(eq(leads.id, lead.id)).returning();
     await tx.insert(leadEvents).values({ leadId: lead.id, type: 'assigned', actorId: input.actorId, meta: { from: lead.assigneeId, to: input.assigneeId } });
@@ -660,7 +696,7 @@ export async function recontactLead(db: Db, leadId: string, now = new Date()): P
   const { lead, reason } = done;
   const extra: string[] = [];
   if (lead.assigneeId) {
-    const [a] = await db.select({ email: users.email }).from(users).where(eq(users.id, lead.assigneeId));
+    const [a] = await db.select({ email: users.email }).from(users).where(and(eq(users.id, lead.assigneeId), eq(users.status, 'active')));
     if (a) extra.push(a.email);
   }
   await notifyTeam(db, 'overdue_callback', {

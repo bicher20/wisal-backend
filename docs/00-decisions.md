@@ -1168,6 +1168,12 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   commandes. Les destinataires des catégories qui citent des membres sont choisis par un super admin (403 sinon) ; le
   gestionnaire de notifications garde l'activation et les catégories techniques.
 
+## 23/12/2026 — Demandes, projets, laboratoires et manques de l’admin (lot B5, étape 2)
+
+- **Attribution automatique** (A06-2). Seulement un compte de l'équipe actif et commercial (droit direct ou rôle) ; sinon la règle suivante, sinon la
+  demande reste à attribuer. Désactiver un compte libère ses demandes ouvertes (événement `account_disabled`), reprises par
+  l'automatisation de répartition. Perdre seulement le droit commercial ne retire pas les demandes déjà attribuées.
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.
