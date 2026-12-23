@@ -459,6 +459,7 @@ export const ERROR_MESSAGES: GeneratedError[] = [
   {"key":"erreur.59b222ab8d","codes":["NOT_A_SALE"],"message":"Cette annonce est une recherche : contactez l’équipe Wisal.","vars":[],"modules":["transfer"]},
   {"key":"erreur.8b7402fbfd","codes":["NOT_PREQUALIFIED"],"message":"Cette demande doit d’abord être pré-qualifiée par l’équipe Wisal.","vars":[],"modules":["transfer"]},
   {"key":"erreur.1fda4c21a9","codes":["ALREADY_DECIDED"],"message":"Demande déjà traitée.","vars":[],"modules":["transfer"]},
+  {"key":"erreur.f72603417d","codes":["ROOM_SUSPENDED"],"message":"Dossier suspendu : cette cession n’est pas en ligne pour le moment. Votre accès reprendra tout seul à sa remise en ligne.","vars":[],"modules":["transfer"]},
   {"key":"erreur.6df20831e7","codes":["OWN_LISTING"],"message":"Il s’agit de votre propre annonce.","vars":[],"modules":["transfer"]},
   {"key":"erreur.81fbf64025","codes":["NDA_OUTDATED"],"message":"L’engagement de confidentialité a été mis à jour : relisez-le avant d’accepter.","vars":[],"modules":["transfer"]},
   {"key":"erreur.c8684f38df","codes":["FORBIDDEN"],"message":"Réservé aux praticiens (cession) et aux repreneurs (recherche).","vars":[],"modules":["transfer"]},

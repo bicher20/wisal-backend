@@ -155,6 +155,11 @@ describe('cession retirée : fermeture de tous les accès (A15-3)', () => {
     expect(await docs(buyer)).toBe(403);
     await decide('approve').expect(200);
     await flushOutbox();
+    // Republiée par le cédant : en vérification, le dossier rouvre quand elle est de nouveau en ligne
+    if (how === 'archive') {
+      expect(await docs(buyer)).toBe(403);
+      await mod.post(`/api/admin/moderation/listings/${l.id}/decision`, { decision: 'approve' }).expect(200);
+    }
     expect([await docs(buyer), await docs(second)]).toEqual([200, 403]);
   });
 
@@ -168,5 +173,63 @@ describe('cession retirée : fermeture de tous les accès (A15-3)', () => {
     expect(await docs()).toBe(403);
     await seller.post(`/api/transfer/my-listings/${l.id}/republish`).expect(200);
     expect(await docs()).toBe(403);
+  });
+});
+
+describe('cession hors ligne : accès suspendu (A15-3)', () => {
+  it('expirée, dépubliée, renvoyée en correction : liste et lien refusés, demande et droit intacts, retour seul à la remise en ligne ; simple vérification : ouvert', async () => {
+    const { seller, buyer, l, id, staff, decide } = await room();
+    const [doc] = await db.insert(documents).values({ contextType: 'data_room', contextId: l.id, storageKey: 'x', filename: 'bilan.pdf', mime: 'application/pdf', sizeBytes: 1, sha256: 'x', uploadedById: seller.id }).returning();
+    await db.insert(listingPhotos).values({ listingId: l.id, storageKey: 'p', width: 1, height: 1, position: 0 });
+    await staff('prequalify').expect(200);
+    await decide('approve').expect(200);
+    await flushOutbox();
+    const mod = await staffAgent('nadia@wisal.ma', 'moderator');
+    const { check } = await import('../src/modules/authz/authz.service.js');
+    const access = async () => {
+      const list = await buyer.get(`/api/transfer/listings/${l.id}/documents`);
+      const link = await buyer.get(`/api/transfer/documents/${doc!.id}/link`);
+      const mine = (await buyer.get('/api/transfer/my-requests')).body.items[0];
+      return [list.status, link.status, list.body.code ?? null, link.body.code ?? null, mine.status, mine.suspended];
+    };
+    const OPEN = [200, 200, null, null, 'approved', false];
+    const SUSPENDED = [403, 403, 'ROOM_SUSPENDED', 'ROOM_SUSPENDED', 'approved', true];
+    const mine = `/api/transfer/my-listings/${l.id}`;
+    const status = (action: string) => mod.post(`/api/admin/content/listings/${l.id}/status`, { action, reason: 'Texte à corriger' }).expect(200);
+    const moderate = () => mod.post(`/api/admin/moderation/listings/${l.id}/decision`, { decision: 'approve' }).expect(200);
+    expect(await access()).toEqual(OPEN);
+
+    // Texte corrigé sur une annonce en ligne : vérification, dossier ouvert
+    expect((await seller.send('patch', mine, { title: 'Cabinet à céder, texte corrigé' })).body.status).toBe('pending_review');
+    expect(await access()).toEqual(OPEN);
+    await moderate();
+
+    // Échue, avant puis après la tâche planifiée ; le cédant garde son dossier
+    await db.update(listings).set({ expiresAt: new Date(Date.now() - DAY) }).where(eq(listings.id, l.id));
+    expect(await access()).toEqual(SUSPENDED);
+    await db.update(listings).set({ status: 'expired' }).where(eq(listings.id, l.id));
+    expect(await access()).toEqual(SUSPENDED);
+    expect((await buyer.get(`/api/transfer/listings/${l.id}/documents`)).body.message).toMatch(/reprendra tout seul/);
+    expect((await seller.get(`/api/transfer/listings/${l.id}/documents`)).status).toBe(200);
+    // Modifiée après expiration : pas encore de nouveau en ligne
+    await seller.send('patch', mine, { title: 'Cabinet à céder, encore corrigé' });
+    expect(await access()).toEqual(SUSPENDED);
+    await moderate();
+    expect(await access()).toEqual(OPEN);
+
+    // Dépubliée ou renvoyée en correction par l'équipe ; soumettre à nouveau ne suffit pas
+    for (const action of ['unpublish', 'request_changes']) {
+      await status(action);
+      expect(await access()).toEqual(SUSPENDED);
+      await seller.post(`${mine}/submit`).expect(200);
+      expect(await access()).toEqual(SUSPENDED);
+      await moderate();
+      expect(await access()).toEqual(OPEN);
+    }
+    // Ni la demande ni le droit n'ont bougé
+    await flushOutbox();
+    expect(await check(buyer.id, 'can_view', `data_room:${l.id}`)).toBe(true);
+    expect((await db.select().from(accessRequests).where(eq(accessRequests.id, id)))[0]!.status).toBe('approved');
+    expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'transfer.access_revoked'))).toHaveLength(0);
   });
 });

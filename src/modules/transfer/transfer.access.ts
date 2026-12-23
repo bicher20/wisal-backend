@@ -8,6 +8,14 @@ import { notifText, notify } from '../notifications/notifications.service.js';
 export const roomRef = (listingId: string) => `data_room:${listingId}`;
 
 /**
+ * Dossier consultable par les repreneurs approuvés : cession en ligne, ou en simple vérification d'une annonce en ligne
+ * (texte ou photo corrigés). Expirée, dépubliée ou renvoyée en correction : accès suspendu, sans toucher ni à la demande ni
+ * aux droits ; il revient seul à la remise en ligne. Une annonce soumise de nouveau n'a plus de date d'expiration
+ * (submitListing) : elle reste suspendue jusqu'à l'approbation.
+ */
+export const roomOpen = (l: Pick<Listing, 'status' | 'expiresAt'>) => ['published', 'pending_review'].includes(l.status) && !!l.expiresAt && l.expiresAt > new Date();
+
+/**
  * Cession retirée (archivée, vendue, mise à la corbeille) : tous les accès ouverts au dossier sont fermés (décision du
  * 23/12/2026, pratique des data rooms). La demande revient à « pré-qualifiée » : documents, engagement et journal sont
  * conservés, et le cédant peut redonner son accord après une remise en ligne. À appeler dans la transaction qui change le

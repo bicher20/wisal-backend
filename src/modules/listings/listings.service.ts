@@ -197,7 +197,8 @@ export async function submitListing(db: Db, listing: Listing, actorId: string, o
   const trusted = await isTrusted(db, listing);
   const [updated] = await db
     .update(listings)
-    .set(trusted ? publishValues() : { status: 'pending_review' })
+    // Plus de date d'expiration jusqu'à l'approbation : l'annonce n'est plus en ligne (le dossier d'une cession reste suspendu)
+    .set(trusted ? publishValues() : { status: 'pending_review', expiresAt: null })
     .where(and(eq(listings.id, listing.id), inArray(listings.status, ['draft', 'rejected'])))
     .returning();
   if (!updated) throw AppError.conflict('INVALID_STATUS', 'Cette annonce ne peut pas être soumise.');

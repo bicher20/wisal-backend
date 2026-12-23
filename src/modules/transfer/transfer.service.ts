@@ -9,7 +9,7 @@ import { createLead } from '../leads/leads.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { getListingOr404 } from '../listings/listings.service.js';
-import { roomRef } from './transfer.access.js';
+import { roomOpen, roomRef } from './transfer.access.js';
 import { NDA_VERSION } from './transfer.nda.js';
 
 export { roomRef };
@@ -121,7 +121,7 @@ export async function revokeAccess(db: Db, requestId: string, actorId: string, l
   });
 }
 
-/** Accès en lecture à la data room : propriétaire, éditeurs autorisés, ou repreneur approuvé. */
+/** Accès en lecture à la data room (liste et lien d'un document) : propriétaire, éditeurs autorisés, ou repreneur approuvé tant que le dossier est ouvert (roomOpen). */
 export async function assertRoomAccess(db: Db, listing: Listing, userId: string): Promise<'editor' | 'viewer'> {
   if (listing.ownerId === userId || (await check(userId, 'can_edit', `listing:${listing.id}`))) return 'editor';
   // Cession retirée : dossier fermé à tous les repreneurs, y compris pour un accès ouvert avant cette règle
@@ -130,16 +130,23 @@ export async function assertRoomAccess(db: Db, listing: Listing, userId: string)
     .select({ status: accessRequests.status })
     .from(accessRequests)
     .where(and(eq(accessRequests.listingId, listing.id), eq(accessRequests.buyerId, userId)));
-  if (req?.status === 'approved') return 'viewer';
+  const suspended = () => new AppError(403, 'ROOM_SUSPENDED', 'Dossier suspendu : cette cession n’est pas en ligne pour le moment. Votre accès reprendra tout seul à sa remise en ligne.');
+  if (req?.status === 'approved') {
+    if (!roomOpen(listing)) throw suspended();
+    return 'viewer';
+  }
   // Demande refusée ou accès fermé : refus immédiat, sans attendre le retrait du droit par la file (outbox)
   if (req) throw AppError.forbidden('Accès au dossier réservé aux repreneurs approuvés.');
-  if (await check(userId, 'can_view', roomRef(listing.id))) return 'viewer';
+  if (await check(userId, 'can_view', roomRef(listing.id))) {
+    if (!roomOpen(listing)) throw suspended();
+    return 'viewer';
+  }
   throw AppError.forbidden('Accès au dossier réservé aux repreneurs approuvés.');
 }
 
 /** Demandes d'accès au dossier du repreneur connecté (espace personnel). */
 export async function myRequests(db: Db, buyerId: string) {
-  return db
+  const rows = await db
     .select({
       id: accessRequests.id,
       listingId: accessRequests.listingId,
@@ -148,12 +155,16 @@ export async function myRequests(db: Db, buyerId: string) {
       status: accessRequests.status,
       ndaVersion: accessRequests.ndaVersion,
       createdAt: accessRequests.createdAt,
+      listingStatus: listings.status,
+      expiresAt: listings.expiresAt,
     })
     .from(accessRequests)
     .innerJoin(listings, eq(listings.id, accessRequests.listingId))
     .where(eq(accessRequests.buyerId, buyerId))
     .orderBy(desc(accessRequests.createdAt))
     .limit(200);
+  // `suspended` : accès accordé, mais dossier fermé tant que la cession n'est pas de nouveau en ligne
+  return rows.map(({ listingStatus, expiresAt, ...r }) => ({ ...r, suspended: r.status === 'approved' && !roomOpen({ status: listingStatus, expiresAt }) }));
 }
 
 /**
