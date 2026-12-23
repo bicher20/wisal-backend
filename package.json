@@ -55,6 +55,9 @@
     "sharp": "^0.35.6",
     "zod": "^4.6.7"
   },
+  "overrides": {
+    "axios": "1.22.0"
+  },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/cookie-parser": "^1.4.10",
