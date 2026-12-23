@@ -34,6 +34,7 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { fmt } from '../../shared/utils/message.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
+import { trashOf } from '../admin-content/admin-content.trash.js';
 import { imageFileKeys } from '../uploads/images.js';
 import { cancelPendingPayments } from '../payments/payments.service.js';
 import { check, enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
@@ -259,7 +260,13 @@ export async function deleteCourse(db: Db, courseId: string, actorId: string, ip
  */
 export async function republishListing(db: Db, listing: Listing, actorId: string): Promise<Listing> {
   if (listing.status !== 'archived') throw AppError.conflict('INVALID_STATUS', 'Seule une annonce retirée peut être republiée.');
-  const [u] = await db.update(listings).set({ status: 'draft' }).where(and(eq(listings.id, listing.id), eq(listings.status, 'archived'))).returning();
+  const u = await db.transaction(async (tx) => {
+    await tx.select({ id: listings.id }).from(listings).where(eq(listings.id, listing.id)).for('update');
+    // Mise à la corbeille par l'équipe : seule l'équipe la restaure (sinon la purge effacerait l'annonce republiée)
+    if (await trashOf(tx, 'listing', listing.id)) throw AppError.conflict('IN_TRASH', 'Cette annonce a été retirée par l’équipe Wisal : contactez-nous pour la remettre en ligne.');
+    const [row] = await tx.update(listings).set({ status: 'draft' }).where(and(eq(listings.id, listing.id), eq(listings.status, 'archived'))).returning();
+    return row;
+  });
   if (!u) throw AppError.conflict('INVALID_STATUS', 'Seule une annonce retirée peut être republiée.');
   await audit(db, { actorId, action: 'listing.republished', targetType: 'listing', targetId: listing.id });
   return u;

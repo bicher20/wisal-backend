@@ -390,11 +390,15 @@ export async function restoreListing(db: Db, id: string, actorId: string, ip?: s
 }
 
 async function purgeListing(db: Db, t: typeof contentTrash.$inferSelect, actorId: string | null, ip?: string) {
-  const impact = await listingImpact(db, t.targetId);
-  if (impact.paidOrders > 0) throw AppError.conflict('HAS_PAYMENTS', 'Annonce liée à un paiement « À la une » : elle reste archivée pour la comptabilité.');
-  const photos = await db.select().from(listingPhotos).where(eq(listingPhotos.listingId, t.targetId));
-  const [l] = await db.select().from(listings).where(eq(listings.id, t.targetId));
-  const docKeys = await db.transaction(async (tx) => {
+  const { docKeys, photos } = await db.transaction(async (tx) => {
+    // Contrôles sous verrou, dans la même transaction que la suppression : ni annonce remise en ligne, ni paiement perdus
+    const [l] = await tx.select().from(listings).where(eq(listings.id, t.targetId)).for('update');
+    // Restaurée par l'équipe depuis la lecture de la corbeille
+    if (!(await trashOf(tx, 'listing', t.targetId))) throw AppError.conflict('NOT_IN_TRASH', 'Cette annonce n’est pas dans la corbeille.');
+    if (l && l.status !== 'archived') throw AppError.conflict('NOT_ARCHIVED', 'Cette annonce n’est plus archivée : elle n’est pas supprimée. Restaurez-la depuis la corbeille.');
+    const impact = await listingImpact(tx, t.targetId);
+    if (impact.paidOrders > 0) throw AppError.conflict('HAS_PAYMENTS', 'Annonce liée à un paiement « À la une » : elle reste archivée pour la comptabilité.');
+    const photos = await tx.select().from(listingPhotos).where(eq(listingPhotos.listingId, t.targetId));
     // Documents rattachés à l'annonce (data room de cession, CV joints aux candidatures) : effacés avec elle (stockage léger)
     const docs = await tx
       .delete(documents)
@@ -411,7 +415,7 @@ async function purgeListing(db: Db, t: typeof contentTrash.$inferSelect, actorId
       });
     }
     await auditChange(tx, { actorId, action: 'listing.purged', targetType: 'listing', targetId: t.targetId, ip, extra: { title: t.title, rubric: t.rubric, automatic: actorId === null, impact, documents: docs.length } });
-    return docs.map((d) => d.key);
+    return { docKeys: docs.map((d) => d.key), photos };
   });
   await releaseDocumentFiles(db, docKeys);
   // Grande taille, vignette et variantes de largeur (WebP, AVIF)

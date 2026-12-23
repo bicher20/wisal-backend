@@ -35,3 +35,42 @@ describe('« À la une » pendant une vérification (A15-5)', () => {
     expect((await o.get('/api/immo/listings')).body.featured).toHaveLength(1);
   });
 });
+
+describe('corbeille de l’équipe (A01-5)', () => {
+  it('l’annonceur, même vérifié, ne republie pas une annonce mise à la corbeille', async () => {
+    const o = await account('agence@example.ma', { accountType: 'agency', organizationName: 'Agence Atlas' });
+    const [org] = await db.update(organizations).set({ verificationStatus: 'approved' }).returning();
+    const mod = await staffAgent('nadia@wisal.ma', 'moderator');
+    const l = await makeListing(o.id, { organizationId: org!.id });
+    await mod.a.delete(`/api/admin/content/listings/${l.id}`).set('X-CSRF-Token', mod.csrf).send({ reason: 'Annonce trompeuse' }).expect(200);
+    const res = await o.post(`/api/immo/my-listings/${l.id}/republish`);
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('IN_TRASH');
+    expect((await reload(l.id)).status).toBe('archived');
+  });
+
+  it('purge : une annonce de nouveau en ligne n’est jamais supprimée ; une annonce archivée l’est', async () => {
+    const o = await account('proprio@example.ma', { accountType: 'owner', organizationName: undefined });
+    const live = await makeListing(o.id);
+    const gone = await makeListing(o.id, { status: 'archived' });
+    for (const l of [live, gone]) await db.insert(contentTrash).values({ targetType: 'listing', targetId: l.id, rubric: 'immo', title: l.title, previousStatus: 'published', snapshot: {}, deletedById: o.id, purgeAfter: new Date(Date.now() - DAY) });
+    expect(await purgeExpiredTrash(db)).toEqual({ purged: 1, kept: 1 });
+    expect((await reload(live.id)).status).toBe('published');
+    expect(await reload(gone.id)).toBeUndefined();
+  });
+
+  it('annonce restaurée (archivée) pendant la purge : conservée', async () => {
+    const o = await account('proprio@example.ma', { accountType: 'owner', organizationName: undefined });
+    const l = await makeListing(o.id, { status: 'archived' });
+    await db.insert(contentTrash).values({ targetType: 'listing', targetId: l.id, rubric: 'immo', title: l.title, previousStatus: 'archived', snapshot: {}, deletedById: o.id, purgeAfter: new Date(Date.now() - DAY) });
+    let purge!: ReturnType<typeof purgeExpiredTrash>;
+    await db.transaction(async (tx) => {
+      await tx.select().from(listings).where(eq(listings.id, l.id)).for('update');
+      purge = purgeExpiredTrash(db);
+      await new Promise((r) => setTimeout(r, 1500));
+      await tx.delete(contentTrash);
+    });
+    expect(await purge).toEqual({ purged: 0, kept: 1 });
+    expect((await reload(l.id)).status).toBe('archived');
+  });
+});

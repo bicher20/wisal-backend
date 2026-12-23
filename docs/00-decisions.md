@@ -946,6 +946,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Annonce expirée modifiée** : elle repasse en vérification comme une annonce en ligne (Immobilier, Cession, Emploi) ; sans
   modification, la prolongation reste en un clic. Modifier, soumettre et prolonger contrôlent le statut au moment de
   l'écriture (409 si l'annonce a changé entre-temps).
+- **Corbeille** : l'annonceur ne republie plus une annonce que l'équipe a mise à la corbeille (409 `IN_TRASH`) ; la purge ne
+  supprime jamais une annonce qui n'est plus archivée (elle reste dans la corbeille, visible par l'équipe).
 
 ## Liens et ressources du projet
 
