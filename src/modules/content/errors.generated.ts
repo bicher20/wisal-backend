@@ -323,6 +323,7 @@ export const ERROR_MESSAGES: GeneratedError[] = [
   {"key":"erreur.6c5116fc00","codes":["INVALID_STATUS"],"message":"Seule une annonce retirée peut être republiée.","vars":[],"modules":["listings"]},
   {"key":"erreur.b67870c502","codes":["INVALID_STATUS"],"message":"Seule une revente retirée peut être republiée.","vars":[],"modules":["listings"]},
   {"key":"erreur.1b8842ba0f","codes":["FORBIDDEN"],"message":"Seules les reventes de praticiens se suppriment depuis l’espace.","vars":[],"modules":["listings"]},
+  {"key":"erreur.473b027f54","codes":["PAYMENT_IN_PROGRESS"],"message":"Un paiement est en cours sur cette annonce : réessayez dans quelques minutes.","vars":[],"modules":["listings"]},
   {"key":"erreur.e8449d90c1","codes":["ANONYMOUS_LISTING"],"message":"Une cession reste anonyme : le contact passe toujours par l’équipe Wisal.","vars":[],"modules":["listings"]},
   {"key":"erreur.0ea2af1d34","codes":["OWN_LISTING"],"message":"Vous ne pouvez pas contacter votre propre annonce.","vars":[],"modules":["listings"]},
   {"key":"erreur.8cb65cb423","codes":["NOT_FOUND"],"message":"Article introuvable.","vars":[],"modules":["media"]},

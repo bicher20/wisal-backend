@@ -164,20 +164,37 @@ async function assertCanDelete(userId: string, object: string) {
   if (!(await check(userId, 'can_delete', object))) throw AppError.forbidden('Seul le propriétaire peut supprimer définitivement.');
 }
 
+/** Commande de mise en avant passée entre l'annulation des paiements et le verrou de l'annonce : tout est annulé et repris. */
+class LateOrder extends Error {}
+const DELETE_ATTEMPTS = 5;
+
 /** Supprime définitivement une annonce (Immo, Cession, Emploi) de son propriétaire. */
 export async function deleteListing(db: Db, listingId: string, actorId: string, ip?: string): Promise<void> {
   await assertCanDelete(actorId, listingRef(listingId));
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await deleteListingOnce(db, listingId, actorId, ip);
+    } catch (err) {
+      if (!(err instanceof LateOrder)) throw err;
+      if (attempt >= DELETE_ATTEMPTS) throw AppError.conflict('PAYMENT_IN_PROGRESS', 'Un paiement est en cours sur cette annonce : réessayez dans quelques minutes.');
+    }
+  }
+}
+
+async function deleteListingOnce(db: Db, listingId: string, actorId: string, ip?: string): Promise<void> {
   const { removed, files, docKeys } = await db.transaction(async (tx) => {
     // #56 : paiements en attente des commandes de mise en avant non payées annulés AVANT le verrou de l'annonce, dans
     // le même ordre de verrouillage que le rappel de la banque (paiement → commande → annonce) : pas d'interblocage ;
     // un rappel arrivé avant a déjà payé la commande (elle bloque alors la suppression ci-dessous, et tout est annulé).
-    let cancelled = await cancelUnpaidPromotionOrders(tx, listingId);
+    const cancelled = await cancelUnpaidPromotionOrders(tx, listingId);
     // Verrou de la ligne : une candidature ou une demande créée en même temps attend la fin de la transaction
     // (clé étrangère), puis échoue ; aucune n'est effacée en cascade à l'insu de son auteur.
     const [l] = await tx.select().from(listings).where(eq(listings.id, listingId)).for('update');
     if (!l) throw AppError.notFound('Annonce introuvable.');
-    // Commande passée entre-temps (l'achat verrouille aussi l'annonce : plus aucune ne peut arriver maintenant)
-    cancelled += await cancelUnpaidPromotionOrders(tx, l.id);
+    // Commande passée entre-temps (l'achat verrouille aussi l'annonce : plus aucune ne peut arriver maintenant). Ses paiements ne
+    // sont pas touchés ici, l'annonce étant déjà verrouillée : on relâche tout et on recommence dans le bon ordre.
+    const [late] = await tx.select({ id: promotionOrders.id }).from(promotionOrders).where(and(eq(promotionOrders.listingId, l.id), eq(promotionOrders.status, 'pending'))).limit(1);
+    if (late) throw new LateOrder();
     const d = (await listingDeletability(tx, [l.id])).get(l.id)!;
     if (!d.deletable) throw new AppError(
         409,
