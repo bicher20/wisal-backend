@@ -42,6 +42,7 @@ import { notifText, notify } from '../notifications/notifications.service.js';
 import { uniqueSlug } from '../../shared/utils/slug.js';
 import { resolveUserTags, setContentTags, tagsOfOne } from '../tags/tags.service.js';
 import { imageFileKeys } from '../uploads/images.js';
+import { assertNoAttendees } from '../academy/academy.service.js';
 import { auditChange } from './admin-content.audit.js';
 import { MORE_TRASH_TYPES } from './admin-content.trash-types.js';
 import { closeAllAccess } from '../transfer/transfer.access.js';
@@ -570,7 +571,11 @@ export async function setCourseStatus(db: Db, id: string, action: ListingAction,
   } else {
     values = { status: 'archived' };
   }
-  const [after] = await db.update(academyCourses).set(values).where(eq(academyCourses.id, id)).returning();
+  const after = await db.transaction(async (tx) => {
+    if (action === 'archive') await assertNoAttendees(tx, id);
+    const [row] = await tx.update(academyCourses).set(values).where(eq(academyCourses.id, id)).returning();
+    return row;
+  });
   await auditChange(db, { actorId, action: `academy.course_${action}_by_staff`, targetType: 'academy_course', targetId: id, before: before as unknown as Record<string, unknown>, after: after as unknown as Record<string, unknown>, ip, extra: reason ? { reason } : undefined });
   if (before.createdById !== actorId) {
     await notify(db, { userId: before.createdById, type: 'academy.moderation', title: (await notifText(db, `formation_${action}`)).title, body: reason ?? before.title, link: `/espace/academy/organisateur/${id}` });
@@ -582,6 +587,7 @@ export async function setCourseStatus(db: Db, id: string, action: ListingAction,
 export async function trashCourse(db: Db, id: string, reason: string | undefined, actorId: string, ip?: string) {
   const before = await courseOr404(db, id);
   const after = await db.transaction(async (tx) => {
+    await assertNoAttendees(tx, id);
     await putInTrash(tx, { targetType: 'academy_course', targetId: id, rubric: 'academy', title: before.title, previousStatus: before.status, reason, snapshot: before, actorId });
     const [u] = await tx.update(academyCourses).set({ status: 'archived' }).where(eq(academyCourses.id, id)).returning();
     await auditChange(tx, { actorId, action: 'academy.course_trashed', targetType: 'academy_course', targetId: id, before: { status: before.status }, after: { status: 'archived' }, ip, extra: { reason: reason ?? null } });
