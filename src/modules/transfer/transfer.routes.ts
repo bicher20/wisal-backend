@@ -179,13 +179,13 @@ transferRouter.delete('/my-listings/:id', requireAuth, validate({ params: idPara
 
 /** Toutes les demandes d'accès au dossier reçues sur les annonces du cédant (déjà pré-qualifiées par l'équipe Wisal). */
 transferRouter.get('/my-access-requests', requireAuth, async (req, res) => {
-  res.json({ items: await svc.listRequests(db, { ownerId: req.auth!.userId, forSeller: true }) });
+  res.json({ items: await svc.listRequests(db, req.auth!.userId, { ownerId: req.auth!.userId, forSeller: true }) });
 });
 
 transferRouter.get('/my-listings/:id/access-requests', requireAuth, validate({ params: idParams }), async (req, res) => {
   const l = await loadEditable(String(req.params.id), req.auth!.userId);
   // Le cédant ne voit que les repreneurs déjà pré-qualifiés par l'équipe Wisal
-  res.json({ items: await svc.listRequests(db, { listingId: l.id, forSeller: true }) });
+  res.json({ items: await svc.listRequests(db, req.auth!.userId, { listingId: l.id, forSeller: true }) });
 });
 
 transferRouter.post(
@@ -223,7 +223,7 @@ adminTransferRouter.use(requireAuth, requireRelation('can_manage_leads', () => P
 
 adminTransferRouter.get('/access-requests', validate({ query: z.object({ status: z.enum(['requested', 'prequalified', 'approved', 'declined']).default('requested') }) }), async (req, res) => {
   const q = req.validatedQuery as { status: 'requested' | 'prequalified' | 'approved' | 'declined' };
-  res.json({ items: await svc.listRequests(db, { status: q.status }) });
+  res.json({ items: await svc.listRequests(db, req.auth!.userId, { status: q.status }) });
 });
 
 adminTransferRouter.post('/access-requests/:id', validate({ params: idParams, body: z.strictObject({ decision: z.enum(['prequalify', 'decline', 'revoke', 'reopen']) }) }), async (req, res) => {

@@ -1,6 +1,6 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { DbOrTx } from '../../db/client.js';
-import { accessRequests, type Listing } from '../../db/schema.js';
+import { accessRequests, users, type Listing } from '../../db/schema.js';
 import { audit } from '../audit/audit.service.js';
 import { enqueueTuples, userRef } from '../authz/authz.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
@@ -14,6 +14,24 @@ export const roomRef = (listingId: string) => `data_room:${listingId}`;
  * (submitListing) : elle reste suspendue jusqu'à l'approbation.
  */
 export const roomOpen = (l: Pick<Listing, 'status' | 'expiresAt'>) => ['published', 'pending_review'].includes(l.status) && !!l.expiresAt && l.expiresAt > new Date();
+
+/** Agit pour l'équipe Wisal : compte de l'équipe, sauf sur sa propre annonce. Tout autre éditeur (membre de la structure) agit pour le cédant. */
+export async function actsForTeam(db: DbOrTx, l: Pick<Listing, 'ownerId'>, actorId: string): Promise<boolean> {
+  if (l.ownerId === actorId) return false;
+  const [u] = await db.select({ kind: users.kind }).from(users).where(eq(users.id, actorId));
+  return u?.kind === 'staff';
+}
+
+/** Dernière étape journalisée d'une demande : une fermeture individuelle n'a pas de statut propre (« refusée »), le journal la distingue d'un refus. */
+export const lastStepSql = sql<string | null>`(select a.action from audit_logs a where a.target_type = 'access_request' and a.target_id = access_requests.id::text and a.action like 'transfer.access%' order by a.created_at desc limit 1)`;
+const revokedSql = sql<boolean>`(access_requests.status = 'declined' and coalesce(${lastStepSql} = 'transfer.access_revoked', false))`;
+/** Accès fermé côté cédant (même règle que actsForTeam). Auteur inconnu : ni l'un ni l'autre ne peut défaire la décision de l'autre. */
+const closedBySellerSql = sql<boolean>`(select o.owner_id = access_requests.decided_by_id or exists (select 1 from users c where c.id = access_requests.decided_by_id and c.kind <> 'staff') from listings o where o.id = access_requests.listing_id)`;
+export const closureSql = { revoked: revokedSql, bySeller: sql<boolean>`coalesce(${closedBySellerSql}, false)` };
+
+/** Demande que ce lecteur peut rouvrir : l'équipe, toute fermeture ; le cédant, seulement les siennes. */
+export const reopenableSql = (viewerId: string) =>
+  sql<boolean>`(${revokedSql} and (${closureSql.bySeller} or exists (select 1 from users v, listings o where v.id = ${viewerId}::uuid and v.kind = 'staff' and o.id = access_requests.listing_id and o.owner_id <> v.id)))`;
 
 /**
  * Cession retirée (archivée, vendue, mise à la corbeille) : tous les accès ouverts au dossier sont fermés (décision du

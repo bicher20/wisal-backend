@@ -1,10 +1,11 @@
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/db/client.js';
-import { accessRequests, auditLogs, documents, listingPhotos, listings } from '../src/db/schema.js';
+import { accessRequests, auditLogs, documents, listingPhotos, listings, organizations } from '../src/db/schema.js';
 import { setSetting } from '../src/modules/settings/settings.service.js';
 import { NDA_VERSION } from '../src/modules/transfer/transfer.nda.js';
 import { account, DAY, makeListing, reload } from './annonces.helpers.js';
+import { enqueueTuples, orgRef, PLATFORM, userRef } from '../src/modules/authz/authz.service.js';
 import { flushOutbox, resetDb, staffAgent } from './helpers.js';
 
 beforeEach(resetDb);
@@ -248,7 +249,8 @@ describe('réouverture d’un accès fermé par erreur (A15-3)', () => {
     expect((await act('reopen')).body.code).toBe('NOT_REVOKED');
     await act('revoke').expect(200);
     await flushOutbox();
-    expect([await docs(), await reopenable()]).toEqual([403, [true, true]]);
+    // Fermé par l'équipe : le cédant ne peut pas le rouvrir
+    expect([await docs(), await reopenable()]).toEqual([403, [who === 'cédant', true]]);
 
     // Annonce retirée : pas de réouverture
     await db.update(listings).set({ status: 'archived' }).where(eq(listings.id, l.id));
@@ -273,5 +275,68 @@ describe('réouverture d’un accès fermé par erreur (A15-3)', () => {
     await decide('decline').expect(200);
     expect((await decide('reopen')).body.code).toBe('NOT_REVOKED');
     expect((await staff('reopen')).body.code).toBe('NOT_REVOKED');
+  });
+});
+
+describe('qui rouvre quoi (R1)', () => {
+  const NOTIF = 'Rouvrir un accès au dossier ? Votre accord est nécessaire';
+  async function open() {
+    const r = await room();
+    // Droit posé à la création d'une annonce : un modérateur Wisal peut la modifier
+    await enqueueTuples(db, { writes: [{ user: PLATFORM, relation: 'platform', object: `listing:${r.l.id}` }] });
+    await flushOutbox();
+    await r.staff('prequalify').expect(200);
+    await r.decide('approve').expect(200);
+    const docs = async () => (await r.buyer.get(`/api/transfer/listings/${r.l.id}/documents`)).status;
+    const by = (a: typeof r.seller | typeof r.sales, d: string) => a.post(`/api/transfer/my-listings/${r.l.id}/access-requests/${r.id}`, { decision: d });
+    const reopenableFor = async (a: typeof r.seller | typeof r.sales) => (await a.get(`/api/transfer/my-listings/${r.l.id}/access-requests`)).body.items[0].reopenable as boolean;
+    return { ...r, docs, by, reopenableFor };
+  }
+
+  it('fermé par le cédant, rouvert par l’équipe : retour à « pré-qualifiée », cédant prévenu, lui seul redonne l’accord', async () => {
+    const { seller, buyer, id, staff, decide, docs, by } = await open();
+    const mod = await staffAgent('nadia@wisal.ma', 'moderator');
+    await decide('revoke').expect(200);
+    const granted = async () => (await buyer.get('/api/notifications')).body.items.filter((n: { type: string }) => n.type === 'transfer.access_granted').length as number;
+    expect((await staff('reopen')).body).toEqual({ id, status: 'prequalified' });
+    expect([await docs(), await granted()]).toEqual([403, 1]);
+    expect((await seller.get('/api/notifications')).body.items.map((n: { title: string }) => n.title)).toContain(NOTIF);
+    // Un modérateur peut modifier l'annonce, mais pas donner l'accord à la place du cédant
+    expect((await by(mod, 'approve')).body.code).toBe('SELLER_CONSENT_REQUIRED');
+    expect(await docs()).toBe(403);
+    await decide('approve').expect(200);
+    expect(await docs()).toBe(200);
+  });
+
+  it('fermé par l’équipe, même depuis la page du cédant : le cédant ne rouvre pas, l’équipe rétablit l’accès', async () => {
+    const { seller, docs, by, decide, reopenableFor } = await open();
+    const mod = await staffAgent('nadia@wisal.ma', 'moderator');
+    await by(mod, 'revoke').expect(200);
+    expect([await reopenableFor(seller), await reopenableFor(mod)]).toEqual([false, true]);
+    const refused = await decide('reopen');
+    expect([refused.status, refused.body.code]).toEqual([403, 'CLOSED_BY_TEAM']);
+    expect(await docs()).toBe(403);
+    expect((await by(mod, 'reopen')).body.status).toBe('approved');
+    expect(await docs()).toBe(200);
+  });
+
+  it('un autre éditeur de la structure compte comme le cédant', async () => {
+    const { seller, l, id, staff, decide, docs, by, reopenableFor } = await open();
+    const colleague = await account('associe@example.ma');
+    const [org] = await db.select().from(organizations).limit(1);
+    await db.update(listings).set({ organizationId: org!.id }).where(eq(listings.id, l.id));
+    await enqueueTuples(db, { writes: [{ user: orgRef(org!.id), relation: 'organization', object: `listing:${l.id}` }, { user: userRef(colleague.id), relation: 'admin', object: orgRef(org!.id) }] });
+    await flushOutbox();
+    await by(colleague, 'revoke').expect(200);
+    expect([await reopenableFor(seller), await reopenableFor(colleague)]).toEqual([true, true]);
+    expect((await decide('reopen')).body).toEqual({ id, status: 'approved' });
+    await decide('revoke').expect(200);
+    expect((await by(colleague, 'reopen')).body.status).toBe('approved');
+    expect(await docs()).toBe(200);
+    // Fermé par le collègue, rouvert par l'équipe : l'accord revient au côté cédant
+    await by(colleague, 'revoke').expect(200);
+    expect((await staff('reopen')).body.status).toBe('prequalified');
+    await by(colleague, 'approve').expect(200);
+    expect(await docs()).toBe(200);
   });
 });
