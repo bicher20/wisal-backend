@@ -79,3 +79,19 @@ describe('retrait simultané (A03-15)', () => {
     expect(await db.select().from(jobApplicationEvents)).toMatchObject([{ fromStatus: 'viewed', toStatus: 'withdrawn' }]);
   });
 });
+
+describe('rémunération masquée (A03-5)', () => {
+  it('absente de la fiche publique et du tri ; visible pour le recruteur', async () => {
+    const { recruiter, job } = await setup({ salaryVisible: false, salaryMax: 45_678, salaryPeriod: 'percent', schedule: 'full_time' });
+    const pub = await agent();
+    const res = await pub.get(`/api/career/jobs/${job.slug}`);
+    expect(res.status).toBe(200);
+    expect(res.body.details).toEqual({ salaryVisible: false, schedule: 'full_time' });
+    expect(JSON.stringify(res.body)).not.toMatch(/45678|percent|10000/);
+    expect((await recruiter.get(`/api/career/my-jobs/${job.id}`)).body.details).toMatchObject({ salaryMax: 45_678, salaryPeriod: 'percent' });
+    await makeListing(recruiter.id, { rubric: 'career', title: 'affiché', price: 500, details: { salaryVisible: true } });
+    await makeListing(recruiter.id, { rubric: 'career', title: 'affiché par défaut', price: 400, details: {} });
+    const titles = (await pub.get('/api/career/jobs?sort=salary_desc')).body.items.map((i: { title: string }) => i.title);
+    expect(titles).toEqual(['affiché', 'affiché par défaut', job.title]);
+  });
+});

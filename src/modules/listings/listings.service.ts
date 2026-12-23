@@ -427,11 +427,20 @@ export type SearchFilters = {
 
 /**
  * Prix tel que le public le connaît, pour la recherche et le tri : une cession ne montre son prix que si le cédant l'a
- * choisi. Un prix masqué vaut « inconnu » : ni l'ordre des résultats ni une borne de prix ne permettent de l'encadrer.
+ * choisi, une offre d'emploi sauf si le recruteur l'a masqué. Un prix masqué vaut « inconnu » : ni l'ordre des résultats ni une borne de prix ne permettent de l'encadrer.
  */
 function publicPriceSql(rubric: Rubric): SQL {
   if (rubric === 'transfer') return sql`(case when ${listings.details}->>'priceVisible' = 'true' then ${listings.price} end)`;
+  if (rubric === 'career') return sql`(case when ${listings.details}->>'salaryVisible' is distinct from 'false' then ${listings.price} end)`;
   return sql`${listings.price}`;
+}
+
+/** Détails d'une annonce pour le public : sans le salaire que le recruteur a masqué (montant et unité). */
+function publicDetails(l: Listing) {
+  const details = l.details as Record<string, unknown>;
+  if (l.rubric !== 'career' || details.salaryVisible !== false) return details;
+  const { salaryMax: _max, salaryPeriod: _period, ...rest } = details;
+  return rest;
 }
 
 /** Conditions SQL d'une recherche (partagées par les résultats organiques et l'encart « À la une »). */
@@ -534,7 +543,7 @@ export async function getListingBySlug(db: Db, rubric: Rubric, slug: string, vie
   return {
     ...publicCard({ ...l, orgName: row.orgName, orgVerified: row.orgVerified }, photos),
     description: l.description,
-    details: l.details,
+    details: canEdit ? l.details : publicDetails(l),
     lat: l.rubric === 'transfer' ? null : roundCoord(l.lat),
     lng: l.rubric === 'transfer' ? null : roundCoord(l.lng),
     contactMode: l.rubric === 'transfer' ? ('wisal' as const) : l.contactMode,

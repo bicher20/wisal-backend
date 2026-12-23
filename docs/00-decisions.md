@@ -963,6 +963,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Révocation de l'accès au dossier** : le cédant et l'équipe Wisal peuvent fermer un accès ouvert (`decision: 'revoke'` sur les
   deux routes de décision), même annonce retirée. La demande passe à « refusée », le droit est retiré, le repreneur est
   prévenu, l'action est au journal. Un lien déjà émis reste valable jusqu'à 5 minutes. Fermeture automatique au retrait de l'annonce : à décider.
+- **Rémunération masquée** : le salaire maximum et son unité ne sont plus dans la fiche publique d'une offre qui les masque ; le tri
+  par salaire place ces offres en dernier. Le recruteur les voit toujours.
 
 ## Liens et ressources du projet
 
