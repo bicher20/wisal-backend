@@ -1201,6 +1201,9 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Formation retirée par l'équipe** (S-5). Archivage et corbeille refusés tant que des inscrits attendent une session (`COURSE_HAS_ATTENDEES`), comme pour l'organisateur.
 - **Textes du site** (S-4). Les clés ajoutées par le lot F1 sont modifiables dans l'admin (`content.registry.site-suite.ts`). Règles du site au 23/12/2026 :
   voir `docs/decisions-front.md` (session partagée, `null` pour effacer, liste indisponible, dossier de cession, panier gardé en cas de panne).
+- **Manques signalés par l'admin** (lot M1). La modération lit les reventes d'équipement (`GET /api/admin/equip/products`, produits des praticiens seulement,
+  A10-4). Campus : `null` efface lieu, fin, organisateur et lien ; dates contrôlées avant l'écriture ; début jamais effacé (A03-17).
+  Fournitures : `expectedStock` facultatif, 409 `STOCK_CHANGED` avec `details.stock` (A02-7) ; recherche `q` par nom, marque ou référence (A02-10).
 
 ## Liens et ressources du projet
 
