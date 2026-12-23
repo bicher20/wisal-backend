@@ -11,15 +11,16 @@ import { academyCourses, academyRegistrations, academySessions } from '../../db/
 import { logger } from '../../shared/utils/logger.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { hasLivePayment, registerPayable } from '../payments/payments.service.js';
-import { afterRegistration, notifyPromoted, notifyRegistrationCancelled, promoteWaitlist } from './academy.service.js';
+import { afterRegistration, notifyPromoted, notifyRegistrationCancelled, promoteWaitlist, resumeCancelledSessionMails } from './academy.service.js';
 
 registerPayable('academy_registration', {
+  sweep: resumeCancelledSessionMails,
   async canCapture(tx, registrationId) {
-    const [r] = await tx.select({ status: academyRegistrations.status, sessionId: academyRegistrations.sessionId }).from(academyRegistrations).where(eq(academyRegistrations.id, registrationId)).for('update');
-    if (r?.status !== 'pending_payment') return false;
-    if (!r.sessionId) return true;
-    const [s] = await tx.select({ status: academySessions.status }).from(academySessions).where(eq(academySessions.id, r.sessionId));
-    return s?.status === 'scheduled';
+    // Session d'abord (verrou partagé), puis inscription : une annulation de session simultanée attend, ou est déjà visible
+    const [r0] = await tx.select({ sessionId: academyRegistrations.sessionId }).from(academyRegistrations).where(eq(academyRegistrations.id, registrationId));
+    const s = r0?.sessionId ? (await tx.select({ status: academySessions.status }).from(academySessions).where(eq(academySessions.id, r0.sessionId)).for('share'))[0] : null;
+    const [r] = await tx.select({ status: academyRegistrations.status }).from(academyRegistrations).where(eq(academyRegistrations.id, registrationId)).for('update');
+    return r?.status === 'pending_payment' && (!r0?.sessionId || s?.status === 'scheduled');
   },
   async onPaid(tx, registrationId) {
     const [r] = await tx.select().from(academyRegistrations).where(eq(academyRegistrations.id, registrationId)).for('update');

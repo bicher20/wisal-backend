@@ -956,6 +956,10 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   500 ms : un Redis en panne ou figé laisse passer la demande, le contrôle en base reste actif.
 - **Academy, verrous (A15-8)** : nouveau paiement, changement de statut et annulation de session suivent l'ordre ci-dessus ; une
   inscription payée pendant l'annulation de la session reste « payée » et part en remboursement à examiner.
+- **Academy, session annulée** : tout est écrit en une transaction (session, places, alerte de remboursement, notifications,
+  e-mails au journal des envois). Un arrêt juste après ne perd rien : `payments-expire` remet en file les e-mails jamais
+  partis au bout de 10 minutes, sans doublon (identifiant du journal = identifiant de la tâche). Une seule alerte
+  d'annulation par paiement.
 - **Academy, remboursement (A03-12)** : la place rendue va au premier de la liste d'attente, qui est prévenu ; le participant
   remboursé l'est aussi.
 - **Academy, messages (A03-8)** : le participant est prévenu quand l'organisateur confirme ou annule, l'organisateur quand le
