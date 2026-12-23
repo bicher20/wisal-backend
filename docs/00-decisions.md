@@ -954,6 +954,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   suspendu, n'envoie plus d'e-mail.
 - **Cession et contact direct** : le téléphone du cédant n'est jamais communiqué, même si le contact direct est le réglage par
   défaut ou avait été activé ; l'admin ne peut plus l'activer sur une cession (409 `ANONYMOUS_LISTING`).
+- **Adresse d'une cession** : recalculée quand le cédant change le titre ou la ville (un nom de cabinet corrigé n'y reste plus) ;
+  l'ancienne adresse répond « introuvable », sans redirection, pour ne pas révéler l'ancien titre.
 
 ## Liens et ressources du projet
 

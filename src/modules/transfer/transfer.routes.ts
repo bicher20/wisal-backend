@@ -121,7 +121,7 @@ transferRouter.post('/my-listings', requireAuth, validate({ body: createTransfer
 transferRouter.patch('/my-listings/:id', requireAuth, validate({ params: idParams, body: updateTransferSchema }), async (req, res) => {
   const l = await loadEditable(String(req.params.id), req.auth!.userId);
   const u = await listingsSvc.updateListing(db, l, req.body, req.auth!.userId);
-  res.json({ id: u.id, status: u.status });
+  res.json({ id: u.id, slug: u.slug, status: u.status });
 });
 
 transferRouter.post('/my-listings/:id/photos', requireAuth, validate({ params: idParams }), photoUpload.array('photos', 10), async (req, res) => {

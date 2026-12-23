@@ -123,3 +123,22 @@ describe('annonce expirée puis modifiée (A01-3, A15-7)', () => {
     expect((await updateListing(db, old, NEW, o.id)).status).toBe('pending_review');
   });
 });
+
+describe('adresse d’une cession (A01-9)', () => {
+  it('titre ou ville corrigés : nouvelle adresse sans l’ancien nom, ancienne et nouvelle revalidées ; Immo inchangé', async () => {
+    const o = await account('cedant@example.ma');
+    const l = await makeListing(o.id, { rubric: 'transfer', title: 'Cabinet Dr Secret à céder', slug: 'cabinet-dr-secret-a-ceder-abc234' });
+    const res = await o.send('patch', `/api/transfer/my-listings/${l.id}`, { title: 'Cabinet d’omnipratique à céder' });
+    expect(res.status).toBe(200);
+    const u = await reload(l.id);
+    expect(u.slug).toMatch(/^cabinet-domnipratique-a-ceder-casablanca-[a-z2-9]{6}$/);
+    expect(res.body.slug).toBe(u.slug);
+    expect(requested()).toEqual(expect.arrayContaining([`transfer-listing-${l.slug}`, `transfer-listing-${u.slug}`]));
+    // Sans changement de titre ni de ville : même adresse
+    await o.send('patch', `/api/transfer/my-listings/${l.id}`, { title: u.title, details: { chairs: 4 } }).expect(200);
+    expect((await reload(l.id)).slug).toBe(u.slug);
+    const immo = await makeListing(o.id);
+    await o.send('patch', `/api/immo/my-listings/${immo.id}`, { title: 'Un autre titre pour ce local' }).expect(200);
+    expect((await reload(immo.id)).slug).toBe(immo.slug);
+  });
+});

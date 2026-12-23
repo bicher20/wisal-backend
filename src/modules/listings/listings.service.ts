@@ -168,9 +168,13 @@ export async function updateListing(db: Db, listing: Listing, patch: Partial<Lis
     if (l.status === 'archived') throw AppError.conflict('ARCHIVED', 'Annonce archivée.');
     const merged = { ...rest, ...location, ...(patch.details ? { details: { ...(l.details as object), ...patch.details } } : {}) };
     const backToReview = await needsReview(tx, l);
+    // Cession anonyme : l'adresse suit le titre et la ville, sinon un nom de cabinet corrigé y resterait lisible
+    const title = patch.title ?? l.title;
+    const city = patch.city ?? l.city;
+    const slug = l.rubric === 'transfer' && (title !== l.title || city !== l.city) ? { slug: uniqueSlug(`${title} ${city}`) } : {};
     const [u] = await tx
       .update(listings)
-      .set({ ...merged, updatedAt: new Date(), ...(backToReview ? { status: 'pending_review' as const } : {}) })
+      .set({ ...merged, ...slug, updatedAt: new Date(), ...(backToReview ? { status: 'pending_review' as const } : {}) })
       .where(eq(listings.id, l.id))
       .returning();
     await audit(tx, { actorId, action: 'listing.updated', targetType: 'listing', targetId: l.id, meta: { backToReview } });
