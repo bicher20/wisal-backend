@@ -46,7 +46,8 @@ trop petites pour être représentatives : les gains réels sont mesurés sur un
    d'exécution de code sur des PDF piégés et une licence AGPL ; qpdf ne réinterprète pas le contenu. Photos JPEG internes
    au-delà de 2 500 px réduites (≈ 210 ppp sur A4 : texte net), flux recompressés, objets inutilisés retirés, linéarisation.
    **PDF signé ou chiffré jamais modifié** (une signature électronique serait invalidée). Contrôles : `qpdf --check`, même
-   nombre de pages ; échec ou gain < 2 % → original gardé tel quel.
+   nombre de pages ; échec ou gain < 2 % → original gardé tel quel. Depuis le 23/12/2026 : processus séparés de l'API, un
+   PDF à la fois, coupés au-delà de 300 Mo de mémoire réelle ou de 60 s (original gardé).
 4. **CV : 5 Mo** (au lieu de 25) avec un message qui donne la solution (« Exportez-le en PDF… réduisez la photo »). Le site
    affiche et vérifie la même limite que l'API (`GET /api/uploads/limits`, réglable dans l'admin).
 5. **Dédoublonnage SHA-256** du fichier envoyé (même CV renvoyé pour plusieurs candidatures, même pièce déposée deux

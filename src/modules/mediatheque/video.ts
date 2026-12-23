@@ -6,6 +6,8 @@ import { promisify } from 'node:util';
 import { fileTypeFromBuffer } from 'file-type';
 import sharp from 'sharp';
 import { AppError } from '../../shared/utils/AppError.js';
+import { fileVideos } from '../../shared/utils/file-attente.js';
+import { logger } from '../../shared/utils/logger.js';
 import { fmt } from '../../shared/utils/message.js';
 
 const run = promisify(execFile);
@@ -38,6 +40,19 @@ export const VIDEO_ENCODE_ARGS = [
   '-c:a', 'aac', '-b:a', '96k', '-ac', '2',
   '-movflags', '+faststart',
 ];
+/** Deux fils au plus, en lecture comme en écriture (A11-10) : ffmpeg prenait 670 Mo avec un fil par cœur. */
+const FILS = ['-threads', '2'];
+
+/**
+ * Panne du serveur (outil absent, disque plein, processus coupé ou trop long) : 503 et journal, sans accuser le fichier.
+ * Null : ffmpeg a refusé le fichier lui-même.
+ */
+function panneServeur(err: unknown): AppError | null {
+  const e = err as { code?: unknown; killed?: boolean; signal?: string | null; stderr?: unknown };
+  const panne = e.code === 'ENOENT' || e.code === 'ENOSPC' || e.code === 'EACCES' || e.killed || e.signal || /No space left on device|Cannot allocate memory/i.test(String(e.stderr ?? ''));
+  logger[panne ? 'error' : 'warn']({ err }, panne ? 'Vidéo : conversion impossible sur ce serveur' : 'Vidéo refusée par ffmpeg');
+  return panne ? new AppError(503, 'VIDEO_UNAVAILABLE', 'La conversion des vidéos est momentanément indisponible. Réessayez plus tard ; si cela continue, prévenez l’équipe technique.') : null;
+}
 
 export type ProcessedVideo = { mp4: Buffer; poster: Buffer; width: number; height: number; durationS: number };
 
@@ -53,30 +68,36 @@ export async function processVideo(buffer: Buffer, maxInputBytes: number = VIDEO
   if (buffer.length > max) throw AppError.badRequest('FILE_TOO_LARGE', fmt('Vidéo trop lourde ({max} Mo maximum avant compression).', { max: Math.round(max / 1024 / 1024) }));
   const type = await fileTypeFromBuffer(buffer);
   if (!type || !ALLOWED.has(type.mime)) throw AppError.badRequest('UNSUPPORTED_FILE', 'Format non accepté : MP4, MOV ou WebM uniquement.');
+  return fileVideos.executer(() => convertir(buffer, type));
+}
+
+async function convertir(buffer: Buffer, type: { mime: string; ext: string }): Promise<ProcessedVideo> {
   const dir = await mkdtemp(path.join(tmpdir(), 'wisal-video-'));
   try {
     const input = path.join(dir, `source.${type.ext}`);
     const output = path.join(dir, 'video.mp4');
     const frame = path.join(dir, 'poster.png');
-    await writeFile(input, buffer);
+    await writeFile(input, buffer).catch((err: unknown) => {
+      throw panneServeur(err) ?? err;
+    });
     let durationS: number;
     try {
       const probe = await run(FFPROBE, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', ...inputArgs(type.mime, input).filter((x) => x !== '-i')], { timeout: 20_000 });
       durationS = Number.parseFloat(probe.stdout.trim());
-    } catch {
-      throw AppError.badRequest('INVALID_VIDEO', 'Vidéo illisible ou corrompue.');
+    } catch (err) {
+      throw panneServeur(err) ?? AppError.badRequest('INVALID_VIDEO', 'Vidéo illisible ou corrompue.');
     }
     if (!Number.isFinite(durationS) || durationS <= 0) throw AppError.badRequest('INVALID_VIDEO', 'Vidéo illisible ou corrompue.');
     if (durationS > VIDEO_LIMITS.maxSeconds + 0.5) throw AppError.badRequest('VIDEO_TOO_LONG', fmt('Vidéo trop longue ({max} secondes maximum) : raccourcissez-la avant l’envoi.', { max: VIDEO_LIMITS.maxSeconds }));
     try {
       await run(
         FFMPEG,
-        ['-v', 'error', '-y', ...inputArgs(type.mime, input), ...VIDEO_ENCODE_ARGS, output],
+        ['-v', 'error', '-y', '-filter_threads', '2', ...FILS, ...inputArgs(type.mime, input), ...VIDEO_ENCODE_ARGS, ...FILS, output],
         { timeout: 180_000 },
       );
-      await run(FFMPEG, ['-v', 'error', '-y', '-ss', durationS > 1 ? '0.5' : '0', ...inputArgs('video/mp4', output), '-frames:v', '1', frame], { timeout: 30_000 });
-    } catch {
-      throw AppError.badRequest('INVALID_VIDEO', 'La vidéo n’a pas pu être convertie. Essayez un fichier MP4.');
+      await run(FFMPEG, ['-v', 'error', '-y', '-ss', durationS > 1 ? '0.5' : '0', ...FILS, ...inputArgs('video/mp4', output), '-frames:v', '1', frame], { timeout: 30_000 });
+    } catch (err) {
+      throw panneServeur(err) ?? AppError.badRequest('INVALID_VIDEO', 'La vidéo n’a pas pu être convertie. Essayez un fichier MP4.');
     }
     const mp4 = await readFile(output);
     if (mp4.length > VIDEO_LIMITS.maxOutputBytes) throw AppError.badRequest('FILE_TOO_LARGE', 'Vidéo encore trop lourde après compression (20 Mo maximum) : raccourcissez-la.');
