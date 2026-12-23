@@ -24,6 +24,8 @@ export class FileIndisponible extends Error {
   }
 }
 
+class DelaiDepasse extends Error {}
+
 let connexion: Redis | undefined;
 let coupeJusqua = 0;
 let dernierJournal = 0;
@@ -67,7 +69,21 @@ async function pret(delaiMs: number): Promise<void> {
   });
 }
 
-/** Exécute une action de file dans un délai borné ; lève `FileIndisponible` si Redis ne répond pas. */
+/** Redis répond, mais refuse tout travail (démarrage, mémoire pleine, lecture seule…). */
+const REFUS_GENERAL = /^(LOADING|MASTERDOWN|CLUSTERDOWN|READONLY|OOM|MISCONF|BUSY|NOAUTH|WRONGPASS)\b/;
+const PANNE_CONNEXION = /Command timed out|Connection is closed|Stream isn't writeable|max retries per request|ECONN|EPIPE|ETIMEDOUT|ENOTFOUND|EAI_AGAIN/i;
+
+/** Vraie indisponibilité de Redis, à distinguer d'une erreur propre à la tâche (argument, identifiant, type de clé). */
+function redisEnPanne(err: unknown): boolean {
+  if (connexion?.status !== 'ready') return true;
+  const e = err as { message?: string; code?: string };
+  return err instanceof DelaiDepasse || REFUS_GENERAL.test(e?.message ?? '') || PANNE_CONNEXION.test(`${e?.code ?? ''} ${e?.message ?? ''}`);
+}
+
+/**
+ * Exécute une action de file dans un délai borné ; lève `FileIndisponible` si Redis ne répond pas. Une erreur propre à
+ * l'action est rendue telle quelle, sans couper les autres mises en file.
+ */
 export async function borner<T>(action: () => Promise<T>, delaiMs = DELAI_FILE_MS): Promise<T> {
   if (Date.now() < coupeJusqua) throw new FileIndisponible();
   const fin = Date.now() + delaiMs;
@@ -77,10 +93,11 @@ export async function borner<T>(action: () => Promise<T>, delaiMs = DELAI_FILE_M
     return await Promise.race([
       action(),
       new Promise<never>((_r, reject) => {
-        minuterie = setTimeout(() => reject(new Error(`délai de ${delaiMs} ms dépassé`)), Math.max(1, fin - Date.now()));
+        minuterie = setTimeout(() => reject(new DelaiDepasse(`délai de ${delaiMs} ms dépassé`)), Math.max(1, fin - Date.now()));
       }),
     ]);
   } catch (err) {
+    if (!redisEnPanne(err)) throw err;
     coupeJusqua = Date.now() + COUPURE_MS;
     throw new FileIndisponible(err);
   } finally {
