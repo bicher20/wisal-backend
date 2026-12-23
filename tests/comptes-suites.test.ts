@@ -80,24 +80,25 @@ it('contact d’annonce renvoyé : une notification et un contact comptés ; une
 });
 
 describe('automatisations : les sujets déjà traités ne cachent pas les suivants', () => {
-  it('brouillons abandonnés : 500 déjà relancés, le suivant reçoit son message', async () => {
+  it('brouillons abandonnés : 1200 déjà relancés, le suivant reçoit son message', async () => {
     await registeredAgent();
     const ownerId = await userId('dr.amal@example.ma');
-    const at = new Date(Date.now() - 4 * D);
-    const rows = await db.insert(listings).values(Array.from({ length: 501 }, (_, i) => annonce(ownerId, `b-${i}`, { status: 'draft', createdAt: at, updatedAt: at }))).returning({ id: listings.id });
-    const traites = [...rows].sort((x, y) => (x.id < y.id ? -1 : 1)).slice(0, 500);
-    await db.insert(automationSends).values(traites.map((r) => ({ ruleKey: 'draft_abandoned', subjectKey: `brouillon:${r.id}`, status: 'sent' as const })));
+    const brouillon = (i: number, jours: number) => annonce(ownerId, `b-${i}`, { status: 'draft', createdAt: new Date(Date.now() - jours * D), updatedAt: new Date(Date.now() - jours * D) });
+    const traites = await db.insert(listings).values(Array.from({ length: 1200 }, (_, i) => brouillon(i, 5))).returning({ id: listings.id });
+    await db.insert(automationSends).values(traites.map((r) => ({ ruleKey: 'draft_abandoned', subjectKey: `brouillon:${r.id}`, status: 'sent' as const, meta: { listingId: r.id } })));
+    await db.insert(listings).values(brouillon(1200, 4));
     expect(await runRule(db, 'draft_abandoned')).toMatchObject({ sent: 1 });
     expect(await runRule(db, 'draft_abandoned')).toMatchObject({ sent: 0 });
   });
 
-  it('profils incomplets : 500 profils complets ne cachent pas l’incomplet', async () => {
+  it('profils incomplets : 1200 profils complets ne cachent pas l’incomplet', async () => {
     await registeredAgent();
     const [modele] = await db.select().from(users);
     const at = new Date(Date.now() - 20 * D);
-    const rows = await db.insert(users).values(Array.from({ length: 501 }, (_, i) => ({ email: `c${i}@example.ma`, passwordHash: modele!.passwordHash, firstName: 'C', lastName: String(i), phone: '+212600000000', accountType: 'candidate' as const, status: 'active' as const, referralCode: `REF${i}`, createdAt: at }))).returning({ id: users.id });
-    const complets = [...rows].sort((x, y) => (x.id < y.id ? -1 : 1)).slice(0, 500);
+    const personne = (i: number) => ({ email: `c${i}@example.ma`, passwordHash: modele!.passwordHash, firstName: 'C', lastName: String(i), phone: '+212600000000', accountType: 'candidate' as const, status: 'active' as const, referralCode: `REF${i}`, createdAt: at });
+    const complets = await db.insert(users).values(Array.from({ length: 1200 }, (_, i) => personne(i))).returning({ id: users.id });
     await db.insert(candidateProfiles).values(complets.map((r) => ({ userId: r.id, headline: 'h', profession: 'dental_assistant', experienceLevel: 'confirmed' as const, yearsExperience: 3, city: 'Rabat', cvDocumentId: r.id, skills: ['x'], summary: 's', isStudent: true })));
+    await db.insert(users).values(personne(1200));
     expect(await runRule(db, 'profile_incomplete')).toMatchObject({ candidates: 1 });
   });
 });

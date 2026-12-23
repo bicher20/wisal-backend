@@ -1223,6 +1223,27 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Attribution** (R8). Les comptes candidats sont verrouillés en partage : une désactivation simultanée attend, puis libère la demande.
 - **Lien signé** (R9). Il reste valable 5 minutes après une suspension, une annulation ou un retrait d'accès : risque accepté, le lien est lié au compte qui l'a demandé.
 
+## Comptes, demandes et textes : suites sans migration — 23/12/2026 (lot B5, étape 3)
+
+- **Droit commercial retiré**. Une personne qui perd son dernier accès commercial (direct ou par un rôle) rend ses demandes ouvertes, comme à la
+  désactivation ; motif `access_removed` dans l'historique. Les changements d'accès et de rôles de l'équipe se font un à la fois.
+- **Contact d'annonce renvoyé**. Un second envoi rattaché à la première demande ne prévient plus l'annonceur et n'augmente plus le compteur de contacts.
+- **Automatisations**. Chaque règle parcourt tous ses sujets par pages, jusqu'à 500 nouveaux envois par passage : les sujets déjà traités ne cachent plus les suivants.
+- **Pages du CMS**. `base` (facultatif) contrôle aussi la restauration d'une version (corps) et l'abandon d'un brouillon (`?version=&draftUpdatedAt=`) :
+  409 `PAGE_CHANGED`. Absent : comme avant.
+- **Compte supprimé** (A11-4, A04-7, règle publiée dans la politique de confidentialité). Effacés avec le compte : pièces déposées dans ses propres dossiers
+  (financement, projet, cession, bon de laboratoire terminé), CV, candidatures. Le recruteur est prévenu, sans nom. Coordonnées saisies sans connexion vidées.
+  Gardés : pièces d'un bon en cours, jusqu'à la fin du bon ; pièces déposées dans le dossier d'un autre (PDF d'un devis, document d'une cession de sa
+  structure). Ces exceptions sont à relire par un juriste.
+- **Fichiers**. Effacés après la validation de la suppression. Leur liste est écrite dans la même transaction (`account.files_pending`) : un échec est repris chaque
+  nuit avec la purge de la corbeille (`resumeErasures`), jusqu'à `account.files_erased`. Ce passage reprend aussi les comptes supprimés avant cette règle.
+- **Export du compte**. Ajout des bons de laboratoire et messages, projets et devis, liste des documents, échanges avec l'équipe, commandes et devis Fournitures.
+- **Avant la migration de durcissement** (A08-6). `scripts/controle-durcissement.ts` compte, en lecture seule, les lignes que chaque contrainte refuserait. Un code
+  promo refusé par la base donne le message de la règle concernée, plus toujours celui du plafond d'utilisations.
+- **Cession archivée** (A19, E7). `reopenable` est faux tant que la cession est retirée : l'API refusait déjà la réouverture (`LISTING_ARCHIVED`).
+- **Textes du site** (lot F2). Ses clés sont modifiables dans l'admin. Règles du site ajoutées le 23/12/2026 : voir `docs/decisions-front.md` du site
+  (carte hébergée, page déplacée, dossier de cession suspendu ou fermé, remboursement en cours, coordonnées des inscrits, version de l'image).
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.

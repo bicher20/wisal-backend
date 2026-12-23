@@ -47,6 +47,8 @@ export const NOTIFICATION_DEFS: ContentDef[] = [
   text('notif.lab_bon_annule.titre', G, 'Laboratoires : bon annulé par le praticien (texte = motif) — titre', '{reference} annulé par le praticien', { max: 200, vars: ['reference'] }),
   text('notif.lab_bon_message.titre', G, 'Laboratoires : nouveau message sur un bon (texte = début du message) — titre', 'Nouveau message sur {reference}', { max: 200, vars: ['reference'] }),
   text('notif.emploi_candidature.titre', G, 'Emploi : nouvelle candidature (au recruteur, texte = titre de l’offre) — titre', 'Nouvelle candidature', { max: 200 }),
+  text('notif.emploi_candidature_effacee.titre', G, 'Emploi : candidat dont le compte est supprimé (au recruteur) — titre', 'Candidature effacée', { max: 200 }),
+  text('notif.emploi_candidature_effacee.texte', G, 'Emploi : candidat dont le compte est supprimé (au recruteur) — texte', 'Une personne candidate à « {offre} » a supprimé son compte : sa candidature et son CV sont effacés.', { max: 500, multiline: true, vars: ['offre'] }),
   text('notif.emploi_statut.titre', G, 'Emploi : statut de candidature (au candidat, texte = titre de l’offre) — titre', 'Candidature : {statut}', { max: 200, vars: ['statut'] }),
   text('notif.emploi_profil_consulte.titre', G, 'Emploi : profil consulté par un recruteur — titre', 'Un recruteur a consulté votre profil', { max: 200 }),
   text('notif.projet_devis.titre', G, 'Aménagement et travaux : nouveau devis reçu (texte = rubrique et référence) — titre', 'Nouveau devis reçu', { max: 200 }),

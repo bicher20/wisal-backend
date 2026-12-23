@@ -43,6 +43,7 @@ import { uniqueSlug } from '../../shared/utils/slug.js';
 import { resolveUserTags, setContentTags, tagsOfOne } from '../tags/tags.service.js';
 import { imageFileKeys } from '../uploads/images.js';
 import { assertNoAttendees } from '../academy/academy.service.js';
+import { resumeErasures } from '../account/account.erasure.js';
 import { auditChange } from './admin-content.audit.js';
 import { MORE_TRASH_TYPES } from './admin-content.trash-types.js';
 import { closeAllAccess } from '../transfer/transfer.access.js';
@@ -164,7 +165,8 @@ export async function purgeExpiredTrash(db: Db, now = new Date()) {
       kept++; // ex. paiement rattaché : reste dans la corbeille, visible par l'équipe
     }
   }
-  return { purged, kept };
+  // Comptes supprimés : fichiers non effacés et bons de laboratoire terminés depuis (A11-4)
+  return { purged, kept, erasures: await resumeErasures(db) };
 }
 
 // ======================================================================= Historique
