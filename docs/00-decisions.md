@@ -1193,6 +1193,9 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   liste de modération porte `photos`.
 - **Bons de laboratoire** (A04-6, A04-4). Messages et pièces : praticien et laboratoire seulement, l'équipe lit le bon. Un laboratoire sans compte actif ne
   reçoit plus de bon (409 `LAB_UNAVAILABLE`).
+- **Compte supprimé** (décision du 23/12/2026). Ses annonces de structure passent au responsable de la structure et restent en ligne, comme lors d'un
+  retrait ; il quitte la liste des membres. S'il était seul, les fiches laboratoire et professionnelle de sa structure quittent les
+  annuaires (A04-4). Ses cessions sont archivées et leurs dossiers fermés (`closeAllAccess`).
 
 ## Liens et ressources du projet
 
