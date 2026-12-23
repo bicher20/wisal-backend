@@ -159,7 +159,8 @@ describe('connexion et sessions', () => {
     const r1 = await ag.post('/api/auth/refresh');
     expect(r1.status).toBe(200);
 
-    // Un attaquant rejoue l'ancien jeton : toute la famille est révoquée
+    // Un attaquant rejoue l'ancien jeton, passé le délai de grâce de 30 s : toute la famille est révoquée
+    await db.execute(sql`update sessions set revoked_at = now() - interval '31 seconds' where replaced_by_id is not null`);
     const replay = await request(app)
       .post('/api/auth/refresh')
       .set('Cookie', [`wisal_rt=${oldRt}`, `wisal_csrf=${ag.csrf}`])

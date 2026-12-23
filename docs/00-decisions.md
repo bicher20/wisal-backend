@@ -924,6 +924,15 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   est abaissé puis la reprise lancée, remettre `variants` à null pour les photos concernées et relancer
   `images-variantes.ts`.
 
+## 23/12/2026 — Comptes, accès, demandes et rubriques : corrections avant production (lot B5)
+
+- **Réponse de renouvellement perdue** (S-1). Le jeton de renouvellement tout juste remplacé reste accepté **30 secondes**, par le
+  même navigateur, tant que son remplaçant n'a pas servi à un renouvellement : l'API rend la même session et le **même**
+  jeton, sans en créer un deuxième. Pour cela, le nouveau jeton est déduit de l'ancien, de l'identifiant de session et de
+  `JWT_SECRET` (HMAC-SHA-256) ; rien de plus n'est conservé en base. Au-delà, ou si le remplaçant a servi : vol probable,
+  toute la connexion est révoquée, comme avant. Trace `auth.refresh_replayed`. Se déconnecter, ou fermer une session de la
+  liste, révoque la connexion entière (session en cours et remplaçantes) : aucun délai de grâce après une révocation.
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.

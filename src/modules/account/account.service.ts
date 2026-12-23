@@ -23,7 +23,7 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
 import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
 import { hashPassword, verifyPassword } from '../auth/password.js';
-import { revokeAllSessions } from '../auth/session.service.js';
+import { revokeAllSessions, revokeFamily } from '../auth/session.service.js';
 import { forgetDevices } from '../auth/devices.service.js';
 import { getBalance } from '../credits/credits.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
@@ -58,8 +58,10 @@ export async function listSessions(db: Db, userId: string, currentId: string) {
 }
 
 export async function revokeOwnSession(db: Db, userId: string, sessionId: string) {
-  const [s] = await db.update(sessions).set({ revokedAt: new Date() }).where(and(eq(sessions.id, sessionId), eq(sessions.userId, userId))).returning({ id: sessions.id });
+  const [s] = await db.select({ familyId: sessions.familyId }).from(sessions).where(and(eq(sessions.id, sessionId), eq(sessions.userId, userId)));
   if (!s) throw AppError.notFound('Session introuvable.');
+  // Renouvelée depuis l'affichage de la liste : c'est la connexion entière qui est fermée
+  await revokeFamily(db, s.familyId);
 }
 
 // ------------------------------------------------------------------ Organisations (plusieurs cabinets par compte, membres)

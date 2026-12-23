@@ -1,0 +1,160 @@
+import { eq, isNull, sql } from 'drizzle-orm';
+import request from 'supertest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { db } from '../src/db/client.js';
+import { auditLogs, sessions, users } from '../src/db/schema.js';
+import { ACCESS_TTL_SEC, REFRESH_TTL_SEC } from '../src/modules/auth/cookies.js';
+import { agent, app, login, registeredAgent, resetDb } from './helpers.js';
+
+/** Renouvellement de la session : réponse perdue (S-1), jeton d'accès expiré sur une route ouverte à tous (S-2). */
+beforeEach(resetDb);
+
+const EMAIL = 'dr.amal@example.ma';
+const setCookie = (res: request.Response, name: string) => ([] as string[]).concat(res.headers['set-cookie'] ?? []).find((c) => c.startsWith(`${name}=`));
+const value = (res: request.Response, name: string) => setCookie(res, name)?.split(';')[0]?.split('=').slice(1).join('=');
+const cleared = (res: request.Response, name: string) => /Expires=Thu, 01 Jan 1970/.test(setCookie(res, name) ?? '');
+const active = () => db.select().from(sessions).where(isNull(sessions.revokedAt));
+
+/** Session connectée, jetons gardés à la main : le « navigateur » choisit lequel il présente. */
+async function connected() {
+  await registeredAgent();
+  await db.delete(sessions);
+  const ag = await agent();
+  const res = await login(ag, EMAIL, 'MotDePasse2026');
+  const send = (method: 'get' | 'post', url: string, cookies: Record<string, string>, ua?: string) => {
+    const r = request(app)[method](url).set('Cookie', [...Object.entries(cookies).map(([k, v]) => `${k}=${v}`), `wisal_csrf=${ag.csrf}`]).set('X-CSRF-Token', ag.csrf);
+    return ua ? r.set('User-Agent', ua) : r;
+  };
+  const refresh = (rt: string, ua?: string) => send('post', '/api/auth/refresh', { wisal_rt: rt }, ua);
+  return { at: value(res, 'wisal_at')!, rt: value(res, 'wisal_rt')!, send, refresh };
+}
+
+describe('réponse de renouvellement perdue (S-1)', () => {
+  it('le jeton tout juste remplacé rend la même session, sans en ouvrir une deuxième', async () => {
+    const { rt, send, refresh } = await connected();
+    const lost = await refresh(rt).expect(200);
+    const again = await refresh(rt);
+    expect(again.status).toBe(200);
+    // Même jeton de remplacement : peu importe laquelle des deux réponses arrive en dernier
+    expect(value(again, 'wisal_rt')).toBe(value(lost, 'wisal_rt'));
+    expect(await active()).toHaveLength(1);
+    await send('get', '/api/auth/me', { wisal_at: value(again, 'wisal_at')! }).expect(200);
+    await refresh(value(again, 'wisal_rt')!).expect(200);
+    expect(await active()).toHaveLength(1);
+  });
+
+  it('deux renouvellements simultanés du même jeton : une seule session valide', async () => {
+    const { rt, refresh } = await connected();
+    const [a, b] = await Promise.all([refresh(rt), refresh(rt)]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    expect(value(a, 'wisal_rt')).toBe(value(b, 'wisal_rt'));
+    expect(await active()).toHaveLength(1);
+  });
+
+  it('après 30 s, ou si le remplaçant a déjà servi, le rejeu reste un vol : tout est révoqué', async () => {
+    const { rt, refresh } = await connected();
+    await refresh(rt).expect(200);
+    await db.execute(sql`update sessions set revoked_at = now() - interval '31 seconds' where replaced_by_id is not null`);
+    await refresh(rt).expect(401);
+    expect(await active()).toHaveLength(0);
+
+    const second = await connected2();
+    const r1 = await refresh(second).expect(200);
+    await refresh(value(r1, 'wisal_rt')!).expect(200);
+    await refresh(second).expect(401);
+    expect(await active()).toHaveLength(0);
+    expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'auth.refresh_reuse_detected'))).toHaveLength(2);
+  });
+
+  it('un autre navigateur ne profite pas du délai', async () => {
+    const { rt, refresh } = await connected();
+    await refresh(rt).expect(200);
+    await refresh(rt, 'Autre navigateur').expect(401);
+    expect(await active()).toHaveLength(0);
+  });
+
+  it('la déconnexion et la désactivation du compte coupent aussi le délai', async () => {
+    const { rt, send, refresh } = await connected();
+    await refresh(rt).expect(200);
+    // Déconnexion avec l'ancien jeton : le remplaçant, jamais reçu, est révoqué aussi
+    await send('post', '/api/auth/logout', { wisal_rt: rt }).expect(204);
+    expect(await active()).toHaveLength(0);
+    await refresh(rt).expect(401);
+
+    const other = await connected2();
+    await refresh(other).expect(200);
+    await db.update(users).set({ status: 'disabled' });
+    await refresh(other).expect(401);
+  });
+
+  it('fermer une session de la liste, renouvelée entre-temps, la ferme vraiment', async () => {
+    const { rt, refresh } = await connected();
+    const [shown] = await active();
+    const r1 = await refresh(rt).expect(200);
+    const ag = await agent();
+    await login(ag, EMAIL, 'MotDePasse2026');
+    await ag.a.delete(`/api/account/sessions/${shown!.id}`).set('X-CSRF-Token', ag.csrf).expect(204);
+    await refresh(value(r1, 'wisal_rt')!).expect(401);
+    await refresh(rt).expect(401);
+  });
+});
+
+/** Nouvelle connexion du même compte : son jeton de renouvellement. */
+async function connected2() {
+  const ag = await agent();
+  return value(await login(ag, EMAIL, 'MotDePasse2026'), 'wisal_rt')!;
+}
+
+describe('jeton d’accès expiré sur une route ouverte à tous (S-2)', () => {
+  const maxAge = (res: request.Response, name: string) => Number(/Max-Age=(\d+)/.exec(setCookie(res, name) ?? '')?.[1]);
+
+  it('le cookie d’accès dure autant que celui de renouvellement', async () => {
+    const { rt, refresh } = await connected();
+    const res = await refresh(rt).expect(200);
+    expect(maxAge(res, 'wisal_at')).toBe(REFRESH_TTL_SEC);
+    expect(maxAge(res, 'wisal_rt')).toBe(REFRESH_TTL_SEC);
+  });
+
+  it('expiré : 401 TOKEN_EXPIRED ; absent, illisible ou session révoquée : visiteur', async () => {
+    const { at, send } = await connected();
+    const cart = (cookies: Record<string, string>) => send('get', '/api/supply/cart', cookies);
+    expect((await cart({ wisal_at: at })).status).toBe(200);
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + (ACCESS_TTL_SEC + 5) * 1000 });
+    try {
+      const res = await cart({ wisal_at: at });
+      expect(res.status).toBe(401);
+      expect(res.body.code).toBe('TOKEN_EXPIRED');
+      // Signature fausse : jamais « expiré »
+      expect((await cart({ wisal_at: `${at.slice(0, -4)}AAAA` })).status).toBe(200);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect((await cart({})).status).toBe(200);
+    expect((await cart({ wisal_at: 'illisible' })).status).toBe(200);
+    await db.update(sessions).set({ revokedAt: new Date() });
+    expect((await cart({ wisal_at: at })).status).toBe(200);
+  });
+
+  it('renouvellement refusé : cookies effacés, même sans jeton de renouvellement', async () => {
+    const { at, send, refresh } = await connected();
+    for (const res of [await refresh('jeton-inconnu'), await send('post', '/api/auth/refresh', { wisal_at: at })]) {
+      expect(res.status).toBe(401);
+      expect(cleared(res, 'wisal_at')).toBe(true);
+      expect(cleared(res, 'wisal_rt')).toBe(true);
+    }
+  });
+
+  it('panne pendant le renouvellement : les cookies restent', async () => {
+    const { rt, refresh } = await connected();
+    const down = vi.spyOn(db, 'transaction').mockRejectedValueOnce(new Error('base indisponible'));
+    try {
+      const res = await refresh(rt);
+      expect(res.status).toBe(500);
+      expect(setCookie(res, 'wisal_at')).toBeUndefined();
+      expect(setCookie(res, 'wisal_rt')).toBeUndefined();
+    } finally {
+      down.mockRestore();
+    }
+    await refresh(rt).expect(200);
+  });
+});
