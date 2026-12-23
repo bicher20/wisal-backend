@@ -7,7 +7,7 @@ import { sendMail } from '../../shared/email/mailer.js';
 import { guestLeadAckEmail, leadAckEmail, leadAlertEmail, leadEscalationEmail, leadRecontactEmail } from './leads.emails.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { addBusinessMinutes } from '../../shared/utils/businessHours.js';
-import { notifyTeam } from '../team-notifications/team-notifications.service.js';
+import { mailTeam, notifyTeam, recordTeamEvent } from '../team-notifications/team-notifications.service.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
 import { check, enqueueTuples, PLATFORM, userRef } from '../authz/authz.service.js';
@@ -728,16 +728,27 @@ export async function checkSla(db: Db, leadId: string): Promise<boolean> {
     if (lead.assigneeId) {
       await notify(tx, { userId: lead.assigneeId, type: 'lead.sla', ...(await notifText(tx, 'lead_delai', { reference: lead.reference })), link: `/crm/leads/${lead.id}` });
     }
-    return lead;
+    // Alerte interne et marquage ensemble : jamais de demande « escaladée » que l'équipe n'a pas vue (A06-16)
+    const alert = await recordTeamEvent(tx, 'overdue_callback', {
+      ...(await teamText(tx, 'equipe.lead_delai', { reference: lead.reference, rubrique: RUBRIC_LABELS[lead.rubric] })),
+      link: `/crm/leads/${lead.id}`,
+      payload: { leadId: lead.id, reference: lead.reference, rubric: lead.rubric },
+    });
+    return { lead, alert };
   });
   if (!escalated) return false;
-  await notifyTeam(db, 'overdue_callback', {
-    ...(await teamText(db, 'equipe.lead_delai', { reference: escalated.reference, rubrique: RUBRIC_LABELS[escalated.rubric] })),
-    link: `/crm/leads/${escalated.id}`,
-    payload: { leadId: escalated.id, reference: escalated.reference, rubric: escalated.rubric },
-    email: { ...(await leadEscalationEmail(db, { reference: escalated.reference, leadId: escalated.id, rubric: escalated.rubric })), tag: 'lead_sla' },
-  });
-  return true;
+  const { lead, alert } = escalated;
+  // L'alerte est au centre de notifications ; la tâche ne reviendra pas pour l'e-mail, l'essai est donc répété ici (A09-7)
+  for (let essai = 1; ; essai++) {
+    try {
+      await mailTeam(db, 'overdue_callback', alert, { email: { ...(await leadEscalationEmail(db, { reference: lead.reference, leadId: lead.id, rubric: lead.rubric })), tag: 'lead_sla' } });
+      return true;
+    } catch (err) {
+      if (essai >= 3) throw err;
+      logger.warn({ err, leadId: lead.id, essai }, 'Alerte de délai dépassé : nouvel essai');
+      await new Promise((r) => setTimeout(r, essai * 1000));
+    }
+  }
 }
 
 /** Étape où revient un lead relancé : « Contacté », ou à défaut la première étape ouverte active. */

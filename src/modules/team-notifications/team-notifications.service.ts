@@ -104,16 +104,29 @@ export type TeamEvent = {
  * l'email part seulement si la catégorie est activée et a au moins un destinataire configuré.
  */
 export async function notifyTeam(db: Db, category: TeamCategory, event: TeamEvent) {
-  const config = (await getTeamConfig(db))[category];
+  return mailTeam(db, category, await recordTeamEvent(db, category, event), event);
+}
+
+type Recorded = { notificationId: string; outcome: 'sent' | 'skipped_disabled' | 'skipped_no_recipients'; recipients: string[] };
+
+/** Première moitié de `notifyTeam` : l'événement au centre de notifications, à écrire dans la transaction du fait signalé. */
+export async function recordTeamEvent(tx: DbOrTx, category: TeamCategory, event: Omit<TeamEvent, 'email' | 'extraRecipients'>): Promise<Recorded> {
+  const config = (await getTeamConfig(tx))[category];
   const outcome = !config.enabled ? 'skipped_disabled' : config.recipients.length === 0 ? 'skipped_no_recipients' : 'sent';
-  const [n] = await db
+  const [n] = await tx
     .insert(staffNotifications)
     .values({ category, title: event.title, summary: event.summary ?? null, link: event.link ?? null, payload: event.payload ?? {}, emailOutcome: outcome })
     .returning({ id: staffNotifications.id });
-  if (outcome !== 'sent') return { notificationId: n!.id, outcome, emails: 0 };
-  const recipients = [...new Set([...config.recipients, ...(event.extraRecipients ?? []).map((e) => e.toLowerCase())])];
+  return { notificationId: n!.id, outcome, recipients: outcome === 'sent' ? config.recipients : [] };
+}
+
+/** Seconde moitié : les e-mails, après validation. */
+export async function mailTeam(db: Db, category: TeamCategory, r: Recorded, event: Pick<TeamEvent, 'email' | 'extraRecipients'>) {
+  const { notificationId, outcome } = r;
+  if (outcome !== 'sent') return { notificationId, outcome, emails: 0 };
+  const recipients = [...new Set([...r.recipients, ...(event.extraRecipients ?? []).map((e) => e.toLowerCase())])];
   for (const to of recipients) await sendLogged(db, category, { to, ...event.email });
-  return { notificationId: n!.id, outcome, emails: recipients.length };
+  return { notificationId, outcome, emails: recipients.length };
 }
 
 /** Email de test d'une catégorie, envoyé à ses destinataires configurés. */

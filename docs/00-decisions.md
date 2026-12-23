@@ -1182,6 +1182,7 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Étapes du CRM** (A10-1). Une étape système (409 `STAGE_REQUIRED`) ou qui contient des demandes ouvertes (409 `STAGE_IN_USE`) ne se désactive pas ; une
   demande est créée même si « Nouveau » a été masquée avant. « Transmis au partenaire » exige le consentement (A01-14,
   `NO_PARTNER_CONSENT`). `seenStage`, facultatif : 409 `STAGE_CHANGED` si la demande a bougé depuis l'affichage (A10-9).
+- **Rappel en retard** (A06-16). L'alerte du centre de notifications est écrite avec le marquage « escaladée » ; l'e-mail part ensuite, trois essais.
 
 ## Liens et ressources du projet
 
