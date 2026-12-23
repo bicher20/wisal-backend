@@ -87,6 +87,7 @@ export async function withCreditRequestLock<T>(userId: string, fn: () => Promise
     return await fn();
   } finally {
     // Libéré seulement par son détenteur (le délai a pu expirer entre-temps)
+    // rien-en-dur: script Redis (technique, jamais affiché)
     await redis.eval(`if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0`, 1, key, token).catch(() => undefined);
   }
 }
