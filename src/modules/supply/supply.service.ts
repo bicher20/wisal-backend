@@ -36,6 +36,7 @@ import { logger } from '../../shared/utils/logger.js';
 import { createLead } from '../leads/leads.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { cancelPendingPayments, createPayment, hasLivePayment, isCardPaymentAvailable, paidPaymentsFor, registerPayable } from '../payments/payments.service.js';
+import { notifyRefundDue } from '../payments/payments.refunds.js';
 import { sendOrderEmail } from './supply.emails.js';
 import { cityKey, totals, unitPrice, vatBreakdown, type PromoRule, type Tier } from './supply.pricing.js';
 import type { z } from 'zod';
@@ -833,7 +834,11 @@ export async function adminSetStatus(db: Db, code: string, input: { status: Orde
     if (!o) throw AppError.notFound('Commande introuvable.');
     if (!NEXT[o.status].includes(input.status)) throw AppError.conflict('INVALID_TRANSITION', fmt('Passage de « {de} » à « {vers} » impossible.', { de: statusLabel(o.status), vers: statusLabel(input.status) }));
     if (input.status === 'confirmed' && o.paymentMethod === 'cmi' && o.paymentState !== 'paid') throw AppError.conflict('NOT_PAID', 'Cette commande par carte n’est pas encore payée.');
-    if (input.status === 'cancelled') await releaseStock(tx, o);
+    if (o.paymentState === 'refunded' && ['confirmed', 'shipped'].includes(input.status)) throw AppError.conflict('ORDER_REFUNDED', 'Cette commande a été remboursée : annulez-la pour remettre ses articles en stock.');
+    if (input.status === 'cancelled') {
+      await releaseStock(tx, o);
+      await notifyRefundDue(tx, 'supply_order', [o.id], o.code);
+    }
     const patch: Partial<Order> = { status: input.status };
     if (input.trackingNumber) patch.trackingNumber = input.trackingNumber;
     if (input.status === 'cancelled') {

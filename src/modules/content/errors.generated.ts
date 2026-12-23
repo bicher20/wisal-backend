@@ -373,6 +373,7 @@ export const ERROR_MESSAGES: GeneratedError[] = [
   {"key":"erreur.359c4336ca","codes":["PROMO_EXISTS"],"message":"Ce code promo existe déjà.","vars":[],"modules":["supply"]},
   {"key":"erreur.8fce2a87b9","codes":["PROMO_EXHAUSTED"],"message":"Ce code promo n’est plus disponible.","vars":[],"modules":["supply"]},
   {"key":"erreur.0d5c7f62a1","codes":["OUT_OF_STOCK"],"message":"Ce produit est en rupture de stock.","vars":[],"modules":["supply"]},
+  {"key":"erreur.d084880599","codes":["ORDER_REFUNDED"],"message":"Cette commande a été remboursée : annulez-la pour remettre ses articles en stock.","vars":[],"modules":["supply"]},
   {"key":"erreur.83aced738e","codes":["CANNOT_CANCEL"],"message":"Cette commande ne peut plus être annulée en ligne : contactez-nous.","vars":[],"modules":["supply"]},
   {"key":"erreur.a2766dc504","codes":["CANNOT_PAY"],"message":"Cette commande ne peut plus être payée en ligne.","vars":[],"modules":["supply"]},
   {"key":"erreur.b5571a151a","codes":["NOT_PAID"],"message":"Cette commande par carte n’est pas encore payée.","vars":[],"modules":["supply"]},

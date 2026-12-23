@@ -937,6 +937,11 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   délai du dernier paiement est dépassé (`PayableHandler.sweep`) : commande annulée, stock et code promo rendus.
 - **Commande (A02-5, A02-15, A02-16)** : panier verrouillé puis relu (un double envoi donne une seule commande) ; variantes
   réservées et rendues dans l'ordre des identifiants ; code à usage unique et SKU déjà pris : 409 lisible, plus de 500.
+- **Remboursement à examiner (A02-9, partie sans décision de A02-6)** : une commande remboursée ne peut plus être confirmée ni
+  expédiée (`ORDER_REFUNDED`), elle s'annule et rend son stock. Quand un achat payé par carte est annulé, chaque paiement
+  encaissé est signalé au centre de notifications de l'équipe (`notifyRefundDue`), dans la même transaction. Catégorie
+  « file de modération » et pas d'e-mail, faute de catégorie « paiements » (énumération en base, migration à prévoir).
+  **En attente de Marouane** : la règle pour une commande expédiée ou livrée puis remboursée.
 
 ## Liens et ressources du projet
 
