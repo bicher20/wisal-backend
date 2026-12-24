@@ -7,6 +7,11 @@ COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src
 COPY scripts ./scripts
 RUN npm run build && npm prune --omit=dev
+# Commit construit, lu par wisal-doctor (A12-10) : --build-arg WISAL_COMMIT, sinon références Git du contexte.
+# « .gi[t] » : facultatif, la construction continue sans dépôt Git ; package.json garde une source toujours présente.
+COPY package.json .gi[t] ./version/.git/
+ARG WISAL_COMMIT=
+RUN cd version && node ../scripts/version-image.mjs > ../VERSION
 
 # ---- Image d'exécution : légère, utilisateur non root
 FROM node:22-bookworm-slim
@@ -17,6 +22,7 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends tini ffmpeg qpdf && rm -rf /var/lib/apt/lists/*
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
+COPY --from=build /app/VERSION ./VERSION
 COPY package.json ./
 COPY drizzle ./drizzle
 COPY authz ./authz

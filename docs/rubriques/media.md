@@ -39,4 +39,4 @@ Brouillons, contenus programmés et archivés : jamais visibles publiquement (li
 - **Google — données structurées Article** : https://developers.google.com/search/docs/data-types/article (auteur, dates, image recommandés).
 
 ## Contenu de démonstration
-`npm run seed:media` (refusé en production) : 1 guide (« Ouvrir son cabinet dentaire au Maroc ») et 2 articles rédigés pour Wisal, **sans chiffres ni références inventés**, couvertures générées. À remplacer/valider par la rédaction avant la mise en ligne.
+`npm run seed:media` (refusé en production) : 1 guide (« Ouvrir son cabinet dentaire au Maroc ») et 2 articles rédigés pour Wisal, **sans chiffres ni références inventés**, couvertures générées, marqués « exemple » (retirés par « Supprimer les exemples »). À remplacer/valider par la rédaction avant la mise en ligne.

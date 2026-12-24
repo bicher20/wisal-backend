@@ -1,6 +1,7 @@
 /**
  * Articles de démonstration (Actualités) (développement uniquement) : 2 articles et 1 guide rédigés pour Wisal,
- * sans chiffres inventés, avec couvertures générées (aucune image d'un autre site). Refusé en production.
+ * sans chiffres inventés, avec couvertures générées (aucune image d'un autre site). Marqués « exemple » : signalés sur le site et
+ * retirés par « Supprimer les exemples ». Refusé en production.
  *   npm run seed:media
  */
 import { randomBytes } from 'node:crypto';
@@ -154,14 +155,18 @@ if (!author) {
 let created = 0;
 for (const [i, a] of ARTICLES.entries()) {
   const [exists] = await db.select({ id: cmsPages.id }).from(cmsPages).where(and(eq(cmsPages.type, a.type), eq(cmsPages.slug, a.slug)));
-  if (exists) continue;
+  if (exists) {
+    // Contenu chargé avant que la marque n'existe : seulement celui de l'auteur de démonstration, jamais un article de l'équipe
+    await db.update(cmsPages).set({ isExample: true }).where(and(eq(cmsPages.id, exists.id), eq(cmsPages.authorId, author!.id)));
+    continue;
+  }
   const media = await uploadMedia(db, await coverImage(i), author!.id);
   const blocks = a.blocks.map((b) => (b.type === 'rich_text' ? { ...b, html: cleanHtml(b.html as string) } : b));
   const page = await createPage(db, { type: a.type, slug: a.slug, title: a.title, excerpt: a.excerpt, coverKey: media.key, rubric: a.rubric, city: null, blocks, seo: { noindex: false } }, author!.id);
   const [cat] = await db.select({ id: mediaCategories.id }).from(mediaCategories).where(eq(mediaCategories.slug, a.category));
   await setMeta(db, page.id, { categoryId: cat?.id ?? null, tags: a.tags, sources: [], featured: a.featured }, author!.id);
   await setPublication(db, page.id, 'publish', undefined, author!.id);
-  await db.update(cmsPages).set({ publishedAt: new Date(Date.now() - i * 86_400_000) }).where(eq(cmsPages.id, page.id));
+  await db.update(cmsPages).set({ isExample: true, publishedAt: new Date(Date.now() - i * 86_400_000) }).where(eq(cmsPages.id, page.id));
   created++;
 }
 process.stdout.write(`Actualités : ${created} contenu(s) créé(s), ${ARTICLES.length - created} déjà présent(s).\n`);
