@@ -27,7 +27,7 @@ export const FONCTIONS = {
   },
   // ---- Admin des accords : choisir à quel partenaire transmettre, et la liste des partenaires
   transmission: {
-    exige: false,
+    exige: true,
     route: '/api/admin/partners',
     admin: /\/api\/admin\/partners/,
   },
