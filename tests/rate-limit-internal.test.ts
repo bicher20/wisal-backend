@@ -1,6 +1,6 @@
 import express from 'express';
 import request from 'supertest';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createGlobalLimiter, isInternalRequest } from '../src/shared/middlewares/rateLimit.js';
 
 const TOKEN = 'x'.repeat(40);
@@ -55,6 +55,26 @@ describe('revalidation du site', () => {
     expect(cmsTags({ type: 'article', slug: 'ouvrir-son-cabinet' })).toEqual(expect.arrayContaining(['media-articles', 'media-article-ouvrir-son-cabinet']));
     // Étiquettes toujours sûres (format accepté par la route du site)
     for (const t of cmsTags({ type: 'page', slug: 'Bad Slug!' })) expect(t).toMatch(/^[a-z0-9][a-z0-9-]*$/);
+  });
+
+  it('chaque ordre est répété : une page en fabrication au premier ordre est refaite au second', async () => {
+    vi.resetModules();
+    const ordres: { data: unknown; opts: unknown }[] = [];
+    vi.doMock('../src/shared/jobs/producteur.js', () => ({ FileProductrice: class { ajouter = async (_t: string, data: unknown, opts: unknown) => void ordres.push({ data, opts }); } }));
+    vi.doMock('../src/config/env.js', () => ({ isTest: false, isProd: false, env: { SITE_REVALIDATE_URL: 'http://site.test', REVALIDATE_TOKEN: 'r'.repeat(40), LOG_LEVEL: 'silent' } }));
+    try {
+      const { requestSiteRevalidation } = await import('../src/shared/revalidate.js');
+      await requestSiteRevalidation(['campus-events', 'sitemap']);
+      expect(ordres).toEqual([{ data: { tags: ['campus-events', 'sitemap'] }, opts: {} }, { data: { tags: ['campus-events', 'sitemap'] }, opts: { delay: 5000 } }]);
+      ordres.length = 0;
+      // Demandé depuis une transaction ouverte : les deux ordres partent après elle
+      await requestSiteRevalidation(['immo-listings'], 5000);
+      expect(ordres.map((o) => o.opts)).toEqual([{ delay: 5000 }, { delay: 10_000 }]);
+    } finally {
+      vi.doUnmock('../src/shared/jobs/producteur.js');
+      vi.doUnmock('../src/config/env.js');
+      vi.resetModules();
+    }
   });
 
   it("sans configuration : aucun appel ; avec configuration : POST authentifié, erreur levée si refus (pour reprise)", async () => {

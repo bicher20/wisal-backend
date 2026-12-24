@@ -18,11 +18,19 @@ const enAttente = new Set<string>();
 const REPRISE_MS = 30_000;
 let reprise: NodeJS.Timeout | undefined;
 
+/**
+ * Chaque ordre est répété une fois, cinq secondes après. Next.js date une page en cache de la fin de sa fabrication : si un visiteur la
+ * demande juste avant l'ordre, elle est gardée avec l'ancien contenu, l'ordre semble déjà pris en compte, et rien ne change avant une minute
+ * (un contenu retiré reste donc en ligne). Le second ordre trouve cette page terminée et la fait refaire.
+ */
+export const CONFIRMATION_MS = 5_000;
+export const delaisDesOrdres = (delaiMs: number): number[] => [delaiMs, delaiMs + CONFIRMATION_MS];
+
 /** La route du site accepte 50 étiquettes au plus par appel. En échec, les étiquettes restantes sont gardées pour la reprise. */
 async function mettreEnFile(tags: string[], delaiMs = 0): Promise<void> {
   for (let i = 0; i < tags.length; i += 50) {
     try {
-      await file.ajouter('revalidate', { tags: tags.slice(i, i + 50) }, delaiMs ? { delay: delaiMs } : {});
+      for (const delay of delaisDesOrdres(delaiMs)) await file.ajouter('revalidate', { tags: tags.slice(i, i + 50) }, delay ? { delay } : {});
     } catch (err) {
       for (const t of tags.slice(i)) enAttente.add(t);
       logger.warn({ err, tags: tags.slice(i) }, 'Revalidation du site non planifiée : nouvel essai prévu');
@@ -115,6 +123,8 @@ export async function callSiteRevalidate(tags: string[], fetchImpl: typeof fetch
     signal: AbortSignal.timeout(5000),
   });
   if (!res.ok) throw new Error(`Revalidation du site refusée (HTTP ${res.status})`);
+  // Sans cette ligne, rien ne dit si une page restée ancienne n'a pas reçu l'ordre ou l'a perdu
+  logger.info({ tags }, 'Cache du site vidé');
 }
 
 export async function closeSiteQueue(): Promise<void> {

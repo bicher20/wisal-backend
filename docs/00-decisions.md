@@ -1316,6 +1316,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   l'accord nommé et les invitations sont écrits d'avance et deviennent obligatoires dès que l'API et le site les ont (24/12/2026).
 - **Parcours partagés** (A20, A1 et A3). Un seul workflow, `parcours.yml`, joué aussi par les PR du site et de l'admin avec l'API de `main` ; lecture seule, sans
   secret, sur une machine GitHub. Une fonction présente dans l'API et le site de `main` ne peut plus rester facultative (24/12/2026).
+- **Revalidation du site : ordre répété après 5 secondes** (24/12/2026). Une page demandée juste avant l'ordre était gardée une minute avec l'ancien contenu,
+  contenu retiré compris (Next.js 16.5 la date de la fin de sa fabrication). Le worker journalise chaque ordre reçu par le site.
 - **`HOST`** : adresse d'écoute facultative de l'API ; vide, toutes les interfaces comme avant.
 - **`seed:media`** : ses articles portent la marque « exemple », donc retirés par « Supprimer les exemples ».
 
