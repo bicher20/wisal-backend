@@ -715,6 +715,7 @@ const hasActiveMember = (db: DbOrTx) =>
 /**
  * Transmission par l'équipe : fiches publiées de la bonne rubrique, plafond réglable. Sans consentement, le professionnel ne reçoit que
  * la ville et le besoin structuré (voir `seesProject`) ; rien de personnel n'étant transmis, le CRM note l'envoi sans dire « transmis au partenaire ».
+ * Accord donné depuis : transmettre de nouveau au même professionnel lui ouvre coordonnées, message et pièces (S3).
  */
 export async function forwardProject(db: Db, staffId: string, requestId: string, input: { profileIds: string[]; noteToPro?: string | undefined }) {
   const row = await requestWithLead(db, requestId);
@@ -728,41 +729,43 @@ export async function forwardProject(db: Db, staffId: string, requestId: string,
     .where(and(inArray(proProfiles.id, ids), eq(proProfiles.status, 'published'), arrayContains(proProfiles.rubrics, [row.r.rubric]), hasActiveMember(db)));
   if (profiles.length !== ids.length) throw AppError.badRequest('INVALID_PROFILES', 'Professionnel introuvable, non publié ou hors rubrique.');
   const contactShared = !!row.partnerConsentAt;
-  const { created, fresh } = await db.transaction(async (tx) => {
+  const { created, sent } = await db.transaction(async (tx) => {
     // Projet verrouillé avant de compter : deux transmissions simultanées ne dépassent pas le maximum, ni ne suivent une annulation
     const [now] = await tx.select({ status: projectRequests.status }).from(projectRequests).where(eq(projectRequests.id, requestId)).for('update');
     if (!now || now.status === 'cancelled' || now.status === 'completed') throw AppError.badRequest('CLOSED', 'Cette demande est clôturée.');
-    const existing = await tx.select({ profileId: projectForwards.profileId }).from(projectForwards).where(eq(projectForwards.requestId, requestId));
+    const existing = await tx.select({ profileId: projectForwards.profileId, contactShared: projectForwards.contactShared }).from(projectForwards).where(eq(projectForwards.requestId, requestId));
     const fresh = profiles.filter((p) => !existing.some((e) => e.profileId === p.id));
     if (existing.length + fresh.length > max) throw AppError.badRequest('TOO_MANY_FORWARDS', fmt('{max} professionnels maximum par demande.', { max }));
-    if (fresh.length === 0) return { created: [], fresh };
-    const inserted = await tx
-      .insert(projectForwards)
-      .values(fresh.map((p) => ({ requestId, profileId: p.id, forwardedById: staffId, contactShared, noteToPro: input.noteToPro ?? null })))
-      .returning();
+    const opened = contactShared ? profiles.filter((p) => existing.some((e) => e.profileId === p.id && !e.contactShared)) : [];
+    const sent = [...fresh, ...opened];
+    if (sent.length === 0) return { created: [], sent };
+    const inserted = [
+      ...(fresh.length ? await tx.insert(projectForwards).values(fresh.map((p) => ({ requestId, profileId: p.id, forwardedById: staffId, contactShared, noteToPro: input.noteToPro ?? null }))).returning() : []),
+      ...(opened.length ? await tx.update(projectForwards).set({ contactShared: true, ...(input.noteToPro ? { noteToPro: input.noteToPro } : {}) }).where(and(eq(projectForwards.requestId, requestId), inArray(projectForwards.profileId, opened.map((p) => p.id)))).returning() : []),
+    ];
     if (now.status === 'received') await tx.update(projectRequests).set({ status: 'forwarded' }).where(eq(projectRequests.id, requestId));
-    await addEvent(tx, requestId, 'forwarded', staffId, fresh.length > 1 ? { key: 'historique.projet.transmise_plusieurs', vars: { nombre: fresh.length } } : { key: 'historique.projet.transmise_un' });
-    await tx.insert(leadEvents).values({ leadId: row.r.leadId, type: contactShared ? 'transferred_to_partner' : 'note', actorId: staffId, meta: { kind: 'project_forwarded', profiles: fresh.map((p) => ({ id: p.id, name: p.name })), contactShared } });
+    if (fresh.length) await addEvent(tx, requestId, 'forwarded', staffId, fresh.length > 1 ? { key: 'historique.projet.transmise_plusieurs', vars: { nombre: fresh.length } } : { key: 'historique.projet.transmise_un' });
+    await tx.insert(leadEvents).values({ leadId: row.r.leadId, type: contactShared ? 'transferred_to_partner' : 'note', actorId: staffId, meta: { kind: 'project_forwarded', profiles: sent.map((p) => ({ id: p.id, name: p.name })), contactShared } });
     // Notification aux membres des structures destinataires
-    const members = await tx.select({ userId: memberships.userId, organizationId: memberships.organizationId }).from(memberships).where(inArray(memberships.organizationId, fresh.map((p) => p.organizationId)));
+    const members = await tx.select({ userId: memberships.userId, organizationId: memberships.organizationId }).from(memberships).where(inArray(memberships.organizationId, sent.map((p) => p.organizationId)));
     const nt = await notifText(tx, 'projet_transmis');
     await notify(
       tx,
       members.map((m) => {
-        const fw = inserted.find((x) => fresh.find((p) => p.id === x.profileId)?.organizationId === m.organizationId)!;
+        const fw = inserted.find((x) => sent.find((p) => p.id === x.profileId)?.organizationId === m.organizationId)!;
         return { userId: m.userId, type: 'project.forwarded', title: nt.title, body: `${listLabels('rubriques', RUBRIC_NAMES)[row.r.rubric as Rubric]} · ${row.r.city}`, link: `/espace/pro/demandes/${fw.id}` };
       }),
     );
-    await audit(tx, { actorId: staffId, action: 'project.forwarded', targetType: 'project_request', targetId: requestId, meta: { profileIds: fresh.map((p) => p.id), contactShared } });
-    return { created: inserted, fresh };
+    await audit(tx, { actorId: staffId, action: 'project.forwarded', targetType: 'project_request', targetId: requestId, meta: { profileIds: sent.map((p) => p.id), contactShared } });
+    return { created: inserted, sent };
   });
-  if (!fresh.length) return created;
+  if (!sent.length) return created;
   // Emails aux propriétaires/administrateurs des structures (hors transaction)
   const admins = await db
     .select({ email: users.email, firstName: users.firstName })
     .from(memberships)
     .innerJoin(users, eq(users.id, memberships.userId))
-    .where(and(inArray(memberships.organizationId, fresh.map((p) => p.organizationId)), inArray(memberships.role, ['owner', 'admin']), eq(users.status, 'active')));
+    .where(and(inArray(memberships.organizationId, sent.map((p) => p.organizationId)), inArray(memberships.role, ['owner', 'admin']), eq(users.status, 'active')));
   for (const a of admins) {
     const link = `${env.WEB_URL}/espace/pro/demandes`;
     await sendMail({

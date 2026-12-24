@@ -131,14 +131,16 @@ type LeadOptions = {
  *
  * Consentement au partage (R5) : le dernier choix compte. Case décochée au nouvel envoi : l'accord donné avant est retiré, avec une
  * trace, et chacun est prévenu. Case cochée : l'accord s'ajoute pour un compte connecté ; un visiteur, dont l'identité n'est pas
- * vérifiée, ne peut pas en ajouter un à une demande existante : une nouvelle s'ouvre.
+ * vérifiée, ne peut pas en ajouter un à une demande existante : une nouvelle s'ouvre. S'il alterne la case, au-delà de deux demandes
+ * ouvertes la dernière est rejointe sans enregistrer l'accord, que le commercial confirme (S4).
+ * La demande n'est verrouillée qu'une fois choisie : en créer une verrouille d'abord les commerciaux, comme une désactivation (S8).
  */
 async function joinRepeated(tx: DbOrTx, who: string | GuestContact, input: LeadInput, hours: number, accept?: (tx: DbOrTx, previous: Lead) => Promise<boolean>): Promise<Lead | null> {
   // Deux envois simultanés : le second attend la validation du premier, puis le retrouve
   const key = JSON.stringify([who, input.rubric, input.type, input.subjectType, input.subjectId]);
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`wisal.lead:${key}`}, 0))`);
   const same = (column: SQLWrapper, value: string | undefined) => sql`${column} is not distinct from ${value ?? null}`;
-  const [previous] = await tx
+  const similar = await tx
     .select()
     .from(leads)
     .where(
@@ -155,16 +157,29 @@ async function joinRepeated(tx: DbOrTx, who: string | GuestContact, input: LeadI
       ),
     )
     .orderBy(desc(leads.createdAt))
-    .limit(1)
-    .for('update');
+    .limit(10);
+  const open: Lead[] = [];
+  for (const l of similar) if (!accept || (await accept(tx, l))) open.push(l);
+  const unverified = typeof who !== 'string' && input.partnerConsent;
+  const chosen = (unverified && open.find((l) => l.partnerConsentAt)) || open[0];
+  const toConfirm = unverified && !chosen?.partnerConsentAt;
+  if (!chosen || (toConfirm && open.length < 2)) return null;
+  const [previous] = await tx.select().from(leads).where(and(eq(leads.id, chosen.id), isNull(leads.closedAt))).for('update');
+  // Relu : `accept` retient aussi le dossier lié à la demande choisie
   if (!previous || (accept && !(await accept(tx, previous)))) return null;
-  if (typeof who !== 'string' && input.partnerConsent && !previous.partnerConsentAt) return null;
-  const consentAt = input.partnerConsent ? (previous.partnerConsentAt ?? new Date()) : null;
+  const consentAt = input.partnerConsent && !toConfirm ? (previous.partnerConsentAt ?? new Date()) : null;
   const withdrawn = input.partnerConsent ? null : previous.partnerConsentAt;
   if (consentAt !== previous.partnerConsentAt) await tx.update(leads).set({ partnerConsentAt: consentAt }).where(eq(leads.id, previous.id));
-  await tx.insert(leadEvents).values({ leadId: previous.id, type: 'note', actorId: typeof who === 'string' ? who : null, body: input.message ?? null, meta: { kind: 'repeated_request', partnerConsent: input.partnerConsent, ...(withdrawn ? { consentWithdrawn: withdrawn.toISOString() } : {}) } });
+  await tx.insert(leadEvents).values({ leadId: previous.id, type: 'note', actorId: typeof who === 'string' ? who : null, body: input.message ?? null, meta: { kind: 'repeated_request', partnerConsent: input.partnerConsent, ...(withdrawn ? { consentWithdrawn: withdrawn.toISOString() } : {}), ...(toConfirm ? { consentToConfirm: true } : {}) } });
   const { reference } = previous;
-  if (previous.assigneeId) await notify(tx, { userId: previous.assigneeId, type: withdrawn ? 'lead.consent_withdrawn' : 'lead.repeated', ...(await notifText(tx, withdrawn ? 'lead_accord_retire' : 'lead_repete', { reference })), link: `/crm/leads/${previous.id}` });
+  const [type, text] = withdrawn
+    ? (['lead.consent_withdrawn', 'lead_accord_retire'] as const)
+    : toConfirm
+      ? (['lead.consent_to_confirm', 'lead_accord_a_confirmer'] as const)
+      : consentAt && !previous.partnerConsentAt
+        ? (['lead.consent_given', 'lead_accord_donne'] as const)
+        : (['lead.repeated', 'lead_repete'] as const);
+  if (previous.assigneeId) await notify(tx, { userId: previous.assigneeId, type, ...(await notifText(tx, text, { reference })), link: `/crm/leads/${previous.id}` });
   if (withdrawn && previous.requesterId) await notify(tx, { userId: previous.requesterId, type: 'lead.consent_withdrawn', ...(await notifText(tx, 'demande_accord_retire', { reference })), link: '/espace/demandes' });
   return { ...previous, partnerConsentAt: consentAt };
 }
@@ -188,7 +203,8 @@ export async function createLead(db: Db, who: string | GuestContact, input: Lead
   } else {
     const [u] = await db.select().from(users).where(eq(users.email, guest!.email));
     // Compte existant (hors annonceur lui-même) : la demande apparaîtra dans son espace
-    if (u && u.status !== 'disabled' && u.id !== opts.ownerId) requester = u;
+    // Adresse non confirmée : la demande sera rattachée à la confirmation (`attachGuestLeads`), pas avant (S7)
+    if (u && u.status === 'active' && u.id !== opts.ownerId) requester = u;
   }
   const requesterId = requester?.id ?? null;
   const displayName = requester ? `${requester.firstName} ${requester.lastName}`.trim() : guest!.name;
@@ -390,12 +406,11 @@ export async function changeStage(
 
 export async function assignLead(db: Db, input: { leadId: string; assigneeId: string | null; actorId: string }) {
   return db.transaction(async (tx) => {
+    // Compte verrouillé avant la demande, dans l'ordre de la désactivation : elle attend, puis libère la demande (S2)
+    const [assignee] = input.assigneeId ? await tx.select({ kind: users.kind, status: users.status }).from(users).where(eq(users.id, input.assigneeId)).for('share') : [];
     const [lead] = await tx.select().from(leads).where(eq(leads.id, input.leadId)).for('update');
     if (!lead) throw AppError.notFound('Lead introuvable.');
-    if (input.assigneeId) {
-      const [a] = await tx.select({ kind: users.kind, status: users.status }).from(users).where(eq(users.id, input.assigneeId));
-      if (!a || a.kind !== 'staff' || a.status !== 'active') throw AppError.badRequest('INVALID_ASSIGNEE', 'Le lead doit être attribué à un membre de l’équipe Wisal.');
-    }
+    if (input.assigneeId && (assignee?.kind !== 'staff' || assignee.status !== 'active')) throw AppError.badRequest('INVALID_ASSIGNEE', 'Le lead doit être attribué à un membre de l’équipe Wisal.');
     const [updated] = await tx.update(leads).set({ assigneeId: input.assigneeId }).where(eq(leads.id, lead.id)).returning();
     await tx.insert(leadEvents).values({ leadId: lead.id, type: 'assigned', actorId: input.actorId, meta: { from: lead.assigneeId, to: input.assigneeId } });
     // Même responsable : aucun changement de droits (évite un retrait + ajout du même tuple dans une requête OpenFGA)

@@ -4,6 +4,7 @@ import { auditLogs, documents, jobApplications, leads, listings, users } from '.
 import { storage } from '../../shared/storage/storage.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
+import { enqueueTuples, userRef } from '../authz/authz.service.js';
 import { pourFichiersLibres, supprimerDocuments } from '../documents/documents.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 
@@ -19,13 +20,13 @@ const LAB_CLOSED = ['delivered', 'cancelled'];
 
 /**
  * Pièces déposées par un compte dans SES dossiers. Restent : ce qu'il a déposé dans le dossier d'un autre (PDF d'un devis,
- * pièce d'un laboratoire, document d'une cession qui appartient à sa structure) et les bons de laboratoire en cours.
+ * pièce d'un laboratoire, document d'une cession qui appartient à sa structure ou attend une décision) et les bons de laboratoire en cours.
  */
 const ownPieces = sql`(
   ${documents.contextType} in ('career_cv', 'career_application')
   or (${documents.contextType} = 'lead' and exists (select 1 from leads l where l.id = ${documents.contextId} and l.requester_id = ${documents.uploadedById}))
   or (${documents.contextType} = 'project_request' and exists (select 1 from project_requests p join leads l on l.id = p.lead_id where p.id = ${documents.contextId} and l.requester_id = ${documents.uploadedById}))
-  or (${documents.contextType} = 'data_room' and exists (select 1 from listings o where o.id = ${documents.contextId} and o.owner_id = ${documents.uploadedById}))
+  or (${documents.contextType} = 'data_room' and exists (select 1 from listings o where o.id = ${documents.contextId} and o.owner_id = ${documents.uploadedById} and not (o.details ? 'decisionEnAttente')))
   or (${documents.contextType} = 'lab_order' and exists (select 1 from lab_orders b where b.id = ${documents.contextId} and b.dentist_id = ${documents.uploadedById} and b.status::text in (${sql.join(LAB_CLOSED.map((s) => sql`${s}`), sql`, `)})))
 )`;
 
@@ -43,15 +44,21 @@ async function eraseApplications(tx: DbOrTx, userId: string): Promise<number> {
 export type FilesToErase = { id: string; userId: string; keys: string[] };
 
 /**
- * Lignes à effacer d'un compte supprimé, dans la transaction de l'appelant. `email` : adresse vérifiée qu'avait le compte, pour
- * les demandes envoyées sans connexion et jamais rattachées. Renvoie les fichiers à effacer après validation (`eraseFiles`).
+ * Lignes à effacer d'un compte supprimé, dans la transaction de l'appelant. `email` : adresse qu'avait le compte, pour les demandes
+ * envoyées sans connexion et jamais rattachées. Adresse jamais confirmée : rien ne prouve que ces demandes sont les siennes, leurs
+ * coordonnées restent et celles qui lui étaient rattachées sont détachées (S7). Renvoie les fichiers à effacer après validation (`eraseFiles`).
  */
 export async function eraseAccountData(tx: DbOrTx, userId: string, actorId: string | null, email?: string): Promise<FilesToErase | null> {
   await eraseApplications(tx, userId);
+  const [account] = await tx.select({ verifiedAt: users.emailVerifiedAt }).from(users).where(eq(users.id, userId));
+  if (!account?.verifiedAt) {
+    const detached = await tx.update(leads).set({ requesterId: null }).where(and(eq(leads.requesterId, userId), isNotNull(leads.guestEmail))).returning({ id: leads.id });
+    for (const l of detached) await enqueueTuples(tx, { deletes: [{ user: userRef(userId), relation: 'requester', object: `lead:${l.id}` }] });
+  }
   const blank = { guestName: null, guestPhone: null };
   await tx.update(leads).set({ ...blank, guestEmail: null }).where(and(eq(leads.requesterId, userId), or(isNotNull(leads.guestName), isNotNull(leads.guestEmail), isNotNull(leads.guestPhone))));
   // Une demande garde toujours un compte ou une adresse (contrainte) : adresse remplacée par celle du compte anonymisé
-  if (email) await tx.update(leads).set({ ...blank, guestEmail: `supprime-${userId}@wisal.invalid` }).where(and(sql`${leads.requesterId} is null`, sql`lower(${leads.guestEmail}) = ${email.toLowerCase()}`));
+  if (email && account?.verifiedAt) await tx.update(leads).set({ ...blank, guestEmail: `supprime-${userId}@wisal.invalid` }).where(and(sql`${leads.requesterId} is null`, sql`lower(${leads.guestEmail}) = ${email.toLowerCase()}`));
   const docs = await supprimerDocuments(tx, and(eq(documents.uploadedById, userId), ownPieces), actorId);
   if (!docs.length) return null;
   const keys = [...new Set(docs.map((d) => d.storageKey))];
@@ -112,5 +119,6 @@ export async function resumeErasures(db: Db): Promise<{ files: number; accounts:
       logger.error({ err, userId: id }, 'Compte supprimé : effacement à reprendre');
     }
   }
+  if (out.files || out.accounts || out.failed) logger.info(out, 'Comptes supprimés : effacements repris');
   return out;
 }
