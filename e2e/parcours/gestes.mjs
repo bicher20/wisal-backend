@@ -210,6 +210,9 @@ export async function attendreEnvoi({ clic, suivi, lireEcran, delai = 10_000, re
   }
 }
 
+/** Corps d'un refus, pour son message. Page quittée : il peut ne jamais arriver, le refus compte quand même. */
+export const lireRefus = (reponse, delai = 2_000) => Promise.race([reponse.json().catch(() => null), pause(delai).then(() => null)]);
+
 /** Bouton encore occupé (attente d'Ant Design ou de HeroUI) `delai` ms après la réponse de l'API : la personne ne peut plus rien faire. */
 export async function resteOccupe(element, { delai = 3_000, pas = 100 } = {}) {
   const fin = Date.now() + delai;

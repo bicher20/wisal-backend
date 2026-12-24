@@ -256,6 +256,12 @@ describe('écritures d’une page (P2b, P3b)', () => {
     b.requete('POST', '/api/x', 0, 'net::ERR_CONNECTION_REFUSED');
     expect(() => b.suivi.verifier()).toThrow('aucune réponse net::ERR_CONNECTION_REFUSED');
   });
+  it('refus dont le corps n’arrive jamais ou ne se lit pas : lecture abandonnée, message gardé quand il arrive', async () => {
+    const lireRefus = (await charger('gestes.mjs')).lireRefus as Fonction;
+    await expect(lireRefus({ json: () => new Promise(() => undefined) }, 20)).resolves.toBeNull();
+    await expect(lireRefus({ json: () => Promise.reject(new Error('corps parti')) }, 20)).resolves.toBeNull();
+    await expect(lireRefus({ json: () => Promise.resolve({ code: 'CONFLIT' }) }, 20)).resolves.toEqual({ code: 'CONFLIT' });
+  });
   it('refus annoncé par le parcours, au départ de la requête : pas un échec ; la suivante en est un', async () => {
     const { suivi, requete, effet } = page();
     suivi.attendu = true;
