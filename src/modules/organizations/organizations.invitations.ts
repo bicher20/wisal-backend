@@ -103,14 +103,15 @@ async function ofOrg(db: DbOrTx, orgId: string, id: string): Promise<Organizatio
   return i;
 }
 
-export async function resendInvitation(db: Db, actorId: string, orgId: string, id: string): Promise<void> {
-  await assertMayInvite(db, orgId, actorId, 'member');
+/** Renvoi par un responsable, ou par l'équipe Wisal (`byStaff`) : mêmes limites, même réponse. L'invitation vaut alors au nom de qui la renvoie. */
+export async function resendInvitation(db: Db, actorId: string, orgId: string, id: string, opts: { byStaff?: boolean } = {}): Promise<void> {
+  if (!opts.byStaff) await assertMayInvite(db, orgId, actorId, 'member');
   const i = await ofOrg(db, orgId, id);
-  await invite(db, actorId, orgId, i.email, i.role as InviteRole);
+  await invite(db, actorId, orgId, i.email, i.role as InviteRole, opts);
 }
 
-export async function cancelInvitation(db: Db, actorId: string, orgId: string, id: string): Promise<void> {
-  await assertMayInvite(db, orgId, actorId, 'member');
+export async function cancelInvitation(db: Db, actorId: string, orgId: string, id: string, opts: { byStaff?: boolean } = {}): Promise<void> {
+  if (!opts.byStaff) await assertMayInvite(db, orgId, actorId, 'member');
   await db.transaction(async (tx) => {
     const i = await ofOrg(tx, orgId, id);
     const gone = await tx.update(organizationInvitations).set({ cancelledAt: new Date() }).where(and(eq(organizationInvitations.id, i.id), open)).returning({ id: organizationInvitations.id });

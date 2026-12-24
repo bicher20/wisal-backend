@@ -3466,6 +3466,92 @@
     }
    }
   },
+  "/api/admin/accounts/organizations/{id}/invitations/{invitationId}": {
+   "delete": {
+    "operationId": "delete_api_admin_accounts_organizations_id_invitations_invitationid",
+    "tags": [
+     "admin/accounts"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "equipe",
+    "x-wisal-droits": [
+     "can_manage_accounts"
+    ],
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "invitationId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/admin/accounts/organizations/{id}/invitations/{invitationId}/resend": {
+   "post": {
+    "operationId": "post_api_admin_accounts_organizations_id_invitations_invitationid_resend",
+    "tags": [
+     "admin/accounts"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "equipe",
+    "x-wisal-droits": [
+     "can_manage_accounts"
+    ],
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "invitationId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
   "/api/admin/accounts/organizations/{id}/members": {
    "put": {
     "operationId": "put_api_admin_accounts_organizations_id_members",
@@ -11177,6 +11263,14 @@
       }
      },
      {
+      "name": "held",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
       "name": "trash",
       "in": "query",
       "required": false,
@@ -11467,6 +11561,14 @@
         "created",
         "title"
        ]
+      }
+     },
+     {
+      "name": "held",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
       }
      },
      {

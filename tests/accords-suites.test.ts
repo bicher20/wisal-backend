@@ -287,5 +287,21 @@ it('textes du site (F2 et F3, suites) : toutes les clés sont modifiables dans l
     ...['afficher_photo', 'agrandir', 'carrousel', 'choisir_une_photo', 'dezoomer', 'diapositive', 'fermer', 'miniatures', 'nombre_photos', 'plein_ecran', 'plus_photos', 'position', 'precedente', 'suivante', 'voir_toutes', 'zoomer'].map((k) => `site.galerie.${k}`),
     'site.cession.photos_du_cabinet', 'site.cession.photo_d_illustration_du_cabinet_v', 'site.immo.photos_length',
   ];
+  // Accords, invitations, équipe et identité vérifiée (lot F3)
+  cles.push(
+    ...['aucun', 'demande', 'donne_le', 'donner', 'donner_a', 'etat_inconnu', 'general', 'pas_donne', 'professionnels', 'professionnels_aide', 'recharger', 'recharger_echec', 'retire_le', 'retirer', 'retirer_a', 'retirer_question', 'retirer_texte', 'titre', 'tout_retirer', 'tout_retirer_question', 'tout_retirer_texte'].map((k) => `espace.accords.${k}`),
+    ...['annuler_invitation', 'annuler_invitation_a', 'annuler_question', 'annuler_texte', 'aucune_invitation', 'aucune_structure', 'aucune_structure_texte', 'email', 'enregistrer', 'envoyer', 'et_recruteur', 'expiree', 'identite_laboratoire', 'identite_praticien', 'identite_question', 'identite_texte', 'invitation_enregistree', 'invitations', 'inviter', 'inviter_aide', 'nom_et_ville', 'nom_structure', 'nommer_recruteur', 'nommer_recruteur_nom', 'recruteur_aide', 'renvoyer', 'renvoyer_a', 'retirer', 'retirer_nom', 'retirer_question', 'retirer_recruteur', 'retirer_recruteur_nom', 'retirer_texte', 'role', 'sous_titre', 'structure_enregistree', 'titre', 'valable', 'verification_en_cours', 'ville', 'vous'].map((k) => `espace.equipe.${k}`),
+    ...['equipe'].map((k) => `espace.menu.${k}`),
+    ...['identite_verifiee_confirmer', 'identite_verifiee_question', 'identite_verifiee_texte'].map((k) => `espace.profil.${k}`),
+    ...['aide', 'aucun', 'relire', 'remplace', 'titre'].map((k) => `form.accord.${k}`),
+    ...['au_nom_de_qui', 'choisissez_au_nom_de_qui', 'motif_confidentiel'].map((k) => `form.cession.${k}`),
+    ...['professionnels_sans_coordonnees'].map((k) => `form.projet.${k}`),
+    ...['intro', 'lien_absent', 'reference', 'titre'].map((k) => `site.accords.${k}`),
+    ...['coordonnees_destinataires'].map((k) => `site.equipement.${k}`),
+    ...['pas_encore_inscrit'].map((k) => `site.formation.${k}`),
+    ...['coordonnees_destinataires'].map((k) => `site.immo.${k}`),
+    ...['acceptee', 'accepter', 'changer_de_compte', 'compte', 'creer_un_compte', 'lien_absent', 'meme_adresse', 'ne_pas_rejoindre', 'ouvrir_mon_espace', 'refusee', 'role_et_date', 'texte', 'titre'].map((k) => `site.invitation.${k}`),
+  );
   expect(cles.filter((k) => !CONTENT_INDEX.has(k))).toEqual([]);
+  expect(CONTENT_INDEX.get('site.commun.saisie_retrouvee_accords')).toMatchObject({ default: 'Vos accords sont à donner de nouveau : ce choix vous appartient.' });
 });

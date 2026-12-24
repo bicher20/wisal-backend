@@ -29,6 +29,8 @@ export const listingQuery = z.object({
   city: z.string().trim().max(80).optional(),
   q: z.string().trim().max(100).optional(),
   sort: z.enum(['updated', 'created', 'title']).default('updated'),
+  /** Annonces en attente d'attribution après un départ (R3) : seulement celles-là, corbeille comprise, ou toutes les autres. */
+  held: z.stringbool().optional(),
   trash,
   ...page,
 });

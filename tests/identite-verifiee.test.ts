@@ -238,7 +238,7 @@ describe('dernières précisions du contrôle A21 (Y1 à Y5)', () => {
     // Cabinet passé à l'associé : la ville d'exercice de l'ancien propriétaire n'est plus celle-là
     lu = (await compte(dr.id)).updatedAt;
     await joinOrg(orgId, 'associe@example.ma', 'admin');
-    await send(boss, 'put', `/api/admin/accounts/organizations/${orgId}/members`, { userId: associe.id, role: 'owner' }).expect(200);
+    await send(boss, 'put', `/api/admin/accounts/organizations/${orgId}/members`, { userId: associe.id, role: 'owner' }).expect(204);
     expect((await refus())[1]).toBe('VERIFICATION_CHANGED');
     // Praticien vérifié : une correction de l'équipe ne relance rien
     await db.update(users).set({ professionalVerification: 'approved' }).where(eq(users.id, associe.id));

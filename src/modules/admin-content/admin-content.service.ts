@@ -8,7 +8,7 @@
  * Règles métier conservées : position = épingle confirmée (seul le place_id Google est gardé), photo obligatoire
  * pour publier une annonce Immobilier ou Cession, prix en MAD entiers comme dans les rubriques, revalidation du site.
  */
-import { and, asc, count, desc, eq, ilike, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, ilike, inArray, isNotNull, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import {
   academyCourses,
@@ -37,7 +37,7 @@ import { fusionnerDetails } from '../../shared/validation/effacable.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { orgRef, PLATFORM, userRef, enqueueTuples } from '../authz/authz.service.js';
 import { revalidateListings } from '../listings/listings.revalidate.js';
-import { assertNotHeld } from '../listings/listings.hold.js';
+import { assertNotHeld, notHeld } from '../listings/listings.hold.js';
 import { assertPriceUnit, createListing, LISTING_TTL_DAYS, slugAfterEdit } from '../listings/listings.service.js';
 import { purgeEndedInvitations } from '../organizations/organizations.invitations.js';
 import { attributeListing, recordChosenOrganization } from '../organizations/organizations.members.js';
@@ -203,7 +203,8 @@ function listingWhere(q: ListingQuery): SQL | undefined {
     q.q
       ? or(ilike(listings.title, like(q.q)), ilike(listings.city, like(q.q)), ilike(listings.slug, like(q.q)), sql`exists (select 1 from users u where u.id = ${listings.ownerId} and u.email ilike ${like(q.q)})`, isUuid(q.q) ? eq(listings.id, q.q) : undefined)
       : undefined,
-    q.trash === 'only' ? inTrash : q.trash === 'include' ? undefined : sql`not ${inTrash}`,
+    q.held === undefined ? undefined : q.held ? isNotNull(listings.heldAt) : notHeld,
+    q.trash === 'only' ? inTrash : q.trash === 'include' || q.held ? undefined : sql`not ${inTrash}`,
   );
 }
 
@@ -212,6 +213,8 @@ const listingSelect = {
   ownerEmail: users.email,
   ownerName: sql<string>`${users.firstName} || ' ' || ${users.lastName}`,
   organizationName: organizations.name,
+  /** Structure dont la personne est partie, pour une annonce en attente d'attribution. */
+  heldOrganizationName: sql<string | null>`(select o.name from organizations o where o.id = ${listings.heldOrganizationId})`,
   photos: sql<number>`(select count(*)::int from listing_photos p where p.listing_id = ${listings.id})`,
   trashId: sql<string | null>`(select t.id from content_trash t where t.target_type = 'listing' and t.target_id = ${listings.id})`,
 };

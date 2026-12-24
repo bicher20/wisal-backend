@@ -7,6 +7,7 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { setRegistrationStatus } from '../academy/academy.service.js';
 import { PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { assignLead, changeStage } from '../leads/leads.service.js';
+import { cancelInvitation, resendInvitation } from '../organizations/organizations.invitations.js';
 import { adminSetStatus } from '../supply/supply.service.js';
 import * as acc from './admin-accounts.service.js';
 import { auditChange } from './admin-content.audit.js';
@@ -128,6 +129,16 @@ adminAccountsRouter.put('/organizations/:id/members', validate({ params: idParam
   const { invited } = await acc.setMember(db, String(req.params.id), req.body, req.auth!.userId, req.ip);
   // 202 : la personne a reçu une invitation, elle n'est pas encore membre
   if (invited) return void res.status(202).json({ invited });
+  res.status(204).end();
+});
+/** Invitation ouverte d'une structure, renvoyée ou annulée par l'équipe. La réponse ne dit ni si l'e-mail est parti, ni si l'adresse a un compte. */
+const invitationParams = z.object({ id: z.uuid(), invitationId: z.uuid() });
+adminAccountsRouter.post('/organizations/:id/invitations/:invitationId/resend', validate({ params: invitationParams }), async (req, res) => {
+  await resendInvitation(db, req.auth!.userId, String(req.params.id), String(req.params.invitationId), { byStaff: true });
+  res.status(202).json({ invited: true });
+});
+adminAccountsRouter.delete('/organizations/:id/invitations/:invitationId', validate({ params: invitationParams }), async (req, res) => {
+  await cancelInvitation(db, req.auth!.userId, String(req.params.id), String(req.params.invitationId), { byStaff: true });
   res.status(204).end();
 });
 adminAccountsRouter.delete('/organizations/:id/members/:userId', validate({ params: z.object({ id: z.uuid(), userId: z.uuid() }) }), async (req, res) => {

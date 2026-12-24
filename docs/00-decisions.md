@@ -1395,6 +1395,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   cabinet et un laboratoire ; pour une autre structure, le badge reste et l'équipe est avisée. Première ville connue (premier cabinet d'un praticien vérifié) : badge gardé, équipe
   avisée. Un champ venu d'une autre table (ville du cabinet, nom de la structure, nom du vendeur) change aussi la version de la fiche en attente. Noms de structure mêlant deux
   alphabets refusés partout, équipe comprise.
+- **Équipe**. Liste des annonces filtrable « en attente d'attribution » (`held`), avec la structure concernée. Une invitation de structure se renvoie ou s'annule aussi depuis l'admin,
+  avec les mêmes limites et la même réponse.
 - **Suites** (Y1 à Y5). Verrous dans le même ordre partout : personnes, structure, fiches ; un avis n'attend plus une personne verrouillée. La date de modification d'un compte ne change
   qu'avec un champ montré à l'équipe : ni mot de passe, ni double authentification, ni enregistrement identique. Un changement fait par un collègue change la version, sans rien
   relancer. Toute fiche professionnelle suit sa structure, suspendue comprise. Signes ajoutés sur les lettres retirés, lettres décoratives refusées, pour une structure et une
