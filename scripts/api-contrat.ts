@@ -3,10 +3,11 @@
  *
  *   npx tsx scripts/api-contrat.ts                      → code 1 si le fichier n'est pas à jour
  *   npx tsx scripts/api-contrat.ts --write              → réécrit api.contrat.json
- *   npx tsx scripts/api-contrat.ts --ruptures <ancien>  → code 1 si le fichier casse un appel permis par <ancien>
+ *   npx tsx scripts/api-contrat.ts --ruptures <ancien> [<dérogations de l'ancien>]
+ *                                                       → code 1 si le fichier casse un appel permis par <ancien>
  *
  * Une rupture voulue (le site et l'admin en ligne ne s'en servent plus) se déclare dans api.ruptures.json : texte exact de la
- * rupture → date et raison. Une dérogation qui ne sert plus fait échouer aussi. Aucune base, aucun Redis, aucun .env : les variables sont factices.
+ * rupture → date et raison. Elle ne sert qu'une fois : déjà présente dans la version comparée, elle est ignorée. Aucune base, aucun Redis, aucun .env : les variables sont factices.
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -19,9 +20,13 @@ export const FICHIER_CONTRAT = join(RACINE, 'api.contrat.json');
 export const FICHIER_RUPTURES = join(RACINE, 'api.ruptures.json');
 const lire = (f: string) => JSON.parse(readFileSync(f, 'utf8')) as Record<string, unknown>;
 
-/** Ruptures non déclarées, et dérogations qui ne servent plus : gardées, elles laisseraient passer la même rupture plus tard. */
-export function controlerRuptures(trouvees: string[], acceptees: Record<string, unknown>): { refusees: string[]; perimees: string[] } {
-  return { refusees: trouvees.filter((r) => !Object.hasOwn(acceptees, r)), perimees: Object.keys(acceptees).filter((r) => !trouvees.includes(r)) };
+/**
+ * Ruptures non déclarées, et dérogations sans objet. Une dérogation déjà dans la version comparée (même texte, même raison) a déjà
+ * servi : elle ne couvre pas une nouvelle rupture identique, et ne bloque pas une PR sans rapport.
+ */
+export function controlerRuptures(trouvees: string[], acceptees: Record<string, unknown>, avant: Record<string, unknown>): { refusees: string[]; sansObjet: string[] } {
+  const couverte = (r: string) => Object.hasOwn(acceptees, r) && !(Object.hasOwn(avant, r) && avant[r] === acceptees[r]);
+  return { refusees: trouvees.filter((r) => !couverte(r)), sansObjet: Object.keys(acceptees).filter((r) => !trouvees.includes(r)) };
 }
 
 export async function contratTexte(): Promise<string> {
@@ -36,15 +41,16 @@ async function principal(): Promise<number> {
     if (!ancien || !existsSync(ancien)) throw new Error('--ruptures attend le contrat de référence');
     const acceptees = existsSync(FICHIER_RUPTURES) ? lire(FICHIER_RUPTURES) : {};
     const trouvees = ruptures(lire(ancien), lire(FICHIER_CONTRAT));
-    const { refusees, perimees } = controlerRuptures(trouvees, acceptees);
+    const avant = process.argv[i + 2];
+    const { refusees, sansObjet } = controlerRuptures(trouvees, acceptees, avant && existsSync(avant) ? lire(avant) : {});
     for (const r of trouvees) process.stdout.write(`${refusees.includes(r) ? 'RUPTURE ' : 'acceptée'}  ${r}\n`);
-    for (const r of perimees) process.stdout.write(`PÉRIMÉE   ${r}\n`);
-    if (perimees.length) process.stderr.write(`${perimees.length} dérogation(s) sans objet : les retirer de api.ruptures.json.\n`);
-    if (!refusees.length && !perimees.length) {
+    // Avis seulement (annotation GitHub) : la rupture est déjà dans main, ou n'existe pas
+    for (const r of sansObjet) process.stdout.write(`::notice file=api.ruptures.json::Dérogation sans objet, à retirer à l'occasion : ${r}\n`);
+    if (!refusees.length) {
       process.stdout.write('CONTRAT_COMPATIBLE\n');
       return 0;
     }
-    if (refusees.length) process.stderr.write(`${refusees.length} rupture(s) : un site ou un admin déjà en ligne peut casser. Garder l'ancienne forme, ou déclarer la rupture dans api.ruptures.json.\n`);
+    process.stderr.write(`${refusees.length} rupture(s) : un site ou un admin déjà en ligne peut casser. Garder l'ancienne forme, ou déclarer la rupture dans api.ruptures.json.\n`);
     return 1;
   }
   // Valeurs factices imposées : le contrat ne dépend ni du poste ni d'un .env, et rien n'est joint

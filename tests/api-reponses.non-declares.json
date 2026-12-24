@@ -49,7 +49,16 @@
   "items[].firstResponseOnTime"
  ],
  "GET /api/admin/crm/leads/{id} 200": [
+  "data.fauteuils",
+  "data.listingSlug",
+  "data.listingTitle",
+  "data.ownerId",
   "events[].leadId",
+  "events[].meta.from",
+  "events[].meta.guest",
+  "events[].meta.lostReason",
+  "events[].meta.stage",
+  "events[].meta.to",
   "firstResponseAt",
   "firstResponseMinutes",
   "firstResponseOnTime",
@@ -60,6 +69,12 @@
   "items[].contactMode",
   "items[].contactsCount",
   "items[].details",
+  "items[].details.dentalSuitable",
+  "items[].details.elevator",
+  "items[].details.floor",
+  "items[].details.parking",
+  "items[].details.roomsPossible",
+  "items[].details.waterAndDrainage",
   "items[].district",
   "items[].expiresAt",
   "items[].expiryReminderAt",
@@ -68,8 +83,12 @@
   "items[].lat",
   "items[].lng",
   "items[].location",
+  "items[].location.lat",
+  "items[].location.lng",
   "items[].locationFlag",
   "items[].locationPublic",
+  "items[].locationPublic.lat",
+  "items[].locationPublic.lng",
   "items[].locationSource",
   "items[].moderatedById",
   "items[].neighborhoodId",
@@ -109,6 +128,16 @@
  ],
  "GET /api/career/jobs/{slug} 200": [
   "contactMode",
+  "details.benefits",
+  "details.experienceLevel",
+  "details.languages",
+  "details.positions",
+  "details.salaryMax",
+  "details.salaryPeriod",
+  "details.salaryVisible",
+  "details.schedule",
+  "details.specialties",
+  "details.urgent",
   "expiresAt",
   "photos",
   "tags"
@@ -120,10 +149,40 @@
   "items[].statusChangedAt"
  ],
  "GET /api/career/received/{id} 200": [
-  "profile"
+  "profile",
+  "profile.availableFrom",
+  "profile.city",
+  "profile.contractTypes",
+  "profile.education",
+  "profile.experienceLevel",
+  "profile.experiences",
+  "profile.experiences[].employer",
+  "profile.experiences[].from",
+  "profile.experiences[].title",
+  "profile.graduationYear",
+  "profile.hasCv",
+  "profile.headline",
+  "profile.id",
+  "profile.isStudent",
+  "profile.languages",
+  "profile.mobilityCities",
+  "profile.profession",
+  "profile.professionLabel",
+  "profile.school",
+  "profile.skills",
+  "profile.specialties",
+  "profile.summary",
+  "profile.updatedAt",
+  "profile.yearsExperience"
  ],
  "GET /api/immo/listings/{slug} 200": [
-  "details"
+  "details",
+  "details.dentalSuitable",
+  "details.elevator",
+  "details.floor",
+  "details.parking",
+  "details.roomsPossible",
+  "details.waterAndDrainage"
  ],
  "GET /api/immo/my-listings 200": [
   "items[].blockers"
@@ -143,21 +202,50 @@
   "order.details"
  ],
  "GET /api/leads/mine/{id} 200": [
-  "data"
+  "data",
+  "data.fauteuils"
  ],
  "GET /api/projects/mine 200": [
-  "items[].details"
+  "items[].details",
+  "items[].details.budgetMad",
+  "items[].details.chairs",
+  "items[].details.needsRadiology",
+  "items[].details.premises",
+  "items[].details.services",
+  "items[].details.surfaceM2",
+  "items[].details.timeline"
  ],
  "GET /api/projects/mine/{id} 200": [
   "details",
+  "details.budgetMad",
+  "details.chairs",
+  "details.needsRadiology",
+  "details.premises",
+  "details.services",
+  "details.surfaceM2",
+  "details.timeline",
   "listingId",
   "partnerConsent"
  ],
  "GET /api/pros/me/requests 200": [
-  "items[].details"
+  "items[].details",
+  "items[].details.budgetMad",
+  "items[].details.chairs",
+  "items[].details.needsRadiology",
+  "items[].details.premises",
+  "items[].details.services",
+  "items[].details.surfaceM2",
+  "items[].details.timeline"
  ],
  "GET /api/pros/me/requests/{id} 200": [
-  "details"
+  "details",
+  "details.budgetMad",
+  "details.chairs",
+  "details.needsRadiology",
+  "details.premises",
+  "details.services",
+  "details.surfaceM2",
+  "details.timeline"
  ],
  "GET /api/supply/cart 200": [
   "items[].vatRateBp"
@@ -166,7 +254,15 @@
   "items[].productId",
   "items[].vatRateBp",
   "seller",
-  "vat"
+  "vat",
+  "vat.rates",
+  "vat.rates[].htCents",
+  "vat.rates[].rateBp",
+  "vat.rates[].ttcCents",
+  "vat.rates[].vatCents",
+  "vat.totalHtCents",
+  "vat.totalTtcCents",
+  "vat.totalVatCents"
  ],
  "GET /api/supply/products 200": [
   "items[].flash",
@@ -184,7 +280,19 @@
   "wished"
  ],
  "GET /api/transfer/listings/{slug} 200": [
-  "details"
+  "details",
+  "details.accompanimentMonths",
+  "details.activePatientsRange",
+  "details.chairs",
+  "details.equipmentSummary",
+  "details.premises",
+  "details.priceVisible",
+  "details.profitRange",
+  "details.reason",
+  "details.revenueRange",
+  "details.staffCount",
+  "details.timeline",
+  "details.yearsActive"
  ],
  "GET /api/transfer/my-requests 200": [
   "items[].ndaVersion"
@@ -198,6 +306,7 @@
   "closedAt",
   "createdAt",
   "data",
+  "data.fauteuils",
   "escalatedAt",
   "firstContactAt",
   "guestEmail",
@@ -223,6 +332,7 @@
   "closedAt",
   "createdAt",
   "data",
+  "data.fauteuils",
   "escalatedAt",
   "firstContactAt",
   "guestEmail",
@@ -252,6 +362,12 @@
   "createdAt",
   "description",
   "details",
+  "details.dentalSuitable",
+  "details.elevator",
+  "details.floor",
+  "details.parking",
+  "details.roomsPossible",
+  "details.waterAndDrainage",
   "district",
   "expiresAt",
   "expiryReminderAt",
@@ -260,8 +376,12 @@
   "lat",
   "lng",
   "location",
+  "location.lat",
+  "location.lng",
   "locationFlag",
   "locationPublic",
+  "locationPublic.lat",
+  "locationPublic.lng",
   "locationSource",
   "moderatedById",
   "neighborhoodId",
@@ -299,7 +419,9 @@
   "user.professionalVerification"
  ],
  "POST /api/immo/listings/{id}/contact 201": [
-  "lead"
+  "lead",
+  "lead.id",
+  "lead.reference"
  ],
  "POST /api/lab/orders/{id}/status 200": [
   "details"
@@ -311,12 +433,28 @@
   "order.items[].productId",
   "order.items[].vatRateBp",
   "order.seller",
-  "order.vat"
+  "order.vat",
+  "order.vat.rates",
+  "order.vat.rates[].htCents",
+  "order.vat.rates[].rateBp",
+  "order.vat.rates[].ttcCents",
+  "order.vat.rates[].vatCents",
+  "order.vat.totalHtCents",
+  "order.vat.totalTtcCents",
+  "order.vat.totalVatCents"
  ],
  "POST /api/supply/orders/{code}/cancel 200": [
   "items[].productId",
   "items[].vatRateBp",
   "seller",
-  "vat"
+  "vat",
+  "vat.rates",
+  "vat.rates[].htCents",
+  "vat.rates[].rateBp",
+  "vat.rates[].ttcCents",
+  "vat.rates[].vatCents",
+  "vat.totalHtCents",
+  "vat.totalTtcCents",
+  "vat.totalVatCents"
  ]
 }
