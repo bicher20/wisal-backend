@@ -82,6 +82,10 @@ adminContentRouter.post('/listings/:id/status', memberRight, validate({ params: 
   const l = await svc.setListingStatus(db, String(req.params.id), req.body.action, req.body.reason, req.auth!.userId, req.ip);
   res.json({ id: l.id, status: l.status });
 });
+adminContentRouter.post('/listings/:id/attribution', memberRight, validate({ params: idParams, body: s.attributionBody }), async (req, res) => {
+  const l = await svc.decideAttribution(db, String(req.params.id), req.body.to, req.auth!.userId, req.ip);
+  res.json({ id: l.id, status: l.status, ownerId: l.ownerId, organizationId: l.organizationId });
+});
 adminContentRouter.post('/listings/:id/photos', memberRight, validate({ params: idParams }), upload.array('photos', 10), async (req, res) => {
   const l = await getListingOr404(db, String(req.params.id));
   const files = (req.files as Express.Multer.File[] | undefined) ?? [];

@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { revalidateListings } from '../listings/listings.revalidate.js';
+import { notHeld } from '../listings/listings.hold.js';
 import { and, asc, desc, eq, gt, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import {
@@ -166,7 +167,7 @@ export async function removeMember(db: Db, actorId: string, orgId: string, membe
     const left = await detachMember(tx, orgId, memberId);
     // Rôle relu sous verrou : la personne a pu être nommée administratrice entre-temps
     if (left.role === 'admin' && actor.role !== 'owner') throw AppError.forbidden();
-    await audit(tx, { actorId, action: 'organization.member_removed', targetType: 'organization', targetId: orgId, meta: { memberId, listings: left.listings, kept: left.kept } });
+    await audit(tx, { actorId, action: 'organization.member_removed', targetType: 'organization', targetId: orgId, meta: { memberId, listings: left.listings, kept: left.kept, held: left.held } });
     return left.site;
   });
   await revalidateListings(site);
@@ -291,7 +292,7 @@ export async function exportData(db: Db, userId: string) {
     exportedAt: new Date().toISOString(),
     profile,
     organizations: orgs,
-    listings: (await db.select().from(listings).where(eq(listings.ownerId, userId))).map(({ moderatedById: _m, ...l }) => l),
+    listings: (await db.select().from(listings).where(and(eq(listings.ownerId, userId), notHeld))).map(({ moderatedById: _m, ...l }) => l),
     requests: await exportRequests(db, userId),
     credits: { balance: await getBalance(db, userId), transactions: await db.select().from(creditTransactions).where(eq(creditTransactions.userId, userId)) },
     favorites: await db.select().from(favorites).where(eq(favorites.userId, userId)),
@@ -395,7 +396,7 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
     const left = await tx.select({ orgId: memberships.organizationId }).from(memberships).where(and(eq(memberships.userId, userId), ne(memberships.role, 'owner'))).orderBy(memberships.organizationId);
     for (const { orgId } of left) {
       const gone = await detachMember(tx, orgId, userId);
-      await audit(tx, { actorId, action: 'organization.member_account_deleted', targetType: 'organization', targetId: orgId, meta: { memberId: userId, listings: gone.listings, kept: gone.kept } });
+      await audit(tx, { actorId, action: 'organization.member_account_deleted', targetType: 'organization', targetId: orgId, meta: { memberId: userId, listings: gone.listings, kept: gone.kept, held: gone.held } });
     }
     // Structures dont il était le seul membre : plus personne pour répondre, leurs fiches quittent les annuaires (A04-4)
     const orgIds = owned.map((o) => o.orgId);
@@ -410,7 +411,7 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
     await tx.delete(savedSearches).where(eq(savedSearches.userId, userId));
     await tx.delete(newsletterSubscribers).where(sql`lower(${newsletterSubscribers.email}) = ${u.email.toLowerCase()}`);
     // Pièces de ses dossiers, candidatures et coordonnées saisies : rien ne reste sans durée légale (A11-4, décision du 23/12/2026)
-    const files = await eraseAccountData(tx, userId, actorId, u.emailVerifiedAt ? u.email : undefined);
+    const files = await eraseAccountData(tx, userId, actorId, u.email);
     // Journal des e-mails (tech-07) : l'adresse est remplacée par celle du compte anonymisé (ligne gardée pour les
     // statistiques d'envoi) et le contenu conservé pour le renvoi est effacé.
     const erased = `supprime-${u.id}@wisal.invalid`;

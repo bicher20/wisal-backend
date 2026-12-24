@@ -37,7 +37,9 @@ import { fusionnerDetails } from '../../shared/validation/effacable.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { orgRef, PLATFORM, userRef, enqueueTuples } from '../authz/authz.service.js';
 import { revalidateListings } from '../listings/listings.revalidate.js';
-import { createListing, LISTING_TTL_DAYS, slugAfterEdit } from '../listings/listings.service.js';
+import { assertNotHeld } from '../listings/listings.hold.js';
+import { assertPriceUnit, createListing, LISTING_TTL_DAYS, slugAfterEdit } from '../listings/listings.service.js';
+import { attributeListing, recordChosenOrganization } from '../organizations/organizations.members.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { uniqueSlug } from '../../shared/utils/slug.js';
 import { resolveUserTags, setContentTags, tagsOfOne } from '../tags/tags.service.js';
@@ -165,8 +167,9 @@ export async function purgeExpiredTrash(db: Db, now = new Date()) {
       kept++; // ex. paiement rattaché : reste dans la corbeille, visible par l'équipe
     }
   }
-  // Comptes supprimés : fichiers non effacés et bons de laboratoire terminés depuis (A11-4)
-  return { purged, kept, erasures: await resumeErasures(db) };
+  // Comptes supprimés : fichiers non effacés et bons de laboratoire terminés depuis (A11-4) ; échecs et reprise au journal technique
+  await resumeErasures(db);
+  return { purged, kept };
 }
 
 // ======================================================================= Historique
@@ -289,10 +292,14 @@ export async function createListingForOwner(
   }
   if (input.organizationId) await checkOrganization(db, owner.id, input.organizationId);
   const extra = input.rubric === 'transfer' ? (id: string) => [{ user: `listing:${id}`, relation: 'deal', object: `data_room:${id}` }] : undefined;
-  let l = await createListing(db, input.rubric, owner.id, data, extra);
+  // Cession : l'équipe dit au nom de qui, comme le cédant (R3)
+  let l = await createListing(db, input.rubric, owner.id, input.rubric === 'transfer' && input.organizationId !== undefined ? { ...data, organizationId: null } : data, extra);
   if (input.organizationId !== undefined && input.organizationId !== l.organizationId) {
     const [u] = await db.update(listings).set({ organizationId: input.organizationId }).where(eq(listings.id, l.id)).returning();
-    if (input.organizationId) await enqueueTuples(db, { writes: [{ user: orgRef(input.organizationId), relation: 'organization', object: `listing:${l.id}` }] });
+    if (input.organizationId) {
+      await enqueueTuples(db, { writes: [{ user: orgRef(input.organizationId), relation: 'organization', object: `listing:${l.id}` }] });
+      await recordChosenOrganization(db, actorId, l.id, input.organizationId);
+    }
     l = u!;
   }
   if (input.rubric === 'career') {
@@ -309,13 +316,16 @@ export async function updateListingByStaff(db: Db, id: string, raw: Record<strin
   const { tags: tagSlugs, ...patch } = schemas.update.parse(raw) as Record<string, unknown> & { tags?: string[] };
   const { rest, location } = locationPatch(patch);
   const details = rest.details ? { details: fusionnerDetails(before.details, rest.details as Record<string, unknown>) } : {};
+  if (organizationId !== undefined) assertNotHeld(before);
   if (organizationId) await checkOrganization(db, before.ownerId, organizationId);
+  assertPriceUnit(before, rest as Partial<Listing>);
   const [after] = await db
     .update(listings)
     .set({ ...(rest as Partial<Listing>), ...details, ...(location as Partial<Listing>), ...slugAfterEdit(before, rest as Partial<Listing>), ...(organizationId !== undefined ? { organizationId } : {}) })
     .where(eq(listings.id, id))
     .returning();
   if (organizationId !== undefined && organizationId !== before.organizationId) {
+    if (organizationId) await recordChosenOrganization(db, actorId, id, organizationId);
     await enqueueTuples(db, {
       writes: organizationId ? [{ user: orgRef(organizationId), relation: 'organization', object: `listing:${id}` }] : [],
       deletes: before.organizationId ? [{ user: orgRef(before.organizationId), relation: 'organization', object: `listing:${id}` }] : [],
@@ -339,6 +349,7 @@ export type ListingAction = 'publish' | 'unpublish' | 'request_changes' | 'archi
 
 export async function setListingStatus(db: Db, id: string, action: ListingAction, reason: string | undefined, actorId: string, ip?: string) {
   const before = await listingOr404(db, id);
+  assertNotHeld(before);
   if (await trashOf(db, 'listing', id)) throw AppError.conflict('IN_TRASH', 'Restaurez d’abord cette annonce depuis la corbeille.');
   const rubric = before.rubric as ListingRubric;
   let values: Partial<Listing>;
@@ -371,10 +382,19 @@ export async function setListingStatus(db: Db, id: string, action: ListingAction
   return after!;
 }
 
+/** Cession en attente : attribuée à la structure ou à la personne partie (R3). */
+export async function decideAttribution(db: Db, id: string, to: 'organization' | 'person', actorId: string, ip?: string) {
+  const { listing, wasLive } = await attributeListing(db, id, to, actorId, ip);
+  if (wasLive) await revalidateListings([wasLive]);
+  return listing;
+}
+
 export async function trashListing(db: Db, id: string, reason: string | undefined, actorId: string, ip?: string) {
   const before = await listingOr404(db, id);
   const after = await db.transaction(async (tx) => {
-    await tx.select({ id: listings.id }).from(listings).where(eq(listings.id, id)).for('update');
+    const [now] = await tx.select({ details: listings.details }).from(listings).where(eq(listings.id, id)).for('update');
+    // La corbeille efface le dossier après son délai : jamais avant la décision (R3)
+    if (now) assertNotHeld(now);
     await putInTrash(tx, { targetType: 'listing', targetId: id, rubric: before.rubric, title: before.title, previousStatus: before.status, reason, snapshot: before, actorId });
     const [u] = await tx.update(listings).set({ status: 'archived' }).where(eq(listings.id, id)).returning();
     await closeAllAccess(tx, u!, actorId);

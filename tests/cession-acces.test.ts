@@ -328,7 +328,7 @@ describe('qui rouvre quoi (R1)', () => {
     await seller.post(`/api/transfer/my-listings/${l.id}/archive`).expect(200);
     expect((await decide('reopen')).body.code).toBe('LISTING_ARCHIVED');
     expect([await reopenableFor(seller), await reopenableFor(mod)]).toEqual([false, false]);
-    expect((await sales.get('/api/admin/transfer/access-requests')).body.items.map((x: { reopenable: boolean }) => x.reopenable)).toEqual([false]);
+    expect((await sales.get('/api/admin/transfer/access-requests?status=declined')).body.items.map((x: { reopenable: boolean }) => x.reopenable)).toEqual([false]);
   });
 
   it('un autre éditeur de la structure compte comme le cédant', async () => {

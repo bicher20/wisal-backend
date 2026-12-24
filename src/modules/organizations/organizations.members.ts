@@ -3,6 +3,7 @@ import type { Db, DbOrTx } from '../../db/client.js';
 import { auditLogs, listings, memberships, organizationRecruiters, organizations, users } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
+import { holdListings, holdOf, withoutHold } from '../listings/listings.hold.js';
 import { enqueueTuples, orgRef, userRef } from '../authz/authz.service.js';
 import { notifText, notify, teamText } from '../notifications/notifications.service.js';
 import { recordTeamEvent } from '../team-notifications/team-notifications.service.js';
@@ -24,9 +25,11 @@ export const recordChosenOrganization = (tx: DbOrTx, actorId: string, listingId:
 /**
  * Structure au nom de laquelle `userId` publie. `chosen` : choix explicite (null : en son nom), refusé s'il n'administre pas
  * cette structure. Sans choix : la plus ancienne dont il est propriétaire, sinon l'unique qu'il administre, sinon aucune.
+ * Cession (`confidential`) : jamais rattachée d'office, sinon la structure la lirait à l'insu de son auteur. En son nom s'il possède une
+ * structure ou n'en administre aucune ; sinon le choix est exigé (`ORGANIZATION_CHOICE_REQUIRED`, R3).
  * Adhésion lue sous verrou : un retrait simultané attend, puis voit l'annonce créée (B5, E2 et E3).
  */
-export async function publishingOrganization(tx: DbOrTx, userId: string, chosen?: string | null): Promise<string | null> {
+export async function publishingOrganization(tx: DbOrTx, userId: string, chosen?: string | null, confidential = false): Promise<string | null> {
   if (chosen === null) return null;
   const mine = await tx
     .select()
@@ -38,6 +41,11 @@ export async function publishingOrganization(tx: DbOrTx, userId: string, chosen?
     if (!mine.some((m) => m.organizationId === chosen)) throw AppError.forbidden('Vous n’administrez pas cette structure : vous ne pouvez pas publier en son nom.');
     return chosen;
   }
+  if (confidential) {
+    if (!mine.length || mine.some((m) => m.role === 'owner')) return null;
+    const choices = await tx.select({ id: organizations.id, name: organizations.name }).from(organizations).where(inArray(organizations.id, mine.map((m) => m.organizationId))).orderBy(asc(organizations.name));
+    throw AppError.badRequest('ORGANIZATION_CHOICE_REQUIRED', 'Indiquez au nom de qui vous publiez cette cession : en votre nom ou au nom de votre structure.', { organizations: choices });
+  }
   return mine.find((m) => m.role === 'owner')?.organizationId ?? (mine.length === 1 ? mine[0]!.organizationId : null);
 }
 
@@ -47,7 +55,7 @@ export type Doubt = 'cession' | 'possede_une_autre_structure' | 'structure_sans_
 /**
  * Annonces de `userId` rattachées à la structure. Avant le 23/12/2026 le rattachement était automatique : une annonce
  * personnelle a pu être liée à la structure d'un autre. Sans choix explicite, elle est « à la structure » si la personne n'en possède
- * aucune autre, cession comprise (R3) ; sinon le doute lui profite, et `detachMember` prévient les intéressés.
+ * aucune autre ; sinon le doute lui profite. Une cession sans choix explicite est toujours douteuse (R3) : l'équipe tranche.
  */
 async function listingsOf(tx: DbOrTx, orgId: string, userId: string): Promise<{ listing: OrgListing; doubt: Doubt | null }[]> {
   const rows = await tx
@@ -62,7 +70,7 @@ async function listingsOf(tx: DbOrTx, orgId: string, userId: string): Promise<{ 
     .from(auditLogs)
     .where(and(eq(auditLogs.targetType, 'listing'), inArray(auditLogs.targetId, rows.map((l) => l.id)), eq(auditLogs.action, CHOSEN), eq(sql`${auditLogs.meta}->>'organizationId'`, orgId)));
   const chosen = new Set(traces.map((t) => t.id));
-  return rows.map((listing) => ({ listing, doubt: chosen.has(listing.id) || !own ? null : listing.rubric === 'transfer' ? 'cession' : 'possede_une_autre_structure' }));
+  return rows.map((listing) => ({ listing, doubt: chosen.has(listing.id) ? null : listing.rubric === 'transfer' ? 'cession' : own ? 'possede_une_autre_structure' : null }));
 }
 
 /** Qui reprend les annonces : le propriétaire de la structure, à défaut son plus ancien administrateur ; compte actif seulement. */
@@ -106,10 +114,10 @@ export const lockMembers = (tx: DbOrTx, orgId: string) => tx.select().from(membe
  * Départ d'un membre, seul chemin de retrait (espace client et équipe Wisal). Tout ce que la personne tenait de la structure
  * tombe dans la même transaction : adhésion, droit de recruteur, annonces publiées pour la structure (candidatures, CV et
  * dossier de cession compris), qui passent à son responsable. Ses annonces personnelles, et celles dont on ne peut pas dire à
- * qui elles sont (voir `listingsOf`), lui restent et sont détachées de la structure.
- * `site` : annonces en ligne détachées, à revalider sur le site après validation.
+ * qui elles sont (voir `listingsOf`), lui restent et sont détachées de la structure ; une cession douteuse attend l'équipe
+ * (`holdListings`). `site` : annonces en ligne détachées ou retirées, à revalider sur le site après validation.
  */
-export async function detachMember(tx: DbOrTx, orgId: string, userId: string): Promise<{ role: string; listings: string[]; kept: string[]; site: { rubric: string; slug: string }[] }> {
+export async function detachMember(tx: DbOrTx, orgId: string, userId: string): Promise<{ role: string; listings: string[]; kept: string[]; held: string[]; site: { rubric: string; slug: string }[] }> {
   // Verrou sur toutes les adhésions : un transfert de propriété simultané ne laisse pas la structure sans propriétaire
   const members = await lockMembers(tx, orgId);
   const member = members.find((m) => m.userId === userId);
@@ -121,21 +129,66 @@ export async function detachMember(tx: DbOrTx, orgId: string, userId: string): P
   const all = await listingsOf(tx, orgId, userId);
   const heir = await heirOf(tx, orgId, userId);
   const moved = heir ? all.filter((x) => !x.doubt).map((x) => x.listing.id) : [];
-  const kept = all.map((x) => x.listing).filter((l) => !moved.includes(l.id));
+  const held = all.filter((x) => x.doubt === 'cession').map((x) => x.listing);
+  const kept = all.map((x) => x.listing).filter((l) => !moved.includes(l.id) && !held.includes(l));
   if (heir) await handOver(tx, moved, userId, heir.id);
   await unlink(tx, kept.map((l) => l.id), orgId);
-  if (kept.length) await reportKept(tx, orgId, userId, heir?.id ?? null, kept);
-  return { role: member.role, listings: moved, kept: kept.map((l) => l.id), site: kept.filter((l) => l.status === 'published') };
+  await holdListings(tx, held, orgId, userId);
+  if (kept.length) await reportDoubt(tx, orgId, userId, heir?.id ?? null, kept, 'kept');
+  if (held.length) await reportDoubt(tx, orgId, userId, heir?.id ?? null, held, 'held');
+  return { role: member.role, listings: moved, kept: kept.map((l) => l.id), held: held.map((l) => l.id), site: [...kept, ...held].filter((l) => l.status === 'published') };
 }
 
-/** Annonces gardées par la personne partie : le responsable de la structure le sait et l'équipe peut trancher (R3). */
-async function reportKept(tx: DbOrTx, orgId: string, userId: string, heirId: string | null, kept: OrgListing[]): Promise<void> {
+/**
+ * Annonces douteuses d'une personne partie : gardées par elle, ou en attente. L'équipe peut trancher ; le responsable (et la personne,
+ * pour une attente) est prévenu en termes neutres, sans titre ni nature : une vente confidentielle ne doit pas se deviner (R3).
+ */
+async function reportDoubt(tx: DbOrTx, orgId: string, userId: string, heirId: string | null, items: OrgListing[], kind: 'kept' | 'held'): Promise<void> {
   const [org] = await tx.select({ name: organizations.name }).from(organizations).where(eq(organizations.id, orgId));
   const [u] = await tx.select({ firstName: users.firstName, lastName: users.lastName }).from(users).where(eq(users.id, userId));
-  const titles = kept.slice(0, 3).map((l) => `« ${l.title.slice(0, 80)} »`).join(', ');
-  const vars = { structure: org!.name, membre: `${u!.firstName} ${u!.lastName}`.trim(), annonces: kept.length > 3 ? `${titles} (+${kept.length - 3})` : titles };
-  if (heirId) await notify(tx, { userId: heirId, type: 'organization.listings_kept', ...(await notifText(tx, 'structure_annonces_gardees', vars)), link: '/espace/profil' });
-  await recordTeamEvent(tx, 'moderation_queue', { ...(await teamText(tx, 'equipe.annonces_gardees', vars)), link: '/utilisateurs', payload: { kind: 'listings_kept', organizationId: orgId, memberId: userId, listings: kept.map((l) => l.id) } });
+  const vars = { structure: org!.name, nombre: items.length };
+  const type = kind === 'held' ? 'organization.listing_on_hold' : 'organization.listings_kept';
+  const text = await notifText(tx, kind === 'held' ? 'annonce_en_attente' : 'structure_annonces_gardees', vars);
+  await notify(tx, [...(heirId ? [heirId] : []), ...(kind === 'held' ? [userId] : [])].map((id) => ({ userId: id, type, ...text })));
+  await recordTeamEvent(tx, 'moderation_queue', {
+    ...(await teamText(tx, kind === 'held' ? 'equipe.annonces_en_attente' : 'equipe.annonces_gardees', { ...vars, membre: `${u!.firstName} ${u!.lastName}`.trim() })),
+    link: kind === 'held' ? '/transfer' : '/utilisateurs',
+    payload: { kind: kind === 'held' ? 'listings_on_hold' : 'listings_kept', organizationId: orgId, memberId: userId, listings: items.map((l) => l.id) },
+  });
+}
+
+/**
+ * Décision de l'équipe sur une annonce en attente, ou restée à une personne partie avant cette règle (`aDecider` de la reprise) :
+ * à la structure (son responsable la reçoit) ou à la personne. L'annonce reste retirée : à son destinataire de la remettre en ligne.
+ */
+export async function attributeListing(db: Db, listingId: string, to: 'organization' | 'person', actorId: string, ip?: string) {
+  const { after, wasLive } = await db.transaction(async (tx) => {
+    const [l] = await tx.select().from(listings).where(eq(listings.id, listingId)).for('update');
+    if (!l) throw AppError.notFound('Annonce introuvable.');
+    let hold = holdOf(l);
+    if (!hold && l.organizationId) {
+      const [member] = await tx.select({ id: memberships.userId }).from(memberships).where(and(eq(memberships.organizationId, l.organizationId), eq(memberships.userId, l.ownerId)));
+      if (!member) {
+        hold = { organizationId: l.organizationId, memberId: l.ownerId, since: '' };
+        // Mêmes effets que pour un départ d'aujourd'hui : l'attente ferme tout, la décision ne rouvre que pour son destinataire
+        await holdListings(tx, [l], hold.organizationId, hold.memberId);
+      }
+    }
+    if (!hold) throw AppError.conflict('NOTHING_TO_ATTRIBUTE', 'Cette annonce n’attend aucune décision.');
+    const heir = to === 'organization' ? await heirOf(tx, hold.organizationId, hold.memberId) : null;
+    if (to === 'organization' && !heir) throw AppError.conflict('NO_ACTIVE_MANAGER', 'Cette structure n’a aucun responsable actif : l’annonce ne peut pas lui être attribuée.');
+    const ownerId = heir?.id ?? hold.memberId;
+    const organizationId = heir ? hold.organizationId : null;
+    const [u] = await tx.update(listings).set({ ownerId, organizationId, details: withoutHold(l), ...KEEP_DATE }).where(eq(listings.id, l.id)).returning();
+    await enqueueTuples(tx, {
+      writes: [{ user: userRef(ownerId), relation: 'owner', object: `listing:${l.id}` }, ...(organizationId ? [{ user: orgRef(organizationId), relation: 'organization', object: `listing:${l.id}` }] : [])],
+    });
+    if (organizationId) await recordChosenOrganization(tx, actorId, l.id, organizationId);
+    await notify(tx, { userId: ownerId, type: 'listing.attributed', ...(await notifText(tx, 'annonce_attribuee')), link: l.rubric === 'transfer' ? `/espace/cessions?annonce=${l.id}` : '/espace/annonces' });
+    await audit(tx, { actorId, action: 'listing.attributed', targetType: 'listing', targetId: l.id, meta: { to, organizationId: hold.organizationId, memberId: hold.memberId, ownerId }, ip });
+    return { after: u!, wasLive: l.status === 'published' ? l : null };
+  });
+  return { listing: after, wasLive };
 }
 
 type Person = { id: string; nom: string };

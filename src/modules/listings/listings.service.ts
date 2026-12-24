@@ -19,6 +19,7 @@ import { imageFileKeys, imageOptions, processImage, publicVariants, putImage, ty
 import { closeAllAccess } from '../transfer/transfer.access.js';
 import { revalidateListings } from './listings.revalidate.js';
 import { listingDeletability } from './listings.delete.js';
+import { assertHeldAccess, holdOf, notHeld } from './listings.hold.js';
 import { defaultSeed, pickFeatured, type PromotionKind } from '../promotions/promotions.service.js';
 import { fmt } from '../../shared/utils/message.js';
 import { fusionnerDetails } from '../../shared/validation/effacable.js';
@@ -58,6 +59,7 @@ export async function getListingOr404(db: DbOrTx, id: string): Promise<Listing> 
 
 /** Le propriétaire (source de vérité en base) ou toute personne autorisée par OpenFGA (admin de l'agence, équipe Wisal). */
 export async function assertCanEdit(listing: Listing, userId: string): Promise<void> {
+  if (holdOf(listing)) return assertHeldAccess(userId);
   if (listing.ownerId === userId) return;
   if (await check(userId, 'can_edit', listingRef(listing.id))) return;
   throw AppError.forbidden();
@@ -111,7 +113,7 @@ export async function createListing(
 ): Promise<Listing> {
   const { rest, location } = locationValues(data);
   return db.transaction(async (tx) => {
-    const organizationId = await publishingOrganization(tx, ownerId, data.organizationId);
+    const organizationId = await publishingOrganization(tx, ownerId, data.organizationId, rubric === 'transfer');
     // Cession anonyme : le contact passe toujours par l'équipe Wisal, quel que soit le réglage par défaut
     const contactMode = rubric === 'transfer' ? ('wisal' as const) : await getSetting(tx, 'listings.defaultContactMode');
     const [l] = await tx
@@ -172,6 +174,14 @@ export function slugAfterEdit(l: Pick<Listing, 'rubric' | 'title' | 'city'>, pat
   return l.rubric === 'transfer' && (title !== l.title || city !== l.city) ? { slug: uniqueSlug(`${title} ${city}`) } : {};
 }
 
+/** Immobilier : pas de prix sans unité, y compris après une modification par l'équipe (S1). */
+export function assertPriceUnit(l: Pick<Listing, 'rubric' | 'price' | 'priceUnit'>, patch: { price?: number | null | undefined; priceUnit?: string | null | undefined }): void {
+  if (l.rubric !== 'immo' || (patch.price === undefined && patch.priceUnit === undefined)) return;
+  const price = patch.price === undefined ? l.price : patch.price;
+  const unit = patch.priceUnit === undefined ? l.priceUnit : patch.priceUnit;
+  if (price !== null && !unit) throw AppError.badRequest('PRICE_UNIT_REQUIRED', 'Précisez l’unité du prix.');
+}
+
 export async function updateListing(db: Db, listing: Listing, patch: Partial<ListingData>, actorId: string): Promise<Listing> {
   const { rest, location } = locationValues(patch);
   const { before, updated } = await db.transaction(async (tx) => {
@@ -181,8 +191,7 @@ export async function updateListing(db: Db, listing: Listing, patch: Partial<Lis
     if (l.status === 'archived') throw AppError.conflict('ARCHIVED', 'Annonce archivée.');
     const merged = { ...rest, ...location, ...(patch.details ? { details: fusionnerDetails(l.details, patch.details) } : {}) };
     // Comme à la création : pas de prix sans unité, même quand un seul des deux change (R6)
-    const priced = { ...l, ...rest };
-    if (l.rubric === 'immo' && (rest.price !== undefined || rest.priceUnit !== undefined) && priced.price !== null && !priced.priceUnit) throw AppError.badRequest('PRICE_UNIT_REQUIRED', 'Précisez l’unité du prix.');
+    assertPriceUnit(l, rest);
     const backToReview = await needsReview(tx, l);
     const [u] = await tx
       .update(listings)
@@ -553,7 +562,7 @@ export async function getListingBySlug(db: Db, rubric: Rubric, slug: string, vie
   const l = row.l;
   const live = l.status === 'published' && l.expiresAt && l.expiresAt > new Date();
   let canEdit = false;
-  if (viewerId) canEdit = l.ownerId === viewerId || (await check(viewerId, 'can_edit', listingRef(l.id)));
+  if (viewerId) canEdit = await assertCanEdit(l, viewerId).then(() => true, (err: unknown) => { if (err instanceof AppError) return false; throw err; });
   if (!live && !canEdit) throw AppError.notFound('Annonce introuvable.');
   if (live && !canEdit && opts.countView !== false) await db.update(listings).set({ viewsCount: sql`${listings.viewsCount} + 1`, ...KEEP_UPDATED_AT }).where(eq(listings.id, l.id));
   const photos = (await photosFor(db, [l.id])).get(l.id) ?? [];
@@ -574,7 +583,7 @@ export async function myListings(db: Db, ownerId: string, rubric?: Rubric) {
   const rows = await db
     .select()
     .from(listings)
-    .where(and(eq(listings.ownerId, ownerId), rubric ? eq(listings.rubric, rubric) : undefined))
+    .where(and(eq(listings.ownerId, ownerId), notHeld, rubric ? eq(listings.rubric, rubric) : undefined))
     .orderBy(desc(listings.updatedAt));
   const photos = await photosFor(db, rows.map((r) => r.id));
   // Suppression définitive possible seulement sans candidature, demande de dossier, commande ni paiement liés

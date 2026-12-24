@@ -1215,12 +1215,21 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   note (`project_forwarded`), pas « transmis au partenaire ». Le message libre suit donc les coordonnées et les pièces, y compris après une annulation.
 - **Compte supprimé** (R2). Plus rien de personnel chez le professionnel. Nom, e-mail et téléphone saisis sans connexion sont effacés des demandes du compte et de
   celles envoyées avec son adresse vérifiée. Le CV est effacé dans la même transaction que le compte, son fichier après.
-- **Départ d'un administrateur** (R3, remplace la règle des cessions de B5, E2). Sans structure à lui, tout ce qu'il a publié pour la structure passe au responsable,
-  cession comprise. S'il possède une autre structure et n'a pas choisi, l'annonce lui reste ; le responsable et l'équipe (file de modération) sont prévenus.
+- **Cession publiée par un membre d'une structure** (R3, remplace la règle des cessions de B5, E2). Une cession n'est jamais rattachée d'office. Qui administre
+  une structure sans en posséder doit dire au nom de qui il publie (`organizationId`, ou `null` en son nom) : sinon 400 `ORGANIZATION_CHOICE_REQUIRED`, avec
+  `details.organizations`. Au départ, une cession rattachée sans choix est mise en attente : hors ligne, repreneurs et dossier fermés, plus aucun accès pour la
+  personne ni pour la structure, avis neutre aux deux (ni titre, ni nature), alerte à l'équipe. Révéler une vente à un employeur est irréversible, une attente non.
+- **Attribution par l'équipe** (R3). `POST /api/admin/content/listings/:id/attribution` `{ to: 'organization' | 'person' }`, journalisée (`listing.attributed`) ;
+  l'annonce reste retirée, à son destinataire de la remettre en ligne. Avant la décision : 409 `LISTING_ON_HOLD` pour la corbeille (elle efface le dossier), le
+  statut et la structure. L'état est gardé dans `details.decisionEnAttente`, clé que les formulaires refusent. La route sert aussi aux cas `aDecider` de la reprise.
 - **Consentement d'une demande renvoyée** (R5). Le dernier choix compte. Case décochée : l'accord précédent est retiré, sa date reste dans l'historique, le
-  demandeur et le commercial sont prévenus. Case cochée : l'accord s'ajoute pour un compte connecté ; un visiteur ouvre une nouvelle demande.
-- **Prix immobilier** (R6). `PRICE_UNIT_REQUIRED` si une modification laisse un prix sans unité.
-- **Attribution** (R8). Les comptes candidats sont verrouillés en partage : une désactivation simultanée attend, puis libère la demande.
+  demandeur et le commercial sont prévenus. Case cochée : l'accord s'ajoute pour un compte connecté ; un visiteur ouvre une nouvelle demande. S'il alterne la
+  case, deux demandes au plus : ensuite la dernière est rejointe sans enregistrer l'accord, que le commercial confirme (S4).
+- **Accord donné après la transmission** (S3). Il n'ouvre rien seul : le commercial est prévenu, et sa nouvelle transmission au même professionnel lui ouvre
+  coordonnées, message et pièces.
+- **Compte à l'adresse non confirmée** (S7). Une demande de visiteur ne lui est rattachée qu'à la confirmation ; l'effacer ne touche pas aux coordonnées saisies.
+- **Prix immobilier** (R6). `PRICE_UNIT_REQUIRED` si une modification, équipe comprise, laisse un prix sans unité.
+- **Attribution** (R8, S2, S8), automatique ou à la main. Les comptes candidats sont verrouillés en partage, avant la demande : une désactivation simultanée attend, puis libère la demande.
 - **Lien signé** (R9). Il reste valable 5 minutes après une suspension, une annulation ou un retrait d'accès : risque accepté, le lien est lié au compte qui l'a demandé.
 
 ## Comptes, demandes et textes : suites sans migration — 23/12/2026 (lot B5, étape 3)

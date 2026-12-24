@@ -1,9 +1,8 @@
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/db/client.js';
-import { candidateProfiles, documents, leadEvents, leadRoutingRules, leads, listings, memberships, notifications, proProfiles, projectForwards, projectQuotes, projectRequests, staffNotifications, users } from '../src/db/schema.js';
+import { candidateProfiles, documents, leadEvents, leadRoutingRules, leads, notifications, proProfiles, projectForwards, projectQuotes, projectRequests, users } from '../src/db/schema.js';
 import { setUserStatus } from '../src/modules/admin/admin.service.js';
-import { enqueueTuples, orgRef } from '../src/modules/authz/authz.service.js';
 import { cancelMyProject, setProjectStatus, submitQuote } from '../src/modules/designbuild/designbuild.service.js';
 import { storeDocument } from '../src/modules/documents/documents.service.js';
 import { createLead } from '../src/modules/leads/leads.service.js';
@@ -118,46 +117,6 @@ describe('ce que le professionnel reçoit (R2, R4)', () => {
     // Lecture protégée même si un compte supprimé avant cette règle garde des coordonnées saisies
     await db.update(leads).set({ guestName: 'Amal Bennani', guestEmail: 'x@example.ma', guestPhone: '+212612345678' }).where(eq(leads.id, l!.id));
     expect((await p.get(`/api/pros/me/requests/${f!.id}`)).body.contact).toBeNull();
-  });
-});
-
-describe('cession et départ d’un administrateur (R3)', () => {
-  const sale = { transaction: 'full_sale', category: 'general', title: 'Cabinet d’omnipratique à céder', description: 'Cabinet installé depuis 18 ans, deux fauteuils, assistante formée, bail commercial récent. Accompagnement possible.', city: 'Rabat', price: 1_200_000, details: { chairs: 2 } };
-  async function depart(own: boolean) {
-    const amal = await registeredAgent();
-    const karim = await registeredAgent({ email: 'karim@example.ma', firstName: 'Karim', organizationName: 'Cabinet de Karim' });
-    const [amalId, karimId] = [await userId('dr.amal@example.ma'), await userId('karim@example.ma')];
-    if (!own) await db.delete(memberships).where(eq(memberships.userId, karimId));
-    const orgId = (await amal.get('/api/auth/me')).body.organizations[0].id as string;
-    await amal.post(`/api/account/organizations/${orgId}/members`, { email: 'karim@example.ma', role: 'admin' }).expect(201);
-    await flushOutbox();
-    const r = await karim.post('/api/transfer/my-listings', own ? { ...sale, organizationId: null } : sale);
-    expect(r.status, JSON.stringify(r.body)).toBe(201);
-    if (own) {
-      // Ancien rattachement automatique, sans choix explicite
-      await db.update(listings).set({ organizationId: orgId }).where(eq(listings.id, r.body.id));
-      await enqueueTuples(db, { writes: [{ user: orgRef(orgId), relation: 'organization', object: `listing:${r.body.id}` }] });
-    }
-    await amal.a.delete(`/api/account/organizations/${orgId}/members/${karimId}`).set('X-CSRF-Token', amal.csrf).expect(204);
-    await flushOutbox();
-    const [l] = await db.select().from(listings).where(eq(listings.id, r.body.id));
-    return { amal, karim, amalId, karimId, orgId, l: l! };
-  }
-
-  it('sans structure à lui : la cession du cabinet passe au propriétaire, dossier compris', async () => {
-    const c = await depart(false);
-    expect(c.l).toMatchObject({ ownerId: c.amalId, organizationId: c.orgId });
-    expect((await c.amal.get(`/api/transfer/listings/${c.l.id}/documents`)).status).toBe(200);
-    expect((await c.karim.get(`/api/transfer/listings/${c.l.id}/documents`)).status).toBe(403);
-  });
-
-  it('il possède une autre structure : elle lui reste, le propriétaire et l’équipe sont prévenus', async () => {
-    const c = await depart(true);
-    expect(c.l).toMatchObject({ ownerId: c.karimId, organizationId: null });
-    const [n] = await db.select().from(notifications).where(and(eq(notifications.userId, c.amalId), eq(notifications.type, 'organization.listings_kept')));
-    expect(n!.body).toContain(sale.title);
-    const [t] = await db.select().from(staffNotifications).where(eq(staffNotifications.category, 'moderation_queue')).orderBy(desc(staffNotifications.createdAt)).limit(1);
-    expect(t).toMatchObject({ payload: { organizationId: c.orgId, memberId: c.karimId, listings: [c.l.id] } });
   });
 });
 
