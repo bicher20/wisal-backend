@@ -2775,13 +2775,11 @@
         "properties": {
          "firstName": {
           "type": "string",
-          "minLength": 1,
-          "maxLength": 80
+          "maxLength": 400
          },
          "lastName": {
           "type": "string",
-          "minLength": 1,
-          "maxLength": 80
+          "maxLength": 400
          },
          "phone": {
           "type": "string"
@@ -3713,13 +3711,11 @@
          },
          "firstName": {
           "type": "string",
-          "minLength": 1,
-          "maxLength": 80
+          "maxLength": 400
          },
          "lastName": {
           "type": "string",
-          "minLength": 1,
-          "maxLength": 80
+          "maxLength": 400
          },
          "phone": {
           "type": "string"
@@ -3956,13 +3952,11 @@
          },
          "firstName": {
           "type": "string",
-          "minLength": 1,
-          "maxLength": 80
+          "maxLength": 400
          },
          "lastName": {
           "type": "string",
-          "minLength": 1,
-          "maxLength": 80
+          "maxLength": 400
          },
          "phone": {
           "type": "string"
@@ -28506,13 +28500,11 @@
          },
          "firstName": {
           "type": "string",
-          "minLength": 1,
-          "maxLength": 80
+          "maxLength": 400
          },
          "lastName": {
           "type": "string",
-          "minLength": 1,
-          "maxLength": 80
+          "maxLength": 400
          },
          "phone": {
           "type": "string"
@@ -29238,13 +29230,11 @@
          },
          "firstName": {
           "type": "string",
-          "minLength": 1,
-          "maxLength": 80
+          "maxLength": 400
          },
          "lastName": {
           "type": "string",
-          "minLength": 1,
-          "maxLength": 80
+          "maxLength": 400
          },
          "phone": {
           "type": "string"
