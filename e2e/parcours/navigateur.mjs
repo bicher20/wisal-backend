@@ -4,7 +4,7 @@
 import puppeteer from 'puppeteer-core';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { CHROME, hydrated, logMark, otpFor } from '../e2e-env.mjs';
+import { API, CHROME, hydrated, logMark, otpFor } from '../e2e-env.mjs';
 import { attendreEnvoi, attendrePage, passager, relireSaisies, resteOccupe, suivreRequetes, toucher } from './gestes.mjs';
 import { argumentsReseau, masquer } from './pile.mjs';
 
@@ -14,9 +14,13 @@ const DELAI = 30_000;
 const LARGEUR_TELEPHONE = 390;
 /** Par page : saisies à retrouver intactes, et requêtes vers l'API (`suivreRequetes`). */
 const suivis = new WeakMap();
+/** « a » ou « b » : un texte, ou plusieurs admis. */
+const dire = (texte) => `« ${[texte].flat().join(' » ou « ')} »`;
 /** Au-delà, un bouton désactivé, recouvert ou occupé est signalé, même s'il finit par se laisser cliquer. */
 const LENT = 3_000;
 let signaler = () => undefined;
+/** Seulement l'API de ce passage : une mesure d'audience ou un service extérieur a aussi des adresses en « /api/ ». */
+const versApi = (url) => url.startsWith(`${new URL(API).origin}/api/`);
 
 /**
  * `services` : seules adresses que Chrome peut joindre. `interdite` : page locale qui répond, mais hors de cette liste. Chrome doit échouer
@@ -63,7 +67,7 @@ export async function ouvrirNavigateur({ captures, noter, services, interdite })
       page.on('response', (r) => r.status() >= 400 && r.url().includes('/api/') && noter(`[${r.status()}] ${r.request().method()} ${r.url()}`));
       const requetes = suivreRequetes();
       suivis.set(page, { saisies: [], requetes });
-      page.on('request', (r) => r.url().includes('/api/') && r.method() !== 'OPTIONS' && requetes.partie(r, r.method(), new URL(r.url()).pathname));
+      page.on('request', (r) => versApi(r.url()) && r.method() !== 'OPTIONS' && requetes.partie(r, r.method(), new URL(r.url()).pathname, r.postData()));
       page.on('requestfailed', (r) => requetes.repondue(r, r.failure()?.errorText === 'net::ERR_ABORTED' ? -1 : 0, r.failure()?.errorText));
       page.on('response', async (rep) => {
         const corps = rep.status() >= 400 ? await rep.json().catch(() => null) : null;
@@ -219,10 +223,11 @@ export async function joindre(page, selecteur, chemin) {
 
 /**
  * Élément visible et utilisable de `selecteur` dont le texte vaut `texte` (ou commence par lui : `debut`), attendu s'il le faut.
+ * `texte` : une liste accepte plusieurs textes, le temps qu'un changement du site ou de l'admin arrive dans leur main.
  * `dans` : [sélecteur, texte contenu] du bloc qui l'entoure (ligne d'un tableau, carte d'une liste).
  */
 export const trouver = (page, selecteur, texte, options = {}) =>
-  jusqua(page, `« ${texte} » (${selecteur}${options.dans ? `, dans « ${options.dans[1]} »` : ''})`, parTexte(page, selecteur, texte, options));
+  jusqua(page, `${dire(texte)} (${selecteur}${options.dans ? `, dans « ${options.dans[1]} »` : ''})`, parTexte(page, selecteur, texte, options));
 /** Le même, maintenant ; `null` s'il n'y est pas. */
 const parTexte = (page, selecteur, texte, { debut = false, dans } = {}) => {
   const parmi = (utilisable) => async () =>
@@ -233,10 +238,10 @@ const parTexte = (page, selecteur, texte, { debut = false, dans } = {}) => {
           const racines = bloc ? [...document.querySelectorAll(bloc[0])].filter((b) => net(b).includes(bloc[1])) : [document];
           return racines
             .flatMap((r) => [...r.querySelectorAll(sel)])
-            .find((e) => e.checkVisibility({ visibilityProperty: true }) && (!u || (!e.disabled && e.getAttribute('aria-disabled') !== 'true')) && (d ? net(e).startsWith(t) : net(e) === t));
+            .find((e) => e.checkVisibility({ visibilityProperty: true }) && (!u || (!e.disabled && e.getAttribute('aria-disabled') !== 'true')) && t.some((x) => (d ? net(e).startsWith(x) : net(e) === x)));
         },
         selecteur,
-        texte,
+        [texte].flat(),
         debut,
         dans ?? null,
         utilisable,
@@ -245,7 +250,7 @@ const parTexte = (page, selecteur, texte, { debut = false, dans } = {}) => {
   return Object.assign(parmi(true), { present: parmi(false) });
 };
 /** Clic sur un bouton, un lien ou une option d'après son texte. */
-export const appuyer = (page, texte, { sur = 'button, a, [role="radio"]', envoie, ...options } = {}) => clic(page, parTexte(page, sur, texte, options), texte, envoie);
+export const appuyer = (page, texte, { sur = 'button, a, [role="radio"]', envoie, ...options } = {}) => clic(page, parTexte(page, sur, texte, options), [texte].flat().join(' » ou « '), envoie);
 /**
  * Bouton d'une bulle ou fenêtre de confirmation, reconnue à sa question. `envoie` est obligatoire : une bulle refermée sans rien confirmer
  * ressemble à une réussite.
@@ -281,7 +286,7 @@ export async function verifierLargeur(page) {
 /** Attend qu'une condition, évaluée dans la page, soit vraie. */
 export const attendreEtat = (page, quoi, condition, ...args) => jusqua(page, quoi, () => page.evaluate(condition, ...args));
 /** Texte réellement affiché dans la page. */
-export const attendreTexte = (page, texte) => attendreEtat(page, `« ${texte} » à l'écran`, (t) => document.body.innerText.includes(t), texte);
+export const attendreTexte = (page, texte) => attendreEtat(page, `${dire(texte)} à l'écran`, (t) => t.some((x) => document.body.innerText.includes(x)), [texte].flat());
 /** Adresse de la page : chemin exact, ou expression à respecter. */
 export const attendreChemin = (page, chemin) =>
   attendreEtat(page, `page ${chemin}`, (c, motif) => (motif ? new RegExp(motif).test(location.pathname) : location.pathname === c), String(chemin), chemin instanceof RegExp ? chemin.source : null);

@@ -65,8 +65,8 @@ try {
     }
   } else {
     const { ouvrirNavigateur } = await import('./navigateur.mjs');
-    const { accordsNommes, correctionsDuSite } = await import('./accords.mjs');
-    const accords = accordsNommes({ api, site: dossier('SITE_DIR') }), corrections = correctionsDuSite(dossier('SITE_DIR'));
+    const { accordsNommes } = await import('./accords.mjs');
+    const accords = accordsNommes({ api, site: dossier('SITE_DIR') });
     dire(`Accords nommés : ${Object.entries(accords).map(([quoi, a]) => `${quoi}, API ${a.api ? 'oui' : 'non'}, site ${a.site ? 'oui' : 'non'}`).join(' ; ')}`);
     const demandes = fichiersAttendus(ICI).filter((f) => !choisis.length || choisis.includes(f.split('-')[0]));
     const fichiers = demandes.filter((f) => applicable(ATTENDUS[f].si, accords));
@@ -97,7 +97,6 @@ try {
           navigateur,
           equipe,
           accords,
-          corrections,
           etape,
           tolerer,
           avertir,

@@ -1314,6 +1314,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Parcours : ce qui compte comme réussi** (A20, N1 à N7). Liste des parcours et des étapes figée dans `e2e/parcours/attendus.mjs`. Une seule
   tolérance : l'accord nommé que le site ne propose pas encore, lu dans son code. Adresses locales seulement, et Chrome limité aux services du job. Une écriture refusée ou envoyée deux fois fait toujours échouer ;
   l'accord nommé et les invitations sont écrits d'avance et deviennent obligatoires dès que l'API et le site les ont (24/12/2026).
+- **Parcours partagés** (A20, A1 et A3). Un seul workflow, `parcours.yml`, joué aussi par les PR du site et de l'admin avec l'API de `main` ; lecture seule, sans
+  secret, sur une machine GitHub. Une fonction présente dans l'API et le site de `main` ne peut plus rester facultative (24/12/2026).
 - **`HOST`** : adresse d'écoute facultative de l'API ; vide, toutes les interfaces comme avant.
 - **`seed:media`** : ses articles portent la marque « exemple », donc retirés par « Supprimer les exemples ».
 

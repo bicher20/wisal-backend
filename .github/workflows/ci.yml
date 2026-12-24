@@ -189,98 +189,36 @@ jobs:
       - name: Appels de l'admin
         if: success() || failure()
         run: node scripts/contrat-consommateurs.mjs api.contrat.json consommateurs/admin
+      # Une fonction que l'API et le site ont tous les deux doit être exigée, plus « en attente ». PR seulement : l'image n'attend pas.
+      - name: Aucune condition des parcours devenue vraie
+        if: github.event_name == 'pull_request' && (success() || failure())
+        run: node e2e/parcours/conditions.mjs . consommateurs/site
 
-  parcours:
-    # Parcours essentiels dans un vrai navigateur (A14-4, A14-5 ; e2e/README.md) : API et worker de ce commit, site et admin de leurs
-    # branches main. Pas encore obligatoire : à rendre obligatoire après trois passages verts de suite.
-    # Toujours une machine GitHub : Chrome y est installé, et rien ne touche au serveur partagé.
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
+  navigateur:
+    # Parcours de bout en bout (parcours.yml) : API et worker de ce commit, site et admin de leurs branches main
+    uses: ./.github/workflows/parcours.yml
     permissions:
       contents: read
-    services:
-      postgres:
-        image: postgis/postgis:16-3.5-alpine
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_HOST_AUTH_METHOD: trust
-          POSTGRES_DB: wisal_parcours
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
-      redis:
-        image: redis:7-alpine
-        ports: ["6379:6379"]
-    env:
-      # Adresses locales et valeurs factices : aucun secret. Les jetons sont tirés au hasard par e2e/parcours/pile.mjs
-      NEXT_PUBLIC_API_URL: http://localhost:4000
-      NEXT_PUBLIC_SITE_URL: http://localhost:3000
-      NEXT_PUBLIC_MEDIA_URL: http://localhost:4000/media
-      NEXT_TELEMETRY_DISABLED: 1
+    with:
+      api: ${{ github.sha }}
+      site: ${{ inputs.site || 'main' }}
+      admin: ${{ inputs.admin || 'main' }}
+
+  parcours:
+    # Nom exigé par la règle de main : celui d'un workflow appelé serait « navigateur / chrome ».
+    # Toujours joué : un job sauté compterait comme réussi.
+    needs: navigateur
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
     steps:
-      # Trois dossiers côte à côte : un fichier package-lock.json au-dessus du site changerait la racine que Next.js calcule
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: api
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: bicher20/wisal-front
-          ref: ${{ inputs.site || 'main' }}
-          path: site
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: bicher20/wisal-admin
-          ref: ${{ inputs.admin || 'main' }}
-          path: admin
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: |
-            api/package-lock.json
-            api/e2e/package-lock.json
-            site/package-lock.json
-            admin/package-lock.json
-      - name: Construire l'API
-        run: npm ci --no-audit --no-fund && npm run build && npm ci --no-audit --no-fund --prefix e2e
-        working-directory: api
-      # Serveur autonome avec ses fichiers statiques, comme dans l'image Docker
-      - name: Construire le site
-        run: npm ci --no-audit --no-fund && npm run build && cp -r .next/static .next/standalone/.next/ && cp -r public .next/standalone/
-        working-directory: site
-      - name: Construire l'admin
-        run: npm ci --no-audit --no-fund && npm run build && cp -r .next/static .next/standalone/.next/ && cp -r public .next/standalone/
-        working-directory: admin
-      - name: OpenFGA (serveur officiel, empreinte vérifiée)
-        run: |
-          set -euo pipefail
-          curl -fsSL -o "$RUNNER_TEMP/openfga.tar.gz" "https://github.com/openfga/openfga/releases/download/v${OPENFGA_VERSION}/openfga_${OPENFGA_VERSION}_linux_amd64.tar.gz"
-          echo "${OPENFGA_SHA256}  $RUNNER_TEMP/openfga.tar.gz" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/openfga.tar.gz" -C "$RUNNER_TEMP" openfga
-          nohup "$RUNNER_TEMP/openfga" run --datastore-engine memory --playground-enabled=false --log-level error > "$RUNNER_TEMP/openfga.log" 2>&1 &
-          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:8080/healthz
-      - name: Parcours
-        run: node parcours/lancer.mjs
-        working-directory: api/e2e
+      - name: Tous les parcours réussis
         env:
-          DATABASE_URL: postgresql://postgres@127.0.0.1:5432/wisal_parcours
-          REDIS_URL: redis://127.0.0.1:6379/1
-          OPENFGA_API_URL: http://127.0.0.1:8080
-          SITE_DIR: ${{ github.workspace }}/site
-          ADMIN_DIR: ${{ github.workspace }}/admin
-          E2E_SORTIE: ${{ github.workspace }}/sortie
-      # Données fictives ; codes, jetons et secrets retirés des journaux (masquer, e2e/parcours/pile.mjs)
-      - name: Captures et journaux
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: parcours-${{ github.run_attempt }}
-          path: sortie
-          if-no-files-found: ignore
-          retention-days: 7
+          RESULTAT: ${{ needs.navigateur.result }}
+        run: |
+          echo "Parcours : $RESULTAT"
+          test "$RESULTAT" = success
 
   # Le job « deploiement » (compose, Traefik, kit) vit désormais dans le dépôt wisal-deploy, dont la CI lit le contrat
   # env.schema.json de ce dépôt (tenu à jour et vérifié ici par tests/env-schema.test.ts, dans « Tests »).

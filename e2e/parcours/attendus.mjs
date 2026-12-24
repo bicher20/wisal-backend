@@ -16,7 +16,7 @@ export const ATTENDUS = {
     etapes: ['cession publiée par l’API, avec une pièce', 'demande envoyée, confidentialité acceptée', 'repreneur pré-qualifié dans l’admin', 'accord du cédant, pièce visible par le repreneur', 'accès fermé : plus aucune pièce'],
   },
   '5-fournitures.mjs': {
-    etapes: ['produit ajouté au panier', 'numéro invalide refusé, erreur affichée sous le champ', 'commande passée, 80 MAD et 30 MAD de livraison', 'commande confirmée dans l’admin, 49 en stock à l’écran', 'commande annulée par le client', 'stock rendu, 50 à l’écran'],
+    etapes: ['produit ajouté au panier', 'numéro invalide refusé, la personne amenée au champ en erreur', 'commande passée, 80 MAD et 30 MAD de livraison', 'commande confirmée dans l’admin, 49 en stock à l’écran', 'commande annulée par le client', 'stock rendu, 50 à l’écran'],
   },
   '6-emploi.mjs': { etapes: ['sur téléphone : offre trouvée, candidature envoyée avec son CV', 'candidature lue et CV téléchargé par le recruteur', 'présélection vue par le candidat'] },
   '7-financement-equipement.mjs': {
@@ -47,6 +47,15 @@ export function fichiersAttendus(dossier, attendus = ATTENDUS) {
 
 /** L'API et le site ont-ils tous les deux `quoi` ? Toujours vrai sans condition. */
 export const applicable = (quoi, accords) => !quoi || !!(accords?.[quoi]?.api && accords[quoi].site);
+
+/**
+ * Conditions devenues vraies : la fonction est là des deux côtés, son étape doit devenir obligatoire sans condition. Sinon, une réécriture du
+ * site qui ne contiendrait plus la trace cherchée la remettrait « en attente » sans bruit (A1).
+ */
+export function conditionsDevenues(accords, attendus = ATTENDUS) {
+  const citees = Object.values(attendus).flatMap(({ si, etapes = [], tolerables = {} }) => [si, ...etapes.map((e) => e.si), ...Object.values(tolerables)]);
+  return [...new Set(citees.filter((quoi) => quoi && applicable(quoi, accords)))];
+}
 
 /** Suit les étapes d'un parcours : chacune à sa place, et toutes faites à la fin. */
 export function suivreEtapes({ etapes: toutes, tolerables = {} }, { accords, dire, avertir, verifier = () => undefined }) {

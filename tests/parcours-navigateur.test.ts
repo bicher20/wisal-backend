@@ -253,6 +253,25 @@ describe('écritures d’une page (P2b, P3b)', () => {
     requete('POST', '/api/supply/checkout', 201);
     expect(() => suivi.verifier()).toThrow('Clic sur « Valider la commande » envoyé 2 fois : « POST /api/supply/checkout »');
   });
+  it('deux objets écrits par le même clic : pas un double envoi ; la même adresse avec le même contenu en est un', () => {
+    const { suivi } = page();
+    suivi.clic('Tout retirer', 'DELETE /api/leads/mine/*/consents/*');
+    suivi.partie('a', 'DELETE', '/api/leads/mine/x/consents/1');
+    suivi.partie('b', 'DELETE', '/api/leads/mine/x/consents/2');
+    suivi.clic('Tout ajouter', 'POST /api/supply/cart/items');
+    suivi.partie('c', 'POST', '/api/supply/cart/items', '{"variantId":"1"}');
+    suivi.partie('d', 'POST', '/api/supply/cart/items', '{"variantId":"2"}');
+    expect(suivi.doubles()).toEqual([]);
+    suivi.partie('e', 'POST', '/api/supply/cart/items', '{"variantId":"2"}');
+    expect(suivi.doubles()).toEqual(['Clic sur « Tout ajouter » envoyé 2 fois : « POST /api/supply/cart/items »']);
+  });
+  it('seules les requêtes vers l’API du passage sont suivies', () => {
+    const source = /const versApi = \(url\) => (.+);/.exec(texte(`${DOSSIER}/navigateur.mjs`))![1]!;
+    const versApi = new Function('API', 'url', `return ${source}`) as Fonction;
+    const suivie = (url: string) => versApi('http://localhost:4000', url);
+    expect(suivie('http://localhost:4000/api/projects')).toBe(true);
+    for (const url of ['https://stats.exemple.test/api/send', 'http://localhost:3000/api/revalidate', 'http://localhost:40001/api/x', 'http://localhost:4000/media/api/x']) expect(suivie(url), url).toBe(false);
+  });
   it('deux clics, deux envois : normal', () => {
     const { suivi, requete } = page();
     for (const _ of [1, 2]) {
@@ -348,12 +367,32 @@ describe('accords nommés (N2)', () => {
     expect(() => accordsNommes!({ ...depots(ROUTES, ''), site: dossierTemporaire() })).toThrow('Code du site introuvable');
   });
 
-  it('correction du focus lue dans le code du site : l’avertissement de Fournitures devient alors un échec', async () => {
-    const { correctionsDuSite } = await charger('accords.mjs');
-    expect(correctionsDuSite!(depots([], '', 'focusFirstError(form)').site)).toEqual({ focus: false });
-    expect(correctionsDuSite!(depots([], 'useEffect(() => focusFirstError(ref.current))').site)).toEqual({ focus: true });
-    expect(texte(`${DOSSIER}/5-fournitures.mjs`)).toContain('if (corrections.focus) throw new Error(');
+  it('une route citée dans un commentaire n’est pas une fonction du site', async () => {
+    const { accordsNommes } = await charger('accords.mjs');
+    const site = (code: string) => (accordsNommes!(depots(['/api/invitations/accept'], code)) as { invitations: { site: boolean } }).invitations.site;
+    expect(site("// voir /api/invitations/accept\n/** POST /api/invitations/accept */\nconst x = 1; // '/api/invitations/accept'")).toBe(false);
+    expect(site("{/* clientFetch('/api/invitations/accept') */}")).toBe(false);
+    expect(site("const a = 'image/*'; clientFetch('/api/invitations/accept'); /* fin */")).toBe(true);
+    expect(site("clientFetch('http://localhost:4000/api/invitations/accept')")).toBe(true);
   });
+  it('une condition devenue vraie est refusée (A1)', async () => {
+    const { ATTENDUS, conditionsDevenues } = (await charger('attendus.mjs')) as Record<string, Fonction>;
+    const accords = (api: boolean, site: boolean) => ({ partenaires: { api, site }, professionnels: { api, site: false }, invitations: { api, site } });
+    expect(conditionsDevenues!(accords(true, false), ATTENDUS)).toEqual([]);
+    expect(conditionsDevenues!(accords(false, true), ATTENDUS)).toEqual([]);
+    expect(conditionsDevenues!(accords(true, true), ATTENDUS)).toEqual(['partenaires', 'invitations']);
+    expect(conditionsDevenues!(accords(true, true), { 'a.mjs': { etapes: ['a'], tolerables: { a: 'partenaires' } } })).toEqual(['partenaires']);
+    // Le programme joué par la CI
+    const jouer = (code: string) => {
+      const d = depots(ROUTES, code);
+      return new Promise((ok) => execFile(process.execPath, [`${DOSSIER}/conditions.mjs`, d.api, d.site], (e, sortie) => ok([e?.code ?? 0, sortie.trim()])));
+    };
+    expect(await jouer('')).toEqual([0, 'Aucune condition des parcours devenue vraie']);
+    expect(await jouer("get('/api/consents/partners')")).toEqual([1, expect.stringMatching(/^::error::.* : partenaires\. /)]);
+    const contrat = texte('.github/workflows/ci.yml').split('\n  contrat:')[1]!.split('\n  navigateur:')[0]!;
+    expect(contrat).toContain('run: node e2e/parcours/conditions.mjs . consommateurs/site\n');
+  });
+
   it('partie stricte : obligatoire dès que l’API et le site ont l’accord nommé, en attente sinon', async () => {
     const { suivreEtapes } = await charger('attendus.mjs');
     const jouer = (partenaires: object, faites: string[]) => {
@@ -435,10 +474,49 @@ describe('parcours attendus (N4)', () => {
     s.etape('b', 'détail');
     expect(s.terminer()).toBe(2);
   });
-  it('la CI joue tout, sans option', () => {
-    const job = texte('.github/workflows/ci.yml').split('\n  parcours:')[1]!.split('\n  image:')[0]!;
-    expect(job).toContain('run: node parcours/lancer.mjs\n');
-    expect(job).not.toContain('continue-on-error');
+  describe('workflow partagé avec le site et l’admin (A3)', () => {
+    const partage = () => texte('.github/workflows/parcours.yml');
+    const ci = () => texte('.github/workflows/ci.yml');
+
+    it('joue tout, sans option, et un échec n’est jamais toléré', () => {
+      expect(partage()).toContain('run: node parcours/lancer.mjs\n');
+      expect(partage()).not.toContain('continue-on-error');
+    });
+    it('lecture seule, aucun secret, toujours une machine GitHub, jamais avec les droits du dépôt', () => {
+      expect([...partage().matchAll(/^( *)permissions:\n((?:\1 {2}\S.*\n)+)/gm)].map((m) => m[2]!.trim())).toEqual(['contents: read', 'contents: read']);
+      expect(partage()).not.toMatch(/\$\{\{[^}]*secrets|^\s*secrets:|github\.token|GITHUB_TOKEN|: write/m);
+      expect([...partage().matchAll(/runs-on: (.*)/g)].map((m) => m[1])).toEqual(['ubuntu-latest']);
+      expect(partage().match(/persist-credentials: false/g)).toHaveLength(3);
+      expect(partage()).toMatch(/if: github\.event_name == 'pull_request_target' \|\| github\.event_name == 'workflow_run'\n\s+run: \|\n.*\n\s+exit 1\n/);
+    });
+    it('chaque dépôt vient de la version demandée, main par défaut', () => {
+      for (const [depot, entree] of [['backend', 'api'], ['front', 'site'], ['admin', 'admin']]) expect(partage()).toContain(`repository: bicher20/wisal-${depot}\n          ref: \${{ inputs.${entree} }}\n`);
+      for (const nom of ['workflow_call', 'workflow_dispatch']) {
+        const entrees = partage().split(`  ${nom}:\n`)[1]!.split(/\n(?= {2}\w|\w|\n)/)[0]!;
+        expect(entrees.match(/type: string\n {8}default: main/g), nom).toHaveLength(3);
+      }
+    });
+    it('même OpenFGA que la CI', () => {
+      const version = (t: string) => ['OPENFGA_VERSION', 'OPENFGA_SHA256'].map((v) => new RegExp(`${v}: (\\S+)`).exec(t)![1]);
+      expect(version(partage())).toEqual(version(ci()));
+    });
+    it('la CI de l’API l’appelle avec son commit ; « parcours », exigé pour fusionner, dit le résultat même en cas d’arrêt', () => {
+      const appel = ci().split('\n  navigateur:')[1]!.split('\n  parcours:')[0]!, garde = ci().split('\n  parcours:')[1]!.split('\n  image:')[0]!;
+      expect(appel).toContain('uses: ./.github/workflows/parcours.yml\n');
+      expect(appel).toContain('api: ${{ github.sha }}\n');
+      expect(appel).not.toMatch(/secrets:|\n {4}if:/);
+      expect(garde).toMatch(/needs: navigateur\n {4}if: always\(\)\n/);
+      expect(garde).toContain('test "$RESULTAT" = success');
+    });
+    it('job à copier dans le site et l’admin : lecture seule, sans secret, API de main', () => {
+      const lisezmoi = texte('e2e/README.md');
+      for (const entree of ['site', 'admin']) {
+        const job = new RegExp(`\`\`\`yaml\\n( {2}parcours:[\\s\\S]*? {6}${entree}: \\$\\{\\{ github\\.sha \\}\\}\\n)\`\`\``).exec(lisezmoi)?.[1];
+        expect(job, entree).toContain('uses: bicher20/wisal-backend/.github/workflows/parcours.yml@main\n');
+        expect(job).toMatch(/permissions:\n {6}contents: read\n/);
+        expect(job).not.toMatch(/secrets:|\bapi:|runs-on/);
+      }
+    });
   });
 });
 

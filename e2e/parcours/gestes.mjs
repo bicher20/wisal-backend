@@ -116,7 +116,8 @@ export function suivreRequetes({ maintenant = Date.now } = {}) {
   const suivi = {
     liste,
     attendu: false,
-    partie: (id, methode, chemin) => liste.push({ id, cle: `${methode} ${chemin}`, ecrit: !['GET', 'HEAD'].includes(methode), attendu: suivi.attendu, statut: null, message: '', le: 0 }),
+    /** `corps` : ce que la requête envoie ; `undefined` s'il est illisible (fichier). */
+    partie: (id, methode, chemin, corps) => liste.push({ id, corps, cle: `${methode} ${chemin}`, ecrit: !['GET', 'HEAD'].includes(methode), attendu: suivi.attendu, statut: null, message: '', le: 0 }),
     /** `statut` 0 : aucune réponse ; -1 : page quittée avant la réponse. Seule la première nouvelle compte. */
     repondue(id, statut, message = '') {
       const r = liste.find((x) => x.id === id && x.statut === null);
@@ -141,11 +142,12 @@ export function suivreRequetes({ maintenant = Date.now } = {}) {
       clics.push(c);
       return { ...c, parties: () => liste.slice(c.depuis).filter((r) => motif.test(r.cle)) };
     },
-    /** Clics partis plus d'une fois vers l'API. */
+    /** Clics partis plus d'une fois vers l'API : même adresse exacte et même contenu. Deux objets écrits par un clic ne sont pas un double envoi. */
     doubles: () =>
       clics.flatMap(({ nom, envoie, depuis, fin }) => {
-        const n = liste.slice(depuis, fin).filter((r) => enMotif(envoie).test(r.cle) && !PERIME.includes(r.statut)).length;
-        return n > 1 ? [`Clic sur « ${nom} » envoyé ${n} fois : « ${envoie} »`] : [];
+        const envois = liste.slice(depuis, fin).filter((r) => enMotif(envoie).test(r.cle) && !PERIME.includes(r.statut));
+        const pareils = envois.map((r) => envois.filter((x) => x.cle === r.cle && x.corps === r.corps)).find((l) => l.length > 1);
+        return pareils ? [`Clic sur « ${nom} » envoyé ${pareils.length} fois : « ${pareils[0].cle} »`] : [];
       }),
     enAttente: () => liste.filter((r) => r.ecrit && r.statut === null).map((r) => r.cle),
     /** Arrête le parcours sur une écriture refusée ou envoyée deux fois. */
