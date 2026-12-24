@@ -277,7 +277,8 @@ export async function addProPhotos(db: Db, userId: string, profileId: string, fi
   const { inserted, status } = await db.transaction(async (tx) => {
     const [now] = await tx.select({ status: proProfiles.status }).from(proProfiles).where(eq(proProfiles.id, p.id)).for('update');
     const status = afterChange(now!.status);
-    if (status !== now!.status) await tx.update(proProfiles).set({ status, submittedAt: new Date() }).where(eq(proProfiles.id, p.id));
+    // Photo ajoutée : la date de modification change toujours, un modérateur ne valide pas une photo qu'il n'a pas vue
+    await tx.update(proProfiles).set(status !== now!.status ? { status, submittedAt: new Date() } : { updatedAt: new Date() }).where(eq(proProfiles.id, p.id));
     return { inserted: await tx.insert(proPhotos).values(rows).returning(), status };
   });
   return { items: inserted.map((r) => ({ id: r.id, caption: r.caption, ...photoUrls(r.storageKey), width: r.width, height: r.height })), status };
@@ -285,8 +286,12 @@ export async function addProPhotos(db: Db, userId: string, profileId: string, fi
 
 export async function deleteProPhoto(db: Db, userId: string, profileId: string, photoId: string) {
   const p = await profileForMember(db, userId, profileId, true);
-  const [row] = await db.delete(proPhotos).where(and(eq(proPhotos.id, photoId), eq(proPhotos.profileId, p.id))).returning();
-  if (!row) throw AppError.notFound('Photo introuvable.');
+  const row = await db.transaction(async (tx) => {
+    await tx.update(proProfiles).set({ updatedAt: new Date() }).where(eq(proProfiles.id, p.id));
+    const [gone] = await tx.delete(proPhotos).where(and(eq(proPhotos.id, photoId), eq(proPhotos.profileId, p.id))).returning();
+    if (!gone) throw AppError.notFound('Photo introuvable.');
+    return gone;
+  });
   await storage.delete('public', `${row.storageKey}-lg.webp`);
   await storage.delete('public', `${row.storageKey}-sm.webp`);
 }
@@ -847,9 +852,14 @@ export async function adminListProfiles(db: Db, status: string | undefined, page
   return { items: rows.map((r) => ({ ...r.p, organizationName: r.name, verified: r.verificationStatus === 'approved', photos: photos.get(r.p.id) ?? [] })), total, page, perPage };
 }
 
-export async function moderateProfile(db: Db, staffId: string, profileId: string, decision: 'approve' | 'reject' | 'suspend', reason?: string) {
-  const [p] = await db.select().from(proProfiles).where(eq(proProfiles.id, profileId));
+type ProfileDecision = { decision: 'approve' | 'reject' | 'suspend'; reason?: string | undefined; updatedAt?: Date | undefined };
+
+export const moderateProfile = (db: Db, staffId: string, profileId: string, input: ProfileDecision) => db.transaction((tx) => moderateProfileTx(tx, staffId, profileId, input));
+
+async function moderateProfileTx(db: DbOrTx, staffId: string, profileId: string, { decision, reason, updatedAt }: ProfileDecision) {
+  const [p] = await db.select().from(proProfiles).where(eq(proProfiles.id, profileId)).for('update');
   if (!p) throw AppError.notFound('Fiche introuvable.');
+  if (updatedAt && updatedAt.getTime() !== p.updatedAt.getTime()) throw AppError.conflict('PROFILE_CHANGED', 'Le professionnel a modifié sa fiche ou ses photos depuis leur affichage : rechargez-la avant de décider.');
   const set =
     decision === 'approve'
       ? { status: 'published' as const, publishedAt: p.publishedAt ?? new Date(), rejectionReason: null }

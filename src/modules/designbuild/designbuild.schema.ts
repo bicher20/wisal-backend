@@ -197,7 +197,8 @@ export const projectStatusSchema = z.strictObject({
   note: z.string().trim().max(1000).optional(),
 });
 export const moderateProfileSchema = z
-  .strictObject({ decision: z.enum(['approve', 'reject', 'suspend']), reason: z.string().trim().max(500).optional() })
+  /** `updatedAt` : version de la fiche affichée au modérateur ; fiche ou photos changées depuis : 409 PROFILE_CHANGED. Absente : ancien admin. */
+  .strictObject({ decision: z.enum(['approve', 'reject', 'suspend']), reason: z.string().trim().max(500).optional(), updatedAt: z.coerce.date().optional() })
   .refine((v) => v.decision === 'approve' || !!v.reason, { path: ['reason'], message: 'Motif obligatoire.' });
 
 export const inspirationSchema = z.strictObject({

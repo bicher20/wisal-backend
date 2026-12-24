@@ -23,7 +23,7 @@ import { getSetting } from '../settings/settings.service.js';
 import { audit } from '../audit/audit.service.js';
 import { cleanHtml } from '../cms/cms.schema.js';
 import { imageOptions, processImage } from '../uploads/images.js';
-import type { categoryInput, flashInput, productInput, productUpdate, promoInput, shippingCityInput, variantInput, variantUpdate } from './supply.schema.js';
+import type { categoryInput, flashUpdate, productInput, productUpdate, promoUpdate, shippingCityInput, variantInput, variantUpdate } from './supply.schema.js';
 import { fmt } from '../../shared/utils/message.js';
 import { createCatalogCategory, deleteCatalogCategory, updateCatalogCategory } from '../taxonomy/catalog.js';
 
@@ -94,7 +94,8 @@ export async function updateProduct(db: Db, id: string, input: z.infer<typeof pr
   if (input.status !== undefined) patch.status = input.status;
   if (input.featured !== undefined) patch.featured = input.featured;
   if (input.vatRateBp !== undefined) patch.vatRateBp = input.vatRateBp;
-  const [p] = await db.update(supplyProducts).set(patch).where(eq(supplyProducts.id, id)).returning();
+  // Étiquettes seules : rien à écrire ici, la route les enregistre ensuite
+  const [p] = Object.keys(patch).length ? await db.update(supplyProducts).set(patch).where(eq(supplyProducts.id, id)).returning() : await db.select().from(supplyProducts).where(eq(supplyProducts.id, id));
   if (!p) throw AppError.notFound('Produit introuvable.');
   await audit(db, { actorId, action: 'supply.product_updated', targetType: 'supply_product', targetId: id, meta: { fields: Object.keys(patch) } });
   return p;
@@ -244,7 +245,7 @@ export async function listPromos(db: Db) {
   return db.select().from(supplyPromoCodes).orderBy(desc(supplyPromoCodes.createdAt));
 }
 
-export async function upsertPromo(db: Db, id: string | null, input: z.infer<typeof promoInput>, actorId: string) {
+export async function upsertPromo(db: Db, id: string | null, input: z.infer<typeof promoUpdate>, actorId: string) {
   if (input.kind === 'percent' && input.value > 90) throw AppError.badRequest('INVALID_PROMO', 'Remise de 90 % maximum.');
   if (input.startsAt && input.expiresAt && input.startsAt >= input.expiresAt) throw AppError.badRequest('INVALID_DATES', 'La date de fin doit suivre la date de début.');
   const values = {
@@ -259,10 +260,18 @@ export async function upsertPromo(db: Db, id: string | null, input: z.infer<type
     active: input.active ?? true,
   };
   try {
-    const [row] = id ? await db.update(supplyPromoCodes).set(values).where(eq(supplyPromoCodes.id, id)).returning() : await db.insert(supplyPromoCodes).values(values).returning();
-    if (!row) throw AppError.notFound('Code promo introuvable.');
-    await audit(db, { actorId, action: id ? 'supply.promo_updated' : 'supply.promo_created', targetType: 'supply_promo', targetId: row.id, meta: { code: row.code } });
-    return row;
+    return await db.transaction(async (tx) => {
+      if (id) {
+        const [now] = await tx.select({ revision: supplyPromoCodes.revision }).from(supplyPromoCodes).where(eq(supplyPromoCodes.id, id)).for('update');
+        if (!now) throw AppError.notFound('Code promo introuvable.');
+        if (input.revision !== undefined && input.revision !== now.revision) throw AppError.conflict('PROMO_CHANGED', 'Une autre personne a modifié ce code promo : rechargez-le avant d’enregistrer.');
+      }
+      const [row] = id
+        ? await tx.update(supplyPromoCodes).set({ ...values, revision: sql`${supplyPromoCodes.revision} + 1` }).where(eq(supplyPromoCodes.id, id)).returning()
+        : await tx.insert(supplyPromoCodes).values(values).returning();
+      await audit(tx, { actorId, action: id ? 'supply.promo_updated' : 'supply.promo_created', targetType: 'supply_promo', targetId: row!.id, meta: { code: row!.code } });
+      return row!;
+    });
   } catch (e) {
     if (pgCode(e) === '23505') throw AppError.conflict('PROMO_EXISTS', 'Ce code promo existe déjà.');
     if (pgCode(e) === '23514') {
@@ -289,12 +298,19 @@ export async function listFlashSales(db: Db) {
   return sales.map((s) => ({ ...s, productIds: links.filter((l) => l.flashSaleId === s.id).map((l) => l.productId) }));
 }
 
-export async function upsertFlashSale(db: Db, id: string | null, input: z.infer<typeof flashInput>, actorId: string) {
+export async function upsertFlashSale(db: Db, id: string | null, input: z.infer<typeof flashUpdate>, actorId: string) {
   if (input.startsAt >= input.endsAt) throw AppError.badRequest('INVALID_DATES', 'La date de fin doit suivre la date de début.');
   return db.transaction(async (tx) => {
     const values = { name: input.name, discountPercent: input.discountPercent, startsAt: input.startsAt, endsAt: input.endsAt, active: input.active ?? true };
-    const [row] = id ? await tx.update(supplyFlashSales).set(values).where(eq(supplyFlashSales.id, id)).returning() : await tx.insert(supplyFlashSales).values(values).returning();
-    if (!row) throw AppError.notFound('Vente flash introuvable.');
+    if (id) {
+      const [now] = await tx.select({ revision: supplyFlashSales.revision }).from(supplyFlashSales).where(eq(supplyFlashSales.id, id)).for('update');
+      if (!now) throw AppError.notFound('Vente flash introuvable.');
+      if (input.revision !== undefined && input.revision !== now.revision) throw AppError.conflict('FLASH_SALE_CHANGED', 'Une autre personne a modifié cette vente flash : rechargez-la avant d’enregistrer.');
+    }
+    const [saved] = id
+      ? await tx.update(supplyFlashSales).set({ ...values, revision: sql`${supplyFlashSales.revision} + 1` }).where(eq(supplyFlashSales.id, id)).returning()
+      : await tx.insert(supplyFlashSales).values(values).returning();
+    const row = saved!;
     const exist = await tx.select({ id: supplyProducts.id }).from(supplyProducts).where(inArray(supplyProducts.id, input.productIds));
     if (exist.length !== new Set(input.productIds).size) throw AppError.badRequest('UNKNOWN_PRODUCT', 'Un produit de la liste n’existe pas.');
     await tx.delete(supplyFlashSaleProducts).where(eq(supplyFlashSaleProducts.flashSaleId, row.id));

@@ -83,7 +83,9 @@ export const updateImmoSchema = z
     locationConfirmed: listingCore.locationConfirmed,
     details: z.strictObject({ ...effacable(immoDetailsSchema.shape), dentalSuitable: z.boolean().optional() }),
   })
-  .partial();
+  .partial()
+  // Unité absente : l'annonce en a peut-être déjà une, contrôlé avec elle (`assertPriceUnit`)
+  .refine((v) => typeof v.price !== 'number' || v.priceUnit !== null, { path: ['priceUnit'], message: 'Précisez l’unité du prix.' });
 export type CreateImmoInput = z.infer<typeof createImmoSchema>;
 
 /** Champs de recherche Immo (forme longue) sans contrôle croisé : base réutilisée par les alertes (Zod 4 interdit .omit après un raffinement). */

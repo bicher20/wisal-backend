@@ -107,6 +107,8 @@ export const cancelSessionSchema = z.strictObject({ reason: text(3, 500) });
 export const registerSchema = z.strictObject({
   message: text(1, 1000).optional(),
   partnerConsent: z.boolean().default(false),
+  /** Version du texte d'information lu avant de valider (`GET /academy/contact-notice`) : gardée comme preuve. Absente : ancien site. */
+  contactNoticeVersion: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   source: sourceSchema,
 });
 

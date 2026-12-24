@@ -5,6 +5,7 @@ import { db } from '../../db/client.js';
 import { adCampaigns } from '../../db/schema.js';
 import { requireAuth } from '../../shared/middlewares/auth.js';
 import { validate } from '../../shared/middlewares/validate.js';
+import { auMoinsUnChamp } from '../../shared/validation/au-moins-un-champ.js';
 import { storage } from '../../shared/storage/storage.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
@@ -94,7 +95,7 @@ adminAdsRouter.post('/', validate({ body: createCampaign }), async (req, res) =>
   await audit(db, { actorId: req.auth!.userId, action: 'ads.campaign_created', targetType: 'ad_campaign', targetId: c!.id });
   res.status(201).json(c);
 });
-adminAdsRouter.patch('/:id', validate({ params: z.object({ id: z.uuid() }), body: z.strictObject(campaignFields).partial() }), async (req, res) => {
+adminAdsRouter.patch('/:id', validate({ params: z.object({ id: z.uuid() }), body: auMoinsUnChamp(z.strictObject(campaignFields).partial()) }), async (req, res) => {
   const [c] = await db.update(adCampaigns).set(req.body).where(eq(adCampaigns.id, String(req.params.id))).returning();
   if (!c) throw AppError.notFound();
   if (c.endsAt <= c.startsAt) throw AppError.badRequest('INVALID_DATES', 'La fin doit être après le début.');

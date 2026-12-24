@@ -19,6 +19,7 @@ import { logger } from '../../shared/utils/logger.js';
 import { uniqueSlug } from '../../shared/utils/slug.js';
 import { audit } from '../audit/audit.service.js';
 import { check, enqueueTuples, orgRef, PLATFORM } from '../authz/authz.service.js';
+import { keepText } from '../consents/consents.service.js';
 import { createLead } from '../leads/leads.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { cancelPendingPayments, createPayment, isCardPaymentAvailable } from '../payments/payments.service.js';
@@ -494,7 +495,7 @@ export async function sitemapEntries(db: Db) {
 
 // ---------------------------------------------------------------- Inscriptions
 
-type RegisterInput = { message?: string | undefined; partnerConsent: boolean; source: Record<string, string | undefined> };
+type RegisterInput = { message?: string | undefined; partnerConsent: boolean; contactNoticeVersion?: string | undefined; source: Record<string, string | undefined> };
 
 /**
  * Inscription à une session : verrou de la ligne de session (FOR UPDATE) pour que deux inscriptions
@@ -524,6 +525,9 @@ async function startRegistrationPayment(tx: DbOrTx, registrationId: string, user
 
 export type RegistrationResult = { registration: typeof academyRegistrations.$inferSelect; payment: { reference: string; form: Awaited<ReturnType<typeof startRegistrationPayment>>['form'] } | null };
 
+/** Preuve que la personne a lu à qui vont ses coordonnées : date et texte exact. Un texte changé entre-temps est à relire (409). */
+const noticeRead = async (tx: DbOrTx, input: RegisterInput) => (input.contactNoticeVersion ? { contactNoticeAt: new Date(), contactNoticeVersion: await keepText(tx, 'academy_contact', input.contactNoticeVersion) } : {});
+
 /**
  * Inscription à une session. Formation payante avec paiement en ligne : la place est réservée (« en attente de paiement »)
  * jusqu'à l'expiration du paiement ; seul le rappel signé de la banque confirme l'inscription.
@@ -549,7 +553,7 @@ export async function registerToSession(db: Db, userId: string, sessionId: strin
     if (hasSeat) await tx.update(academySessions).set({ seatsTaken: sql`${academySessions.seatsTaken} + 1` }).where(eq(academySessions.id, sessionId));
     let [r] = await tx
       .insert(academyRegistrations)
-      .values({ sessionId, courseId: c.id, userId, status, message: input.message ?? null, partnerConsent: input.partnerConsent })
+      .values({ sessionId, courseId: c.id, userId, status, message: input.message ?? null, partnerConsent: input.partnerConsent, ...(await noticeRead(tx, input)) })
       .returning();
     let payment: RegistrationResult['payment'] = null;
     if (online) {
@@ -573,7 +577,7 @@ export async function enrollElearning(db: Db, userId: string, courseId: string, 
     res = await db.transaction(async (tx) => {
       let [r] = await tx
         .insert(academyRegistrations)
-        .values({ courseId, userId, status: online ? 'pending_payment' : 'confirmed', message: input.message ?? null, partnerConsent: input.partnerConsent })
+        .values({ courseId, userId, status: online ? 'pending_payment' : 'confirmed', message: input.message ?? null, partnerConsent: input.partnerConsent, ...(await noticeRead(tx, input)) })
         .returning();
       let payment: RegistrationResult['payment'] = null;
       if (online) {

@@ -24,6 +24,7 @@ import {
   updateSessionSchema,
   type CatalogQuery,
 } from './academy.schema.js';
+import { consentText } from '../consents/consents.service.js';
 import * as svc from './academy.service.js';
 
 const idParams = z.object({ id: z.uuid() });
@@ -51,6 +52,12 @@ academyRouter.get('/courses/:slug', optionalAuth, validate({ params: z.object({ 
   res.set('Cache-Control', 'private, no-store');
   const c = await svc.getCourse(db, String(req.params.slug), req.auth?.userId);
   res.json({ ...c, tags: await tagsSvc.tagsOfOne(db, 'course', c.id) });
+});
+
+/** Texte à montrer avant l'inscription (coordonnées transmises à l'organisme, A03-4) et sa version. `{organisme}` est à remplacer par son nom. */
+academyRouter.get('/contact-notice', async (_req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  res.json(await consentText(db, 'academy_contact'));
 });
 
 academyRouter.get('/sitemap', async (_req, res) => {

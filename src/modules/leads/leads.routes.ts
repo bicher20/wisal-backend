@@ -15,7 +15,7 @@ import {
   activitySchema,
   adminListQuery,
   assignSchema,
-  createLeadSchema,
+  accountLeadSchema,
   guestLeadSchema,
   lostReasonUpsertSchema,
   routingRulePatchSchema,
@@ -41,11 +41,12 @@ leadsRouter.post(
   '/',
   optionalAuth,
   (req, res, next) => (req.auth ? next() : guestContactIpLimiter(req, res, next)),
-  (req, res, next) => validate({ body: req.auth ? createLeadSchema : guestLeadSchema })(req, res, next),
+  (req, res, next) => validate({ body: req.auth ? accountLeadSchema : guestLeadSchema })(req, res, next),
   (req, res, next) => (req.auth ? next() : guestContactEmailLimiter(req, res, next)),
   async (req, res) => {
     if (req.auth) {
-      const lead = await svc.createLead(db, req.auth.userId, req.body);
+      const { organizationId, ...input } = req.body as z.infer<typeof accountLeadSchema>;
+      const lead = await svc.createLead(db, req.auth.userId, input.type === 'cession_cabinet' ? { ...input, data: await svc.saleData(db, req.auth.userId, input.data, organizationId) } : input);
       res.status(201).json({ id: lead.id, reference: lead.reference });
       return;
     }
@@ -55,7 +56,7 @@ leadsRouter.post(
       res.status(202).json({ id: null, reference: `WSL-${new Date().getFullYear()}-${randomBytes(3).toString('hex').toUpperCase()}` });
       return;
     }
-    const lead = await svc.createLead(db, { name, email, phone }, input);
+    const lead = await svc.createLead(db, { name, email, phone }, { ...input, data: await svc.saleData(db, null, input.data, undefined) });
     res.status(201).json({ id: null, reference: lead.reference });
   },
 );

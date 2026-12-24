@@ -201,6 +201,8 @@ const exportRegistrations = (db: Db, userId: string) =>
       status: academyRegistrations.status,
       message: academyRegistrations.message,
       partnerConsent: academyRegistrations.partnerConsent,
+      contactNoticeAt: academyRegistrations.contactNoticeAt,
+      contactNoticeVersion: academyRegistrations.contactNoticeVersion,
       paidOnline: academyRegistrations.paidOnline,
       cancelledAt: academyRegistrations.cancelledAt,
       createdAt: academyRegistrations.createdAt,

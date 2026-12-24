@@ -24,6 +24,7 @@ import {
   categoryInput,
   checkoutSchema,
   flashInput,
+  flashUpdate,
   mergeSchema,
   orderAccessQuery,
   orderStatusInput,
@@ -32,6 +33,7 @@ import {
   productInput,
   productUpdate,
   promoInput,
+  promoUpdate,
   quoteTotalsSchema,
   reviewSchema,
   shippingCityInput,
@@ -269,7 +271,7 @@ adminSupplyRouter.get('/promos', catalog, async (_req, res) => {
 adminSupplyRouter.post('/promos', catalog, validate({ body: promoInput }), async (req, res) => {
   res.status(201).json(await admin.upsertPromo(db, null, req.body, req.auth!.userId));
 });
-adminSupplyRouter.put('/promos/:id', catalog, validate({ params: id, body: promoInput }), async (req, res) => {
+adminSupplyRouter.put('/promos/:id', catalog, validate({ params: id, body: promoUpdate }), async (req, res) => {
   res.json(await admin.upsertPromo(db, String(req.params.id), req.body, req.auth!.userId));
 });
 adminSupplyRouter.get('/flash-sales', catalog, async (_req, res) => {
@@ -278,7 +280,7 @@ adminSupplyRouter.get('/flash-sales', catalog, async (_req, res) => {
 adminSupplyRouter.post('/flash-sales', catalog, validate({ body: flashInput }), async (req, res) => {
   res.status(201).json(await admin.upsertFlashSale(db, null, req.body, req.auth!.userId));
 });
-adminSupplyRouter.put('/flash-sales/:id', catalog, validate({ params: id, body: flashInput }), async (req, res) => {
+adminSupplyRouter.put('/flash-sales/:id', catalog, validate({ params: id, body: flashUpdate }), async (req, res) => {
   res.json(await admin.upsertFlashSale(db, String(req.params.id), req.body, req.auth!.userId));
 });
 adminSupplyRouter.get('/shipping-cities', catalog, async (_req, res) => {
