@@ -1415,6 +1415,13 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
   avec, 186 ms sans ; aucune des 38 routes n'est nettement plus lente sans.
 - **Demande sans compte** : le compte est cherché sur `lower(email)`, comme à la connexion, donc par l'index unique.
 
+## Cadence des e-mails — 24/12/2026 (lot PERF)
+
+- **5 e-mails par seconde** au lieu de 2, réglable de 1 à 10 par `EMAIL_RATE_PER_SECOND` (5 si absente ou vide) ; annule « Worker limité à 2 envois/s » plus haut. Resend accepte 10 requêtes par seconde et par équipe, toutes
+  clés réunies ([documentation](https://resend.com/docs/api-reference/introduction), lue le 24/12/2026) ; la moitié reste libre pour la recette ou un autre outil de la même équipe.
+- 5 000 e-mails partent en 17 minutes au lieu de 42. Les codes et reçus passent toujours avant. Un refus 429 est repris sans perte, comme avant.
+- **Autant d'envois à la fois que par seconde** : avec 2 à la fois, la cadence n'était tenue que pour un envoi de moins de 0,4 s.
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.
