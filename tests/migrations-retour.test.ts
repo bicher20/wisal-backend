@@ -59,6 +59,32 @@ describe('scripts de retour arrière', () => {
     }
   });
 
+  it('0061 derrière une transaction longue : elle rend ses verrous après 5 s, réessaie, et finit (B8-7)', async () => {
+    await pool.query(await script('0061_durcissement_envois.down.sql'));
+    const bloquant = await pool.connect();
+    let fini = false;
+    try {
+      await bloquant.query('BEGIN');
+      await bloquant.query('SELECT count(*) FROM listings');
+      const migration = runMigrations([1000, 1000, 1000, 1000]).then(() => (fini = true));
+      migration.catch(() => undefined);
+      await new Promise((r) => setTimeout(r, 2500));
+      // Le journal des e-mails, déjà verrouillé par la migration, se relit sans attendre la fin de l'autre transaction
+      const debut = Date.now();
+      await Promise.race([pool.query('SELECT count(*) FROM email_deliveries'), new Promise((_ok, ko) => setTimeout(() => ko(new Error('journal des e-mails bloqué')), 12_000))]);
+      expect(Date.now() - debut).toBeLessThan(12_000);
+      expect(fini).toBe(false);
+      await bloquant.query('COMMIT');
+      await migration;
+    } finally {
+      await bloquant.query('ROLLBACK');
+      bloquant.release();
+      await runMigrations();
+    }
+    expect((await pool.query("select to_regclass('idempotency_keys')::text as t")).rows[0].t).toBe('idempotency_keys');
+    expect((await pool.query('show lock_timeout')).rows[0].lock_timeout).toBe('0');
+  });
+
   it('0061, dernière appliquée : schéma d’avant, puis rejouable ; refusé si une structure renommée a deux partenaires', async () => {
     const body = (await script('0061_durcissement_envois.down.sql')).replace(/^(BEGIN|COMMIT);$/gm, '');
     const entry = (await journal())[61]!;
