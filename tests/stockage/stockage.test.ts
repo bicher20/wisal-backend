@@ -5,19 +5,18 @@
  */
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { eq } from 'drizzle-orm';
 import { PDFDocument } from 'pdf-lib';
 import PDFKit from 'pdfkit';
 import sharp from 'sharp';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { env } from '../../src/config/env.js';
 import { db } from '../../src/db/client.js';
 import { candidateProfiles, contentTrash, documents, jobApplications, listings, mediaAssets, settings, users } from '../../src/db/schema.js';
-import { putInTrash } from '../../src/modules/admin-content/admin-content.trash.js';
-import { purgeFromTrash } from '../../src/modules/admin-content/admin-content.service.js';
+import { purgeFromTrash, trashListing } from '../../src/modules/admin-content/admin-content.service.js';
 import { deleteDocument, readDocument, signedLink, storeDocument } from '../../src/modules/documents/documents.service.js';
 import { optimizeDocument } from '../../src/modules/documents/optimize.js';
 import { setSetting } from '../../src/modules/settings/settings.service.js';
@@ -39,6 +38,20 @@ async function photoWithGps(w = 3000, h = 2000) {
     .jpeg({ quality: 92 })
     .withExif({ IFD0: { Make: 'Telephone', Model: 'X1', Copyright: 'Salma' }, IFD3: { GPSLatitudeRef: 'N', GPSLatitude: '33/1 35/1 0/1', GPSLongitudeRef: 'W', GPSLongitude: '7/1 37/1 0/1' } })
     .toBuffer();
+}
+
+/** Morceaux d'un fichier WebP (identifiant → données) ; erreur si la structure est abîmée. */
+function morceauxWebp(b: Buffer): Map<string, Buffer> {
+  if (b.toString('latin1', 0, 4) !== 'RIFF' || b.toString('latin1', 8, 12) !== 'WEBP' || b.readUInt32LE(4) + 8 !== b.length) throw new Error('WebP invalide');
+  const out = new Map<string, Buffer>();
+  for (let i = 12; i < b.length; ) {
+    const taille = b.readUInt32LE(i + 4);
+    const fin = i + 8 + taille;
+    if (fin > b.length) throw new Error('Morceau WebP tronqué');
+    out.set(b.toString('latin1', i, i + 4), b.subarray(i + 8, fin));
+    i = fin + (taille % 2);
+  }
+  return out;
 }
 
 /** PDF de CV : texte + photo JPEG intégrée (option). */
@@ -95,8 +108,17 @@ describe('photos : WebP, métadonnées et GPS retirés, réglages', () => {
       expect(m.exif).toBeUndefined();
       expect(m.xmp).toBeUndefined();
       expect(m.icc).toBeUndefined();
-      expect(b.includes(Buffer.from('GPS'))).toBe(false);
-      expect(b.includes(Buffer.from('Telephone'))).toBe(false);
+    }
+    // Lecture des morceaux du fichier (A11-17) : chercher « GPS » dans des données compressées échouait par hasard
+    const temoin = morceauxWebp(await sharp(src).resize(1600).keepExif().withIccProfile('srgb').withXmp('<x:xmpmeta xmlns:x="adobe:ns:meta/"/>').webp().toBuffer());
+    expect([...temoin.keys()]).toEqual(expect.arrayContaining(['EXIF', 'ICCP', 'XMP ']));
+    expect(temoin.get('EXIF')!.includes(Buffer.from('Telephone'))).toBe(true);
+    const variantes = (await processImage(src, undefined, { widths: true })).variants.filter((v) => v.format === 'webp').map((v) => v.data);
+    expect(variantes.length).toBeGreaterThan(0);
+    for (const b of [img.large, img.small, ...variantes]) {
+      const m = morceauxWebp(b);
+      for (const id of ['EXIF', 'XMP ', 'ICCP']) expect(m.has(id)).toBe(false);
+      expect((m.get('VP8X')?.[0] ?? 0) & 0x2c).toBe(0);
     }
     expect(Math.max(img.width, img.height)).toBe(1600);
     expect(img.large.length).toBeLessThan(src.length / 2);
@@ -289,8 +311,9 @@ describe('cycle de vie : orphelins, corbeille, candidatures, temporaires', () =>
     const u = await mkUser();
     const l = await mkListing(u.id);
     const d = await storeDocument(db, { contextType: 'data_room', contextId: l.id, buffer: await cvPdf(), originalName: 'bilan.pdf', uploadedById: u.id });
-    const t = await putInTrash(db, { targetType: 'listing', targetId: l.id, rubric: 'transfer', title: l.title, previousStatus: 'published', snapshot: {}, actorId: u.id });
-    await purgeFromTrash(db, t.id, null);
+    await trashListing(db, l.id, undefined, u.id);
+    const [t] = await db.select().from(contentTrash);
+    await purgeFromTrash(db, t!.id, null);
     expect(await db.select().from(documents)).toHaveLength(0);
     expect(await exists(d.storageKey)).toBe(false);
     expect(await db.select().from(contentTrash)).toHaveLength(0);
@@ -352,10 +375,12 @@ describe('cycle de vie : orphelins, corbeille, candidatures, temporaires', () =>
 // ======================================================================= Reprise
 
 describe('reprise des fichiers existants (script idempotent)', () => {
-  const rroot = path.resolve('storage-test-reprise');
+  let rroot = '';
+  beforeAll(async () => {
+    rroot = await mkdtemp(path.join(tmpdir(), 'wisal-reprise-'));
+  });
   afterAll(() => rm(rroot, { recursive: true, force: true }));
   it('réduit les photos trop grandes, régénère les vignettes manquantes, optimise et regroupe les anciens documents ; 2e passage : rien', async () => {
-    await rm(rroot, { recursive: true, force: true });
     const before = env.STORAGE_LOCAL_ROOT;
     (env as { STORAGE_LOCAL_ROOT: string }).STORAGE_LOCAL_ROOT = rroot;
     try {
@@ -379,7 +404,8 @@ describe('reprise des fichiers existants (script idempotent)', () => {
       const first = await reprise(db, { root: rroot, apply: true });
       expect(first.images).toMatchObject({ scanned: 2, resized: 1, thumbsRebuilt: 1 });
       expect(first.documents).toMatchObject({ scanned: 2, optimized: 2, deduplicated: 1 });
-      expect((await sharp(path.join(rroot, 'public', 'listings', 'x', 'p1-lg.webp')).metadata()).width).toBe(1600);
+      // Lu en mémoire : ouvert par son chemin, le fichier reste tenu par le cache de sharp et Windows refuse de l'effacer
+      expect((await sharp(await readFile(path.join(rroot, 'public', 'listings', 'x', 'p1-lg.webp'))).metadata()).width).toBe(1600);
       expect(await readdir(path.join(rroot, 'public', 'listings', 'x'))).toEqual(expect.arrayContaining(['p1-sm.webp', 'p2-sm.webp']));
       const docs = await db.select().from(documents);
       expect(new Set(docs.map((d) => d.storageKey)).size).toBe(1);

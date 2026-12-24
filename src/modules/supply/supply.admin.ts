@@ -1,6 +1,6 @@
 /** Administration de la boutique Supply : catalogue, images, codes promo, ventes flash, villes de livraison. */
 import { randomUUID } from 'node:crypto';
-import { and, asc, count, desc, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, exists, ilike, inArray, ne, or, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { Db } from '../../db/client.js';
 import {
@@ -18,11 +18,12 @@ import {
 import { storage } from '../../shared/storage/storage.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { slugify, uniqueSlug } from '../../shared/utils/slug.js';
+import { containsText } from '../search/search.sql.js';
 import { getSetting } from '../settings/settings.service.js';
 import { audit } from '../audit/audit.service.js';
 import { cleanHtml } from '../cms/cms.schema.js';
 import { imageOptions, processImage } from '../uploads/images.js';
-import type { categoryInput, flashInput, productInput, productUpdate, promoInput, shippingCityInput, variantInput } from './supply.schema.js';
+import type { categoryInput, flashInput, productInput, productUpdate, promoInput, shippingCityInput, variantInput, variantUpdate } from './supply.schema.js';
 import { fmt } from '../../shared/utils/message.js';
 import { createCatalogCategory, deleteCatalogCategory, updateCatalogCategory } from '../taxonomy/catalog.js';
 
@@ -117,10 +118,13 @@ export async function addVariant(db: Db, productId: string, v: z.infer<typeof va
   }
 }
 
-export async function updateVariant(db: Db, variantId: string, v: Partial<z.infer<typeof variantInput>>, actorId: string) {
-  return db.transaction(async (tx) => {
+export async function updateVariant(db: Db, variantId: string, v: z.infer<typeof variantUpdate>, actorId: string) {
+  const save = db.transaction(async (tx) => {
     const [cur] = await tx.select().from(supplyVariants).where(eq(supplyVariants.id, variantId)).for('update');
     if (!cur) throw AppError.notFound('Variante introuvable.');
+    if (v.expectedStock !== undefined && cur.stock !== v.expectedStock) {
+      throw new AppError(409, 'STOCK_CHANGED', fmt('Rien n’a été enregistré : le stock est passé de {avant} à {maintenant} depuis l’ouverture. Vérifiez la quantité, puis enregistrez de nouveau.', { avant: v.expectedStock, maintenant: cur.stock }), { stock: cur.stock });
+    }
     const patch: Partial<typeof supplyVariants.$inferInsert> = {};
     for (const k of ['sku', 'label', 'priceCents', 'compareAtCents', 'stock', 'active'] as const) if (v[k] !== undefined) (patch as Record<string, unknown>)[k] = v[k];
     const [row] = Object.keys(patch).length ? await tx.update(supplyVariants).set(patch).where(eq(supplyVariants.id, variantId)).returning() : [cur];
@@ -128,12 +132,19 @@ export async function updateVariant(db: Db, variantId: string, v: Partial<z.infe
     await audit(tx, { actorId, action: 'supply.variant_updated', targetType: 'supply_variant', targetId: variantId, meta: { fields: Object.keys(v), stock: v.stock } });
     return row!;
   });
+  return save.catch((e: unknown) => {
+    if (pgCode(e) === '23505') throw AppError.conflict('SKU_TAKEN', 'Cette référence (SKU) existe déjà.');
+    throw e;
+  });
 }
 
-export async function adminListProducts(db: Db, page: number, trash: 'exclude' | 'only' = 'exclude') {
+/** `q` : nom ou marque (sans accents ni casse), ou référence d'une variante. */
+export async function adminListProducts(db: Db, page: number, trash: 'exclude' | 'only' = 'exclude', q?: string) {
   // Corbeille commune (ADMIN-CRUD-2) : les produits supprimés n'apparaissent que dans la vue « Corbeille »
   const inTrash = sql`exists (select 1 from content_trash t where t.target_type = 'supply_product' and t.target_id = "supply_products"."id")`;
-  const rows = await db.select().from(supplyProducts).where(trash === 'only' ? inTrash : sql`not ${inTrash}`).orderBy(desc(supplyProducts.updatedAt)).limit(50).offset((page - 1) * 50);
+  const bySku = (text: string) => exists(db.select({ x: sql`1` }).from(supplyVariants).where(and(eq(supplyVariants.productId, supplyProducts.id), ilike(supplyVariants.sku, `%${text.replace(/[%_\\]/g, (c) => `\\${c}`)}%`))));
+  const where = and(trash === 'only' ? inTrash : sql`not ${inTrash}`, q ? or(containsText(supplyProducts.searchText, q), bySku(q)) : undefined);
+  const rows = await db.select().from(supplyProducts).where(where).orderBy(desc(supplyProducts.updatedAt), desc(supplyProducts.id)).limit(50).offset((page - 1) * 50);
   const vars = rows.length
     ? await db
         .select()

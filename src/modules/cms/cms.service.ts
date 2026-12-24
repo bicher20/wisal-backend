@@ -4,10 +4,12 @@ import { cmsMenus, cmsPages, cmsPageVersions, contentEntryVersions, listings, pr
 import { cmsTags, requestSiteRevalidation } from '../../shared/revalidate.js';
 import { storage } from '../../shared/storage/storage.js';
 import { AppError } from '../../shared/utils/AppError.js';
+import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
 import { mediaFor, uploadAsset } from '../mediatheque/mediatheque.service.js';
 import { articlePath, listCategories as mediaCategories } from '../media/media.service.js';
-import { RUBRIC_PAGE_PREFIX, type Locale } from './cms.schema.js';
+import { nouvelleAdresse, pageDeplacee } from './cms.adresses.js';
+import { RUBRIC_PAGE_PREFIX, type BasePage, type Locale } from './cms.schema.js';
 import { legalTokensFor, resolveLegalHtml } from '../site/site.service.js';
 
 const MAX_VERSIONS = 30;
@@ -17,10 +19,14 @@ function snapshot(p: Page) {
   return { title: p.title, slug: p.slug, excerpt: p.excerpt, coverKey: p.coverKey, rubric: p.rubric, city: p.city, blocks: p.blocks, seo: p.seo };
 }
 
-async function saveVersion(tx: DbOrTx, p: Page, actorId: string, kind: 'published' | 'draft' = 'published', snap: Record<string, unknown> = snapshot(p), version = p.version) {
+async function saveVersion(tx: DbOrTx, p: Page, actorId: string | null, kind: 'published' | 'draft' = 'published', snap: Record<string, unknown> = snapshot(p), version = p.version) {
   await tx.insert(cmsPageVersions).values({ pageId: p.id, version, snapshot: snap, kind, createdById: actorId });
-  // On ne garde que les 30 dernières versions (brouillons compris)
-  await tx.execute(sql`delete from cms_page_versions where page_id = ${p.id} and version <= ${version - MAX_VERSIONS}`);
+  // On ne garde que les 30 dernières versions (brouillons compris), plus la dernière version publiée sous chaque ancienne
+  // adresse : elle permet de rediriger les liens déjà partagés (cms.adresses.ts)
+  await tx.execute(sql`
+    delete from cms_page_versions v where v.page_id = ${p.id} and v.version <= ${version - MAX_VERSIONS}
+      and not (v.kind = 'published' and v.snapshot->>'slug' <> ${p.slug}
+        and v.version = (select max(w.version) from cms_page_versions w where w.page_id = v.page_id and w.kind = 'published' and w.snapshot->>'slug' = v.snapshot->>'slug'))`);
 }
 
 /** Numéro de la prochaine version : brouillons et versions publiées partagent la même numérotation. */
@@ -51,23 +57,53 @@ export async function createPage(db: Db, data: Omit<typeof cmsPages.$inferInsert
   });
 }
 
-export async function updatePage(db: Db, id: string, data: Partial<typeof cmsPages.$inferInsert>, actorId: string) {
-  const updated = await db.transaction(async (tx) => {
-    const [current] = await tx.select().from(cmsPages).where(eq(cmsPages.id, id)).for('update');
-    if (!current) throw AppError.notFound('Page introuvable.');
-    checkRubricPage(current.type, data.slug ?? current.slug, data.blocks ?? current.blocks);
-    if (data.slug && data.slug !== current.slug) {
-      const [exists] = await tx.select({ id: cmsPages.id }).from(cmsPages).where(and(eq(cmsPages.type, current.type), eq(cmsPages.slug, data.slug), eq(cmsPages.locale, current.locale)));
-      if (exists) throw AppError.conflict('SLUG_TAKEN', 'Cette adresse est déjà utilisée dans cette langue.');
-    }
-    const [p] = await tx.update(cmsPages).set({ ...data, version: await nextVersion(tx, current), updatedById: actorId }).where(eq(cmsPages.id, id)).returning();
-    await saveVersion(tx, p!, actorId);
-    await audit(tx, { actorId, action: 'cms.page_updated', targetType: 'cms_page', targetId: id, meta: { version: p!.version } });
-    return { page: p!, previousSlug: current.slug, wasPublished: current.status === 'published' };
+/**
+ * Contrôle « deux rédacteurs sur la même page » (A10-7) : `base` est l'état lu à l'ouverture de l'éditeur. S'il a changé
+ * (brouillon enregistré, page publiée), l'enregistrement est refusé au lieu d'effacer le travail de l'autre.
+ * Absent (ancien écran d'admin) : aucun contrôle, comme avant.
+ */
+function verifierBase(current: Page, base: BasePage | undefined) {
+  if (!base) return;
+  if (base.version === current.version && (base.draftUpdatedAt?.getTime() ?? null) === (current.draftUpdatedAt?.getTime() ?? null)) return;
+  throw new AppError(409, 'PAGE_CHANGED', 'Cette page a été modifiée depuis que vous l’avez ouverte. Rechargez-la avant d’enregistrer ; l’historique garde toutes les versions.', {
+    version: current.version,
+    draftUpdatedAt: current.draftUpdatedAt,
+    draftUpdatedById: current.draftUpdatedById,
+    updatedById: current.updatedById,
+  });
+}
+
+async function verrouillerPage(tx: DbOrTx, id: string): Promise<Page> {
+  const [current] = await tx.select().from(cmsPages).where(eq(cmsPages.id, id)).for('update');
+  if (!current) throw AppError.notFound('Page introuvable.');
+  return current;
+}
+
+/** Applique des champs à la page (nouvelle version publiée), dans la transaction de l'appelant. */
+async function appliquer(tx: DbOrTx, current: Page, data: Partial<typeof cmsPages.$inferInsert>, actorId: string | null): Promise<Page> {
+  checkRubricPage(current.type, data.slug ?? current.slug, data.blocks ?? current.blocks);
+  if (data.slug && data.slug !== current.slug) {
+    const [exists] = await tx.select({ id: cmsPages.id }).from(cmsPages).where(and(eq(cmsPages.type, current.type), eq(cmsPages.slug, data.slug), eq(cmsPages.locale, current.locale)));
+    if (exists) throw AppError.conflict('SLUG_TAKEN', 'Cette adresse est déjà utilisée dans cette langue.');
+  }
+  const [p] = await tx.update(cmsPages).set({ ...data, version: await nextVersion(tx, current), updatedById: actorId }).where(eq(cmsPages.id, current.id)).returning();
+  await saveVersion(tx, p!, actorId);
+  await audit(tx, { actorId, action: 'cms.page_updated', targetType: 'cms_page', targetId: current.id, meta: { version: p!.version } });
+  return p!;
+}
+
+/** Étiquettes à revalider quand une page en ligne change : la page, et son ancienne adresse. */
+const tagsApres = (avant: Page, apres: Page) => [...cmsTags(apres), ...(avant.status === 'published' ? cmsTags({ type: apres.type, slug: avant.slug }) : [])];
+
+export async function updatePage(db: Db, id: string, data: Partial<typeof cmsPages.$inferInsert>, actorId: string, base?: BasePage) {
+  const { avant, page } = await db.transaction(async (tx) => {
+    const avant = await verrouillerPage(tx, id);
+    verifierBase(avant, base);
+    return { avant, page: await appliquer(tx, avant, data, actorId) };
   });
   // Page déjà en ligne modifiée : le site doit servir la nouvelle version (et oublier l'ancienne adresse)
-  if (updated.wasPublished) await requestSiteRevalidation([...cmsTags(updated.page), ...cmsTags({ type: updated.page.type, slug: updated.previousSlug })]);
-  return updated.page;
+  if (avant.status === 'published') await requestSiteRevalidation(tagsApres(avant, page));
+  return page;
 }
 
 export async function listVersions(db: Db, id: string) {
@@ -98,10 +134,10 @@ type Draft = ReturnType<typeof snapshot>;
  * « Enregistrer le brouillon » : les modifications sont gardées (et versionnées) sans toucher au site.
  * Le brouillon part de la version en ligne (ou du brouillon précédent) et reçoit les champs envoyés.
  */
-export async function saveDraft(db: Db, id: string, data: Partial<typeof cmsPages.$inferInsert>, actorId: string) {
+export async function saveDraft(db: Db, id: string, data: Partial<typeof cmsPages.$inferInsert>, actorId: string, etat?: BasePage) {
   return db.transaction(async (tx) => {
-    const [current] = await tx.select().from(cmsPages).where(eq(cmsPages.id, id)).for('update');
-    if (!current) throw AppError.notFound('Page introuvable.');
+    const current = await verrouillerPage(tx, id);
+    verifierBase(current, etat);
     const base: Draft = { ...snapshot(current), ...((current.draft as Partial<Draft> | null) ?? {}) };
     const draft: Draft = { ...base, ...Object.fromEntries(Object.entries(data).filter(([k]) => k in base)) } as Draft;
     checkRubricPage(current.type, draft.slug, draft.blocks);
@@ -117,21 +153,31 @@ export async function saveDraft(db: Db, id: string, data: Partial<typeof cmsPage
   });
 }
 
-/** « Publier » : le brouillon devient la version en ligne (nouvelle version publiée), puis le site est revalidé. */
-export async function publishDraft(db: Db, id: string, actorId: string) {
-  const [current] = await db.select().from(cmsPages).where(eq(cmsPages.id, id));
-  if (!current) throw AppError.notFound('Page introuvable.');
-  if (current.draft) {
-    await updatePage(db, id, current.draft as Partial<Page>, actorId);
-    await db.update(cmsPages).set({ draft: null, draftUpdatedAt: null, draftUpdatedById: null }).where(eq(cmsPages.id, id));
-  }
-  if (current.status !== 'published' || current.draft) return setPublication(db, id, 'publish', undefined, actorId);
-  return getPageForAdmin(db, id);
+const SANS_BROUILLON = { draft: null, draftUpdatedAt: null, draftUpdatedById: null };
+/** Date de première mise en ligne : jamais remplacée par une republication (A04-8) ; `updatedAt` suit les modifications. */
+const premierePublication = (defaut: SQL) => sql`coalesce(${cmsPages.publishedAt}, ${defaut})`;
+
+/**
+ * « Publier » : le brouillon devient la version en ligne (nouvelle version publiée), puis le site est revalidé. Tout se fait
+ * dans une transaction : un brouillon enregistré au même moment n'est ni perdu ni publié à moitié.
+ */
+export async function publishDraft(db: Db, id: string, actorId: string, base?: BasePage) {
+  const r = await db.transaction(async (tx) => {
+    const avant = await verrouillerPage(tx, id);
+    verifierBase(avant, base);
+    if (avant.status === 'published' && !avant.draft) return { page: avant, tags: [] };
+    if (avant.draft) await appliquer(tx, avant, avant.draft as Partial<Page>, actorId);
+    const [page] = await tx.update(cmsPages).set({ ...SANS_BROUILLON, status: 'published', publishedAt: premierePublication(sql`now()`), publishAt: null }).where(eq(cmsPages.id, id)).returning();
+    await audit(tx, { actorId, action: 'cms.page_publish', targetType: 'cms_page', targetId: id });
+    return { page: page!, tags: tagsApres(avant, page!) };
+  });
+  if (r.tags.length) await requestSiteRevalidation(r.tags);
+  return r.page;
 }
 
 /** « Abandonner le brouillon » : retour à la version en ligne (l'historique garde le brouillon). */
 export async function discardDraft(db: Db, id: string, actorId: string) {
-  const [p] = await db.update(cmsPages).set({ draft: null, draftUpdatedAt: null, draftUpdatedById: null }).where(eq(cmsPages.id, id)).returning();
+  const [p] = await db.update(cmsPages).set(SANS_BROUILLON).where(eq(cmsPages.id, id)).returning();
   if (!p) throw AppError.notFound('Page introuvable.');
   await audit(db, { actorId, action: 'cms.draft_discarded', targetType: 'cms_page', targetId: id });
   return p;
@@ -147,28 +193,53 @@ export async function draftPreview(db: Db, id: string) {
 export async function setPublication(db: Db, id: string, action: 'publish' | 'schedule' | 'unpublish' | 'archive', publishAt: Date | undefined, actorId: string) {
   const values =
     action === 'publish'
-      ? { status: 'published' as const, publishedAt: new Date(), publishAt: null }
+      ? { status: 'published' as const, publishedAt: premierePublication(sql`now()`), publishAt: null }
       : action === 'schedule'
         ? { status: 'scheduled' as const, publishAt: publishAt! }
         : action === 'unpublish'
           ? { status: 'draft' as const, publishAt: null }
           : { status: 'archived' as const, publishAt: null };
-  const [p] = await db.update(cmsPages).set(values).where(eq(cmsPages.id, id)).returning();
-  if (!p) throw AppError.notFound('Page introuvable.');
-  await audit(db, { actorId, action: `cms.page_${action}`, targetType: 'cms_page', targetId: id, meta: publishAt ? { publishAt } : undefined });
+  const p = await db.transaction(async (tx) => {
+    const current = await verrouillerPage(tx, id);
+    // Programmer une page en ligne la retirait du site jusqu'à la date (A04-1)
+    if (action === 'schedule' && current.status === 'published') throw AppError.conflict('ALREADY_PUBLISHED', 'Cette page est déjà en ligne : la programmer la retirerait du site. Publiez la modification maintenant, ou dépubliez d’abord la page.');
+    const [u] = await tx.update(cmsPages).set(values).where(eq(cmsPages.id, id)).returning();
+    await audit(tx, { actorId, action: `cms.page_${action}`, targetType: 'cms_page', targetId: id, meta: publishAt ? { publishAt } : undefined });
+    return u!;
+  });
   if (action !== 'schedule') await requestSiteRevalidation(cmsTags(p));
   return p;
 }
 
-/** Tâche planifiée : publie les pages programmées dont l'heure est venue. */
+/**
+ * Tâche planifiée : publie les pages programmées dont l'heure est venue, avec leur dernier brouillon enregistré (A04-1) :
+ * il a pu être écrit avant ou après la programmation. Une page en erreur (adresse prise entre-temps…) reste programmée,
+ * est journalisée et n'empêche pas les autres de sortir.
+ */
 export async function publishScheduled(db: Db): Promise<number> {
-  const rows = await db
-    .update(cmsPages)
-    .set({ status: 'published', publishedAt: sql`coalesce(${cmsPages.publishAt}, now())` })
-    .where(and(eq(cmsPages.status, 'scheduled'), lte(cmsPages.publishAt, new Date())))
-    .returning({ id: cmsPages.id, type: cmsPages.type, slug: cmsPages.slug });
-  if (rows.length) await requestSiteRevalidation(rows.flatMap(cmsTags));
-  return rows.length;
+  const dues = await db.select({ id: cmsPages.id }).from(cmsPages).where(and(eq(cmsPages.status, 'scheduled'), lte(cmsPages.publishAt, new Date())));
+  const tags: string[] = [];
+  let n = 0;
+  for (const { id } of dues) {
+    try {
+      const page = await db.transaction(async (tx) => {
+        const avant = await verrouillerPage(tx, id);
+        // Reprogrammée, dépubliée ou publiée à la main depuis la lecture de la liste
+        if (avant.status !== 'scheduled' || !avant.publishAt || avant.publishAt > new Date()) return null;
+        if (avant.draft) await appliquer(tx, avant, avant.draft as Partial<Page>, avant.draftUpdatedById);
+        const [p] = await tx.update(cmsPages).set({ ...SANS_BROUILLON, status: 'published', publishedAt: premierePublication(sql`${cmsPages.publishAt}`) }).where(eq(cmsPages.id, id)).returning();
+        await audit(tx, { actorId: null, action: 'cms.page_publish', targetType: 'cms_page', targetId: id, meta: { scheduledFor: avant.publishAt } });
+        return p!;
+      });
+      if (!page) continue;
+      n++;
+      tags.push(...cmsTags(page));
+    } catch (err) {
+      logger.error({ err, pageId: id }, 'Publication programmée impossible : nouvel essai au prochain passage');
+    }
+  }
+  if (tags.length) await requestSiteRevalidation(tags);
+  return n;
 }
 
 // ------------------------------------------------------------------ Lecture publique
@@ -205,7 +276,10 @@ export async function getPublishedPage(db: Db, type: Page['type'], slug: string,
   const visible = rows.filter((r) => preview || r.status === 'published');
   const order: Locale[] = fallback && locale !== 'fr' ? [locale, 'fr'] : [locale];
   const p = order.map((l) => visible.find((r) => r.locale === l)).find(Boolean);
-  if (!p) throw AppError.notFound('Page introuvable.');
+  if (!p) {
+    const vers = await nouvelleAdresse(db, type, slug, locale);
+    throw vers ? pageDeplacee(vers) : AppError.notFound('Page introuvable.');
+  }
   // Textes légaux : jetons {{societe.*}} / {{contact.*}} remplacés par les réglages (ICE, IF vides = ligne retirée)
   const legal = p.type === 'legal' ? await legalTokensFor(db, p.locale === 'ar' ? 'ar' : 'fr') : null;
   const blocks = legal ? (p.blocks as { type: string; html?: unknown }[]).map((b) => (b.type === 'rich_text' && typeof b.html === 'string' ? { ...b, html: resolveLegalHtml(b.html, legal) } : b)) : null;

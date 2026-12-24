@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { effacable } from '../../shared/validation/effacable.js';
 import { termCode } from '../taxonomy/taxonomy.cache.js';
 import { tagQueryParam, tagSlugsInput } from '../tags/tags.schema.js';
 import { EXPERIENCE_LEVELS, SCHEDULES, SALARY_PERIODS, SPECIALTIES, LANGUAGES, BENEFITS } from './career.constants.js';
@@ -80,7 +81,12 @@ function checkJob(v: { price?: number | undefined; details?: { salaryMax?: numbe
 }
 
 export const createJobSchema = z
-  .strictObject({ ...jobCore, details: jobDetailsSchema })
+  .strictObject({
+    ...jobCore,
+    details: jobDetailsSchema,
+    /** Structure au nom de laquelle publier (null : en son nom). Absente : voir publishingOrganization. */
+    organizationId: z.uuid().nullable().optional(),
+  })
   .superRefine(checkJob)
   .transform((v) => ({ ...v, priceUnit: v.details.salaryPeriod }));
 
@@ -177,13 +183,16 @@ export const assistSchema = z.strictObject({
   jobId: z.uuid().optional(),
 });
 
+/** Date obligatoire : `null` est refusé (z.coerce.date en ferait le 1er janvier 1970). */
+const campusDate = z.unknown().refine((v) => v !== null && v !== '', 'Date invalide.').pipe(z.coerce.date());
+
 export const campusEventBase = z.strictObject({
     title: z.string().trim().min(5).max(160),
     kind: termCode('campus.event_kind', CAMPUS_EVENT_KINDS),
     description: z.string().trim().min(20).max(6000),
     city: z.string().trim().min(2).max(80),
     venue: z.string().trim().max(160).optional(),
-    startsAt: z.coerce.date(),
+    startsAt: campusDate,
     endsAt: z.coerce.date().optional(),
     organizer: z.string().trim().max(160).optional(),
     externalUrl: z.url({ protocol: /^https?$/ }).max(500).optional(),
@@ -193,7 +202,13 @@ export const campusEventBase = z.strictObject({
  * Modification partielle : aucun champ par défaut réappliqué. Avec `campusEventBase.partial()`, le statut par défaut
  * (« draft ») était réécrit à chaque modification : changer le titre dépubliait l'événement (trouvé par l'e2e CRUD).
  */
-export const campusEventPatch = campusEventBase.extend({ status: z.enum(['draft', 'published', 'archived']) }).partial();
+export const campusEventPatch = z
+  .strictObject({
+    ...effacable(campusEventBase.shape), // lieu, fin, organisateur et lien : `null` efface la valeur (A03-17)
+    startsAt: campusDate.optional(),
+    status: z.enum(['draft', 'published', 'archived']),
+  })
+  .partial();
 export const campusEventSchema = campusEventBase.superRefine((v, ctx) => {
     if (v.endsAt && v.endsAt < v.startsAt) ctx.addIssue({ code: 'custom', path: ['endsAt'], message: 'La fin doit suivre le début.' });
   });

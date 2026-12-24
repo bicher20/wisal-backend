@@ -21,6 +21,7 @@ import {
   PRICE_MODES,
   quoteSchema,
   resaleSchema,
+  updateResaleSchema,
   SERVICES,
   updateProductSchema,
 } from './equip.schema.js';
@@ -110,7 +111,9 @@ equipRouter.post('/my-resales/:id/photos', requireAuth, validate({ params: idPar
   const p = await loadResale(String(req.params.id), req.auth!.userId);
   const files = (req.files as Express.Multer.File[] | undefined) ?? [];
   if (files.length === 0) throw AppError.badRequest('NO_FILE', 'Aucune photo reçue.');
-  res.status(201).json({ items: (await svc.addProductPhotos(db, p, files.map((f) => f.buffer))).map((x) => ({ id: x.id })) });
+  // Photo changée sur une revente en ligne : nouvelle vérification, le badge « Vérifié par Wisal » ne couvre que ce que l'équipe a vu
+  const photos = await svc.addProductPhotos(db, p, files.map((f) => f.buffer), req.auth!.userId);
+  res.status(201).json({ items: photos.map((x) => ({ id: x.id })), status: (await svc.getProductOr404(db, p.id)).status });
 });
 
 equipRouter.post('/my-resales/:id/submit', requireAuth, validate({ params: idParams }), async (req, res) => {
@@ -123,14 +126,15 @@ equipRouter.get('/my-resales/:id', requireAuth, validate({ params: idParams }), 
   res.json(await svc.resaleDetail(db, await loadResale(String(req.params.id), req.auth!.userId)));
 });
 
-equipRouter.patch('/my-resales/:id', requireAuth, validate({ params: idParams, body: resaleSchema.partial() }), async (req, res) => {
+equipRouter.patch('/my-resales/:id', requireAuth, validate({ params: idParams, body: updateResaleSchema }), async (req, res) => {
   const p = await loadResale(String(req.params.id), req.auth!.userId);
-  const u = await svc.updateResale(db, p, req.body as Partial<z.infer<typeof resaleSchema>>, req.auth!.userId);
+  const u = await svc.updateResale(db, p, req.body as z.infer<typeof updateResaleSchema>, req.auth!.userId);
   res.json({ id: u.id, status: u.status });
 });
 
 equipRouter.delete('/my-resales/:id/photos/:photoId', requireAuth, validate({ params: z.object({ id: z.uuid(), photoId: z.uuid() }) }), async (req, res) => {
-  await svc.deleteProductPhoto(db, await loadResale(String(req.params.id), req.auth!.userId), String(req.params.photoId));
+  const p = await loadResale(String(req.params.id), req.auth!.userId);
+  await svc.deleteProductPhoto(db, p, String(req.params.photoId), req.auth!.userId);
   res.status(204).end();
 });
 
@@ -181,8 +185,13 @@ const adminList = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),
   offset: z.coerce.number().int().min(0).default(0),
 });
-adminEquipRouter.get('/products', catalog, validate({ query: adminList }), async (req, res) => {
-  res.json({ items: await svc.adminListProducts(db, req.validatedQuery as z.infer<typeof adminList>) });
+/** Catalogue : liste entière. Modération, qui vérifie les reventes : les produits des praticiens seulement (A10-4). */
+adminEquipRouter.get('/products', requireRelation('can_access_admin', () => PLATFORM), validate({ query: adminList }), async (req, res) => {
+  const [all, review] = await Promise.all((['can_manage_catalog', 'can_moderate'] as const).map((r) => check(req.auth!.userId, r, PLATFORM)));
+  if (!all && !review) throw AppError.forbidden();
+  const query = req.validatedQuery as z.infer<typeof adminList>;
+  if (!all && query.seller === 'wisal') throw AppError.forbidden();
+  res.json({ items: await svc.adminListProducts(db, all ? query : { ...query, seller: 'practitioner' }) });
 });
 adminEquipRouter.post('/products', catalog, validate({ body: createProductSchema }), async (req, res) => {
   const p = await svc.createProduct(db, { ...req.body, sellerType: 'wisal', status: 'draft' }, req.auth!.userId);

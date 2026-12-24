@@ -33,7 +33,7 @@ const ENGAGEMENT_TAGS = new Set(['daily_digest', 'search_alert', 'career_applica
 const ENGAGEMENT_PREFIXES = ['digest_', 'reminder_'];
 const MARKETING_TAGS = new Set(['newsletter']);
 const MARKETING_PREFIXES = ['newsletter_issue', 'campaign_', 'marketing_'];
-const TEAM_TAGS = new Set(['lead_alert', 'lead_sla', 'lead_recontact', 'chat_team', 'daily_digest', 'team_test', 'geo-quota', 'email_quota']);
+const TEAM_TAGS = new Set(['lead_alert', 'lead_sla', 'lead_recontact', 'chat_team', 'daily_digest', 'team_test', 'geo-quota', 'email_quota', 'system_alert', 'refund_review']);
 
 export const isCodeTag = (tag: string | undefined) => !!tag && CODE_TAGS.has(tag);
 

@@ -27,6 +27,7 @@ import {
   mergeSchema,
   orderAccessQuery,
   orderStatusInput,
+  restockInput,
   payAgainSchema,
   productInput,
   productUpdate,
@@ -212,9 +213,9 @@ adminSupplyRouter.delete('/categories/:id', catalog, validate({ params: id }), a
   res.status(204).end();
 });
 
-adminSupplyRouter.get('/products', catalog, validate({ query: z.object({ page: z.coerce.number().int().min(1).max(1000).default(1), trash: z.enum(['exclude', 'only']).default('exclude') }) }), async (req, res) => {
-  const q = req.validatedQuery as { page: number; trash: 'exclude' | 'only' };
-  res.json({ items: await admin.adminListProducts(db, q.page, q.trash) });
+adminSupplyRouter.get('/products', catalog, validate({ query: z.object({ page: z.coerce.number().int().min(1).max(1000).default(1), trash: z.enum(['exclude', 'only']).default('exclude'), q: z.string().trim().min(1).max(100).optional().catch(undefined) }) }), async (req, res) => {
+  const q = req.validatedQuery as { page: number; trash: 'exclude' | 'only'; q?: string };
+  res.json({ items: await admin.adminListProducts(db, q.page, q.trash, q.q) });
 });
 adminSupplyRouter.post('/products', catalog, validate({ body: productInput }), async (req, res) => {
   const { tags, ...input } = req.body as z.infer<typeof productInput>;
@@ -327,4 +328,7 @@ adminSupplyRouter.get('/orders/:code', orders, validate({ params: code }), async
 });
 adminSupplyRouter.post('/orders/:code/status', orders, validate({ params: code, body: orderStatusInput }), async (req, res) => {
   res.json(await svc.adminSetStatus(db, String(req.params.code).toUpperCase(), req.body, req.auth!.userId));
+});
+adminSupplyRouter.post('/orders/:code/restock', orders, validate({ params: code, body: restockInput }), async (req, res) => {
+  res.json(await svc.restockOrder(db, String(req.params.code).toUpperCase(), req.body.note, req.auth!.userId, req.ip));
 });

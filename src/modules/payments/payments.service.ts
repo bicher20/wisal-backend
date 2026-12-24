@@ -23,13 +23,16 @@ import { trackServerEvent } from '../stats/stats.collect.js';
 export type Payment = typeof payments.$inferSelect;
 export type PayableType = Payment['payableType'];
 
+/** Suites d'un remboursement : `details` est renvoyé à l'admin et journalisé ; `afterCommit` part après la transaction. */
+export type RefundOutcome = { details?: Record<string, number>; afterCommit?: (db: Db) => Promise<void> };
+
 /** Ce que chaque rubrique branche sur le module de paiement (commande Supply, pack de crédits, mise en avant, inscription…). */
 export type PayableHandler = {
   /** Appelé dans la même transaction que le passage à « payé » : doit être idempotent. */
   onPaid(tx: DbOrTx, payableId: string, payment: Payment): Promise<void>;
   /** Refus de la banque ou paiement abandonné : rendre ce qui était réservé (stock, place…). */
   onFailed?(tx: DbOrTx, payableId: string, payment: Payment, reason: 'declined' | 'expired' | 'amount_mismatch'): Promise<void>;
-  onRefunded?(tx: DbOrTx, payableId: string, payment: Payment): Promise<void>;
+  onRefunded?(tx: DbOrTx, payableId: string, payment: Payment): Promise<void | RefundOutcome>;
   /** Effets externes (emails, lead CRM) après validation de la transaction : une erreur ici n'annule pas le paiement. */
   afterPaid?(db: Db, payableId: string): Promise<void>;
   /**
@@ -37,6 +40,8 @@ export type PayableHandler = {
    * (inscription annulée, déjà réglée par un autre paiement…) → paiement refusé, la banque ne capture pas.
    */
   canCapture?(tx: DbOrTx, payableId: string, payment: Payment): Promise<boolean>;
+  /** Passage régulier (tâche « payments-expire ») : libérer ce qui reste réservé sans paiement en cours. */
+  sweep?(db: Db, now: Date): Promise<unknown>;
   /** Résumé public de l'objet payé (page de retour). */
   describe?(db: DbOrTx, payableId: string): Promise<Record<string, unknown>>;
 };
@@ -175,13 +180,16 @@ export async function handleCallback(db: Db, params: Record<string, string>): Pr
   const failed = failedNow as { payableType: string; motif: 'refuse' | 'montant' | 'non_capturable' } | null;
   if (done) trackServerEvent('paiement_reussi', { objet: done.payableType, revenue: done.amountCents / 100, currency: 'MAD' });
   else if (failed) trackServerEvent('paiement_echoue', { objet: failed.payableType, motif: failed.motif });
-  if (done) {
-    await handlers
-      .get(done.payableType)
-      ?.afterPaid?.(db, done.payableId)
-      .catch((err: unknown) => logger.error({ err, reference }, 'Suites du paiement'));
-  }
+  if (done) await suitesDuPaiement(db, done);
   return ok;
+}
+
+/** Après la validation du paiement : messages et demande au CRM. Une erreur ici ne remet pas le paiement en cause. */
+export async function suitesDuPaiement(db: Db, p: Pick<Payment, 'payableType' | 'payableId' | 'reference'>): Promise<void> {
+  await handlers
+    .get(p.payableType)
+    ?.afterPaid?.(db, p.payableId)
+    .catch((err: unknown) => logger.error({ err, reference: p.reference }, 'Suites du paiement'));
 }
 
 /**
@@ -240,23 +248,26 @@ export async function expireAbandonedPayments(db: Db): Promise<number> {
       await handlers.get(p.payableType)?.onFailed?.(tx, p.payableId, expired!, 'expired');
       await logEvent(tx, { paymentId: id, reference: p.reference, source: 'expire', outcome: 'expired', payload: {} });
       n++;
-    });
+    }).catch((err: unknown) => logger.error({ err, paymentId: id }, 'Expiration d’un paiement : reprise au prochain passage')); // les autres continuent
   }
+  for (const [type, h] of handlers) await h.sweep?.(db, new Date()).catch((err: unknown) => logger.error({ err, payableType: type }, 'Réservations sans paiement en cours'));
   return n;
 }
 
 /** Remboursement effectué dans l'espace marchand CMI, puis constaté ici par l'équipe (jamais automatique). */
 export async function markRefunded(db: Db, paymentId: string, actorId: string, note: string, ip?: string) {
-  return db.transaction(async (tx) => {
+  const { refunded, outcome } = await db.transaction(async (tx) => {
     const [p] = await tx.select().from(payments).where(eq(payments.id, paymentId)).for('update');
     if (!p) throw AppError.notFound('Paiement introuvable.');
     if (p.status !== 'paid') throw AppError.conflict('NOT_PAID', 'Seul un paiement encaissé peut être marqué remboursé.');
     const [r] = await tx.update(payments).set({ status: 'refunded', refundedAt: new Date(), refundNote: note, refundedById: actorId }).where(eq(payments.id, paymentId)).returning();
-    await handlers.get(p.payableType)?.onRefunded?.(tx, p.payableId, r!);
+    const outcome = (await handlers.get(p.payableType)?.onRefunded?.(tx, p.payableId, r!)) || {};
     await logEvent(tx, { paymentId, reference: p.reference, source: 'refund', outcome: 'refunded', payload: { note } });
-    await audit(tx, { actorId, action: 'payment.refund', targetType: 'payment', targetId: paymentId, meta: { reference: p.reference, amountCents: p.amountCents, note }, ip });
-    return r!;
+    await audit(tx, { actorId, action: 'payment.refund', targetType: 'payment', targetId: paymentId, meta: { reference: p.reference, amountCents: p.amountCents, note, ...outcome.details }, ip });
+    return { refunded: r!, outcome };
   });
+  await outcome.afterCommit?.(db).catch((err: unknown) => logger.error({ err, paymentId }, 'Suites du remboursement'));
+  return { ...refunded, ...(outcome.details ? { refundDetails: outcome.details } : {}) };
 }
 
 export type PaymentListQuery = { status?: Payment['status'] | undefined; payableType?: PayableType | undefined; q?: string | undefined; page: number; pageSize: number };
@@ -287,12 +298,23 @@ export async function hasLivePayment(db: DbOrTx, payableType: PayableType, payab
 /**
  * Annule les paiements en attente d'un objet (inscription annulée, place confirmée hors ligne…) : un rappel tardif
  * de la banque répondra « FAILURE » et la pré-autorisation ne sera pas capturée.
+ *
+ * Ordre des verrous, partout : paiement PUIS objet payé (comme le rappel de la banque). À appeler donc AVANT de
+ * verrouiller l'objet. `skipLocked` : second passage une fois l'objet verrouillé, pour un paiement créé entre-temps ;
+ * un paiement que la banque est en train de valider est laissé (il attend l'objet, puis `canCapture` le refuse).
  */
-export async function cancelPendingPayments(tx: DbOrTx, payableType: PayableType, payableId: string, reason: string): Promise<number> {
+export async function cancelPendingPayments(tx: DbOrTx, payableType: PayableType, payableId: string, reason: string, opts: { skipLocked?: boolean } = {}): Promise<number> {
+  const pending = await tx
+    .select({ id: payments.id })
+    .from(payments)
+    .where(and(eq(payments.payableType, payableType), eq(payments.payableId, payableId), eq(payments.status, 'created')))
+    .orderBy(payments.id)
+    .for('update', opts.skipLocked ? { skipLocked: true } : undefined);
+  if (!pending.length) return 0;
   const rows = await tx
     .update(payments)
     .set({ status: 'cancelled', failureReason: reason.slice(0, 200) })
-    .where(and(eq(payments.payableType, payableType), eq(payments.payableId, payableId), eq(payments.status, 'created')))
+    .where(inArray(payments.id, pending.map((p) => p.id)))
     .returning({ id: payments.id, reference: payments.reference });
   if (rows.length) await tx.insert(paymentEvents).values(rows.map((r) => ({ paymentId: r.id, reference: r.reference, source: 'cancel', outcome: 'cancelled', payload: { reason: reason.slice(0, 200) } })));
   return rows.length;

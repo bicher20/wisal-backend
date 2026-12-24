@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto';
 import type { Readable } from 'node:stream';
-import { and, asc, count, desc, eq, gte, inArray, ne, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, inArray, sql } from 'drizzle-orm';
 import { fileTypeFromBuffer } from 'file-type';
 import sharp, { type Metadata, type Stats } from 'sharp';
 import { env } from '../../config/env.js';
@@ -17,6 +17,7 @@ import { processImage } from '../uploads/images.js';
 import { facticeInterdit, fournisseur } from './fournisseurs.js';
 import { construirePrompt, MODELES_PROMPT, modelePrompt, NEGATIF_COMMUN, termeInterdit } from './modeles.js';
 import { ErreurFournisseur, FORMATS, RATIOS, type FormatVisuel, type FournisseurId, type ImageGenerationProvider } from './provider.js';
+import { avantDelai } from '../../shared/jobs/producteur.js';
 import { planifierGeneration } from './visuels.jobs.js';
 
 type Generation = typeof visuelGenerations.$inferSelect;
@@ -89,15 +90,23 @@ export async function listerGenerations(db: DbOrTx, f: { statut?: StatutVisuel |
 
 const debutDuMois = (now: Date) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
 
-/** Budget du mois civil (UTC) : somme des coûts estimés des générations du mois, sauf celles en échec (aucune image produite). */
+const arrondi = (n: number) => Math.round(n * 10_000) / 10_000;
+
+/** Contrôle du budget et réservation d'un coût : une seule à la fois, dans la transaction de l'appelant. */
+const verrouBudget = (tx: DbOrTx) => tx.execute(sql`select pg_advisory_xact_lock(hashtext('visuels.budget'))`);
+
+/**
+ * Budget du mois civil (UTC) : somme des coûts estimés de toutes les générations du mois, échecs compris (A11-2). Le coût
+ * d'un échec est ramené aux images peut-être facturées (voir executerGeneration) : zéro si le fournisseur a refusé l'appel.
+ */
 export async function budgetDuMois(db: DbOrTx, now = new Date()) {
   const b = await getSetting(db, 'visuels.budget');
   const [r] = await db
     .select({ total: sql<number>`coalesce(sum(${visuelGenerations.coutEstime}), 0)::float8` })
     .from(visuelGenerations)
-    .where(and(gte(visuelGenerations.createdAt, debutDuMois(now)), ne(visuelGenerations.statut, 'echec')));
-  const consomme = Math.round((r?.total ?? 0) * 10_000) / 10_000;
-  return { plafond: b.plafondMensuel, devise: b.devise, consomme, restant: Math.max(0, Math.round((b.plafondMensuel - consomme) * 10_000) / 10_000), mois: debutDuMois(now).toISOString().slice(0, 7) };
+    .where(gte(visuelGenerations.createdAt, debutDuMois(now)));
+  const consomme = arrondi(r?.total ?? 0);
+  return { plafond: b.plafondMensuel, devise: b.devise, consomme, restant: Math.max(0, arrondi(b.plafondMensuel - consomme)), mois: debutDuMois(now).toISOString().slice(0, 7) };
 }
 
 export async function catalogue(db: DbOrTx) {
@@ -119,8 +128,9 @@ export type DemandeVisuel = { modele: string; format: FormatVisuel; variantes: n
 /**
  * Lance une génération : garde-fous (fournisseur configuré, termes interdits, budget du mois) puis mise en file.
  * Le contrôle du budget et l'insertion se font sous un verrou transactionnel : deux demandes simultanées ne dépassent pas le plafond.
+ * File indisponible (Redis arrêté) : 503 en moins de 3 s, génération en échec, rien n'est compté (A11-5).
  */
-export async function lancerGeneration(db: Db, actorId: string, d: DemandeVisuel, ip?: string): Promise<VueGeneration> {
+export async function lancerGeneration(db: Db, actorId: string, d: DemandeVisuel, ip?: string, planifier: (id: string) => Promise<void> = planifierGeneration): Promise<VueGeneration> {
   const p = fournisseur(env.VISUELS_FOURNISSEUR);
   if (p.indisponible()) throw new AppError(503, 'VISUELS_FOURNISSEUR_INDISPONIBLE', 'Le fournisseur d’images n’est pas configuré sur ce serveur.');
   const m = modelePrompt(d.modele);
@@ -131,11 +141,11 @@ export async function lancerGeneration(db: Db, actorId: string, d: DemandeVisuel
   if (interdit) throw AppError.badRequest('VISUELS_TERME_INTERDIT', fmt('Terme interdit dans la demande : « {terme} ». Une image générée n’illustre jamais un patient, un avant/après, une marque ou un logo.', { terme: interdit }));
 
   const g = await db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('visuels.budget'))`);
+    await verrouBudget(tx);
     const reglage = await getSetting(tx, 'visuels.budget');
     const unitaire = reglage.coutParImage[p.id];
     if (unitaire === null) throw AppError.conflict('VISUELS_COUT_NON_CONFIGURE', 'Coût par image du fournisseur non renseigné : saisissez-le dans les réglages (visuels.budget) avant de générer.');
-    const cout = Math.round(unitaire * d.variantes * 10_000) / 10_000;
+    const cout = arrondi(unitaire * d.variantes);
     const budget = await budgetDuMois(tx);
     if (budget.consomme + cout > budget.plafond) {
       throw AppError.conflict('VISUELS_BUDGET_EPUISE', fmt('Budget mensuel de génération atteint ({consomme} sur {plafond} {devise}).', { consomme: budget.consomme, plafond: budget.plafond, devise: budget.devise }));
@@ -148,7 +158,7 @@ export async function lancerGeneration(db: Db, actorId: string, d: DemandeVisuel
         fournisseur: p.id,
         modelePrompt: `${m.id}@${m.version}`,
         promptFinal: prompt,
-        parametres: { negatif: NEGATIF_COMMUN, graine: randomInt(1, 2 ** 31 - 1), largeur: taille.largeur, hauteur: taille.hauteur },
+        parametres: { negatif: NEGATIF_COMMUN, graine: randomInt(1, 2 ** 31 - 1), largeur: taille.largeur, hauteur: taille.hauteur, coutUnitaire: unitaire, essais: 0 },
         format: d.format,
         nbVariantes: d.variantes,
         coutEstime: cout,
@@ -157,7 +167,20 @@ export async function lancerGeneration(db: Db, actorId: string, d: DemandeVisuel
     await audit(tx, { actorId, action: 'visuels.generation', targetType: 'visuel', targetId: row!.id, meta: { fournisseur: p.id, modelePrompt: row!.modelePrompt, format: d.format, variantes: d.variantes, coutEstime: cout }, ip });
     return row!;
   });
-  await planifierGeneration(g.id);
+  try {
+    await avantDelai(planifier(g.id));
+  } catch (err) {
+    // La tâche a pu entrer dans la file malgré tout : on n'annule que si le worker n'a pas déjà commencé
+    const [annulee] = await db
+      .update(visuelGenerations)
+      .set({ statut: 'echec', motif: 'File de tâches indisponible : aucune image demandée.', coutEstime: 0 })
+      .where(and(eq(visuelGenerations.id, g.id), eq(visuelGenerations.statut, 'en_attente')))
+      .returning({ id: visuelGenerations.id });
+    if (annulee) {
+      logger.error({ err, generationId: g.id }, 'Studio visuel : mise en file impossible');
+      throw new AppError(503, 'VISUELS_FILE_INDISPONIBLE', 'La génération d’images est momentanément indisponible. Aucune image n’a été demandée : réessayez dans quelques minutes.');
+    }
+  }
   return vue(g, []);
 }
 
@@ -206,6 +229,55 @@ async function unEssai(p: ImageGenerationProvider, g: Generation, delaiMs: numbe
   }
 }
 
+type Reservation = { essai: number } | { refus: 'statut' | 'epuise' | 'budget' };
+
+/** Coût d'une image, figé au lancement ; générations antérieures : déduit du coût réservé pour un essai. */
+const coutUnitaire = (g: Generation) => {
+  const u = (g.parametres as { coutUnitaire?: unknown }).coutUnitaire;
+  return typeof u === 'number' ? u : (g.coutEstime ?? 0) / g.nbVariantes;
+};
+/** À la mise en échec : zéro si aucun essai n'a été compté (aucune demande n'est partie), sinon le coût déjà réservé. */
+export const COUT_SANS_ESSAI = sql`case when coalesce((${visuelGenerations.parametres}->>'essais')::int, 0) = 0 then 0 else ${visuelGenerations.coutEstime} end`;
+const essaisFaits = (g: Generation) => Number((g.parametres as { essais?: unknown }).essais ?? 0);
+
+/**
+ * Compte un essai AVANT l'appel au fournisseur (A11-2) : jamais plus de ESSAIS appels pour une génération, même si la tâche
+ * est relancée après un arrêt. Le premier essai est réservé au lancement ; le second seulement s'il tient dans le budget.
+ */
+async function reserverEssai(db: Db, id: string): Promise<Reservation> {
+  return db.transaction(async (tx) => {
+    await verrouBudget(tx);
+    const g = await getGeneration(tx, id);
+    if (g.statut !== 'en_cours') return { refus: 'statut' };
+    const faits = essaisFaits(g);
+    if (faits >= ESSAIS) return { refus: 'epuise' };
+    const unitaire = coutUnitaire(g);
+    const cout = arrondi(unitaire * g.nbVariantes);
+    if (faits > 0) {
+      // Mois du lancement : le coût d'un second essai fait après minuit le 1er reste compté avec le premier
+      const b = await budgetDuMois(tx, g.createdAt);
+      if (arrondi(b.consomme + cout) > b.plafond) return { refus: 'budget' };
+    }
+    await tx
+      .update(visuelGenerations)
+      .set({ parametres: { ...g.parametres, coutUnitaire: unitaire, essais: faits + 1 }, ...(faits > 0 ? { coutEstime: arrondi((g.coutEstime ?? 0) + cout) } : {}) })
+      .where(eq(visuelGenerations.id, id));
+    return { essai: faits + 1 };
+  });
+}
+
+/** Rend au budget les images d'un essai raté que le fournisseur n'a pas pu facturer. */
+async function rendreNonFacturees(db: Db, id: string, err: unknown) {
+  const facturees = err instanceof ErreurFournisseur ? err.imagesFacturees : undefined;
+  if (facturees === undefined) return;
+  await db.transaction(async (tx) => {
+    await verrouBudget(tx);
+    const g = await getGeneration(tx, id);
+    const rendu = coutUnitaire(g) * Math.max(0, g.nbVariantes - facturees);
+    if (rendu > 0) await tx.update(visuelGenerations).set({ coutEstime: Math.max(0, arrondi((g.coutEstime ?? 0) - rendu)) }).where(eq(visuelGenerations.id, id));
+  });
+}
+
 /**
  * Exécute une génération : 2 essais au plus (délai maximal chacun), contrôles automatiques, réencodage par processImage,
  * variantes enregistrées dans la zone privée. Statut final « proposee » ou « echec » (motif court, sans secret).
@@ -219,36 +291,63 @@ export async function executerGeneration(db: Db, id: string, opts: { delaiMs?: n
   if (!g) return null;
   const p = fournisseur(g.fournisseur as FournisseurId);
   const delaiMs = opts.delaiMs ?? env.VISUELS_DELAI_MS;
-  let derniere: unknown;
-  for (let essai = 1; essai <= ESSAIS; essai++) {
+  let motif = 'Génération interrompue avant la fin.';
+  for (;;) {
+    if (p.indisponible()) {
+      motif = 'Fournisseur non configuré sur ce serveur.';
+      break;
+    }
+    const r = await reserverEssai(db, g.id);
+    if ('refus' in r) {
+      if (r.refus === 'statut') return null; // terminée entre-temps (balayage ou autre exécution)
+      if (r.refus === 'budget') motif = `${motif} Second essai non lancé : budget mensuel atteint.`;
+      break;
+    }
     try {
-      if (p.indisponible()) throw new ErreurFournisseur('Fournisseur non configuré sur ce serveur.');
-      const r = await unEssai(p, g, delaiMs);
-      const variantes: (typeof visuelVariantes.$inferInsert)[] = [];
-      for (const [i, img] of r.images.entries()) {
-        const encodee = await processImage(img);
-        const cle = cleBrouillon(g.id, i + 1);
-        await storage.put('private', cle, encodee.large, 'image/webp');
-        variantes.push({ generationId: g.id, numero: i + 1, cleStockage: cle, largeur: encodee.width, hauteur: encodee.height, octets: encodee.large.length });
-      }
-      await db.transaction(async (tx) => {
-        await tx.delete(visuelVariantes).where(eq(visuelVariantes.generationId, g.id));
-        await tx.insert(visuelVariantes).values(variantes);
-        await tx
-          .update(visuelGenerations)
-          .set({ statut: 'proposee', modele: r.modele, parametres: { ...g.parametres, ...r.parametres, essais: essai }, motif: null })
-          .where(eq(visuelGenerations.id, g.id));
-      });
-      return 'proposee';
+      return await produire(db, p, g, delaiMs);
     } catch (err) {
-      derniere = err;
-      logger.warn({ generationId: g.id, essai, err: err instanceof Error ? err.message : 'erreur' }, 'Studio visuel : essai de génération échoué');
+      motif = err instanceof ErreurFournisseur || err instanceof AppError ? err.message : 'Erreur interne pendant la génération.';
+      logger.warn({ generationId: g.id, essai: r.essai, err: err instanceof Error ? err.message : 'erreur' }, 'Studio visuel : essai de génération échoué');
+      await rendreNonFacturees(db, g.id, err);
+      // Images reçues mais panne de ce serveur (disque plein, base) : un second appel serait payé pour échouer de même
+      if (!(err instanceof ErreurFournisseur)) break;
     }
   }
-  const motif = derniere instanceof ErreurFournisseur || derniere instanceof AppError ? derniere.message : 'Erreur interne pendant la génération.';
-  await db.update(visuelGenerations).set({ statut: 'echec', motif: motif.slice(0, 300), parametres: { ...g.parametres, essais: ESSAIS } }).where(eq(visuelGenerations.id, g.id));
+  const [fin] = await db
+    .update(visuelGenerations)
+    .set({ statut: 'echec', motif: motif.slice(0, 300), coutEstime: COUT_SANS_ESSAI })
+    .where(and(eq(visuelGenerations.id, g.id), eq(visuelGenerations.statut, 'en_cours')))
+    .returning({ id: visuelGenerations.id });
+  if (!fin) return null;
   await audit(db, { actorId: null, action: 'visuels.echec', targetType: 'visuel', targetId: g.id, meta: { fournisseur: g.fournisseur, motif } });
   return 'echec';
+}
+
+/** Un essai complet : appel, contrôles, variantes enregistrées. Lève une erreur si une étape échoue. */
+async function produire(db: Db, p: ImageGenerationProvider, g: Generation, delaiMs: number): Promise<StatutVisuel | null> {
+  const r = await unEssai(p, g, delaiMs);
+  const variantes: (typeof visuelVariantes.$inferInsert)[] = [];
+  for (const [i, img] of r.images.entries()) {
+    const encodee = await processImage(img);
+    const cle = cleBrouillon(g.id, i + 1);
+    await storage.put('private', cle, encodee.large, 'image/webp').catch((err: unknown) => {
+      logger.error({ err, generationId: g.id }, 'Studio visuel : image reçue mais non enregistrée');
+      throw new AppError(503, 'VISUELS_ENREGISTREMENT', 'L’image reçue n’a pas pu être enregistrée sur ce serveur (disque plein ?).');
+    });
+    variantes.push({ generationId: g.id, numero: i + 1, cleStockage: cle, largeur: encodee.width, hauteur: encodee.height, octets: encodee.large.length });
+  }
+  return db.transaction(async (tx) => {
+    const courant = await getGeneration(tx, g.id);
+    const [fini] = await tx
+      .update(visuelGenerations)
+      .set({ statut: 'proposee', modele: r.modele, parametres: { ...courant.parametres, ...r.parametres }, motif: null })
+      .where(and(eq(visuelGenerations.id, g.id), eq(visuelGenerations.statut, 'en_cours')))
+      .returning({ id: visuelGenerations.id });
+    if (!fini) return null;
+    await tx.delete(visuelVariantes).where(eq(visuelVariantes.generationId, g.id));
+    await tx.insert(visuelVariantes).values(variantes);
+    return 'proposee';
+  });
 }
 
 // ------------------------------------------------------------------ Aperçu privé, validation, rejet

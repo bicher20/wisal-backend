@@ -123,7 +123,7 @@ const deliveriesQuery = z.object({
   offset: z.coerce.number().int().min(0).default(0),
 });
 adminEmailsRouter.get('/deliveries', manage, validate({ query: deliveriesQuery }), async (req, res) => {
-  res.json(await svc.listAllDeliveries(db, req.query as unknown as z.infer<typeof deliveriesQuery>));
+  res.json(await svc.listAllDeliveries(db, req.validatedQuery as z.infer<typeof deliveriesQuery>));
 });
 
 const idParams = z.object({ id: z.uuid() });
@@ -147,7 +147,7 @@ adminEmailsRouter.post('/deliveries/:id/resend', manage, resendLimiter, validate
 
 const suppressionsQuery = z.object({ q: z.string().trim().max(120).optional(), limit: z.coerce.number().int().min(1).max(100).default(30), offset: z.coerce.number().int().min(0).default(0) });
 adminEmailsRouter.get('/suppressions', manage, validate({ query: suppressionsQuery }), async (req, res) => {
-  res.json(await svc.listSuppressions(db, req.query as unknown as z.infer<typeof suppressionsQuery>));
+  res.json(await svc.listSuppressions(db, req.validatedQuery as z.infer<typeof suppressionsQuery>));
 });
 const emailBody = z.strictObject({ email: z.string().trim().toLowerCase().pipe(z.email({ message: 'Adresse email invalide.' })) });
 adminEmailsRouter.post('/suppressions', manage, validate({ body: emailBody }), async (req, res) => {

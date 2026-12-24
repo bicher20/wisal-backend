@@ -4,6 +4,15 @@
 --   W47=$(node -e "console.log(require('./drizzle/meta/_journal.json').entries.find(e=>e.tag.endsWith('_rien_en_dur_4_historiques')).when)")
 --   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -v when_0046=$W46 -v when_0047=$W47 -f drizzle/rollback/0046-0047_rien_en_dur_4.down.sql
 BEGIN;
+
+-- Valable seulement si la migration 0047 est la DERNIÈRE appliquée : Drizzle ne rejoue jamais une migration plus ancienne que
+-- la dernière de son journal. Refusé sinon ; dans ce cas, restaurer une sauvegarde complète (docs/09-deploiement.md).
+SELECT set_config('wisal.retour_arriere', :'when_0047', true);
+DO $garde$ BEGIN
+  IF (SELECT max(created_at) FROM drizzle.__drizzle_migrations) IS DISTINCT FROM current_setting('wisal.retour_arriere')::bigint THEN
+    RAISE EXCEPTION 'Retour arrière refusé : la migration 0047 n''est pas la dernière appliquée. Restaurez une sauvegarde.';
+  END IF;
+END $garde$;
 UPDATE "project_events" SET "note" = CASE "message_key"
   WHEN 'historique.projet.recue' THEN 'Demande reçue par l’équipe Wisal.'
   WHEN 'historique.projet.annulee' THEN 'Demande annulée par vos soins.'

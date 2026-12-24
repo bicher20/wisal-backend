@@ -11,6 +11,7 @@ import { env } from '../../config/env.js';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { auditLogs, listings, memberships, organizations, organizationType, users } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
+import { logger } from '../../shared/utils/logger.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { generateReferralCode, generateToken } from '../../shared/utils/crypto.js';
 import { anonymizeAccount } from '../account/account.service.js';
@@ -20,7 +21,9 @@ import { hashPassword } from '../auth/password.js';
 import { revokeAllSessions } from '../auth/session.service.js';
 import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
 import { renderMail } from '../emails/emails.templates.js';
+import { revalidateListings } from '../listings/listings.revalidate.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
+import { detachMember, lockMembers } from '../organizations/organizations.members.js';
 import { auditChange } from './admin-content.audit.js';
 
 const like = (q: string) => `%${q.replace(/[%_\\]/g, '')}%`;
@@ -223,6 +226,18 @@ export async function createUser(db: Db, input: z.infer<typeof createUserBody>, 
   return user;
 }
 
+/** « d•••@exemple.ma » : assez pour reconnaître sa propre adresse, sans livrer celle d'une autre personne. */
+const maskEmail = (value: string) => value.replace(/^(.)[^@]*/, '$1•••');
+
+async function warnFormerAddress(db: Db, former: { email: string; firstName: string }, newEmail: string) {
+  await sendMail({
+    to: former.email,
+    ...(await renderMail(db, 'account_email_changed', { firstName: former.firstName, newEmail: maskEmail(newEmail), link: `${env.WEB_URL}/contact` })),
+    tag: 'account_email_changed',
+    priority: 'critical',
+  });
+}
+
 export async function updateUser(db: Db, id: string, data: z.infer<typeof updateUserBody>, actorId: string, ip?: string) {
   const before = await customerOr404(db, id);
   if (before.deletionRequestedAt) throw AppError.conflict('ERASED', 'Ce compte a été anonymisé : il ne se modifie plus.');
@@ -236,7 +251,11 @@ export async function updateUser(db: Db, id: string, data: z.infer<typeof update
   const pick = (u: typeof before) => ({ email: u.email, firstName: u.firstName, lastName: u.lastName, phone: u.phone, accountType: u.accountType });
   await auditChange(db, { actorId, action: 'user.updated_by_staff', targetType: 'user', targetId: id, before: pick(before), after: pick(after!), ip });
   // Changement d'adresse : sessions fermées (la connexion se refait avec la nouvelle adresse), client prévenu dans son espace
-  if (emailChanged) await revokeAllSessions(db, id);
+  if (emailChanged) {
+    await revokeAllSessions(db, id);
+    // L'ancienne adresse est prévenue : seul moyen pour le titulaire de découvrir une prise de contrôle. Le changement est déjà fait : un échec d'envoi ne l'annule pas
+    await warnFormerAddress(db, before, after!.email).catch((err: unknown) => logger.error({ err, userId: id }, 'Ancienne adresse non prévenue du changement'));
+  }
   await notify(db, { userId: id, type: 'account.updated_by_staff', ...(await notifText(db, emailChanged ? 'compte_modifie_email' : 'compte_modifie', { email: after!.email })), link: '/espace/profil' });
   return after!;
 }
@@ -357,10 +376,11 @@ export async function setMember(db: Db, orgId: string, input: z.infer<typeof mem
   const u = await customerOr404(db, input.userId);
   if (u.status !== 'active' || u.deletionRequestedAt) throw AppError.badRequest('USER_NOT_ACTIVE', 'Ce compte n’est pas actif.');
   await db.transaction(async (tx) => {
-    const [current] = await tx.select().from(memberships).where(and(eq(memberships.organizationId, orgId), eq(memberships.userId, u.id)));
+    const members = await lockMembers(tx, orgId);
+    const current = members.find((m) => m.userId === u.id);
     if (current?.role === 'owner' && input.role !== 'owner') throw AppError.badRequest('OWNER_REQUIRED', 'Désignez d’abord un autre propriétaire (transfert de propriété).');
     if (input.role === 'owner') {
-      const owners = await tx.select().from(memberships).where(and(eq(memberships.organizationId, orgId), eq(memberships.role, 'owner'), ne(memberships.userId, u.id)));
+      const owners = members.filter((m) => m.role === 'owner' && m.userId !== u.id);
       for (const o of owners) {
         await tx.update(memberships).set({ role: 'admin' }).where(and(eq(memberships.organizationId, orgId), eq(memberships.userId, o.userId)));
         await enqueueTuples(tx, { deletes: [{ user: userRef(o.userId), relation: 'owner', object: orgRef(orgId) }], writes: [{ user: userRef(o.userId), relation: 'admin', object: orgRef(orgId) }] });
@@ -384,9 +404,10 @@ export async function removeMember(db: Db, orgId: string, userId: string, actorI
   const [m] = await db.select().from(memberships).where(and(eq(memberships.organizationId, orgId), eq(memberships.userId, userId)));
   if (!m) throw AppError.notFound('Membre introuvable.');
   if (m.role === 'owner') throw AppError.badRequest('OWNER_REMOVAL', 'Le propriétaire ne peut pas être retiré : transférez d’abord la propriété.');
-  await db.transaction(async (tx) => {
-    await tx.delete(memberships).where(and(eq(memberships.organizationId, orgId), eq(memberships.userId, userId)));
-    await enqueueTuples(tx, { deletes: [{ user: userRef(userId), relation: m.role, object: orgRef(orgId) }] });
-    await auditChange(tx, { actorId, action: 'organization.member_removed_by_staff', targetType: 'organization', targetId: orgId, before: { role: m.role }, after: { role: null }, ip, extra: { memberId: userId } });
+  const site = await db.transaction(async (tx) => {
+    const left = await detachMember(tx, orgId, userId);
+    await auditChange(tx, { actorId, action: 'organization.member_removed_by_staff', targetType: 'organization', targetId: orgId, before: { role: left.role }, after: { role: null }, ip, extra: { memberId: userId, listings: left.listings, kept: left.kept } });
+    return left.site;
   });
+  await revalidateListings(site);
 }

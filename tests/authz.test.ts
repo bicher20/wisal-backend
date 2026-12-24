@@ -1,9 +1,10 @@
+import { routesOf } from './routes-express.js'; // premier import : note les montages d'Express
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/db/client.js';
 import { auditLogs, organizations, outbox, users } from '../src/db/schema.js';
 import { check, orgRef } from '../src/modules/authz/authz.service.js';
-import { flushOutbox, registeredAgent, resetDb, staffAgent } from './helpers.js';
+import { agent, app, flushOutbox, registeredAgent, resetDb, staffAgent } from './helpers.js';
 
 beforeEach(resetDb);
 
@@ -55,4 +56,46 @@ describe('vérification des structures par l’équipe Wisal', () => {
     const res = await mod.post('/api/admin/organizations/pas-un-uuid/decision', { decision: 'approve' });
     expect(res.status, JSON.stringify(res.body)).toBe(400);
   });
+});
+
+/**
+ * Toutes les routes de l'équipe (A07-11, S-7) : la liste vient d'Express, aucun nombre ni chemin n'est écrit ici. Une route
+ * ajoutée sans garde fait échouer ce test, y compris si un contrôle de saisie répond avant la garde.
+ */
+describe('routes /api/admin : session puis droit exigés, avant tout traitement', () => {
+  const admin = () =>
+    routesOf((app as unknown as { router: unknown }).router)
+      .filter((r) => /^\/api\/admin(\/|$)/.test(r.path))
+      .map((r) => ({ ...r, url: r.path.replace(/\*\w+/g, 'x').replace(/:\w+/g, '00000000-0000-4000-8000-000000000000') }));
+
+  it('le relevé des routes est complet et sans syntaxe non prise en charge', () => {
+    const routes = admin();
+    const paths = routes.map((r) => `${r.method} ${r.path}`);
+    // Un sous-routeur monté directement, un monté derrière un middleware, une route du routeur général
+    expect(paths).toContain('get /api/admin/organizations');
+    expect(paths).toContain('post /api/admin/equip/products');
+    expect(paths).toContain('get /api/admin/staff');
+    expect(routes.filter((r) => /[:*{}()]/.test(r.url))).toEqual([]);
+  });
+
+  it('sans session : 401 ; client connecté : 403', async () => {
+    const visitor = await agent();
+    const client = await registeredAgent();
+    await flushOutbox();
+    const open: string[] = [];
+    let n = 0;
+    const send = (ag: typeof visitor, method: string, url: string) => {
+      // Une adresse IP par requête : la limite générale de débit ne répond pas à la place de la garde
+      n += 1;
+      const r = ag.a[method as 'post'](url).set('X-CSRF-Token', ag.csrf).set('X-Forwarded-For', `10.9.${n >> 8}.${n & 255}`);
+      return method === 'get' ? r : r.send({});
+    };
+    for (const { method, url, path } of admin()) {
+      const anonymous = await send(visitor, method, url);
+      if (anonymous.status !== 401) open.push(`${method} ${path} sans session : ${anonymous.status}`);
+      const customer = await send(client, method, url);
+      if (customer.status !== 403 || customer.body.code !== 'FORBIDDEN') open.push(`${method} ${path} client : ${customer.status} ${customer.body.code}`);
+    }
+    expect(open).toEqual([]);
+  }, 180_000);
 });

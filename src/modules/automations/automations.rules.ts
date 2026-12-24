@@ -2,13 +2,15 @@
  * Règles « valeur business » et « engagement » (#55) : chaque règle trouve ses sujets, envoie via le moteur
  * (garde-fous, unicité) puis vérifie les conversions des relances passées.
  */
-import { and, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, notExists, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, exists, gt, inArray, isNotNull, isNull, lt, lte, notExists, or, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import {
+  automationSends,
   candidateProfiles,
   cvUnlocks,
   jobApplications,
   leadEvents,
+  leadRoutingRules,
   leads,
   leadStages,
   listingPromotions,
@@ -30,7 +32,9 @@ import {
 import { escape } from '../../shared/email/templates.js';
 import { RUBRIC_LABELS } from '../leads/leads.schema.js';
 import { autoAssignLead } from '../leads/leads.service.js';
+import { PROFESSIONS } from '../career/career.schema.js';
 import { ownerPromotePath } from '../listings/listings.service.js';
+import { termLabel } from '../taxonomy/taxonomy.cache.js';
 import { RULES_BY_KEY, WELCOME_TIPS_DEFAULT } from './automations.catalog.js';
 import { alreadyHandled, dispatch, getAutomationSetting, recordAction, type ConversionCheck, type RunContext, type Target } from './automations.engine.js';
 
@@ -66,8 +70,18 @@ const leadUnhandled: RuleRunner = {
     const rows = await db
       .select({ id: leads.id, reference: leads.reference, rubric: leads.rubric, assigneeEmail: users.email, assigneeFirstName: users.firstName })
       .from(leads)
-      .leftJoin(users, eq(users.id, leads.assigneeId))
-      .where(and(isNull(leads.firstContactAt), isNull(leads.closedAt), lt(leads.createdAt, new Date(ctx.now.getTime() - hours * H)), gt(leads.createdAt, new Date(ctx.now.getTime() - 30 * D))))
+      .leftJoin(users, and(eq(users.id, leads.assigneeId), eq(users.status, 'active')))
+      .where(
+        and(
+          isNull(leads.firstContactAt),
+          isNull(leads.closedAt),
+          lt(leads.createdAt, new Date(ctx.now.getTime() - hours * H)),
+          gt(leads.createdAt, new Date(ctx.now.getTime() - 30 * D)),
+          // Déjà relancées : écartées avant la limite, sinon elles cacheraient les suivantes (A06-15)
+          notExists(db.select({ x: sql`1` }).from(automationSends).where(and(eq(automationSends.ruleKey, 'lead_unhandled'), eq(automationSends.subjectKey, sql`'lead:' || ${leads.id}`)))),
+        ),
+      )
+      .orderBy(asc(leads.createdAt), asc(leads.id))
       .limit(500);
     const targets: Target[] = rows.map((l) => ({
       subjectKey: `lead:${l.id}`,
@@ -90,8 +104,23 @@ const leadRouting: RuleRunner = {
     const rows = await db
       .select({ id: leads.id })
       .from(leads)
-      .where(and(isNull(leads.assigneeId), isNull(leads.closedAt), lt(leads.createdAt, new Date(ctx.now.getTime() - grace * 60_000)), gt(leads.createdAt, new Date(ctx.now.getTime() - num(ctx.cfg.params.maxAgeDays) * D))))
-      .limit(200);
+      .where(
+        and(
+          isNull(leads.assigneeId),
+          isNull(leads.closedAt),
+          lt(leads.createdAt, new Date(ctx.now.getTime() - grace * 60_000)),
+          gt(leads.createdAt, new Date(ctx.now.getTime() - num(ctx.cfg.params.maxAgeDays) * D)),
+          // Sans règle pour la rubrique et la ville, rien à attribuer : ces demandes ne prennent pas la place des autres (A06-15)
+          exists(
+            db
+              .select({ x: sql`1` })
+              .from(leadRoutingRules)
+              .where(and(eq(leadRoutingRules.rubric, leads.rubric), eq(leadRoutingRules.active, true), or(isNull(leadRoutingRules.city), sql`lower(${leadRoutingRules.city}) = lower(${leads.city})`))),
+          ),
+        ),
+      )
+      .orderBy(asc(leads.createdAt), asc(leads.id))
+      .limit(5000);
     let sent = 0;
     for (const r of rows) {
       const assignee = await autoAssignLead(db, r.id);
@@ -388,7 +417,7 @@ const candidateDigest: RuleRunner = {
         const items = [...byOwner.get(o.id)!.entries()];
         const li = items
           .slice(0, maxItems)
-          .map(([, c]) => `<li>${escape(c.profession)} — ${escape(c.city)}, ${c.years} an(s) d’expérience (pour « ${escape(c.job)} »)</li>`)
+          .map(([, c]) => `<li>${escape(termLabel('career.profession', c.profession, PROFESSIONS))} — ${escape(c.city)}, ${c.years} an(s) d’expérience (pour « ${escape(c.job)} »)</li>`)
           .join('');
         return {
           subjectKey: `digest:${o.id}:${day}`,

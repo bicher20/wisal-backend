@@ -5,9 +5,9 @@
  *   (les achats successifs s'enchaînent sans se chevaucher).
  * - L'annonce doit rester en ligne pendant toute la durée achetée (sinon : prolonger l'annonce d'abord).
  */
-import { revalidateListingIds } from '../listings/listings.revalidate.js';
+import { revalidateListingIds, revalidateListingIdsDansTransaction } from '../listings/listings.revalidate.js';
 import { textOf } from '../content/content.service.js';
-import { and, desc, eq, inArray, max } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, max } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { listingPromotions, listings, promotionOrders, users } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
@@ -15,7 +15,9 @@ import { audit } from '../audit/audit.service.js';
 import { assertCanEdit, getListingOr404, ownerSpacePath } from '../listings/listings.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { createPayment, hasLivePayment, isCardPaymentAvailable, registerPayable } from '../payments/payments.service.js';
+import { notifyRefundDue } from '../payments/payments.refunds.js';
 import { getSetting } from '../settings/settings.service.js';
+import { envoyerInscrits } from '../../shared/email/mailer.js';
 import { fmt } from '../../shared/utils/message.js';
 
 const DAY = 86_400_000;
@@ -89,14 +91,44 @@ export async function myPromotionOrders(db: Db, userId: string) {
   }));
 }
 
+/**
+ * Annonce qui peut encore être mise en avant : en ligne ou en vérification (modifiée pendant le paiement), et non échue.
+ * Verrou partagé : un retrait en cours est attendu, un retrait suivant attend la fin du paiement.
+ */
+async function canBeFeatured(tx: DbOrTx, listingId: string): Promise<boolean> {
+  const [l] = await tx.select({ status: listings.status, expiresAt: listings.expiresAt }).from(listings).where(eq(listings.id, listingId)).for('share');
+  return !!l && (l.status === 'published' || l.status === 'pending_review') && (!l.expiresAt || l.expiresAt > new Date());
+}
+
+/**
+ * « À la une » payée, puis annonce refusée avant la fin de la période : remboursement à examiner, signalé une seule fois.
+ * Jamais de remboursement automatique : l'annonce peut encore être corrigée et remise en ligne.
+ */
+async function signalerRefusees(db: Db, now: Date): Promise<number> {
+  const rows = await db
+    .select({ id: promotionOrders.id, label: promotionOrders.label, title: listings.title, reason: listings.rejectionReason })
+    .from(promotionOrders)
+    .innerJoin(listings, eq(listings.id, promotionOrders.listingId))
+    .innerJoin(listingPromotions, eq(listingPromotions.id, promotionOrders.promotionId))
+    .where(and(eq(promotionOrders.status, 'paid'), eq(listings.status, 'rejected'), gt(listingPromotions.endsAt, now)));
+  for (const r of rows) await envoyerInscrits(await db.transaction((tx) => notifyRefundDue(tx, 'promotion', [r.id], `${r.title} (${r.label})`, { kind: 'refused', reason: r.reason })));
+  return rows.length;
+}
+
 registerPayable('promotion', {
+  sweep: signalerRefusees,
   async canCapture(tx, orderId) {
-    const [o] = await tx.select({ status: promotionOrders.status }).from(promotionOrders).where(eq(promotionOrders.id, orderId)).for('update');
-    return o?.status === 'pending';
+    const [o] = await tx.select({ status: promotionOrders.status, listingId: promotionOrders.listingId }).from(promotionOrders).where(eq(promotionOrders.id, orderId)).for('update');
+    if (o?.status !== 'pending') return false;
+    if (await canBeFeatured(tx, o.listingId)) return true;
+    // Annonce retirée, refusée, échue ou supprimée entre-temps : rien n'est débité et la commande est close
+    await tx.update(promotionOrders).set({ status: 'cancelled' }).where(eq(promotionOrders.id, orderId));
+    return false;
   },
   async onPaid(tx, orderId, payment) {
     const [o] = await tx.select().from(promotionOrders).where(eq(promotionOrders.id, orderId)).for('update');
-    if (!o || o.status !== 'pending') return;
+    // canCapture vient de le vérifier sous les mêmes verrous ; une erreur ici annule tout et la banque ne capture pas
+    if (!o || o.status !== 'pending' || !(await canBeFeatured(tx, o.listingId))) throw new Error(`Mise en avant ${orderId} non payable au moment de la capture`);
     const startsAt = await nextStart(tx, o.listingId);
     const [promo] = await tx
       .insert(listingPromotions)
@@ -104,10 +136,14 @@ registerPayable('promotion', {
       .returning();
     await tx.update(promotionOrders).set({ status: 'paid', promotionId: promo!.id }).where(eq(promotionOrders.id, orderId));
     await audit(tx, { actorId: o.userId, action: 'promotion.purchased', targetType: 'listing_promotion', targetId: promo!.id, meta: { listingId: o.listingId, offer: o.offerKey, days: o.days, amountCents: o.priceCents, payment: payment.reference } });
-    await revalidateListingIds(tx, [o.listingId]);
     const [l] = await tx.select({ id: listings.id, rubric: listings.rubric }).from(listings).where(eq(listings.id, o.listingId));
     // Lien vers la liste de l'espace qui contient l'annonce (Emploi : offres du recruteur, Cession : mes cessions)
     await notify(tx, { userId: o.userId, type: 'promotion.purchased', ...(await notifText(tx, 'mise_en_avant_payee', { formule: o.label })), link: l ? ownerSpacePath(l) : '/espace/annonces' });
+  },
+  // Après la validation : le site relit l'annonce déjà mise en avant, et Redis arrêté ne bloque pas la réponse à la banque
+  async afterPaid(db, orderId) {
+    const [o] = await db.select({ listingId: promotionOrders.listingId }).from(promotionOrders).where(eq(promotionOrders.id, orderId));
+    await revalidateListingIds(db, [o?.listingId]);
   },
   async onFailed(tx, orderId, payment) {
     // Abandon ou refus : la commande est close s'il ne reste aucun autre paiement en cours
@@ -121,7 +157,7 @@ registerPayable('promotion', {
     if (o.promotionId) {
       await tx.update(listingPromotions).set({ status: 'ended', endedReason: 'rembourse' }).where(eq(listingPromotions.id, o.promotionId));
       // Remboursée : retirée de l'encart « À la une » du site sans attendre l'expiration du cache
-      await revalidateListingIds(tx, [o.listingId]);
+      await revalidateListingIdsDansTransaction(tx, [o.listingId]);
     }
   },
   async describe(db, orderId) {

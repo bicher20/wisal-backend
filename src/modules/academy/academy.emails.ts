@@ -9,6 +9,8 @@ import { renderMail } from '../emails/emails.templates.js';
  * morceaux de phrases (lieu, tarif, échéance) dans Libellés et listes → E-mails. Ce fichier prépare les variables.
  */
 const fmt = (d: Date) => new Intl.DateTimeFormat('fr-FR', { dateStyle: 'full', timeStyle: 'short', timeZone: 'Africa/Casablanca' }).format(d);
+/** Date d'une session telle qu'écrite dans les messages. */
+export const sessionDate = fmt;
 const price = (n: number | null | undefined) => (n ? `${new Intl.NumberFormat('fr-FR').format(n)} MAD` : textOf('email.formation.gratuit'));
 const courseLink = (c: Pick<AcademyCourse, 'slug'>) => `${env.WEB_URL}/academy/${c.slug}`;
 const mySpace = `${env.WEB_URL}/espace/academy`;
@@ -54,6 +56,33 @@ export async function promotedEmail(db: DbOrTx, p: { firstName: string; course: 
 
 export async function sessionCancelledEmail(db: DbOrTx, p: { firstName: string; course: AcademyCourse; session: AcademySession; reason: string }) {
   return renderMail(db, 'academy_session_cancelled', { firstName: p.firstName, course: p.course.title, date: fmt(p.session.startsAt), reason: p.reason, link: courseLink(p.course) });
+}
+
+/** Date, lieu ou lien modifiés. Le lien de connexion n'est donné qu'aux inscriptions confirmées. */
+export async function sessionChangedEmail(db: DbOrTx, p: { firstName: string; course: AcademyCourse; session: AcademySession; status: string; choice: boolean }) {
+  await refreshContentCache(db);
+  return renderMail(db, 'academy_session_changed', {
+    firstName: p.firstName,
+    course: p.course.title,
+    where: where(p.session),
+    waitlisted: p.status === 'waitlisted' ? '1' : '',
+    choice: p.choice ? '1' : '',
+    onlineUrl: p.status === 'confirmed' ? (p.session.onlineUrl ?? '') : '',
+    link: mySpace,
+  });
+}
+
+/** Inscription annulée par quelqu'un d'autre, ou paiement remboursé. */
+export async function registrationCancelledEmail(db: DbOrTx, p: { firstName: string; course: AcademyCourse; session: AcademySession | null; paidOnline: boolean; refunded: boolean }) {
+  await refreshContentCache(db);
+  return renderMail(db, 'academy_registration_cancelled', {
+    firstName: p.firstName,
+    course: p.course.title,
+    where: where(p.session),
+    refunded: p.refunded ? '1' : '',
+    paidOnline: p.paidOnline && !p.refunded ? '1' : '',
+    link: mySpace,
+  });
 }
 
 export async function reminderEmail(db: DbOrTx, p: { firstName: string; course: AcademyCourse; session: AcademySession; daysBefore: number }) {

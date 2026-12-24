@@ -1,7 +1,7 @@
 import { resolveStaffTags, setContentTags, tagFilterConditions, tagsOf, tagsOfOne } from '../tags/tags.service.js';
 import { isActiveCode } from '../taxonomy/taxonomy.cache.js';
 import { randomUUID } from 'node:crypto';
-import { and, arrayContains, asc, count, desc, eq, ilike, inArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, arrayContains, asc, count, desc, eq, exists, ilike, inArray, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import {
   documents,
@@ -26,6 +26,7 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { slugify, uniqueSlug } from '../../shared/utils/slug.js';
 import { env } from '../../config/env.js';
 import { audit } from '../audit/audit.service.js';
+import { deleteDocument, getDocument, releaseDocumentFiles, supprimerDocuments } from '../documents/documents.service.js';
 import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
 import { createLead, type GuestContact } from '../leads/leads.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
@@ -230,6 +231,9 @@ export async function createProfile(db: Db, userId: string, input: ProfileInput)
   });
 }
 
+/** Une fiche publiée modifiée (texte ou photo) repasse en modération : le contenu public doit avoir été relu. */
+const afterChange = (status: Profile['status']) => (status === 'published' || status === 'rejected' ? 'pending' : status);
+
 export async function updateProfile(db: Db, userId: string, profileId: string, data: Record<string, unknown>) {
   const p = await profileForMember(db, userId, profileId, true);
   const rubrics = (data.rubrics as Rubric[] | undefined) ?? (p.rubrics as Rubric[]);
@@ -238,8 +242,7 @@ export async function updateProfile(db: Db, userId: string, profileId: string, d
   const min = data.priceMinMad === undefined ? p.priceMinMad : (data.priceMinMad as number | null);
   const max = data.priceMaxMad === undefined ? p.priceMaxMad : (data.priceMaxMad as number | null);
   if (min !== null && max !== null && min > max) throw AppError.badRequest('INVALID_PRICE', 'Le prix maximum doit être supérieur au minimum.');
-  // Une fiche publiée modifiée repasse en modération (le contenu public doit avoir été relu)
-  const status = p.status === 'published' || p.status === 'rejected' ? 'pending' : p.status;
+  const status = afterChange(p.status);
   const [updated] = await db
     .update(proProfiles)
     .set({ ...data, status, submittedAt: status === 'pending' ? new Date() : p.submittedAt })
@@ -263,15 +266,20 @@ export async function addProPhotos(db: Db, userId: string, profileId: string, fi
   if (n + files.length > MAX_PORTFOLIO_PHOTOS) throw AppError.badRequest('TOO_MANY_PHOTOS', fmt('{max} photos maximum.', { max: MAX_PORTFOLIO_PHOTOS }));
   const imgOpts = await imageOptions();
   const processed = await Promise.all(files.map((f) => processImage(f.buffer, imgOpts)));
-  const rows = [];
+  const rows: (typeof proPhotos.$inferInsert)[] = [];
   for (const [i, img] of processed.entries()) {
     const key = `pros/${p.id}/${randomUUID()}`;
     await storage.put('public', `${key}-lg.webp`, img.large, 'image/webp');
     await storage.put('public', `${key}-sm.webp`, img.small, 'image/webp');
     rows.push({ profileId: p.id, caption: files[i]!.caption ?? null, storageKey: key, width: img.width, height: img.height, position: n + i });
   }
-  const inserted = await db.insert(proPhotos).values(rows).returning();
-  return inserted.map((r) => ({ id: r.id, caption: r.caption, ...photoUrls(r.storageKey), width: r.width, height: r.height }));
+  const { inserted, status } = await db.transaction(async (tx) => {
+    const [now] = await tx.select({ status: proProfiles.status }).from(proProfiles).where(eq(proProfiles.id, p.id)).for('update');
+    const status = afterChange(now!.status);
+    if (status !== now!.status) await tx.update(proProfiles).set({ status, submittedAt: new Date() }).where(eq(proProfiles.id, p.id));
+    return { inserted: await tx.insert(proPhotos).values(rows).returning(), status };
+  });
+  return { items: inserted.map((r) => ({ id: r.id, caption: r.caption, ...photoUrls(r.storageKey), width: r.width, height: r.height })), status };
 }
 
 export async function deleteProPhoto(db: Db, userId: string, profileId: string, photoId: string) {
@@ -302,6 +310,7 @@ export async function createProject(db: Db, who: string | GuestContact, input: C
       .where(and(inArray(proProfiles.id, input.wishedProfileIds), eq(proProfiles.status, 'published'), arrayContains(proProfiles.rubrics, [input.rubric])));
     wished = rows.map((r) => r.id);
   }
+  let project: { id: string } | undefined;
   const lead = await createLead(db, who, {
     rubric: input.rubric,
     type: LEAD_TYPES[input.rubric],
@@ -311,22 +320,33 @@ export async function createProject(db: Db, who: string | GuestContact, input: C
     data: { details: input.details, listingId: input.listingId ?? null, wishedProfileIds: wished },
     source: input.source,
     partnerConsent: input.partnerConsent,
+  }, {
+    // Double envoi : même projet, sauf s'il a été annulé ou terminé entre-temps
+    repeat: async (tx, previous) => {
+      [project] = await tx.select({ id: projectRequests.id }).from(projectRequests).where(and(eq(projectRequests.leadId, previous.id), notInArray(projectRequests.status, ['cancelled', 'completed'])));
+      return Boolean(project);
+    },
+    // Demande et projet dans la même transaction : jamais d'accusé de réception pour un projet absent
+    within: async (tx, l) => {
+      const [req] = await tx
+        .insert(projectRequests)
+        .values({ leadId: l.id, rubric: input.rubric, details: input.details, city: input.city, listingId: input.listingId ?? null, wishedProfileIds: wished })
+        .returning();
+      await tx.update(leads).set({ subjectId: req!.id }).where(eq(leads.id, l.id));
+      await addEvent(tx, req!.id, 'received', typeof who === 'string' ? who : null, { key: 'historique.projet.recue' });
+      project = req;
+    },
   });
-  const [req] = await db
-    .insert(projectRequests)
-    .values({ leadId: lead.id, rubric: input.rubric, details: input.details, city: input.city, listingId: input.listingId ?? null, wishedProfileIds: wished })
-    .returning();
-  await db.update(leads).set({ subjectId: req!.id }).where(eq(leads.id, lead.id));
-  await addEvent(db, req!.id, 'received', typeof who === 'string' ? who : null, { key: 'historique.projet.recue' });
-  return { id: req!.id, reference: lead.reference, leadId: lead.id };
+  return { id: project!.id, reference: lead.reference, leadId: lead.id };
 }
 
 /** Demande + lead associé ; le demandeur (compte) est celui du lead. */
 async function requestWithLead(db: DbOrTx, requestId: string) {
   const [row] = await db
-    .select({ r: projectRequests, requesterId: leads.requesterId, reference: leads.reference, partnerConsentAt: leads.partnerConsentAt, message: leads.message, guestName: leads.guestName, guestEmail: leads.guestEmail, guestPhone: leads.guestPhone })
+    .select({ r: projectRequests, requesterId: leads.requesterId, reference: leads.reference, partnerConsentAt: leads.partnerConsentAt, message: leads.message, guestName: leads.guestName, guestEmail: leads.guestEmail, guestPhone: leads.guestPhone, requesterErased: sql<boolean>`${users.deletionRequestedAt} is not null` })
     .from(projectRequests)
     .innerJoin(leads, eq(leads.id, projectRequests.leadId))
+    .leftJoin(users, eq(users.id, leads.requesterId))
     .where(eq(projectRequests.id, requestId));
   if (!row) throw AppError.notFound('Demande introuvable.');
   return row;
@@ -408,9 +428,31 @@ export async function getMyProject(db: Db, userId: string, requestId: string) {
 export async function cancelMyProject(db: Db, userId: string, requestId: string) {
   const row = await requestWithLead(db, requestId);
   if (row.requesterId !== userId) throw AppError.notFound('Demande introuvable.');
-  if (row.r.status === 'completed' || row.r.status === 'cancelled') throw AppError.badRequest('CLOSED', 'Cette demande est déjà clôturée.');
-  await db.update(projectRequests).set({ status: 'cancelled' }).where(eq(projectRequests.id, requestId));
-  await addEvent(db, requestId, 'cancelled', userId, { key: 'historique.projet.annulee' });
+  await db.transaction(async (tx) => {
+    const [now] = await tx.select({ status: projectRequests.status }).from(projectRequests).where(eq(projectRequests.id, requestId)).for('update');
+    if (!now || now.status === 'completed' || now.status === 'cancelled') throw AppError.badRequest('CLOSED', 'Cette demande est déjà clôturée.');
+    await tx.update(projectRequests).set({ status: 'cancelled' }).where(eq(projectRequests.id, requestId));
+    await addEvent(tx, requestId, 'cancelled', userId, { key: 'historique.projet.annulee' });
+    await tx.insert(leadEvents).values({ leadId: row.r.leadId, type: 'note', actorId: userId, meta: { kind: 'project_cancelled', requestId } });
+    await notifyCancelled(tx, row, 'projet_annule', userId);
+  });
+}
+
+/** Projet annulé, plus aucun devis attendu : les professionnels sollicités (sauf ceux qui ont décliné) et le commercial le savent (A04-11). */
+async function notifyCancelled(tx: DbOrTx, row: Awaited<ReturnType<typeof requestWithLead>>, name: 'projet_annule' | 'projet_annule_equipe', actorId: string) {
+  const pros = await tx
+    .select({ userId: memberships.userId, forwardId: projectForwards.id })
+    .from(projectForwards)
+    .innerJoin(proProfiles, eq(proProfiles.id, projectForwards.profileId))
+    .innerJoin(memberships, eq(memberships.organizationId, proProfiles.organizationId))
+    .innerJoin(users, eq(users.id, memberships.userId))
+    .where(and(eq(projectForwards.requestId, row.r.id), ne(projectForwards.status, 'declined'), ne(proProfiles.status, 'suspended'), eq(users.status, 'active')));
+  const text = await notifText(tx, name, { reference: row.reference });
+  const [lead] = await tx.select({ assigneeId: leads.assigneeId }).from(leads).where(eq(leads.id, row.r.leadId));
+  await notify(tx, [
+    ...pros.map((p) => ({ userId: p.userId, type: 'project.cancelled', ...text, link: `/espace/pro/demandes/${p.forwardId}` })),
+    ...(lead?.assigneeId && lead.assigneeId !== actorId ? [{ userId: lead.assigneeId, type: 'project.cancelled', ...text, link: `/crm/leads/${row.r.leadId}` }] : []),
+  ]);
 }
 
 /** Dépôt de pièces (plans, photos du local) : réservé au demandeur connecté. */
@@ -423,15 +465,27 @@ export async function assertRequester(db: DbOrTx, userId: string, requestId: str
 
 // ================================================================ Professionnels : demandes transmises
 
-/** Transmission visible par un membre de la structure du professionnel destinataire. */
+/**
+ * Coordonnées, message libre et pièces du projet : avec le consentement du praticien, donné avant la transmission et toujours
+ * valable (R4), tant que son compte existe (R2), et jusqu'à l'annulation ; après la fin du projet, seulement pour un professionnel
+ * qui a envoyé un devis. Le reste (ville, besoin structuré, son propre devis) reste lisible.
+ */
+const seesProject = (f: { status: string; contactShared: boolean }, row: { r: { status: string }; partnerConsentAt: Date | null; requesterErased: boolean }) =>
+  f.contactShared && !!row.partnerConsentAt && !row.requesterErased && row.r.status !== 'cancelled' && (row.r.status !== 'completed' || f.status === 'quoted');
+
+/**
+ * Transmission visible par un membre de la structure du professionnel destinataire. Fiche suspendue par l'équipe : plus aucun
+ * accès. Une fiche modifiée, donc en vérification, garde les affaires en cours (A06-8).
+ */
 async function forwardForMember(db: DbOrTx, userId: string, forwardId: string) {
   const [row] = await db
-    .select({ f: projectForwards, role: memberships.role })
+    .select({ f: projectForwards, role: memberships.role, profileStatus: proProfiles.status })
     .from(projectForwards)
     .innerJoin(proProfiles, eq(proProfiles.id, projectForwards.profileId))
     .innerJoin(memberships, and(eq(memberships.organizationId, proProfiles.organizationId), eq(memberships.userId, userId)))
     .where(eq(projectForwards.id, forwardId));
   if (!row) throw AppError.notFound('Demande introuvable.');
+  if (row.profileStatus === 'suspended') throw AppError.forbidden('Fiche suspendue : contactez l’équipe Wisal.');
   return row;
 }
 
@@ -445,6 +499,7 @@ export async function listProRequests(db: Db, userId: string) {
     .innerJoin(projectRequests, eq(projectRequests.id, projectForwards.requestId))
     .innerJoin(leads, eq(leads.id, projectRequests.leadId))
     .leftJoin(projectQuotes, eq(projectQuotes.forwardId, projectForwards.id))
+    .where(ne(proProfiles.status, 'suspended'))
     .orderBy(desc(projectForwards.createdAt));
   return rows.map((x) => ({
     forwardId: x.f.id,
@@ -466,18 +521,19 @@ export async function getProRequest(db: Db, userId: string, forwardId: string) {
   if (f.status === 'sent') {
     await db.update(projectForwards).set({ status: 'viewed', viewedAt: new Date() }).where(eq(projectForwards.id, f.id));
   }
-  // Coordonnées : seulement si le praticien a consenti au partage avec les partenaires ET que l'équipe l'a autorisé
+  const open = seesProject(f, row);
   let contact: { name: string; email: string | null; phone: string | null } | null = null;
-  if (f.contactShared && row.partnerConsentAt) {
-    if (row.requesterId) {
+  if (open) {
+    if (row.guestName) {
+      // Envoyée sans connexion : le consentement ne porte que sur les coordonnées saisies, même si l'adresse est celle d'un compte (A04-3)
+      contact = { name: row.guestName, email: row.guestEmail, phone: row.guestPhone };
+    } else if (row.requesterId) {
       const [u] = await db.select({ firstName: users.firstName, lastName: users.lastName, email: users.email, phone: users.phone }).from(users).where(eq(users.id, row.requesterId));
       if (u) contact = { name: `${u.firstName} ${u.lastName}`.trim(), email: u.email, phone: u.phone };
-    } else if (row.guestName) {
-      contact = { name: row.guestName, email: row.guestEmail, phone: row.guestPhone };
     }
   }
   const [quote] = await db.select().from(projectQuotes).where(eq(projectQuotes.forwardId, f.id));
-  const docs = await db
+  const docs = !open ? [] : await db
     .select({ id: documents.id, filename: documents.filename, mime: documents.mime, sizeBytes: documents.sizeBytes, createdAt: documents.createdAt })
     .from(documents)
     .where(and(eq(documents.contextType, 'project_request'), eq(documents.contextId, f.requestId)))
@@ -488,7 +544,7 @@ export async function getProRequest(db: Db, userId: string, forwardId: string) {
     rubric: row.r.rubric,
     city: row.r.city,
     details: row.r.details,
-    message: row.message,
+    message: open ? row.message : null,
     noteFromWisal: f.noteToPro,
     status: f.status === 'sent' ? 'viewed' : f.status,
     projectStatus: row.r.status,
@@ -515,18 +571,27 @@ export async function submitQuote(
   if (already) throw AppError.conflict('QUOTE_EXISTS', 'Un devis a déjà été envoyé pour cette demande.');
   const documentId = storeFile ? await storeFile(f.requestId) : null;
   const quote = await db.transaction(async (tx) => {
+    // Relu sous verrou : le projet a pu être clôturé, ou la demande déclinée, pendant l'enregistrement du PDF (R1)
+    const [now] = await tx.select({ status: projectRequests.status }).from(projectRequests).where(eq(projectRequests.id, f.requestId)).for('update');
+    if (!now || now.status === 'cancelled' || now.status === 'completed') throw AppError.badRequest('CLOSED', 'Cette demande est clôturée.');
+    const [forward] = await tx.select({ status: projectForwards.status }).from(projectForwards).where(eq(projectForwards.id, f.id)).for('update');
+    if (forward?.status === 'declined') throw AppError.badRequest('DECLINED', 'Vous avez décliné cette demande.');
+    if (forward?.status === 'quoted') throw AppError.conflict('QUOTE_EXISTS', 'Un devis a déjà été envoyé pour cette demande.');
     const [q] = await tx
       .insert(projectQuotes)
       .values({ forwardId: f.id, amountMad: input.amountMad ?? null, delayWeeks: input.delayWeeks ?? null, message: input.message, validUntil: input.validUntil ?? null, documentId, createdById: userId })
       .returning();
     await tx.update(projectForwards).set({ status: 'quoted', respondedAt: new Date() }).where(eq(projectForwards.id, f.id));
-    if (row.r.status === 'received' || row.r.status === 'forwarded') await tx.update(projectRequests).set({ status: 'quoted' }).where(eq(projectRequests.id, f.requestId));
+    if (now.status === 'received' || now.status === 'forwarded') await tx.update(projectRequests).set({ status: 'quoted' }).where(eq(projectRequests.id, f.requestId));
     await addEvent(tx, f.requestId, 'quote_received', userId, { key: 'historique.projet.devis_recu' });
     await tx.insert(leadEvents).values({ leadId: row.r.leadId, type: 'note', actorId: userId, meta: { kind: 'pro_quote', forwardId: f.id, amountMad: input.amountMad ?? null } });
     if (row.requesterId) {
       await notify(tx, { userId: row.requesterId, type: 'project.quote', title: (await notifText(tx, 'projet_devis')).title, body: `${listLabels('rubriques', RUBRIC_NAMES)[row.r.rubric as Rubric]} · ${row.reference}`, link: `/espace/projets/${f.requestId}` });
     }
     return q!;
+  }).catch(async (err: unknown) => {
+    if (documentId) await deleteDocument(db, documentId, { actorId: userId });
+    throw err;
   });
   const to = row.requesterId ? (await db.select({ email: users.email, firstName: users.firstName }).from(users).where(eq(users.id, row.requesterId)))[0] : row.guestEmail ? { email: row.guestEmail, firstName: row.guestName ?? '' } : undefined;
   if (to) {
@@ -541,34 +606,65 @@ export async function declineRequest(db: Db, userId: string, forwardId: string, 
   if (role === 'member') throw AppError.forbidden('Réservé aux administrateurs de la structure.');
   if (f.status === 'quoted') throw AppError.badRequest('QUOTED', 'Un devis a déjà été envoyé.');
   const row = await requestWithLead(db, f.requestId);
-  await db.update(projectForwards).set({ status: 'declined', declineReason: reason, respondedAt: new Date() }).where(eq(projectForwards.id, f.id));
+  const [declined] = await db.update(projectForwards).set({ status: 'declined', declineReason: reason, respondedAt: new Date() }).where(and(eq(projectForwards.id, f.id), ne(projectForwards.status, 'quoted'))).returning({ id: projectForwards.id });
+  if (!declined) throw AppError.badRequest('QUOTED', 'Un devis a déjà été envoyé.');
   await db.insert(leadEvents).values({ leadId: row.r.leadId, type: 'note', actorId: userId, meta: { kind: 'pro_declined', forwardId: f.id, reason } });
+}
+
+/** Le praticien retire une pièce de son projet, tant qu'il n'est ni annulé ni terminé (journalisé). */
+export async function removeProjectDocument(db: Db, userId: string, requestId: string, docId: string) {
+  await assertRequester(db, userId, requestId);
+  const doc = await documentOf(db, docId, 'project_request', requestId);
+  await deleteDocument(db, doc.id, { actorId: userId });
+}
+
+/** Le professionnel retire le PDF de son devis ; montant, délai et message restent. Même limite que pour l'envoyer. */
+export async function removeQuoteDocument(db: Db, userId: string, forwardId: string, docId: string) {
+  const { f, role } = await forwardForMember(db, userId, forwardId);
+  if (role === 'member') throw AppError.forbidden('Réservé aux administrateurs de la structure.');
+  const { r } = await requestWithLead(db, f.requestId);
+  if (r.status === 'cancelled' || r.status === 'completed') throw AppError.badRequest('CLOSED', 'Cette demande est clôturée.');
+  const doc = await documentOf(db, docId, 'project_quote', forwardId);
+  // Lien et document retirés ensemble ; le fichier après validation (R9)
+  const gone = await db.transaction(async (tx) => {
+    await tx.update(projectQuotes).set({ documentId: null }).where(and(eq(projectQuotes.forwardId, forwardId), eq(projectQuotes.documentId, docId)));
+    return supprimerDocuments(tx, eq(documents.id, doc.id), userId);
+  });
+  await releaseDocumentFiles(db, gone.map((d) => d.storageKey));
+}
+
+async function documentOf(db: Db, docId: string, contextType: string, contextId: string) {
+  const doc = await getDocument(db, docId);
+  if (doc.contextType !== contextType || doc.contextId !== contextId) throw AppError.notFound('Document introuvable.');
+  return doc;
 }
 
 // ================================================================ Accès aux documents (pièces du projet, devis PDF)
 
 /**
  * Qui peut lire une pièce :
- * - pièce du projet (`project_request`) : le demandeur, l'équipe commerciale, les professionnels à qui la demande a été transmise ;
+ * - pièce du projet (`project_request`) : le demandeur, l'équipe commerciale, les professionnels à qui la demande a été transmise
+ *   (tant qu'ils y ont accès : voir `seesProject`) ;
  * - devis PDF (`project_quote`) : le demandeur, l'équipe, la structure qui l'a émis.
+ * Jamais un professionnel dont la fiche est suspendue.
  */
 export async function canReadProjectDocument(db: Db, userId: string, doc: { contextType: string; contextId: string }, isSales: boolean): Promise<boolean> {
   if (doc.contextType === 'project_request') {
     const row = await requestWithLead(db, doc.contextId).catch(() => null);
     if (!row) return false;
     if (row.requesterId === userId || isSales) return true;
-    const [f] = await db
-      .select({ id: projectForwards.id })
+    const forwards = await db
+      .select({ status: projectForwards.status, contactShared: projectForwards.contactShared })
       .from(projectForwards)
       .innerJoin(proProfiles, eq(proProfiles.id, projectForwards.profileId))
       .innerJoin(memberships, and(eq(memberships.organizationId, proProfiles.organizationId), eq(memberships.userId, userId)))
-      .where(eq(projectForwards.requestId, doc.contextId));
-    return !!f;
+      .where(and(eq(projectForwards.requestId, doc.contextId), ne(proProfiles.status, 'suspended')));
+    return forwards.some((f) => seesProject(f, row));
   }
   if (doc.contextType === 'project_quote') {
     // contextId = forwardId
     const [row] = await db
-      .select({ requestId: projectForwards.requestId, orgId: proProfiles.organizationId })
+      .select({ requestId: projectForwards.requestId, orgId: proProfiles.organizationId, profileStatus: proProfiles.status })
       .from(projectForwards)
       .innerJoin(proProfiles, eq(proProfiles.id, projectForwards.profileId))
       .where(eq(projectForwards.id, doc.contextId));
@@ -576,6 +672,7 @@ export async function canReadProjectDocument(db: Db, userId: string, doc: { cont
     if (isSales) return true;
     const req = await requestWithLead(db, row.requestId);
     if (req.requesterId === userId) return true;
+    if (row.profileStatus === 'suspended') return false;
     const [m] = await db.select({ u: memberships.userId }).from(memberships).where(and(eq(memberships.organizationId, row.orgId), eq(memberships.userId, userId)));
     return !!m;
   }
@@ -611,7 +708,14 @@ export async function adminGetProject(db: Db, requestId: string) {
   return { ...row.r, reference: row.reference, partnerConsent: !!row.partnerConsentAt, events: events.map(({ messageKey: _k, messageVars: _v, ...e }) => ({ ...e, note: historyText({ note: e.note, messageKey: _k, messageVars: _v }) })), forwards: quotes, documents: docs };
 }
 
-/** Transmission par l'équipe : fiches publiées de la bonne rubrique, plafond réglable, coordonnées partagées seulement avec consentement. */
+/** Fiche dont la structure a au moins un compte actif : sinon personne ne lirait la demande (A04-4). */
+const hasActiveMember = (db: DbOrTx) =>
+  exists(db.select({ x: sql`1` }).from(memberships).innerJoin(users, eq(users.id, memberships.userId)).where(and(eq(memberships.organizationId, proProfiles.organizationId), eq(users.status, 'active'))));
+
+/**
+ * Transmission par l'équipe : fiches publiées de la bonne rubrique, plafond réglable. Sans consentement, le professionnel ne reçoit que
+ * la ville et le besoin structuré (voir `seesProject`) ; rien de personnel n'étant transmis, le CRM note l'envoi sans dire « transmis au partenaire ».
+ */
 export async function forwardProject(db: Db, staffId: string, requestId: string, input: { profileIds: string[]; noteToPro?: string | undefined }) {
   const row = await requestWithLead(db, requestId);
   if (row.r.status === 'cancelled' || row.r.status === 'completed') throw AppError.badRequest('CLOSED', 'Cette demande est clôturée.');
@@ -621,21 +725,24 @@ export async function forwardProject(db: Db, staffId: string, requestId: string,
     .select({ id: proProfiles.id, organizationId: proProfiles.organizationId, name: organizations.name })
     .from(proProfiles)
     .innerJoin(organizations, eq(organizations.id, proProfiles.organizationId))
-    .where(and(inArray(proProfiles.id, ids), eq(proProfiles.status, 'published'), arrayContains(proProfiles.rubrics, [row.r.rubric])));
+    .where(and(inArray(proProfiles.id, ids), eq(proProfiles.status, 'published'), arrayContains(proProfiles.rubrics, [row.r.rubric]), hasActiveMember(db)));
   if (profiles.length !== ids.length) throw AppError.badRequest('INVALID_PROFILES', 'Professionnel introuvable, non publié ou hors rubrique.');
-  const existing = await db.select({ profileId: projectForwards.profileId }).from(projectForwards).where(eq(projectForwards.requestId, requestId));
-  const fresh = profiles.filter((p) => !existing.some((e) => e.profileId === p.id));
-  if (existing.length + fresh.length > max) throw AppError.badRequest('TOO_MANY_FORWARDS', fmt('{max} professionnels maximum par demande.', { max }));
-  if (fresh.length === 0) return [];
   const contactShared = !!row.partnerConsentAt;
-  const created = await db.transaction(async (tx) => {
+  const { created, fresh } = await db.transaction(async (tx) => {
+    // Projet verrouillé avant de compter : deux transmissions simultanées ne dépassent pas le maximum, ni ne suivent une annulation
+    const [now] = await tx.select({ status: projectRequests.status }).from(projectRequests).where(eq(projectRequests.id, requestId)).for('update');
+    if (!now || now.status === 'cancelled' || now.status === 'completed') throw AppError.badRequest('CLOSED', 'Cette demande est clôturée.');
+    const existing = await tx.select({ profileId: projectForwards.profileId }).from(projectForwards).where(eq(projectForwards.requestId, requestId));
+    const fresh = profiles.filter((p) => !existing.some((e) => e.profileId === p.id));
+    if (existing.length + fresh.length > max) throw AppError.badRequest('TOO_MANY_FORWARDS', fmt('{max} professionnels maximum par demande.', { max }));
+    if (fresh.length === 0) return { created: [], fresh };
     const inserted = await tx
       .insert(projectForwards)
       .values(fresh.map((p) => ({ requestId, profileId: p.id, forwardedById: staffId, contactShared, noteToPro: input.noteToPro ?? null })))
       .returning();
-    if (row.r.status === 'received') await tx.update(projectRequests).set({ status: 'forwarded' }).where(eq(projectRequests.id, requestId));
+    if (now.status === 'received') await tx.update(projectRequests).set({ status: 'forwarded' }).where(eq(projectRequests.id, requestId));
     await addEvent(tx, requestId, 'forwarded', staffId, fresh.length > 1 ? { key: 'historique.projet.transmise_plusieurs', vars: { nombre: fresh.length } } : { key: 'historique.projet.transmise_un' });
-    await tx.insert(leadEvents).values({ leadId: row.r.leadId, type: 'transferred_to_partner', actorId: staffId, meta: { profiles: fresh.map((p) => ({ id: p.id, name: p.name })), contactShared } });
+    await tx.insert(leadEvents).values({ leadId: row.r.leadId, type: contactShared ? 'transferred_to_partner' : 'note', actorId: staffId, meta: { kind: 'project_forwarded', profiles: fresh.map((p) => ({ id: p.id, name: p.name })), contactShared } });
     // Notification aux membres des structures destinataires
     const members = await tx.select({ userId: memberships.userId, organizationId: memberships.organizationId }).from(memberships).where(inArray(memberships.organizationId, fresh.map((p) => p.organizationId)));
     const nt = await notifText(tx, 'projet_transmis');
@@ -647,14 +754,15 @@ export async function forwardProject(db: Db, staffId: string, requestId: string,
       }),
     );
     await audit(tx, { actorId: staffId, action: 'project.forwarded', targetType: 'project_request', targetId: requestId, meta: { profileIds: fresh.map((p) => p.id), contactShared } });
-    return inserted;
+    return { created: inserted, fresh };
   });
+  if (!fresh.length) return created;
   // Emails aux propriétaires/administrateurs des structures (hors transaction)
   const admins = await db
     .select({ email: users.email, firstName: users.firstName })
     .from(memberships)
     .innerJoin(users, eq(users.id, memberships.userId))
-    .where(and(inArray(memberships.organizationId, fresh.map((p) => p.organizationId)), inArray(memberships.role, ['owner', 'admin'])));
+    .where(and(inArray(memberships.organizationId, fresh.map((p) => p.organizationId)), inArray(memberships.role, ['owner', 'admin']), eq(users.status, 'active')));
   for (const a of admins) {
     const link = `${env.WEB_URL}/espace/pro/demandes`;
     await sendMail({
@@ -668,12 +776,17 @@ export async function forwardProject(db: Db, staffId: string, requestId: string,
 
 export async function setProjectStatus(db: Db, staffId: string, requestId: string, status: 'in_progress' | 'completed' | 'cancelled', note?: string) {
   const row = await requestWithLead(db, requestId);
-  if (row.r.status === 'completed' || row.r.status === 'cancelled') throw AppError.badRequest('CLOSED', 'Cette demande est déjà clôturée.');
-  await db.update(projectRequests).set({ status, completedAt: status === 'completed' ? new Date() : null }).where(eq(projectRequests.id, requestId));
-  const defaults = { in_progress: 'historique.projet.en_cours', completed: 'historique.projet.termine', cancelled: 'historique.projet.cloturee' } as const;
-  await addEvent(db, requestId, status, staffId, note ? { note } : { key: defaults[status] });
-  await audit(db, { actorId: staffId, action: 'project.status', targetType: 'project_request', targetId: requestId, meta: { status } });
-  if (row.requesterId) await notify(db, { userId: row.requesterId, type: 'project.status', ...(await notifText(db, `projet_${status}`)), link: `/espace/projets/${requestId}` });
+  await db.transaction(async (tx) => {
+    // Même verrou que le devis, la transmission et l'annulation par le praticien (R1)
+    const [now] = await tx.select({ status: projectRequests.status }).from(projectRequests).where(eq(projectRequests.id, requestId)).for('update');
+    if (!now || now.status === 'completed' || now.status === 'cancelled') throw AppError.badRequest('CLOSED', 'Cette demande est déjà clôturée.');
+    await tx.update(projectRequests).set({ status, completedAt: status === 'completed' ? new Date() : null }).where(eq(projectRequests.id, requestId));
+    const defaults = { in_progress: 'historique.projet.en_cours', completed: 'historique.projet.termine', cancelled: 'historique.projet.cloturee' } as const;
+    await addEvent(tx, requestId, status, staffId, note ? { note } : { key: defaults[status] });
+    await audit(tx, { actorId: staffId, action: 'project.status', targetType: 'project_request', targetId: requestId, meta: { status } });
+    if (row.requesterId) await notify(tx, { userId: row.requesterId, type: 'project.status', ...(await notifText(tx, `projet_${status}`)), link: `/espace/projets/${requestId}` });
+    if (status === 'cancelled') await notifyCancelled(tx, row, 'projet_annule_equipe', staffId);
+  });
 }
 
 export async function adminListProfiles(db: Db, status: string | undefined, page: number, perPage: number) {
@@ -687,7 +800,8 @@ export async function adminListProfiles(db: Db, status: string | undefined, page
     .limit(perPage)
     .offset((page - 1) * perPage);
   const [{ total }] = (await db.select({ total: count() }).from(proProfiles).where(cond)) as [{ total: number }];
-  return { items: rows.map((r) => ({ ...r.p, organizationName: r.name, verified: r.verificationStatus === 'approved' })), total, page, perPage };
+  const photos = await photosFor(db, rows.map((r) => r.p.id));
+  return { items: rows.map((r) => ({ ...r.p, organizationName: r.name, verified: r.verificationStatus === 'approved', photos: photos.get(r.p.id) ?? [] })), total, page, perPage };
 }
 
 export async function moderateProfile(db: Db, staffId: string, profileId: string, decision: 'approve' | 'reject' | 'suspend', reason?: string) {

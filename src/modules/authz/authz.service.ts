@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import type { RequestHandler } from 'express';
 import type { DbOrTx } from '../../db/client.js';
 import { outbox } from '../../db/schema.js';
@@ -6,7 +7,7 @@ import { db } from '../../db/client.js';
 import { getSetting } from '../settings/settings.service.js';
 import { logger } from '../../shared/utils/logger.js';
 import { requestContext } from '../../shared/utils/requestContext.js';
-import { fga, type Tuple } from './fga.js';
+import { fga, tupleKey, type Tuple } from './fga.js';
 
 export const PLATFORM = 'platform:wisal';
 export const userRef = (id: string) => `user:${id}`;
@@ -47,15 +48,24 @@ async function staffWithoutMfa(userId: string): Promise<boolean> {
 /**
  * Inscrit des changements de droits dans l'outbox, DANS la transaction de l'objet métier.
  * Le worker les applique à OpenFGA avec reprise sur erreur : la base et OpenFGA ne divergent pas.
+ *
+ * Verrou par droit, pris AVANT l'attribution du numéro et gardé jusqu'à la validation : deux transactions qui changent le même
+ * droit s'attendent, donc l'ordre des numéros est celui des validations et le worker peut retenir le plus grand
+ * (outbox.processor.ts). Les droits différents ne s'attendent pas ; l'ordre de prise est fixe dans un même appel.
  */
 export async function enqueueTuples(
   tx: DbOrTx,
   change: { writes?: Tuple[]; deletes?: Tuple[] },
 ): Promise<void> {
-  await tx.insert(outbox).values({
-    topic: 'authz.tuples',
-    payload: { writes: change.writes ?? [], deletes: change.deletes ?? [] },
-  });
+  const payload = { writes: change.writes ?? [], deletes: change.deletes ?? [] };
+  const keys = [...payload.writes, ...payload.deletes].map(tupleKey);
+  await tx.execute(sql`
+    with verrous as materialized (
+      select pg_advisory_xact_lock(h.cle)
+      from (select distinct hashtextextended(k, 0) as cle from jsonb_array_elements_text(${JSON.stringify(keys)}::jsonb) as k order by cle) h
+    )
+    insert into ${outbox} (topic, payload)
+    select 'authz.tuples', ${JSON.stringify(payload)}::jsonb from (select count(*) from verrous) v`);
 }
 
 /** Middleware : exige une relation sur un objet (ex. requireRelation('can_moderate', () => PLATFORM)). */

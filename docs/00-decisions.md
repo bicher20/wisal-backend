@@ -396,7 +396,7 @@ Décision prise d’après les leaders (Mubawab, Zillow, SeLoger) : un visiteur 
 - **CGU à l’inscription** : plus de case à cocher. Une mention sous le bouton « Créer mon compte » (et sous « Continuer » de l’inscription Google) : « En créant votre compte, vous acceptez les conditions générales et la politique de confidentialité », avec liens (pratique d’Airbnb, Doctolib, Booking). L’API enregistre la preuve à la création du compte : `users.terms_accepted_at` et `users.terms_version` (versions des pages CMS `conditions` et `confidentialite`, ex. `conditions:v3;confidentialite:v2`, `brouillon-vN` tant qu’elles ne sont pas publiées). Le champ `acceptTerms` reste accepté (facultatif) pour les anciens clients ; `false` explicite est refusé. Les comptes créés avant le 18/12 n’ont pas de date enregistrée (case cochée mais non stockée). **À faire valider par le conseil (loi 09-08)** : voir `docs/legal/CHECKLIST.md`.
 - **Connexion sans mot de passe** « Recevoir un code par e-mail », en plus du mot de passe (pratique de Notion, Slack, Medium ; Doctolib garde le mot de passe) :
   - `POST /api/auth/login/code` `{ email }` → toujours `202 { message }` (même réponse que le compte existe ou non ; compte désactivé ou inconnu : aucun email ; compte jamais confirmé : on lui renvoie son code de confirmation, que la vérification accepte et qui active le compte).
-  - `POST /api/auth/login/code/verify` `{ email, code }` → `200 { user }` + mêmes cookies que la connexion classique (`wisal_at`, `wisal_rt`, appareil de confiance `wisal_dev`) ; `202 { step: 'totp' }` + cookie d’étape pour l’équipe Wisal, qui termine par `POST /api/auth/login/verify` (TOTP ou code de secours) ; `403 MFA_SETUP_REQUIRED` pour un membre de l’équipe sans TOTP (l’email seul ne doit jamais permettre d’enrôler un second facteur) ; `400 OTP_INVALID` / `OTP_LOCKED`.
+  - `POST /api/auth/login/code/verify` `{ email, code }` → `200 { user }` + mêmes cookies que la connexion classique (`wisal_at`, `wisal_rt`, appareil de confiance `wisal_dev`) ; `202 { step: 'totp' }` + cookie d’étape pour l’équipe Wisal, qui termine par `POST /api/auth/login/verify` (TOTP ou code de secours) ; `403 MFA_SETUP_REQUIRED` pour un membre de l’équipe sans TOTP (l’email seul ne doit jamais permettre d’enrôler un second facteur) ; `400 OTP_INVALID` (depuis le 23/12/2026, aussi pour un code bloqué).
   - Code : 6 chiffres, `crypto.randomInt`, haché, 10 minutes, usage unique, 5 essais, 60 s entre deux envois, usage dédié `login_code` (un code « nouvel appareil » reçu après le mot de passe ne permet pas de se connecter sans mot de passe).
   - Limites : 5 demandes par heure et par email, 30 par heure et par IP ; 10 vérifications par heure et par email, 60 par IP ; en plus de la limite d’authentification et de la limite globale. Jeton CSRF exigé.
   - Journal : `auth.login_code_requested`, `auth.login_code_failed`, `auth.login_code_totp_required`, `auth.login` (`method: email_code`). Modèle d’email modifiable `login_code`.
@@ -920,9 +920,361 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Studio visuel** : une image générée puis validée entre dans la médiathèque par `uploadAsset` → `processImage(…, { widths: true })` : elle reçoit les mêmes variantes. Les propositions en attente de validation restent sans variantes (`processImage` sans option).
 - **Hors périmètre** : Équipement, Fournitures, Labos, Design & Build, couvertures d'articles (`cms.service` sans lecture
   de la médiathèque) gardent leurs deux fichiers ; `processImage` ne produit des variantes que sur demande
-  (`{ widths: true }`). La reprise du stockage léger (`stockage.reprise.ts`) ne retouche pas les variantes : si `maxPx`
-  est abaissé puis la reprise lancée, remettre `variants` à null pour les photos concernées et relancer
-  `images-variantes.ts`.
+  (`{ widths: true }`). La reprise du stockage léger (`stockage.reprise.ts`) régénère aussi les variantes et met la
+  base à jour (23/12/2026).
+
+## 23/12/2026 — Documents, médias, studio visuel et pages : corrections de l'audit (lot B4, sans migration)
+
+**Documents privés**
+- **PDF** : lecture (pdf-lib) et recompression (qpdf) dans des processus séparés de l'API, un PDF à la fois, bornés à 300 Mo
+  de mémoire **réelle** et 60 s au total, sans accès aux secrets. Au-delà, le processus est coupé et l'original est gardé tel
+  quel. `--max-old-space-size` seul ne suffisait pas (445 Mo mesurés pour 200 demandés).
+  Un PDF signé n'est jamais réécrit, quelle que soit la forme de la signature.
+- **Images** : PNG et WebP gardent exactement leurs pixels. EXIF et XMP sont **toujours** retirés, y compris si le traitement
+  échoue, est désactivé ou si le serveur est occupé : les blocs sont alors enlevés sans décoder l'image. Si la structure du
+  fichier ne le permet pas, il est refusé avec un message clair. Le profil de couleur et l'orientation sont gardés.
+- **Téléchargement** : fichier contrôlé avant toute réponse. Absent : 404 ; illisible : 500. Une consultation n'est
+  journalisée que si le fichier est lisible.
+- **Quantités** : 30 pièces par demande de financement, data room, projet ou devis ; par compte client, 100 envois par heure et
+  5 Go par jour, comptés en base (la limite tient sans Redis) ; l'équipe Wisal n'a pas ce quota. Le demandeur d'un financement
+  peut retirer une pièce tant que sa demande n'est pas clôturée. Sous 1 Go de disque libre, les envois de documents sont refusés ;
+  automatisation « Espace disque du serveur » : alerte quotidienne à l'équipe sous 10 % libres.
+- **Retrait** [J] : toute suppression, purges automatiques comprises, garde dans le journal d'audit la preuve des
+  consultations, réduite au nécessaire : compte et date (500 au plus, total exact), sans adresse IP. Le nom de la pièce n'est
+  jamais recopié pour un financement, une cession, un laboratoire ou un CV. **Durée** : celle du journal d'audit, 60 mois par
+  défaut (réglage `audit.retentionMonths`), puis effacement automatique. Durée et contenu à relire par un juriste.
+- **Fichiers orphelins** : un fichier privé n'est gardé que si une ligne de `documents` porte son chemin exact.
+
+**Médiathèque**
+- **Usage** d'un média : page en ligne, brouillon, version restaurable, réglage, publicité. Avant tout effacement, le reste
+  de la base est aussi contrôlé. Une image citée seulement par une ancienne version se remplace mais ne se supprime pas.
+- **Remplacement** : nouveaux fichiers, puis base, puis retrait des variantes en trop ; un échec remet l'ancienne image.
+- **Mémoire** : PDF, vidéos, images et empreintes 3D partagent un budget de 440 Mo par processus. API au repos 214 (mesuré) +
+  réserve 114 + travaux 440 = 768 Mo, la taille du conteneur (`/tmp`, en mémoire, est compté). Un PDF (400) ou une vidéo (435)
+  à la fois, ou deux images (120 chacune). Attente : 20 s pour un document, enregistré ensuite sans être allégé ; 90 s pour
+  une photo ou une vidéo, puis 503. Panne de ffmpeg : 503 et journal, sans accuser le fichier.
+
+**Studio visuel**
+- **Budget** : tout essai compte, échec compris, réservé avant l'appel. Seules les images que le fournisseur n'a pas pu
+  facturer (refus HTTP, connexion jamais établie) sont rendues. Le second essai n'est lancé que s'il tient dans le plafond, jamais
+  après une panne de notre serveur (disque plein).
+  Prudence supplémentaire à la mise en service d'un fournisseur payant : plafond de dépense dans son compte.
+- **Redis arrêté** : la limite horaire du studio passe en « refus » (elle laissait passer) ; les autres limites ne changent
+  pas. Mise en file impossible : 503, rien n'est compté. Un balayage reprend les générations interrompues.
+
+**Pages (CMS)**
+- **Programmation** : la page sort avec son dernier brouillon enregistré. Programmer une page déjà en ligne est refusé (elle
+  disparaissait du site jusqu'à la date). Une page qui n'est pas sortie 15 minutes après l'heure prévue est signalée à l'équipe
+  (automatisation « Publication programmée en retard »).
+- **Date de publication** : celle de la première mise en ligne, jamais remplacée par une republication.
+- **Adresse changée** : l'API répond 404 `PAGE_MOVED` avec `details.redirectTo` ; le site en fait une redirection 301. La
+  dernière version publiée sous chaque ancienne adresse n'est jamais effacée de l'historique.
+- **Deux rédacteurs** : `base` (version et date du brouillon lues à l'ouverture), facultatif ; 409 `PAGE_CHANGED` si la page
+  a changé entre-temps.
+
+## 23/12/2026 — Comptes, accès, demandes et rubriques : corrections avant production (lot B5)
+
+- **Réponse de renouvellement perdue** (S-1). Le jeton de renouvellement tout juste remplacé reste accepté **30 secondes**, par le
+  même navigateur, tant que son remplaçant n'a pas servi à un renouvellement : l'API rend la même session et le **même**
+  jeton, sans en créer un deuxième. Pour cela, le nouveau jeton est déduit de l'ancien, de l'identifiant de session et de
+  `JWT_SECRET` (HMAC-SHA-256) ; rien de plus n'est conservé en base. Au-delà, ou si le remplaçant a servi : vol probable,
+  toute la connexion est révoquée, comme avant. Trace `auth.refresh_replayed`. Se déconnecter, ou fermer une session de la
+  liste, révoque la connexion entière (session en cours et remplaçantes) : aucun délai de grâce après une révocation.
+- **Jeton d'accès expiré** (S-2). Le cookie `wisal_at` dure 30 jours, comme celui de renouvellement ; le jeton qu'il contient garde ses
+  15 minutes. Une route ouverte à tous qui reçoit un jeton bien signé mais expiré répond **401 `TOKEN_EXPIRED`** au lieu de
+  servir un client connecté comme un visiteur (panier vide, commande sans compte). Jeton absent, illisible ou session
+  révoquée : visiteur. Un renouvellement refusé (401) efface les cookies, même sans jeton de renouvellement ; une panne ne
+  les efface plus. **À mettre en ligne avec ou après le site** qui sait renouveler puis recommencer (lot F1). Le tableau des
+  cookies de la politique de confidentialité indique encore 15 minutes pour `wisal_at` : à corriger (contenu juridique).
+- **Départ d'un membre d'une structure** (A03-2, A15-2). Un seul chemin, `detachMember`, pour l'espace client et l'équipe Wisal. Dans
+  la même transaction : adhésion, droit de recruteur et **annonces publiées pour la structure**, qui passent à son propriétaire
+  avec le droit OpenFGA `owner` (candidatures, CV, dossier de cession, publication directe). Les annonces personnelles
+  restent à leur auteur ; les CV débloqués avec ses propres crédits aussi (A03-11). Départs passés : `scripts/structures-reprise.ts`,
+  simulation par défaut puis `--appliquer`, à lancer une fois après la mise en ligne.
+- **Équipe de recrutement** (A03-10). L'API est complète (membres : `/api/account/organizations/:id/members`, recruteurs :
+  `/api/career/organizations/:id/recruiters`) et couverte par les tests, retrait compris. L'écran « Équipe » du site reste à faire.
+- **Centre de notifications de l'équipe** (A07-5). Chacun ne lit que les catégories que son rôle permet : demandes, rappels en retard et
+  messages (`can_manage_leads`), modération (`can_moderate`), remboursements (`can_manage_orders`) ; résumés, quotas, sauvegardes et
+  alertes techniques pour tous. Vaut pour la liste, le filtre, le compteur et « tout lu ». Une catégorie ajoutée sans être
+  classée n'est lue que par les super admins. Le journal des envois ne renvoie plus le contenu des e-mails, et masque
+  l'objet d'une catégorie que le rôle ne peut pas lire. `docs/securite.md` fait foi ; `notifications-admin.md` est aligné.
+- **Codes par e-mail** (A07-6). Confirmation, connexion par code et mot de passe oublié : un code bloqué (5 essais, ou 20 par jour) répond comme
+  un code faux ou une adresse inconnue, `400 OTP_INVALID`, « Code invalide ou expiré. Demandez un nouveau code. ». Le blocage
+  reste appliqué et noté au journal d'audit. La seconde étape après un mot de passe juste garde `OTP_LOCKED`.
+- **Adresse changée par l'équipe** (A07-8). L'ancienne adresse reçoit à chaque fois un e-mail de sécurité (modèle modifiable
+  `account_email_changed`, priorité « critique »), avec la nouvelle adresse en partie masquée et un lien vers la page Contact.
+- **Connexion Google** (A07-10). Un compte déjà lié à une identité Google n'est plus relié à une autre qui porte la même adresse :
+  `409 GOOGLE_ACCOUNT_MISMATCH`, avec renvoi vers la connexion par code. Trace `auth.google_mismatch`.
+- **Invitation d'un membre de l'équipe** (A10-2). Le bouton mène à `/mot-de-passe-oublie` du site, seule page où choisir son mot de passe
+  avec le code et en redemander un (comme l'invitation d'un client) ; l'e-mail donne ensuite l'adresse de l'administration
+  (variable `adminUrl`). La page `/activer` de l'admin n'a jamais existé.
+- **Suppression d'un compte** (A03-13). Avant l'anonymisation, les inscriptions à venir sont annulées (la place revient à la liste d'attente) et
+  les candidatures ouvertes retirées, par les mêmes chemins qu'une annulation par la personne ; l'historique passé reste. Aucun
+  e-mail ne part vers un domaine `.invalid` (comptes supprimés).
+- **Export du compte** (A03-16) : inscriptions aux formations (`academyRegistrations`) et structures qui ont débloqué le profil
+  (`profileUnlocks`) ajoutées.
+- **Retour arrière des migrations** (A08-3). Drizzle ne compare que la date de la dernière migration appliquée : une migration plus
+  ancienne retirée du journal n'est jamais rejouée. Le démarrage s'arrête donc si le journal de la base a un trou, en
+  nommant les migrations absentes ; un fichier modifié après application est seulement signalé, des lignes en plus (image
+  plus ancienne) sont acceptées. Les scripts de `drizzle/rollback/` refusent de s'exécuter si leur migration n'est pas la
+  dernière, et retirent tous leur ligne du journal. Dans les autres cas : restaurer une sauvegarde complète.
+- **Gardes de l'administration** (S-7, A07-11). `tests/authz.test.ts` lit dans Express toutes les routes sous `/api/admin` et vérifie en les
+  appelant : 401 sans session, 403 pour un client, avant tout contrôle de saisie. Aucun nombre de routes n'est plus écrit à
+  la main : le test fait foi.
+- **Changements de droits simultanés** (contrôle B3, E7). Retrait et changement de rôle d'un membre de structure, rôles personnalisés et
+  accès de l'équipe lisent l'état actuel **sous verrou** avant d'en déduire les droits OpenFGA à retirer. Sans cela, deux
+  modifications au même instant pouvaient laisser ouvert un droit que l'écran ne montrait plus.
+
+## 23/12/2026 — Annonces, cession, emploi et alertes : corrections avant production (lot B1, sans migration)
+
+- **Prix de cession masqué** : un prix que le cédant n'affiche pas ne sort plus vers le demandeur ni vers le public.
+  La demande « Financer cette reprise » garde le prix pour l'équipe, avec l'indicateur `askingPriceVisible` (état de
+  l'annonce au moment de la demande) ; le détail de la demande et l'export du compte ne le montrent que si l'indicateur
+  vaut vrai. Une demande déjà enregistrée, sans indicateur, est traitée comme masquée. Le tri par prix et les bornes de prix
+  ignorent les prix masqués (toujours en dernier, dans les deux sens).
+- **Export du compte** : les demandes sortent par colonnes choisies, sans commercial attribué ni annonceur ; les
+  candidatures sans la note privée du recruteur ; les annonces sans l'identifiant du modérateur.
+- **« À la une » pendant une vérification** : la tâche horaire ne termine plus la mise en avant d'une annonce en
+  vérification ; elle reprend à l'approbation. La date de fin n'est pas repoussée du temps de vérification (à décider par
+  le client).
+- **Photos de l'annonceur** : une photo ajoutée à une annonce en ligne ou expirée (Immobilier, Cession) la renvoie en
+  vérification, comme un texte modifié, sauf structure approuvée ; supprimer ou réordonner reste libre. Le site est
+  revalidé dans tous les cas. L'équipe Wisal n'est pas concernée. Revente de matériel : une photo ajoutée **ou supprimée**
+  renvoie en vérification et retire le badge « Vérifié par Wisal ». La réponse d'envoi indique le nouveau `status`.
+- **Candidature retirée** : le retrait met fin à l'accès du recruteur (coordonnées, lettre, profil, CV ; lien du CV refusé
+  en 409 `WITHDRAWN`). Il garde le nom, la date et sa note. Un retrait est définitif : une étape n'est écrite que si la
+  candidature est encore à celle qui a été lue. Le fichier du CV reste stocké jusqu'à la purge (effacement immédiat : à décider).
+- **Annonce expirée modifiée** : elle repasse en vérification comme une annonce en ligne (Immobilier, Cession, Emploi) ; sans
+  modification, la prolongation reste en un clic. Modifier, soumettre et prolonger contrôlent le statut au moment de
+  l'écriture (409 si l'annonce a changé entre-temps).
+- **Corbeille** : l'annonceur ne republie plus une annonce que l'équipe a mise à la corbeille (409 `IN_TRASH`) ; la purge ne
+  supprime jamais une annonce qui n'est plus archivée (elle reste dans la corbeille, visible par l'équipe).
+- **Alertes de recherche** : chaque alerte est traitée à part ; un échec est journalisé (`Alerte de recherche non envoyée`,
+  avec son identifiant) et repris au passage suivant. Zone de carte et contour dessiné sont enregistrés en texte ; les
+  alertes déjà enregistrées sous l'ancienne forme restent lues. Une alerte hebdomadaire en pause, ou d'un compte
+  suspendu, n'envoie plus d'e-mail.
+- **Cession et contact direct** : le téléphone du cédant n'est jamais communiqué, même si le contact direct est le réglage par
+  défaut ou avait été activé ; l'admin ne peut plus l'activer sur une cession (409 `ANONYMOUS_LISTING`).
+- **Adresse d'une cession** : recalculée quand le cédant ou l'équipe change le titre ou la ville (un nom de cabinet corrigé n'y reste plus) ;
+  l'ancienne adresse répond « introuvable », sans redirection, pour ne pas révéler l'ancien titre.
+- **Décision de modération** : l'admin peut envoyer `updatedAt` (version affichée) ; si l'annonce ou ses photos ont changé
+  depuis, 409 `LISTING_CHANGED` et l'annonce reste en attente. Champ facultatif tant que l'ancien admin est en service.
+- **Demandes d'accès au dossier** : le cédant ne voit plus une demande écartée par l'équipe avant pré-qualification (lue dans le
+  journal d'audit, faute de colonne dédiée) ; la réponse à sa décision ne contient plus que `id` et `status`.
+- **Fermeture de l'accès au dossier** : le cédant et l'équipe Wisal peuvent fermer un accès ouvert à tout moment
+  (`decision: 'revoke'` sur les deux routes de décision) ; la demande passe à « refusée ». Quand la cession est archivée ou mise
+  à la corbeille, **tous** les accès se ferment seuls et les demandes reviennent à « pré-qualifiée » : après une remise en ligne,
+  le cédant redonne son accord, repreneur par repreneur (409 `LISTING_ARCHIVED` tant qu'elle est retirée). Une cession vendue
+  se retire par l'archivage : il n'y a pas de statut « vendue ». Le droit est retiré, le repreneur prévenu, l'action journalisée ;
+  documents et journal restent au cédant et à l'équipe. Un lien déjà émis reste valable jusqu'à 5 minutes.
+- **Suspension de l'accès au dossier** : tant que la cession est expirée, dépubliée ou renvoyée en correction par l'équipe,
+  un repreneur approuvé ne voit plus la liste ni les documents (403 `ROOM_SUSPENDED`, message clair ; `suspended` dans « Mes
+  demandes »). Sa demande et ses droits ne changent pas : l'accès revient seul à la remise en ligne. Un accord donné
+  pendant la suspension est annoncé comme tel (« dossier consultable à la remise en ligne »), jamais « accès accordé ». Pendant une simple
+  vérification d'une annonce en ligne, l'accès reste ouvert, pour ne pas couper une négociation. Une annonce resoumise après
+  correction ou dépublication, ou modifiée après expiration, reste suspendue jusqu'à son approbation.
+- **Réouverture d'un accès fermé par erreur** (`decision: 'reopen'`) : personne ne défait la décision de l'autre. Le cédant ne
+  rouvre que ce que son côté a fermé (lui ou un autre éditeur de sa structure) ; une fermeture de l'équipe : 403
+  `CLOSED_BY_TEAM`. L'équipe rouvre ses propres fermetures, ce qui rétablit l'accord déjà donné ; pour une fermeture du cédant,
+  la demande revient à « pré-qualifiée », il est prévenu et lui seul redonne l'accord (403 `SELLER_CONSENT_REQUIRED` pour
+  l'équipe ; même règle après un retrait de l'annonce). Jamais après un refus, ni tant que l'annonce est retirée. `reopenable`,
+  dans les listes, suit cette règle selon la personne qui lit. Un compte de l'équipe agit pour l'équipe, sauf sur sa propre annonce.
+- **Dossiers d'avant cette mise à jour** (sans migration, d'après le journal) : une cession retirée, dépubliée ou renvoyée en
+  correction puis resoumise reste suspendue jusqu'à son approbation ; un accord donné avant le dernier retrait de l'annonce ne
+  compte plus et la demande s'affiche « pré-qualifiée », à confirmer par le cédant.
+- **Rémunération masquée** : le salaire maximum et son unité ne sont plus dans la fiche publique d'une offre qui les masque ; le tri
+  par salaire place ces offres en dernier. Le recruteur les voit toujours.
+- **CVthèque, profil déjà débloqué** : le recruteur garde l'accès si le candidat passe ensuite en « Candidatures seulement » ou en
+  « Masqué » (référence : Indeed) ; les deux textes montrés au candidat le disent. La suppression du compte coupe cet accès.
+
+## 23/12/2026 — Worker, outbox, e-mails et panne de Redis (lot B3)
+
+- **Droits d'accès (outbox) : le dernier changement gagne** (A09-1, A06-11). `enqueueTuples` prend un verrou PostgreSQL par
+  droit avant l'attribution du numéro, gardé jusqu'à la validation : pour un même droit, l'ordre des numéros est celui des
+  validations. Le worker ignore dans un message les droits repris par un message plus récent. Une reprise tardive ne
+  redonne donc jamais un droit retiré. Un message par transaction ; un seul worker applique les droits à la fois.
+- **Panne ou refus** (A09-2, A09-13). OpenFGA injoignable, lent, mal configuré (clé, modèle) ou en erreur 5xx/429 : reprise sans
+  limite, au plus toutes les cinq minutes, la passe s'arrête au premier message. Message refusé pour son contenu : dix essais,
+  puis `failed`. Un `failed` prévient l'équipe (catégorie « Alertes techniques », un seul message pour tous, rappel chaque jour,
+  sans nom ni droit), se rejoue ou s'acquitte avec `scripts/outbox.ts` (journal d'audit). L'acquittement est refusé si
+  l'accès à retirer est toujours ouvert.
+- **`/health/ready`** donne deux états d'information, **sans effet sur `status` ni sur le code HTTP** : `outbox_echecs`
+  (`ok` / `a_traiter`) et `worker` (`ok` / `ko`). D'anciens échecs ne rendent jamais l'API indisponible.
+- **Santé du worker** (A09-4). Toutes les 15 secondes, le worker évalue sa progression et ne réécrit `/tmp/worker-sante` que si tout
+  avance : passe d'outbox depuis moins de 3 minutes, tâche « battement » exécutée depuis moins de 5 minutes, aucune file
+  pleine sans prise (5 minutes ; studio visuel 15), aucune tâche au-delà de sa durée maximale (60, 20 ou 10 minutes). Une tâche longue
+  mais dans sa limite reste saine. Fichier et clé Redis (3 minutes) ; aucune adresse ouverte. Bloqué depuis 15 minutes avec
+  base et Redis joignables : le worker s'arrête et Docker le relance.
+- **Redis arrêté ou bloqué** (A09-3, A06-4, A15-4). Les mises en file passent par une connexion à échec rapide (2 s au plus, puis
+  refus immédiat pendant 5 s). Reprise de chaque effet : e-mail → journal rapproché de la file toutes les 15 minutes ; code à usage
+  unique → 503 tout de suite, car il n'est jamais conservé ; contrôle du délai → balayage existant ; revalidation
+  du site → étiquettes gardées en mémoire, redemandées toutes les 30 s (perdues si l'API redémarre : le cache expire alors
+  normalement). Les trois suites d'une demande sont indépendantes. La revalidation d'un « À la une » payé part après la validation.
+- **E-mails : une seule file avec priorité** (A09-6). Codes et reçus d'abord, puis business, engagement, marketing. Une seconde file a
+  été écartée : chaque file a son propre débit, deux files dépasseraient la limite de Resend. Aucun e-mail n'est retiré ni
+  reporté par ce choix.
+- **E-mails : pas de doublon, pas de perte silencieuse** (A09-8, A09-9, A09-11). Clé d'idempotence Resend = ligne du journal ; une erreur
+  du journal après l'envoi ne fait plus renvoyer. Une ligne absente de la file est remise si son contenu est conservé et date de
+  moins de 23 heures (Resend oublie la clé après 24 heures), sinon marquée « échec ». `sendMail` accepte `cle` : un lot repris n'envoie pas deux fois.
+- **Tâches récurrentes** (A09-7, A09-10, A09-12, A03-3). Planifications contrôlées toutes les deux minutes et remises si Redis a perdu
+  ses données ; un élément en erreur n'arrête pas un balayage ; un nom de tâche inconnu est un échec visible ; les
+  catégories de l'admin sont chargées avant la première tâche, puis toutes les 30 s ; arrêt forcé à 25 s.
+- **Résumé quotidien** (A06-14) : journée du Maroc, changement d'heure compris.
+- **Tests** : la préparation n'efface qu'une base locale dont le nom contient « test » entre séparateurs (A14-7) ;
+  `tests/worker-fumee.test.ts` lance le vrai worker (A14-2).
+- **« À la une » : débit seulement si l'annonce peut être mise en avant** (C-2). En ligne ou en vérification, et non échue, contrôlé
+  sous verrou au rappel de la banque. Sinon rien n'est débité et la commande est close.
+- **E-mails écrits avec l'action qu'ils annoncent.** `inscrireMail` finalise l'e-mail et l'inscrit au journal dans la transaction ;
+  `envoyerInscrits` le met en file après. La reprise générale suffit : la reprise propre aux sessions annulées est supprimée.
+- **Trois modèles d'e-mail** (C-3) : `academy_registration_cancelled` (annulée par un autre, ou remboursée), `academy_session_changed`
+  (tous les inscrits ; choix « garder ma place ou être remboursé » si payé par carte et date changée ; lien de connexion aux
+  confirmés seulement), `refund_review` (équipe).
+- **Remboursements à examiner** : catégorie d'équipe `payment_refund`, mêmes destinataires que le résumé quotidien par défaut.
+  Aussi pour une « À la une » payée dont l'annonce est ensuite refusée. Jamais de remboursement automatique.
+- **Alertes techniques** : sans destinataire réglé, elles vont aux super administrateurs, même si le résumé quotidien est coupé.
+- **Rappels de formation** : session marquée après tous ses inscrits ; clé d'unicité par rappel, session, date et inscrit.
+- **Commandes** : l'équipe est prévenue (centre de notifications) si le client annule une commande à la livraison déjà confirmée ;
+  une commande remise en stock ne passe plus « livrée ». **E-learning** retiré pendant le paiement : aucun débit.
+- **Une requête à la fois dans une transaction** : `Promise.all` y est interdit à partir de pg 9 (`tests/requetes-paralleles.test.ts`).
+- **Tâche trop longue** : signalée au journal ; le worker n'est relancé que si tous les emplacements de la file sont bloqués.
+- **Migration 0059** : cinq colonnes de suivi sur `outbox`, valeurs `system_alert` et `payment_refund` des catégories de
+  l'équipe, valeur `refund` des motifs de crédits (C-4). Additive.
+
+## 23/12/2026 — Paiements, fournitures, crédits, Academy, équipement : corrections du lot B2
+
+- **Ordre des verrous, partout : paiement → session → objet payé (commande, inscription) → variantes (par identifiant) →
+  code promo.** C'est l'ordre du rappel de la banque. Un code qui annule ou remplace un paiement appelle
+  `cancelPendingPayments` **avant** de verrouiller l'objet, puis une seconde fois avec `skipLocked` une fois l'objet verrouillé.
+- **Commande carte (A02-1, A02-2, A02-3)** : un seul paiement ouvert à la fois ; `canCapture` exige une commande en attente,
+  non payée, au stock encore réservé (un refus de carte laisse réessayer). Sinon la réponse à la banque est `FAILURE` : la
+  pré-autorisation n'est pas capturée. L'échec d'un ancien paiement ne touche pas la commande si un autre est en cours.
+  Doublon historique : rembourser le paiement en trop laisse la commande « payée ».
+- **Refus de carte sans suite (A02-4)** : la tâche `payments-expire` libère aussi les commandes sans paiement ouvert dont le
+  délai du dernier paiement est dépassé (`PayableHandler.sweep`) : commande annulée, stock et code promo rendus. Une erreur sur
+  un paiement est journalisée et n'arrête pas les suivants.
+- **Commande (A02-5, A02-15, A02-16)** : panier verrouillé puis relu (un double envoi donne une seule commande) ; variantes
+  réservées et rendues dans l'ordre des identifiants ; code à usage unique et SKU déjà pris : 409 lisible, plus de 500.
+- **Remboursement à examiner (A02-9, partie sans décision de A02-6)** : une commande remboursée ne peut plus être confirmée ni
+  expédiée (`ORDER_REFUNDED`), elle s'annule et rend son stock. Quand un achat payé par carte est annulé, chaque paiement
+  encaissé est signalé au centre de notifications de l'équipe (`notifyRefundDue`), dans la même transaction. Catégorie
+  « file de modération » et pas d'e-mail, faute de catégorie « paiements » (énumération en base, migration à prévoir).
+- **Annulation et remboursement d'une commande (A02-6, décidé le 23/12/2026)** : le client annule en ligne tant que la commande
+  n'est pas expédiée, même payée (CGV, article 8) ; stock rendu et remboursement à examiner signalé dans la même transaction.
+  Après expédition ou livraison, un remboursement ne change ni le statut ni le stock. L'équipe remet les articles en stock
+  après retour et contrôle : `POST /api/admin/supply/orders/:code/restock` (`can_manage_orders`), une seule fois
+  (`stock_released`), journalisé (`supply.order_restocked`), sans rendre le code promo. Pratique de Shopify.
+- **Pack de crédits remboursé (A02-8)** : les crédits non utilisés sont repris (CGV, article 8) dans la limite du solde,
+  jamais en dessous de zéro, une seule fois. Les crédits déjà dépensés ne bloquent pas le remboursement (il est déjà fait à
+  la banque) : ils sont renvoyés dans `refundDetails` et journalisés. Commande de pack : statut `refunded`.
+  **Règle : les crédits offerts sont réputés consommés en premier.** Exemple : 5 offerts et 20 achetés, 3 dépensés → 20
+  repris, il reste 2 offerts ; 8 dépensés → 17 repris, solde nul.
+- **Crédits (A02-17, A06-10)** : attribution et retrait par l'équipe sous le même verrou qu'une dépense ; une seule demande de
+  crédits ouverte, les envois simultanés étant départagés par un verrou Redis court. Chaque commande Redis est bornée à
+  500 ms : un Redis en panne ou figé laisse passer la demande, le contrôle en base reste actif.
+- **Academy, verrous (A15-8)** : nouveau paiement, changement de statut et annulation de session suivent l'ordre ci-dessus ; une
+  inscription payée pendant l'annulation de la session reste « payée » et part en remboursement à examiner.
+- **Academy, session annulée** : tout est écrit en une transaction (session, places, alerte de remboursement, notifications,
+  e-mails au journal des envois). Un arrêt juste après ne perd rien : `payments-expire` remet en file les e-mails jamais
+  partis au bout de 10 minutes, sans doublon (identifiant du journal = identifiant de la tâche). Une seule alerte
+  d'annulation par paiement.
+- **Academy, remboursement (A03-12)** : la place rendue va au premier de la liste d'attente, qui est prévenu ; le participant
+  remboursé l'est aussi.
+- **Academy, messages (A03-8)** : le participant est prévenu quand l'organisateur confirme ou annule, l'organisateur quand le
+  participant annule, l'équipe quand l'inscription annulée était payée en ligne.
+- **Academy, session modifiée (A03-9)** : date, lieu ou lien changés → notification aux inscrits, e-mail aux confirmés, rappels
+  J-7 et J-1 relancés si la date change. Archivage refusé (`COURSE_HAS_ATTENDEES`) tant qu'une session à venir a des
+  inscrits ; les rappels partent même si la formation n'est plus publiée (la session a toujours lieu).
+- **Academy, session payée reportée (CGV, article 8)** : l'équipe reçoit une alerte par paiement ; l'inscrit apprend qu'il peut
+  garder sa place ou demander le remboursement intégral en annulant son inscription. Texte à relire par Marouane. Une session
+  avec des inscrits ne peut pas être déplacée dans le passé (`SESSION_IN_PAST`).
+- **Academy, coordonnées (A03-4)** : une inscription annulée n'apparaît plus dans la liste ni le CSV de
+  l'organisateur. **Décidé le 23/12/2026** : nom seul en liste d'attente ou en attente de paiement ; e-mail, téléphone et
+  message une fois l'inscription confirmée ; plus rien après annulation (liste et CSV). La preuve de l'information donnée à
+  l'inscrit (date et version du texte) demande deux colonnes : migration à prévoir.
+- **Équipement, visibilité (A02-12)** : une seule condition « visible au public » pour la liste, les similaires, le comparateur
+  et le devis.
+- **Équipement, catalogue (A08-2)** : prix affiché calculé en SQL (`displayPriceSql`, mêmes règles que `displayPrice` : les
+  modifier ensemble) ; filtres, tri, total et pages en base, sans plafond de 2 000 produits.
+- **Rejeu d'un jeton : trois incidents au plus** (contrôle B5, E1). Par connexion et sur 24 heures, trois renouvellements au plus peuvent
+  perdre leur réponse ; au quatrième, toute la connexion est révoquée (`auth.refresh_replay_limit` puis
+  `auth.refresh_reuse_detected` au journal). Compté dans le journal d'audit, donc sans Redis. Plusieurs requêtes simultanées pour un
+  même renouvellement ne font qu'un incident. **Tant que l'admin n'a pas `session-refresh.ts` (lot M1)**, il renouvelle souvent en
+  double : une session d'admin ouverte en continu peut alors se fermer après environ une heure (avant S-1 : dès le
+  premier double renouvellement).
+- **Révocation pendant un renouvellement** (E9). Renouveler et révoquer verrouillent le compte, puis la session : la session créée au même
+  instant est révoquée aussi (déconnexion, toutes les sessions, mot de passe changé).
+- **Structure d'une annonce** (contrôle B5, E2). `organizationId` facultatif à la création (Immobilier, Cession, Emploi) : une structure que
+  l'on administre, ou `null` pour publier en son nom. Sans choix : sa propre structure, sinon l'unique qu'on administre, sinon
+  aucune. Le choix explicite est tracé (`listing.organization_chosen`).
+- **Départ d'un membre, règle corrigée**. Seules les annonces vraiment publiées pour la structure passent à son responsable : choix
+  explicite, ou, à défaut, ni cession ni personne possédant une autre structure. Les autres lui restent et sont détachées de la
+  structure. Le responsable est un compte **actif** (propriétaire, sinon plus ancien administrateur, E8) ; sans responsable, l'annonce
+  est détachée. `structures-reprise` liste chaque annonce, ancien et nouveau titulaire ; les cas douteux (`aDecider`) ne sont jamais modifiés.
+- **Pendant un retrait** (E3), nommer un recruteur ou créer une annonce attend la fin du retrait, puis voit que la personne est partie.
+- **Suppression d'un compte** (contrôle B5, E4). Les engagements sont annulés après la suppression validée, un par un ; un échec n'arrête rien et
+  reste au journal (`account.commitment_failed`) pour être repris à la main. Un e-learning confirmé et accessible est gardé : service
+  rendu, aucun remboursement signalé. Sans adresse d'accès, il est annulé et l'équipe voit le remboursement à examiner.
+- **Codes bloqués pour la journée** (contrôle B5, E5). L'e-mail l'explique à la place du code (modèle `otp_blocked`) ; l'écran ne change pas.
+- **Durée des réponses** (E6). Mot de passe oublié, code de connexion, renvoi et vérification d'un code répondent en 700 ms au moins, adresse
+  connue ou non ; un code juste n'attend pas.
+- **Notifications de l'équipe** (contrôle B5, E7). Les remboursements à examiner, encore rangés en modération, sont lus aussi par qui gère les
+  commandes. Les destinataires des catégories qui citent des membres sont choisis par un super admin (403 sinon) ; le
+  gestionnaire de notifications garde l'activation et les catégories techniques.
+
+## 23/12/2026 — Demandes, projets, laboratoires et manques de l’admin (lot B5, étape 2)
+
+- **Attribution automatique** (A06-2). Seulement un compte de l'équipe actif et commercial (droit direct ou rôle) ; sinon la règle suivante, sinon la
+  demande reste à attribuer. Désactiver un compte libère ses demandes ouvertes (événement `account_disabled`), reprises par
+  l'automatisation de répartition. Perdre seulement le droit commercial ne retire pas les demandes déjà attribuées.
+- **Doublons de demandes** (A06-6). Même personne, rubrique, type, objet, ville et données, demande encore ouverte de moins de 24 h (réglage
+  `leads.duplicateWindowHours`, 0 pour désactiver) : la nouvelle rejoint la première, avec un événement (`repeated_request`) et
+  une notification au responsable ; même référence en réponse, pas de second accusé. Sans objet désigné, le message doit être
+  le même. Un visiteur ne rejoint que ses propres envois sans compte (mêmes nom, e-mail et téléphone). Commandes et inscriptions : exclues.
+- **Demande et dossier ensemble** (A06-9). `createLead` accepte `within` : le projet, ou la demande d'accès à un dossier de cession, est écrit dans la
+  même transaction que la demande. Échec : ni demande, ni e-mail.
+- **Étapes du CRM** (A10-1). Une étape système (409 `STAGE_REQUIRED`) ou qui contient des demandes ouvertes (409 `STAGE_IN_USE`) ne se désactive pas ; une
+  demande est créée même si « Nouveau » a été masquée avant. « Transmis au partenaire » exige le consentement (A01-14,
+  `NO_PARTNER_CONSENT`). `seenStage`, facultatif : 409 `STAGE_CHANGED` si la demande a bougé depuis l'affichage (A10-9).
+- **Rappel en retard** (A06-16). L'alerte du centre de notifications est écrite avec le marquage « escaladée » ; l'e-mail part ensuite, trois essais.
+- **Professionnel après transmission** (A06-8, à confirmer par Marouane). Fiche suspendue : plus aucun accès aux demandes. Fiche modifiée, donc en
+  vérification : les affaires en cours restent ouvertes. Projet annulé : coordonnées et pièces retirées. Projet terminé : gardées
+  seulement par un professionnel qui a envoyé un devis. Le maximum de transmissions est compté sous verrou. Une fiche dont la
+  structure n'a aucun compte actif ne reçoit plus de demande.
+- **Demande de projet sans compte** (A04-3). Le professionnel ne voit que les coordonnées saisies, même si l'adresse est celle d'un compte.
+- **Projet annulé par le praticien** (A04-11). Les professionnels sollicités (sauf ceux qui ont décliné) et le commercial sont prévenus ; événement au CRM.
+- **Photos d'une fiche professionnelle** (A04-5). Une photo ajoutée à une fiche publiée la renvoie en vérification ; la réponse porte `status`, et la
+  liste de modération porte `photos`.
+- **Bons de laboratoire** (A04-6, A04-4). Messages et pièces : praticien et laboratoire seulement, l'équipe lit le bon. Un laboratoire sans compte actif ne
+  reçoit plus de bon (409 `LAB_UNAVAILABLE`).
+- **Compte supprimé** (décision du 23/12/2026). Ses annonces de structure passent au responsable de la structure et restent en ligne, comme lors d'un
+  retrait ; il quitte la liste des membres. S'il était seul, les fiches laboratoire et professionnelle de sa structure quittent les
+  annuaires (A04-4). Ses cessions sont archivées et leurs dossiers fermés (`closeAllAccess`).
+- **Champ vidé** (S-3, A01-16). Dans une modification d'annonce (Immobilier, Cession, revente, équipe comprise), `null` efface un champ facultatif, détails
+  compris ; absent, il ne change pas. `lat` et `lng` à `null` ensemble effacent toute la position, sans confirmation.
+- **Formation retirée par l'équipe** (S-5). Archivage et corbeille refusés tant que des inscrits attendent une session (`COURSE_HAS_ATTENDEES`), comme pour l'organisateur.
+- **Textes du site** (S-4). Les clés ajoutées par le lot F1 sont modifiables dans l'admin (`content.registry.site-suite.ts`). Règles du site au 23/12/2026 :
+  voir `docs/decisions-front.md` (session partagée, `null` pour effacer, liste indisponible, dossier de cession, panier gardé en cas de panne).
+- **Manques signalés par l'admin** (lot M1). La modération lit les reventes d'équipement (`GET /api/admin/equip/products`, produits des praticiens seulement,
+  A10-4). Campus : `null` efface lieu, fin, organisateur et lien ; dates contrôlées avant l'écriture ; début jamais effacé (A03-17).
+  Fournitures : `expectedStock` facultatif, 409 `STOCK_CHANGED` avec `details.stock` (A02-7) ; recherche `q` par nom, marque ou référence (A02-10).
+- **Retrait d'une pièce**. Projet : par le praticien. Devis : le PDF seulement, par le professionnel. Bon de laboratoire : par le côté qui l'a déposée. Toujours
+  tant que le dossier est ouvert, et journalisé.
+
+### Suites de la contre-expertise (R1 à R9) — 23/12/2026
+
+- **Clôture d'un projet** (R1, R7). Devis, transmission, avancement et annulation prennent le même verrou : un devis ne rouvre jamais un projet clôturé, son PDF
+  est effacé. Une annulation par l'équipe prévient les professionnels sollicités, comme celle du praticien.
+- **Projet transmis sans consentement** (R4). Le professionnel reçoit la ville et le besoin structuré ; ni coordonnées, ni message libre, ni pièces. Le CRM garde une
+  note (`project_forwarded`), pas « transmis au partenaire ». Le message libre suit donc les coordonnées et les pièces, y compris après une annulation.
+- **Compte supprimé** (R2). Plus rien de personnel chez le professionnel. Nom, e-mail et téléphone saisis sans connexion sont effacés des demandes du compte et de
+  celles envoyées avec son adresse vérifiée. Le CV est effacé dans la même transaction que le compte, son fichier après.
+- **Départ d'un administrateur** (R3, remplace la règle des cessions de B5, E2). Sans structure à lui, tout ce qu'il a publié pour la structure passe au responsable,
+  cession comprise. S'il possède une autre structure et n'a pas choisi, l'annonce lui reste ; le responsable et l'équipe (file de modération) sont prévenus.
+- **Consentement d'une demande renvoyée** (R5). Le dernier choix compte. Case décochée : l'accord précédent est retiré, sa date reste dans l'historique, le
+  demandeur et le commercial sont prévenus. Case cochée : l'accord s'ajoute pour un compte connecté ; un visiteur ouvre une nouvelle demande.
+- **Prix immobilier** (R6). `PRICE_UNIT_REQUIRED` si une modification laisse un prix sans unité.
+- **Attribution** (R8). Les comptes candidats sont verrouillés en partage : une désactivation simultanée attend, puis libère la demande.
+- **Lien signé** (R9). Il reste valable 5 minutes après une suspension, une annulation ou un retrait d'accès : risque accepté, le lien est lié au compte qui l'a demandé.
 
 ## Liens et ressources du projet
 

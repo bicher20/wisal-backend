@@ -98,7 +98,9 @@ describe('connexion par code e-mail', () => {
     expect((await ag.get('/api/auth/me')).status).toBe(401);
     for (let i = 0; i < 4; i++) await ag.post('/api/auth/login/code/verify', { email: EMAIL, code: bad });
     const locked = await ag.post('/api/auth/login/code/verify', { email: EMAIL, code: good });
-    expect(locked.body.code).toBe('OTP_LOCKED');
+    expect(locked.status).toBe(400);
+    expect(locked.body.code).toBe('OTP_INVALID'); // réponse publique ; le blocage n'est écrit que dans le journal d'audit
+    expect((await db.select().from(auditLogs).where(eq(auditLogs.action, 'auth.login_code_failed'))).map((l) => (l.meta as { reason?: string }).reason)).toContain('OTP_LOCKED');
     expect(await actions(await userId(EMAIL))).toContain('auth.login_code_failed');
   });
 

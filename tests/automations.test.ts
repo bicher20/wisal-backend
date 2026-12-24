@@ -38,12 +38,13 @@ import {
   candidateProfiles,
   tagLinks,
   tags,
+  staffGrants,
   users,
   cmsPages,
 } from '../src/db/schema.js';
 import { RULES, paramsSchema, defaultParams, AUTOMATION_TEMPLATE_KEYS } from '../src/modules/automations/automations.catalog.js';
 import { runRule, RUNNERS, setPreferences } from '../src/modules/automations/automations.service.js';
-import { normalize } from '../src/modules/automations/automations.ops.js';
+import { normalize, sendNewsletterDraft } from '../src/modules/automations/automations.ops.js';
 import { EMAIL_INDEX } from '../src/modules/emails/emails.catalog.js';
 import { setSetting } from '../src/modules/settings/settings.service.js';
 import { runListingLifecycle } from '../src/modules/listings/listings.service.js';
@@ -191,6 +192,8 @@ describe('lead_routing — répartition automatique', () => {
   it('attribue en tour de rôle selon la règle rubrique/ville, ignore les leads sans règle', async () => {
     const a = await mkStaff();
     const b = await mkStaff();
+    // Seuls des commerciaux reçoivent des demandes (A06-2)
+    await db.insert(staffGrants).values([a, b].map((u) => ({ userId: u.id, relation: 'sales' })));
     await db.insert(leadRoutingRules).values({ rubric: 'equip', city: 'Rabat', assigneeIds: [a.id, b.id] });
     const l1 = await mkLead({ city: 'Rabat', createdAt: ago(H) });
     const l2 = await mkLead({ city: 'Rabat', createdAt: ago(H) });
@@ -374,13 +377,15 @@ describe('candidate_digest — candidats correspondants', () => {
     const job = await mkListing(recruiter.id, { rubric: 'career', status: 'published', title: 'Assistant(e) dentaire — Agdal' });
     await db.insert(tagLinks).values({ tagId: tag!.id, target: 'listing', listingId: job.id });
     for (const [c, visibility] of [[cand, 'searchable'], [hidden, 'applications_only']] as const) {
-      await db.insert(candidateProfiles).values({ userId: c.id, headline: 'Assistante', profession: 'Assistant(e) dentaire', experienceLevel: 'confirmed', yearsExperience: 3, city: 'Rabat', visibility });
+      await db.insert(candidateProfiles).values({ userId: c.id, headline: 'Assistante', profession: 'dental_assistant', experienceLevel: 'confirmed', yearsExperience: 3, city: 'Rabat', visibility });
       await db.insert(tagLinks).values({ tagId: tag!.id, target: 'candidate', candidateId: c.id });
     }
     expect((await runRule(db, 'candidate_digest'))!.sent).toBe(1);
     const m = mailsTo(recruiter.email)[0]!;
     expect(m.subject).toContain('1 nouveau');
-    expect(m.html).toContain('Rabat, 3 an(s)');
+    // Libellé français du métier, jamais son code (A03-14)
+    expect(m.html).toContain('Assistant(e) dentaire — Rabat, 3 an(s)');
+    expect(m.html + m.text).not.toContain('dental_assistant');
     expect(m.html).not.toContain(cand.email);
     expect(m.html).not.toContain(cand.lastName);
   });
@@ -451,6 +456,26 @@ describe('review_request — avis après commande', () => {
 });
 
 describe('newsletter_monthly — brouillon validé par l’équipe', () => {
+  it('envoi interrompu : le brouillon reste validé, la reprise n’écrit qu’aux abonnés restants (A09-11)', async () => {
+    await db.insert(newsletterSubscribers).values(['a', 'b', 'c'].map((n) => ({ email: `${n}@exemple.ma`, status: 'confirmed' as const })));
+    const [d] = await db.insert(newsletterDrafts).values({ period: '2026-11', subject: 'Novembre', body: '<p>Bonjour</p>', status: 'approved' }).returning();
+    const recus = () => devOutbox.filter((m) => m.tag === 'newsletter_issue').map((m) => m.to).sort();
+    await db.execute(sql.raw(`create or replace function test_refus() returns trigger language plpgsql as $$ begin raise exception 'panne simulée'; end $$`));
+    await db.execute(sql.raw(`create trigger test_refus before insert on email_deliveries for each row when (new.recipients[1] = 'b@exemple.ma') execute function test_refus()`));
+    try {
+      await sendNewsletterDraft(db, d!.id);
+    } finally {
+      await db.execute(sql.raw('drop trigger test_refus on email_deliveries'));
+    }
+    const statut = async () => (await db.select().from(newsletterDrafts).where(eq(newsletterDrafts.id, d!.id)))[0]!;
+    expect(recus()).toEqual(['a@exemple.ma', 'c@exemple.ma']);
+    expect((await statut()).status).toBe('approved');
+    await sendNewsletterDraft(db, d!.id);
+    expect(recus()).toEqual(['a@exemple.ma', 'b@exemple.ma', 'c@exemple.ma']);
+    expect(await statut()).toMatchObject({ status: 'sent', recipients: 3 });
+    expect(await sendNewsletterDraft(db, d!.id)).toBe(0);
+  });
+
   it('prépare le brouillon du mois ; envoi refusé hors mode Pro ; parti aux abonnés confirmés en mode Pro', async () => {
     await db.insert(cmsPages).values({ type: 'article', slug: 'fauteuil', title: 'Bien choisir son fauteuil', status: 'published', publishedAt: new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - 1, 10)), blocks: [], seo: {} } as typeof cmsPages.$inferInsert);
     await db.insert(newsletterSubscribers).values([{ email: 'abonne@exemple.ma', status: 'confirmed' }, { email: 'attente@exemple.ma', status: 'pending' }]);

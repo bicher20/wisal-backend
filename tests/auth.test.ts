@@ -82,7 +82,9 @@ describe('confirmation par code', () => {
       expect(r.body.code).toBe('OTP_INVALID');
     }
     const locked = await ag.post('/api/auth/verify-email', { email: 'dr.amal@example.ma', code: good });
-    expect(locked.body.code).toBe('OTP_LOCKED');
+    // Bon code refusé : bloqué. La réponse ne le dit pas, elle prouverait que le compte existe (A07-6)
+    expect(locked.status).toBe(400);
+    expect(locked.body.code).toBe('OTP_INVALID');
   });
 
   it('active le compte, ouvre une session et offre les crédits de bienvenue', async () => {
@@ -159,7 +161,8 @@ describe('connexion et sessions', () => {
     const r1 = await ag.post('/api/auth/refresh');
     expect(r1.status).toBe(200);
 
-    // Un attaquant rejoue l'ancien jeton : toute la famille est révoquée
+    // Un attaquant rejoue l'ancien jeton, passé le délai de grâce de 30 s : toute la famille est révoquée
+    await db.execute(sql`update sessions set revoked_at = now() - interval '31 seconds' where replaced_by_id is not null`);
     const replay = await request(app)
       .post('/api/auth/refresh')
       .set('Cookie', [`wisal_rt=${oldRt}`, `wisal_csrf=${ag.csrf}`])

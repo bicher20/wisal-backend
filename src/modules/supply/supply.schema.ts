@@ -91,7 +91,8 @@ export const productUpdate = z.strictObject({
   vatRateBp: vatRateBp.optional(),
   tags: staffTagsInput.optional(),
 });
-export const variantUpdate = variantInput.partial();
+/** `expectedStock` : stock affiché à l'ouverture. S'il a changé depuis (commande, retour) : 409 STOCK_CHANGED, rien n'est enregistré (A02-7). */
+export const variantUpdate = variantInput.partial().extend({ expectedStock: z.number().int().min(0).max(1_000_000).optional() });
 
 export const promoInput = z.strictObject({
   code: z.string().trim().toUpperCase().regex(/^[A-Z0-9_-]{3,40}$/),
@@ -123,6 +124,8 @@ export const ORDER_TRANSITIONS = {
   delivered: [],
   cancelled: [],
 } as const;
+
+export const restockInput = z.strictObject({ note: z.string().trim().max(500).optional() });
 
 export const orderStatusInput = z.strictObject({
   status: z.enum(['confirmed', 'shipped', 'delivered', 'cancelled']),

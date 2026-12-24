@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { effacable } from '../../shared/validation/effacable.js';
 import { termCode } from '../taxonomy/taxonomy.cache.js';
 import { REVENUE_RANGES } from './transfer.constants.js';
 // Constantes sans import (lues aussi par le dictionnaire : évite l'import circulaire content.registry ↔ schémas).
@@ -54,8 +55,9 @@ const core = {
   details: transferDetailsSchema,
 };
 
-export const createTransferSchema = z.strictObject({ ...core, details: transferDetailsSchema.default({ priceVisible: false }) }).transform((v) => ({ ...v, priceUnit: v.price !== undefined ? 'total' : undefined }));
-export const updateTransferSchema = z.strictObject({ ...core, details: transferDetailsSchema.extend({ priceVisible: z.boolean().optional() }) }).partial();
+/** `organizationId` : structure au nom de laquelle publier (null : en son nom). Absente : voir publishingOrganization. */
+export const createTransferSchema = z.strictObject({ ...core, organizationId: z.uuid().nullable().optional(), details: transferDetailsSchema.default({ priceVisible: false }) }).transform((v) => ({ ...v, priceUnit: v.price !== undefined ? 'total' : undefined }));
+export const updateTransferSchema = z.strictObject({ ...effacable(core), details: z.strictObject({ ...effacable(transferDetailsSchema.shape), priceVisible: z.boolean().optional() }) }).partial();
 
 export const searchTransferQuery = z.object({
   city: z.string().trim().max(80).optional(),

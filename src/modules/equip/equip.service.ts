@@ -42,6 +42,16 @@ export function displayPrice(p: Pick<Product, 'basePrice' | 'coefficient' | 'cat
   return Math.round((p.basePrice * coef) / ctx.roundTo) * ctx.roundTo;
 }
 
+/** `displayPrice` en SQL (mêmes règles, même arrondi), pour filtrer, trier et compter en base sur tout le catalogue. */
+function displayPriceSql(ctx: PricingCtx): SQL<number | null> {
+  const coef = sql`coalesce(${products.coefficient}, (select coalesce(c.coefficient, parent.coefficient) from equip_categories c left join equip_categories parent on parent.id = c.parent_id where c.id = ${products.categoryId}), ${ctx.globalCoefficient}::float8)`;
+  // floor(x + 0,5) : arrondi de Math.round, y compris sur les demis
+  return sql<number | null>`case
+    when ${products.priceMode} = 'quote' then null
+    when ${products.sellerType} = 'practitioner' then ${products.basePrice}::float8
+    else floor(${products.basePrice}::float8 * ${coef} / ${ctx.roundTo}::float8 + 0.5) * ${ctx.roundTo}::float8 end`;
+}
+
 // ------------------------------------------------------------------ Catégories
 
 export async function categoryTree(db: Db, includeInactive = false) {
@@ -112,17 +122,20 @@ function card(p: Product, ctx: PricingCtx, photos: { small: string }[] = [], cat
   };
 }
 
-/** Le catalogue All Medical Dental n'apparaît que si l'équipe Wisal l'a activé. */
-async function sourceFilter(db: DbOrTx): Promise<SQL | undefined> {
+/**
+ * Produit visible au public : publié, et le catalogue All Medical Dental seulement si l'équipe Wisal l'a activé.
+ * Condition unique de la liste, des similaires, du comparateur et du devis (la fiche applique la même règle).
+ */
+async function publicProducts(db: DbOrTx): Promise<SQL> {
   const amd = await getSetting(db, 'equip.allMedicalDental');
-  return amd.enabled ? undefined : ne(products.source, 'all_medical_dental');
+  return and(eq(products.status, 'published'), amd.enabled ? undefined : ne(products.source, 'all_medical_dental'))!;
 }
 
 export async function searchCatalog(
   db: Db,
   f: { category?: string | undefined; brand?: string | undefined; condition?: string | undefined; seller?: string | undefined; minPrice?: number | undefined; maxPrice?: number | undefined; q?: string | undefined; sort: string; page: number; perPage: number },
 ) {
-  const where: (SQL | undefined)[] = [eq(products.status, 'published'), await sourceFilter(db)];
+  const where: (SQL | undefined)[] = [await publicProducts(db)];
   if (f.category) {
     // Une ancienne adresse de catégorie fusionnée mène à la catégorie de destination (#50)
     const term = await resolveCatalogSlug(db, 'equip.category', f.category);
@@ -137,21 +150,20 @@ export async function searchCatalog(
   // Recherche L8 : même périmètre qu'avant (nom, marque, modèle, description), sans accents, servie par l'index trigramme
   if (f.q) where.push(containsText(products.searchText, f.q));
   const ctx = await pricingCtx(db);
-  // Filtre et tri sur le prix affiché (coefficients compris) : calcul en mémoire sur le lot filtré
-  const rows = await db.select().from(products).where(and(...where)).limit(2000);
-  let items = rows.map((p) => ({ p, price: displayPrice(p, ctx) }));
-  if (f.minPrice !== undefined) items = items.filter((i) => i.price !== null && i.price >= f.minPrice!);
-  if (f.maxPrice !== undefined) items = items.filter((i) => i.price !== null && i.price <= f.maxPrice!);
-  if (f.sort === 'price_asc') items.sort((a, b) => (a.price ?? Number.MAX_SAFE_INTEGER) - (b.price ?? Number.MAX_SAFE_INTEGER));
-  else if (f.sort === 'price_desc') items.sort((a, b) => (b.price ?? -1) - (a.price ?? -1));
-  else if (f.sort === 'recent') items.sort((a, b) => b.p.createdAt.getTime() - a.p.createdAt.getTime());
-  else items.sort((a, b) => Number(b.p.featured) - Number(a.p.featured) || b.p.createdAt.getTime() - a.p.createdAt.getTime());
-  const total = items.length;
-  const pageItems = items.slice((f.page - 1) * f.perPage, f.page * f.perPage);
-  const photos = await photosFor(db, pageItems.map((i) => i.p.id));
-  const cats = await categoriesFor(db, pageItems.map((i) => i.p.categoryId));
-  const brands = [...new Set(rows.map((r) => r.brand).filter(Boolean))].sort() as string[];
-  return { items: pageItems.map((i) => card(i.p, ctx, photos.get(i.p.id), cats)), total, page: f.page, perPage: f.perPage, pages: Math.ceil(total / f.perPage), brands };
+  // Marques du lot avant le filtre de prix (comme les autres filtres de la page)
+  const brandRows = await db.selectDistinct({ brand: products.brand }).from(products).where(and(...where));
+  const brands = brandRows.map((r) => r.brand).filter((b): b is string => Boolean(b)).sort();
+  const price = displayPriceSql(ctx);
+  if (f.minPrice !== undefined) where.push(sql`${price} >= ${f.minPrice}::float8`);
+  if (f.maxPrice !== undefined) where.push(sql`${price} <= ${f.maxPrice}::float8`);
+  const order: SQL[] =
+    f.sort === 'price_asc' ? [sql`${price} asc nulls last`] : f.sort === 'price_desc' ? [sql`${price} desc nulls last`] : f.sort === 'recent' ? [desc(products.createdAt)] : [desc(products.featured), desc(products.createdAt)];
+  const [{ total }] = (await db.select({ total: count() }).from(products).where(and(...where))) as [{ total: number }];
+  // Identifiant en dernier critère : un produit n'apparaît jamais sur deux pages
+  const rows = await db.select().from(products).where(and(...where)).orderBy(...order, asc(products.id)).limit(f.perPage).offset((f.page - 1) * f.perPage);
+  const photos = await photosFor(db, rows.map((p) => p.id));
+  const cats = await categoriesFor(db, rows.map((p) => p.categoryId));
+  return { items: rows.map((p) => card(p, ctx, photos.get(p.id), cats)), total, page: f.page, perPage: f.perPage, pages: Math.ceil(total / f.perPage), brands };
 }
 
 export async function getProduct(db: Db, slug: string, viewer?: { id: string; canManage: boolean }) {
@@ -166,7 +178,7 @@ export async function getProduct(db: Db, slug: string, viewer?: { id: string; ca
   const related = await db
     .select()
     .from(products)
-    .where(and(eq(products.categoryId, p.categoryId), eq(products.status, 'published'), ne(products.id, p.id)))
+    .where(and(eq(products.categoryId, p.categoryId), await publicProducts(db), ne(products.id, p.id)))
     .limit(4);
   const relPhotos = await photosFor(db, related.map((r) => r.id));
   const cats = new Map<string, CategoryRef>(cat ? [[cat.id, { slug: cat.slug, name: cat.name }]] : []);
@@ -185,7 +197,7 @@ export async function getProduct(db: Db, slug: string, viewer?: { id: string; ca
 
 /** Comparateur : 2 à 4 produits d'une même catégorie, caractéristiques alignées, différences signalées. */
 export async function compare(db: Db, ids: string[]) {
-  const rows = await db.select().from(products).where(and(inArray(products.id, ids), eq(products.status, 'published')));
+  const rows = await db.select().from(products).where(and(inArray(products.id, ids), await publicProducts(db)));
   if (rows.length !== new Set(ids).size) throw AppError.badRequest('UNKNOWN_PRODUCT', 'Produit introuvable dans la sélection.');
   if (new Set(rows.map((r) => r.categoryId)).size > 1) throw AppError.badRequest('MIXED_CATEGORIES', 'Comparez des produits d’une même catégorie.');
   const ctx = await pricingCtx(db);
@@ -211,7 +223,7 @@ export async function requestQuote(
   who: string | GuestContact,
   input: { productIds: string[]; action: 'quote' | 'demo' | 'callback'; message?: string | undefined; city?: string | undefined; preferredSlots: string[]; wantsFinancing: boolean; partnerConsent: boolean; source: Record<string, string> },
 ) {
-  const rows = await db.select().from(products).where(and(inArray(products.id, input.productIds), eq(products.status, 'published')));
+  const rows = await db.select().from(products).where(and(inArray(products.id, input.productIds), await publicProducts(db)));
   if (rows.length !== new Set(input.productIds).size) throw AppError.badRequest('UNKNOWN_PRODUCT', 'Produit introuvable dans la sélection.');
   const type = { quote: 'demande_devis', demo: 'demande_demo', callback: 'demande_rappel' }[input.action];
   return createLead(db, who, {
@@ -266,19 +278,32 @@ export async function getProductOr404(db: DbOrTx, id: string): Promise<Product> 
   return p;
 }
 
-export async function addProductPhotos(db: Db, product: Product, files: Buffer[]) {
+/**
+ * Photos d'une revente changées par son vendeur (`sellerId`) : si elle est en ligne, elle repasse en vérification dans la même
+ * transaction, donc aucune photo non vérifiée n'est visible, même un instant. Équipe Wisal (pas de `sellerId`) : rien.
+ */
+async function reviewResalePhotos(tx: DbOrTx, productId: string, sellerId: string | undefined) {
+  if (!sellerId) return;
+  const [p] = await tx.select().from(products).where(eq(products.id, productId)).for('update');
+  if (p?.status === 'published') await updateResale(tx, p, {}, sellerId);
+}
+
+export async function addProductPhotos(db: Db, product: Product, files: Buffer[], sellerId?: string) {
   const [{ n }] = (await db.select({ n: count() }).from(productPhotos).where(eq(productPhotos.productId, product.id))) as [{ n: number }];
   if (n + files.length > MAX_PRODUCT_PHOTOS) throw AppError.badRequest('TOO_MANY_PHOTOS', fmt('{max} photos maximum par produit.', { max: MAX_PRODUCT_PHOTOS }));
   const imgOpts = await imageOptions();
   const processed = await Promise.all(files.map((f) => processImage(f, imgOpts)));
-  const rows = [];
+  const rows: (typeof productPhotos.$inferInsert)[] = [];
   for (const [i, img] of processed.entries()) {
     const key = `products/${product.id}/${randomUUID()}`;
     await storage.put('public', `${key}-lg.webp`, img.large, 'image/webp');
     await storage.put('public', `${key}-sm.webp`, img.small, 'image/webp');
     rows.push({ productId: product.id, storageKey: key, width: img.width, height: img.height, position: n + i });
   }
-  return db.insert(productPhotos).values(rows).returning();
+  return db.transaction(async (tx) => {
+    await reviewResalePhotos(tx, product.id, sellerId);
+    return tx.insert(productPhotos).values(rows).returning();
+  });
 }
 
 export async function myResales(db: Db, sellerId: string) {
@@ -325,9 +350,9 @@ export async function resaleDetail(db: Db, p: Product) {
  * vérification de l'équipe Wisal (comme une annonce Immo) : le badge « Vérifié par Wisal » ne couvre que ce qui a été vu.
  */
 export async function updateResale(
-  db: Db,
+  db: DbOrTx,
   p: Product,
-  patch: Partial<{ categoryId: string; name: string; brand: string; model: string; description: string; condition: 'used' | 'refurbished'; basePrice: number; yearOfPurchase: number }>,
+  patch: Partial<{ categoryId: string; name: string; brand: string; model: string; description: string; condition: 'used' | 'refurbished'; basePrice: number; yearOfPurchase: number | null }>,
   actorId: string,
 ) {
   if (p.status === 'archived') throw AppError.conflict('ARCHIVED', 'Revente retirée : republiez-la avant de la modifier.');
@@ -335,7 +360,9 @@ export async function updateResale(
   const { yearOfPurchase, ...rest } = patch;
   const specs = { ...((p.specs ?? {}) as Record<string, string>) };
   // rien-en-dur: nom de la caractéristique enregistrée avec l'annonce (donnée affichée telle quelle)
-  if (yearOfPurchase !== undefined) specs['Année d’achat'] = String(yearOfPurchase);
+  if (yearOfPurchase === null) delete specs['Année d’achat'];
+  // rien-en-dur: même caractéristique
+  else if (yearOfPurchase !== undefined) specs['Année d’achat'] = String(yearOfPurchase);
   const backToReview = p.status === 'published' || p.status === 'pending_review';
   const [u] = await db
     .update(products)
@@ -346,9 +373,13 @@ export async function updateResale(
   return u!;
 }
 
-export async function deleteProductPhoto(db: Db, p: Product, photoId: string) {
-  const [x] = await db.delete(productPhotos).where(and(eq(productPhotos.id, photoId), eq(productPhotos.productId, p.id))).returning();
-  if (!x) throw AppError.notFound('Photo introuvable.');
+export async function deleteProductPhoto(db: Db, p: Product, photoId: string, sellerId?: string) {
+  const x = await db.transaction(async (tx) => {
+    await reviewResalePhotos(tx, p.id, sellerId);
+    const [row] = await tx.delete(productPhotos).where(and(eq(productPhotos.id, photoId), eq(productPhotos.productId, p.id))).returning();
+    if (!row) throw AppError.notFound('Photo introuvable.');
+    return row;
+  });
   await storage.delete('public', `${x.storageKey}-lg.webp`);
   await storage.delete('public', `${x.storageKey}-sm.webp`);
 }

@@ -7,7 +7,7 @@ Le rapport détaillé (scénarios, preuves, commandes) est conservé par l'équi
 
 ### Comptes et sessions
 - Mots de passe hachés avec Argon2id (paramètres OWASP) ; temps de réponse identique que l'adresse existe ou non (connexion, inscription).
-- Jeton d'accès de 15 minutes (HS256, algorithme imposé) + jeton de renouvellement rotatif ; réutilisation d'un ancien jeton = révocation de toute la famille de sessions.
+- Jeton d'accès de 15 minutes (HS256, algorithme imposé) + jeton de renouvellement rotatif ; réutilisation d'un ancien jeton = révocation de toute la famille de sessions (seule exception : 30 secondes de grâce si la réponse s'est perdue, même navigateur, même session rendue).
 - Session vérifiée en base à chaque requête : déconnexion, compte désactivé ou mot de passe changé coupent l'accès immédiatement.
 - Cookies `httpOnly`, `Secure` en production, `SameSite=Lax`, limités au domaine de l'API ; protection CSRF par double soumission sur toute requête qui modifie des données ; CORS limité au site et à l'admin.
 - Codes envoyés par e-mail (confirmation, connexion, mot de passe oublié, connexion sans mot de passe) : générateur cryptographique, stockés hachés, 10 minutes, usage unique, 5 essais par code, **20 essais ratés au plus par jour et par compte** (protège contre les essais répartis sur de nombreuses adresses IP), compteurs mis à jour de façon atomique.

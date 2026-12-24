@@ -25,6 +25,7 @@ import { enqueueTuples, PLATFORM, userRef } from '../authz/authz.service.js';
 import { hashPassword } from '../auth/password.js';
 import { issueOtp } from '../auth/otp.service.js';
 import { revokeAllSessions } from '../auth/session.service.js';
+import { releaseLeads } from '../leads/leads.service.js';
 import { resetTotp } from '../mfa/mfa.service.js';
 
 /** Relations de la plateforme attribuables (voir authz/model.fga). */
@@ -59,10 +60,11 @@ export async function inviteStaff(db: Db, input: { email: string; firstName: str
     return u!;
   });
   const code = await issueOtp(db, user.id, 'reset_password');
-  const link = `${env.ADMIN_URL}/activer?email=${encodeURIComponent(user.email)}`;
+  // Page du site, la seule où choisir son mot de passe avec un code et en redemander un (comme l'invitation d'un client)
+  const link = `${env.WEB_URL}/mot-de-passe-oublie?email=${encodeURIComponent(user.email)}`;
   await sendMail({
     to: user.email,
-    ...(await renderMail(db, 'staff_invite', { firstName: user.firstName, code, link })),
+    ...(await renderMail(db, 'staff_invite', { firstName: user.firstName, code, link, adminUrl: env.ADMIN_URL })),
     tag: 'staff_invite',
   });
   return user;
@@ -90,6 +92,8 @@ export async function updateStaffAccess(db: Db, userId: string, input: { relatio
     throw AppError.badRequest('SELF_DEMOTION', 'Vous ne pouvez pas retirer votre propre rôle de super admin.');
   }
   await db.transaction(async (tx) => {
+    // Verrou sur la personne : ses rôles et accès sont lus puis remplacés sans qu'une autre modification s'intercale
+    await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for('update');
     const t = tx as unknown as Db;
     await setGrants(t, userId, input.relations, actorId);
     const current = (await tx.select({ roleId: staffRoleMembers.roleId }).from(staffRoleMembers).where(eq(staffRoleMembers.userId, userId))).map((r) => r.roleId);
@@ -129,7 +133,8 @@ export async function upsertRole(db: Db, input: { key: string; name: string; des
     let previous: string[] = [];
     let role;
     if (id) {
-      const [cur] = await tx.select().from(staffRoles).where(eq(staffRoles.id, id));
+      // Verrou : les droits à retirer se déduisent de cet état (B3, E7)
+      const [cur] = await tx.select().from(staffRoles).where(eq(staffRoles.id, id)).for('update');
       if (!cur) throw AppError.notFound('Rôle introuvable.');
       previous = cur.relations;
       [role] = await tx.update(staffRoles).set({ name: input.name, description: input.description ?? null, relations: input.relations }).where(eq(staffRoles.id, id)).returning();
@@ -180,7 +185,10 @@ export async function setUserStatus(db: Db, userId: string, status: 'active' | '
   await db.transaction(async (tx) => {
     const [u] = await tx.update(users).set({ status }).where(and(eq(users.id, userId), sql`${users.status} <> 'pending_email'`)).returning({ id: users.id });
     if (!u) throw AppError.notFound('Compte introuvable ou non confirmé.');
-    if (status === 'disabled') await revokeAllSessions(tx, userId);
+    if (status === 'disabled') {
+      await revokeAllSessions(tx, userId);
+      await releaseLeads(tx, userId, actorId);
+    }
     await audit(tx, { actorId, action: `user.${status === 'disabled' ? 'disabled' : 'enabled'}`, targetType: 'user', targetId: userId, meta: reason ? { reason } : undefined });
   });
 }

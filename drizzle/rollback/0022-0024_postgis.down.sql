@@ -7,6 +7,15 @@
 -- lat et lng ne sont jamais modifiés par PostGIS : aucune coordonnée n'est perdue.
 BEGIN;
 
+-- Valable seulement si la migration 0024 est la DERNIÈRE appliquée : Drizzle ne rejoue jamais une migration plus ancienne que
+-- la dernière de son journal. Refusé sinon ; dans ce cas, restaurer une sauvegarde complète (docs/09-deploiement.md).
+SELECT set_config('wisal.retour_arriere', :'when_0024', true);
+DO $garde$ BEGIN
+  IF (SELECT max(created_at) FROM drizzle.__drizzle_migrations) IS DISTINCT FROM current_setting('wisal.retour_arriere')::bigint THEN
+    RAISE EXCEPTION 'Retour arrière refusé : la migration 0024 n''est pas la dernière appliquée. Restaurez une sauvegarde.';
+  END IF;
+END $garde$;
+
 DROP TRIGGER IF EXISTS neighborhoods_reassign_listings ON neighborhoods;
 DROP FUNCTION IF EXISTS wisal_neighborhoods_reassign_listings();
 

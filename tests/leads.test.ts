@@ -7,7 +7,7 @@ import { sendDailyDigest } from '../src/modules/leads/leads.jobs.js';
 import { setSetting } from '../src/modules/settings/settings.service.js';
 import { devOutbox } from '../src/shared/email/mailer.js';
 import { addBusinessMinutes, type BusinessHours } from '../src/shared/utils/businessHours.js';
-import { flushOutbox, registeredAgent, resetDb, staffAgent } from './helpers.js';
+import { agent, flushOutbox, registeredAgent, resetDb, staffAgent } from './helpers.js';
 
 beforeEach(resetDb);
 
@@ -70,16 +70,21 @@ describe('création d’un lead', () => {
     const b = await staffAgent('b@wisal.ma', 'sales');
     await a.post('/api/admin/crm/config/routing-rules', { rubric: 'immo', assigneeIds: [a.id, b.id] }).expect(201);
     const dr = await registeredAgent();
-    for (let i = 0; i < 4; i++) await dr.post('/api/leads', leadBody({ rubric: 'immo', type: 'contact_annonce' })).expect(201);
+    for (let i = 0; i < 4; i++) await dr.post('/api/leads', leadBody({ rubric: 'immo', type: 'contact_annonce', message: `Annonce n° ${i}` })).expect(201);
     const rows = await db.select({ assigneeId: leads.assigneeId }).from(leads);
     expect(rows.filter((r) => r.assigneeId === a.id)).toHaveLength(2);
     expect(rows.filter((r) => r.assigneeId === b.id)).toHaveLength(2);
   });
 
   it('refuse un lead sans connexion ou avec des données invalides', async () => {
+    // Sans connexion : coordonnées obligatoires, et jamais pour un type réservé aux comptes
+    const visitor = await agent();
+    expect((await visitor.post('/api/leads', leadBody())).status).toBe(400);
+    expect((await visitor.post('/api/leads', leadBody({ name: 'Dr Amine', email: 'amine@example.ma', phone: '0661223344' }))).status).toBe(400);
     const dr = await registeredAgent();
     expect((await dr.post('/api/leads', leadBody({ rubric: 'inconnue' }))).status).toBe(400);
     expect((await dr.post('/api/leads', { ...leadBody(), assigneeId: 'x' })).status).toBe(400);
+    expect(await db.select().from(leads)).toHaveLength(0);
   });
 });
 

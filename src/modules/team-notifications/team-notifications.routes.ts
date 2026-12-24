@@ -10,7 +10,7 @@ import * as svc from './team-notifications.service.js';
 
 /**
  * Notifications de l'équipe Wisal.
- * - Centre de notifications : tout membre de l'équipe.
+ * - Centre de notifications : tout membre de l'équipe, chacun pour les catégories que son rôle permet (CATEGORY_RIGHT).
  * - Réglages, emails de test, journal des envois : droit « can_manage_notifications ».
  */
 export const adminTeamNotificationsRouter = Router();
@@ -77,5 +77,5 @@ const deliveriesQuery = z.object({
   offset: z.coerce.number().int().min(0).default(0),
 });
 adminTeamNotificationsRouter.get('/deliveries', manage, validate({ query: deliveriesQuery }), async (req, res) => {
-  res.json(await svc.listDeliveries(db, req.validatedQuery as z.infer<typeof deliveriesQuery>));
+  res.json(await svc.listDeliveries(db, req.auth!.userId, req.validatedQuery as z.infer<typeof deliveriesQuery>));
 });

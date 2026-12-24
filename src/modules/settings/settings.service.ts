@@ -129,6 +129,8 @@ export const SETTINGS = {
   },
   /** Catalogue All Medical Dental : prévu techniquement, désactivé par défaut. */
   'equip.allMedicalDental': { schema: z.object({ enabled: z.boolean() }), default: { enabled: false } },
+  /** Demande identique renvoyée dans ce délai (heures) : rattachée à la première (A06-6). 0 : jamais. */
+  'leads.duplicateWindowHours': { schema: z.number().int().min(0).max(720), default: 24 },
   /** Délai de premier contact (minutes ouvrées) par rubrique. */
   'leads.slaMinutes': {
     schema: z.record(z.string(), z.number().int().min(5).max(10_080)),
@@ -219,6 +221,10 @@ export const SETTINGS = {
       weekly_report: teamCategorySchema.optional(),
       backup_alert: teamCategorySchema.optional(),
       moderation_queue: teamCategorySchema.optional(),
+      /** Droits d'accès non appliqués (outbox). Sans destinataire : envoyés aux super administrateurs. */
+      system_alert: teamCategorySchema.optional(),
+      /** Achat payé par carte puis annulé ou refusé. Absent : reprend « Résumé quotidien ». */
+      payment_refund: teamCategorySchema.optional(),
     }),
     default: {
       new_lead: { enabled: true, recipients: [] },
@@ -230,7 +236,9 @@ export const SETTINGS = {
       weekly_report: { enabled: true, recipients: [] },
       backup_alert: { enabled: true, recipients: [] },
       moderation_queue: { enabled: true, recipients: [] },
-    } as Record<'new_lead' | 'overdue_callback' | 'chat_message' | 'daily_summary' | 'map_quota' | 'email_quota' | 'weekly_report' | 'backup_alert' | 'moderation_queue', { enabled: boolean; recipients: string[] }>,
+      system_alert: { enabled: true, recipients: [] },
+      payment_refund: { enabled: true, recipients: [] },
+    } as Record<'new_lead' | 'overdue_callback' | 'chat_message' | 'daily_summary' | 'map_quota' | 'email_quota' | 'weekly_report' | 'backup_alert' | 'moderation_queue' | 'system_alert' | 'payment_refund', { enabled: boolean; recipients: string[] }>,
   },
   /** Nombre d'annonces « À la une » affichées au-dessus des résultats (0 = encart masqué). */
   /** Titre et description SEO par rubrique (pages d'accueil des rubriques), modifiables par la rédaction. */

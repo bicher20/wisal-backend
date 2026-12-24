@@ -30,6 +30,8 @@ export function assertSafeKey(key: string): void {
 }
 
 export class LocalStorageDriver implements StorageDriver {
+  /** Distingue deux écritures de la même clé dans la même milliseconde. */
+  private numero = 0;
   constructor(private readonly root: string) {}
 
   private resolve(visibility: Visibility, key: string): string {
@@ -44,9 +46,15 @@ export class LocalStorageDriver implements StorageDriver {
     const full = this.resolve(visibility, key);
     await mkdir(path.dirname(full), { recursive: true });
     // Écriture atomique : fichier temporaire puis renommage
-    const tmp = `${full}.tmp-${process.pid}-${Date.now()}`;
-    await writeFile(tmp, data, { mode: 0o640 });
-    await rename(tmp, full);
+    const tmp = `${full}.tmp-${process.pid}-${Date.now()}${String(this.numero++ % 1000).padStart(3, '0')}`;
+    try {
+      await writeFile(tmp, data, { mode: 0o640 });
+      await rename(tmp, full);
+    } catch (err) {
+      // Disque plein : le morceau déjà écrit ne doit pas aggraver la situation
+      await rm(tmp, { force: true }).catch(() => undefined);
+      throw err;
+    }
   }
 
   async get(visibility: Visibility, key: string): Promise<Readable> {

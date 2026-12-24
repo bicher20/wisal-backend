@@ -16,7 +16,7 @@ const updatedAt = () =>
 // ---------------------------------------------------------------- Notifications de l'équipe
 
 /** Catégories de notifications de l'équipe, réglables indépendamment dans l'admin. */
-export const teamNotificationCategory = pgEnum('team_notification_category', ['new_lead', 'overdue_callback', 'chat_message', 'daily_summary', 'map_quota', 'email_quota', 'weekly_report', 'backup_alert', 'moderation_queue']);
+export const teamNotificationCategory = pgEnum('team_notification_category', ['new_lead', 'overdue_callback', 'chat_message', 'daily_summary', 'map_quota', 'email_quota', 'weekly_report', 'backup_alert', 'moderation_queue', 'system_alert', 'payment_refund']);
 
 /** Sort de l'email associé à un événement (l'événement est toujours conservé dans le centre de notifications). */
 export const teamEmailOutcome = pgEnum('team_email_outcome', ['sent', 'skipped_disabled', 'skipped_no_recipients']);

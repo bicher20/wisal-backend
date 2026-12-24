@@ -153,19 +153,19 @@ immoRouter.post('/my-listings/:id/photos', requireAuth, validate({ params: idPar
   const l = await loadEditable(String(req.params.id), req.auth!.userId);
   const files = (req.files as Express.Multer.File[] | undefined) ?? [];
   if (files.length === 0) throw AppError.badRequest('NO_FILE', 'Aucune photo reçue.');
-  const photos = await svc.addPhotos(db, l, files.map((f) => f.buffer));
-  res.status(201).json({ items: photos.map((p) => ({ id: p.id, position: p.position })) });
+  const photos = await svc.addPhotos(db, l, files.map((f) => f.buffer), req.auth!.userId);
+  res.status(201).json({ items: photos.map((p) => ({ id: p.id, position: p.position })), status: (await svc.getListingOr404(db, l.id)).status });
 });
 
 immoRouter.delete('/my-listings/:id/photos/:photoId', requireAuth, validate({ params: z.object({ id: z.uuid(), photoId: z.uuid() }) }), async (req, res) => {
   const l = await loadEditable(String(req.params.id), req.auth!.userId);
-  await svc.deletePhoto(db, l, String(req.params.photoId));
+  await svc.deletePhoto(db, l, String(req.params.photoId), req.auth!.userId);
   res.status(204).end();
 });
 
 immoRouter.post('/my-listings/:id/photos/order', requireAuth, validate({ params: idParams, body: z.strictObject({ ids: z.array(z.uuid()).min(1).max(20) }) }), async (req, res) => {
   const l = await loadEditable(String(req.params.id), req.auth!.userId);
-  await svc.reorderPhotos(db, l, req.body.ids);
+  await svc.reorderPhotos(db, l, req.body.ids, req.auth!.userId);
   res.status(204).end();
 });
 

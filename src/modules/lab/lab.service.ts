@@ -237,6 +237,8 @@ export async function createOrder(
     throw AppError.badRequest('LAB_NOT_VERIFIED', 'Ce laboratoire est en cours de vérification par l’équipe Wisal : il ne peut pas encore recevoir de bons de travail.');
   }
   const members = await labMemberIds(db, lab.id);
+  // Compte supprimé ou désactivé : personne ne lirait le bon (A04-4)
+  if (!members.length) throw AppError.conflict('LAB_UNAVAILABLE', 'Ce laboratoire ne peut pas recevoir de bon de travail pour le moment. Choisissez-en un autre.');
   if (members.some((m) => m.id === dentistId)) throw AppError.badRequest('OWN_LAB', 'Vous ne pouvez pas envoyer un bon de travail à votre propre laboratoire.');
 
   const teeth = [...new Set(input.teeth)].sort((a, b) => a - b);
@@ -285,6 +287,16 @@ export async function loadOrderFor(db: DbOrTx, userId: string, orderId: string) 
   const isStaff = !isDentist && !isLab && (await check(userId, 'can_view', orderRef(order.id)));
   if (!isDentist && !isLab && !isStaff) throw AppError.notFound('Bon de travail introuvable.');
   return { order, role: { isDentist, isLab, isStaff } satisfies OrderRole };
+}
+
+/**
+ * Messages et pièces d'un bon : le praticien et le laboratoire seulement. L'équipe Wisal lit le bon, jamais ce qui peut
+ * identifier un patient (photos, empreintes, échanges ; docs/rubriques/lab.md, A04-6).
+ */
+export async function loadOrderAsParty(db: DbOrTx, userId: string, orderId: string) {
+  const found = await loadOrderFor(db, userId, orderId);
+  if (!found.role.isDentist && !found.role.isLab) throw AppError.forbidden('Seuls le praticien et le laboratoire échangent sur ce bon.');
+  return found;
 }
 
 export async function orderDetail(db: DbOrTx, userId: string, orderId: string) {
@@ -425,14 +437,12 @@ async function unreadCounts(db: Db, orderIds: string[], forLab: boolean) {
 }
 
 export async function listMessages(db: Db, userId: string, orderId: string) {
-  const { order, role } = await loadOrderFor(db, userId, orderId);
+  const { order, role } = await loadOrderAsParty(db, userId, orderId);
   // Marque comme lus les messages de l'autre partie
-  if (role.isDentist || role.isLab) {
-    await db
-      .update(labOrderMessages)
-      .set({ readAt: new Date() })
-      .where(and(eq(labOrderMessages.orderId, order.id), eq(labOrderMessages.fromLab, role.isDentist), sql`${labOrderMessages.readAt} is null`));
-  }
+  await db
+    .update(labOrderMessages)
+    .set({ readAt: new Date() })
+    .where(and(eq(labOrderMessages.orderId, order.id), eq(labOrderMessages.fromLab, role.isDentist), sql`${labOrderMessages.readAt} is null`));
   const rows = await db
     .select({ id: labOrderMessages.id, body: labOrderMessages.body, fromLab: labOrderMessages.fromLab, createdAt: labOrderMessages.createdAt, authorFirst: users.firstName })
     .from(labOrderMessages)
@@ -440,12 +450,11 @@ export async function listMessages(db: Db, userId: string, orderId: string) {
     .where(eq(labOrderMessages.orderId, order.id))
     .orderBy(asc(labOrderMessages.createdAt))
     .limit(500);
-  return { items: rows.map((r) => ({ ...r, mine: role.isLab ? r.fromLab : role.isDentist ? !r.fromLab : false })) };
+  return { items: rows.map((r) => ({ ...r, mine: role.isLab ? r.fromLab : !r.fromLab })) };
 }
 
 export async function postMessage(db: Db, userId: string, orderId: string, body: string) {
-  const { order, role } = await loadOrderFor(db, userId, orderId);
-  if (!role.isDentist && !role.isLab) throw AppError.forbidden('Seuls le praticien et le laboratoire échangent sur ce bon.');
+  const { order, role } = await loadOrderAsParty(db, userId, orderId);
   const recipients = role.isLab ? [order.dentistId] : (await labMemberIds(db, order.labOrganizationId)).map((m) => m.id);
   return db.transaction(async (tx) => {
     const [msg] = await tx.insert(labOrderMessages).values({ orderId: order.id, authorId: userId, fromLab: role.isLab, body }).returning();
