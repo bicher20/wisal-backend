@@ -66,6 +66,21 @@ describe('appels d’API relevés dans le site et l’admin', () => {
     expect(raisons(code)).toEqual([attendu]);
   });
 
+  it('deux fichiers ont chacun leur fonction du même nom : leurs appels ne se mélangent pas', () => {
+    const autre = path.join(racine, 'src', 'autre.tsx');
+    writeFileSync(autre, "const post = (action: string) => clientFetch(`/api/jobs/1/${action}`, { body: {} });\nexport const g = () => post('archive');");
+    try {
+      const code = (route: string) => `function post(chemin: string) { return fetch(chemin, { method: 'POST' }); }\nexport const f = () => post('${route}');`;
+      const r = controler(code('/api/jobs/1/photos'));
+      expect(r.absents).toEqual([]);
+      expect(r.releves.some((x) => x.chemin === '/api/jobs/1/archive' && x.methodes?.join() === 'POST')).toBe(true);
+      // Une vraie erreur reste vue (l'appel, et le texte de l'adresse relevé à part)
+      expect([...new Set(raisons(code('/api/emplois')))]).toEqual(['/api/emplois chemin inconnu']);
+    } finally {
+      rmSync(autre);
+    }
+  });
+
   it('une route retirée est vue même si une route voisine au nom fixe existe', () => {
     const { '/api/jobs/{slug}': _retiree, ...reste } = contrat.paths;
     expect(raisons('const f = (slug: string) => serverGet(`/api/jobs/${slug}`)', { paths: reste })).toEqual(['/api/jobs/{} chemin inconnu']);

@@ -140,6 +140,20 @@ export function relever(racine) {
     const r = [...new Set(a.flatMap((x) => (b.length ? b : ['']).map((y) => x + y)))];
     return r.length > LIMITE ? [...new Set(a.map((x) => x + INCONNU))].slice(0, LIMITE) : r;
   };
+  /** `export` devant la fonction ou sa constante, ou nom repris dans `export { … }`. */
+  const exportee = (fn, nom) => {
+    const d = fn.name ? fn : fn.parent.parent.parent;
+    return (d.modifiers ?? []).some((m) => m.kind === ts.SyntaxKind.ExportKeyword) || fn.getSourceFile().statements.some((s) => ts.isExportDeclaration(s) && !s.moduleSpecifier && s.exportClause && ts.isNamedExports(s.exportClause) && s.exportClause.elements.some((e) => (e.propertyName ?? e.name).text === nom));
+  };
+  /** Fichier qui a sa propre fonction, ou constante, de ce nom : ses appels ne visent pas celle d'un autre fichier. */
+  const aLaSienne = (s, nom) => s.statements.some((st) => (ts.isFunctionDeclaration(st) && st.name?.text === nom) || (ts.isVariableStatement(st) && st.declarationList.declarations.some((d) => ts.isIdentifier(d.name) && d.name.text === nom)));
+  /** Appels qui visent vraiment cette fonction : deux fichiers peuvent en avoir chacun une du même nom (`post`). */
+  function appelants(fn, nom) {
+    const tous = appelsDe.get(nom) ?? [];
+    const ici = tous.filter((c) => c.getSourceFile() === fn.getSourceFile());
+    if (ici.length && !exportee(fn, nom)) return ici;
+    return tous.filter((c) => c.getSourceFile() === fn.getSourceFile() || !aLaSienne(c.getSourceFile(), nom));
+  }
   /** Expressions passées par les appelants pour un paramètre (ou un champ de son objet, attributs JSX compris). */
   function arguments_({ fn, i, champ }) {
     const nom = nomDe(fn);
@@ -148,7 +162,7 @@ export function relever(racine) {
       const p = objet && ts.isObjectLiteralExpression(objet) ? objet.properties.find((x) => x.name && ts.isIdentifier(x.name) && x.name.text === champ) : undefined;
       return p ? (ts.isPropertyAssignment(p) ? p.initializer : p.name) : undefined;
     };
-    const parAppel = (appelsDe.get(nom) ?? []).map((c) => (champ ? champDe(c.arguments[i]) : c.arguments[i]));
+    const parAppel = appelants(fn, nom).map((c) => (champ ? champDe(c.arguments[i]) : c.arguments[i]));
     const parBalise = champ && i === 0 ? (balises.get(nom) ?? []).map((attrs) => attrs.properties.find((a) => ts.isJsxAttribute(a) && a.name.text === champ)?.initializer).map((v) => (v && ts.isJsxExpression(v) ? v.expression : v)) : [];
     return [...parAppel, ...parBalise];
   }
