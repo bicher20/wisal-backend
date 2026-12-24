@@ -543,10 +543,23 @@ export async function contactNotice(db: Db, courseId: string): Promise<{ name: s
 const noticeRead = async (tx: DbOrTx, c: AcademyCourse, input: RegisterInput) => (input.contactNoticeVersion ? { contactNoticeAt: new Date(), contactNoticeVersion: await keepText(tx, 'academy_contact', await organizerName(tx, c), input.contactNoticeVersion) } : {});
 
 /**
+ * On ne s'inscrit pas à une formation que l'on gère. Pour un client, la base suffit : responsable de l'organisme. OpenFGA arrêté, il s'inscrit
+ * donc quand même (B8-6). Membre de l'équipe : droit contrôlé, 503 s'il est illisible. À appeler avant la transaction, jamais dedans.
+ */
+async function assertNotOwnCourse(db: Db, userId: string, c: Pick<AcademyCourse, 'organizationId'>): Promise<void> {
+  const [u] = await db.select({ kind: users.kind }).from(users).where(eq(users.id, userId));
+  const own = (await isOrganizer(db, userId, c)) || (u?.kind === 'staff' && (await canManageCourse(userId, c)));
+  if (own) throw AppError.badRequest('OWN_COURSE', 'Vous gérez cette formation : vous ne pouvez pas vous y inscrire.');
+}
+const isOrganizer = async (db: DbOrTx, userId: string, c: Pick<AcademyCourse, 'organizationId'>): Promise<boolean> => (await courseManagers(db, c)).some((m) => m.id === userId);
+
+/**
  * Inscription à une session. Formation payante avec paiement en ligne : la place est réservée (« en attente de paiement »)
  * jusqu'à l'expiration du paiement ; seul le rappel signé de la banque confirme l'inscription.
  */
 export async function registerToSession(db: Db, userId: string, sessionId: string, input: RegisterInput): Promise<RegistrationResult> {
+  const [aimed] = await db.select({ organizationId: academyCourses.organizationId }).from(academySessions).innerJoin(academyCourses, eq(academyCourses.id, academySessions.courseId)).where(eq(academySessions.id, sessionId));
+  if (aimed) await assertNotOwnCourse(db, userId, aimed);
   const result = await db.transaction(async (tx) => {
     const [s] = await tx.select().from(academySessions).where(eq(academySessions.id, sessionId)).for('update');
     if (!s) throw AppError.notFound('Session introuvable.');
@@ -555,7 +568,8 @@ export async function registerToSession(db: Db, userId: string, sessionId: strin
     const now = new Date();
     if (s.status !== 'scheduled' || s.startsAt <= now) throw AppError.conflict('SESSION_CLOSED', 'Les inscriptions à cette session sont fermées.');
     if (s.registrationDeadline && s.registrationDeadline <= now) throw AppError.conflict('DEADLINE_PASSED', 'La date limite d’inscription est dépassée.');
-    if (await canManageCourse(userId, c)) throw AppError.badRequest('OWN_COURSE', 'Vous gérez cette formation : vous ne pouvez pas vous y inscrire.');
+    // Relu en base : nommé responsable entre-temps
+    if (await isOrganizer(tx, userId, c)) throw AppError.badRequest('OWN_COURSE', 'Vous gérez cette formation : vous ne pouvez pas vous y inscrire.');
     const [existing] = await tx
       .select({ id: academyRegistrations.id })
       .from(academyRegistrations)
@@ -584,7 +598,7 @@ export async function registerToSession(db: Db, userId: string, sessionId: strin
 export async function enrollElearning(db: Db, userId: string, courseId: string, input: RegisterInput): Promise<RegistrationResult> {
   const c = await courseOr404(db, courseId);
   if (c.status !== 'published' || c.format !== 'elearning') throw AppError.notFound('Formation introuvable.');
-  if (await canManageCourse(userId, c)) throw AppError.badRequest('OWN_COURSE', 'Vous gérez cette formation : vous ne pouvez pas vous y inscrire.');
+  await assertNotOwnCourse(db, userId, c);
   const online = await onlinePaymentFor(db, c.elearningPrice);
   let res: { r: typeof academyRegistrations.$inferSelect; payment: RegistrationResult['payment'] };
   try {
