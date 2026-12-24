@@ -35,7 +35,11 @@ describe('scripts de retour arrière', () => {
   it('chacun refuse de s’exécuter si une migration plus récente est appliquée, et retire toutes ses lignes du journal', async () => {
     const files = (await readdir(DIR)).filter((f) => f.endsWith('.down.sql'));
     expect(files.length).toBeGreaterThanOrEqual(5);
+    // Une migration plus récente que toutes les autres : aucun script n'est dans son cas
+    const later = Math.max(...(await journal()).map((e) => e.when)) + 1;
+    await db.execute(sql`insert into drizzle.__drizzle_migrations (hash, created_at) values ('plus-recente', ${later})`);
     const before = await count();
+    try {
     for (const file of files) {
       const [from, to] = /^(\d{4})(?:-(\d{4}))?_/.exec(file)!.slice(1).map((n) => (n ? Number(n) : undefined));
       const text = await readFile(path.join(DIR, file), 'utf8');
@@ -50,6 +54,27 @@ describe('scripts de retour arrière', () => {
       }
     }
     expect(await count()).toBe(before);
+    } finally {
+      await db.execute(sql`delete from drizzle.__drizzle_migrations where hash = 'plus-recente'`);
+    }
+  });
+
+  it('0060, dernière appliquée : tout est retiré, sauf si une annonce attend une décision', async () => {
+    const body = (await script('0060_accords_invitations.down.sql')).replace(/^(BEGIN|COMMIT);$/gm, '');
+    const when = (await journal())[60]!.when;
+    const client = await pool.connect();
+    const reste = async () =>
+      (await client.query("select table_name || '.' || column_name as c from information_schema.columns where table_schema = 'public' and (table_name in ('partners', 'lead_consents', 'consent_texts', 'organization_invitations') or column_name in ('held_at', 'held_organization_id', 'revoked_at', 'prequalified_at', 'contact_notice_at', 'contact_notice_version', 'revision')) and table_name not in ('sessions', 'trusted_devices')")).rows.length;
+    try {
+      await client.query('BEGIN');
+      await client.query('DELETE FROM drizzle.__drizzle_migrations WHERE created_at > $1', [when]);
+      expect(await reste()).toBeGreaterThan(30);
+      await client.query(body);
+      expect(await reste()).toBe(0);
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
   });
 
   it('s’exécute quand sa migration est la dernière (0050, annulé ensuite)', async () => {

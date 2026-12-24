@@ -131,6 +131,8 @@ export const supplyPromoCodes = pgTable(
     startsAt: timestamp('starts_at', { withTimezone: true }),
     expiresAt: timestamp('expires_at', { withTimezone: true }),
     active: boolean('active').notNull().default(true),
+    /** Augmentée à chaque écriture de l'équipe : 409 si elle a changé depuis l'affichage. Les utilisations n'y touchent pas. */
+    revision: integer('revision').notNull().default(1),
     /** Donnée d'exemple (démo client) : badge « Exemple », supprimée par `seed:demo -- --supprimer` ou depuis l'admin. */
     isExample: boolean('is_example').notNull().default(false),
     createdAt: createdAt(),
@@ -146,6 +148,8 @@ export const supplyFlashSales = pgTable('supply_flash_sales', {
   startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
   endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),
   active: boolean('active').notNull().default(true),
+  /** Augmentée à chaque écriture de l'équipe : 409 si elle a changé depuis l'affichage. Les utilisations n'y touchent pas. */
+  revision: integer('revision').notNull().default(1),
   /** Donnée d'exemple (démo client) : badge « Exemple », supprimée par `seed:demo -- --supprimer` ou depuis l'admin. */
   isExample: boolean('is_example').notNull().default(false),
   createdAt: createdAt(),

@@ -1274,7 +1274,7 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   personne ni pour la structure, avis neutre aux deux (ni titre, ni nature), alerte à l'équipe. Révéler une vente à un employeur est irréversible, une attente non.
 - **Attribution par l'équipe** (R3). `POST /api/admin/content/listings/:id/attribution` `{ to: 'organization' | 'person' }`, journalisée (`listing.attributed`) ;
   l'annonce reste retirée, à son destinataire de la remettre en ligne. Avant la décision : 409 `LISTING_ON_HOLD` pour la corbeille (elle efface le dossier), le
-  statut et la structure. L'état est gardé dans `details.decisionEnAttente`, clé que les formulaires refusent. La route sert aussi aux cas `aDecider` de la reprise.
+  statut et la structure. L'état est gardé dans `listings.held_at` et `held_organization_id`. La route sert aussi aux cas `aDecider` de la reprise.
 - **Consentement d'une demande renvoyée** (R5). Le dernier choix compte. Case décochée : l'accord précédent est retiré, sa date reste dans l'historique, le
   demandeur et le commercial sont prévenus. Case cochée : l'accord s'ajoute pour un compte connecté ; un visiteur ouvre une nouvelle demande. S'il alterne la
   case, deux demandes au plus : ensuite la dernière est rejointe sans enregistrer l'accord, que le commercial confirme (S4).

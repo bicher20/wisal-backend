@@ -400,7 +400,7 @@ export async function decideAttribution(db: Db, id: string, to: 'organization' |
 export async function trashListing(db: Db, id: string, reason: string | undefined, actorId: string, ip?: string) {
   const before = await listingOr404(db, id);
   const after = await db.transaction(async (tx) => {
-    const [now] = await tx.select({ details: listings.details }).from(listings).where(eq(listings.id, id)).for('update');
+    const [now] = await tx.select({ heldAt: listings.heldAt, heldOrganizationId: listings.heldOrganizationId, ownerId: listings.ownerId }).from(listings).where(eq(listings.id, id)).for('update');
     // La corbeille efface le dossier après son délai : jamais avant la décision (R3)
     if (now) assertNotHeld(now);
     await putInTrash(tx, { targetType: 'listing', targetId: id, rubric: before.rubric, title: before.title, previousStatus: before.status, reason, snapshot: before, actorId });

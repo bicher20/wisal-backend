@@ -26,7 +26,7 @@ const ownPieces = sql`(
   ${documents.contextType} in ('career_cv', 'career_application')
   or (${documents.contextType} = 'lead' and exists (select 1 from leads l where l.id = ${documents.contextId} and l.requester_id = ${documents.uploadedById}))
   or (${documents.contextType} = 'project_request' and exists (select 1 from project_requests p join leads l on l.id = p.lead_id where p.id = ${documents.contextId} and l.requester_id = ${documents.uploadedById}))
-  or (${documents.contextType} = 'data_room' and exists (select 1 from listings o where o.id = ${documents.contextId} and o.owner_id = ${documents.uploadedById} and not (o.details ? 'decisionEnAttente')))
+  or (${documents.contextType} = 'data_room' and exists (select 1 from listings o where o.id = ${documents.contextId} and o.owner_id = ${documents.uploadedById} and o.held_at is null))
   or (${documents.contextType} = 'lab_order' and exists (select 1 from lab_orders b where b.id = ${documents.contextId} and b.dentist_id = ${documents.uploadedById} and b.status::text in (${sql.join(LAB_CLOSED.map((s) => sql`${s}`), sql`, `)})))
 )`;
 

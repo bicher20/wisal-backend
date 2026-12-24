@@ -87,7 +87,7 @@ describe('départ sans choix explicite', () => {
     await flushOutbox();
     expect(await c.dossier()).toEqual([403, 403, 403]);
     expect((await c.mod.get(`/api/transfer/listings/${c.id}/documents`)).status).toBe(200);
-    expect((await c.row(c.id)).status).toBe('archived');
+    expect(await c.row(c.id)).toMatchObject({ status: 'archived', heldAt: expect.any(Date), heldOrganizationId: c.orgId });
     expect(await db.select().from(documents)).toHaveLength(1);
 
     for (const ag of [c.karim, c.amal]) {
@@ -120,9 +120,8 @@ describe('départ sans choix explicite', () => {
     expect((await sales.post(`/api/admin/content/listings/${c.id}/attribution`, { to: 'organization' })).status).toBe(403);
     await c.trancher('organization').expect(200);
     await flushOutbox();
-    expect(await c.row(c.id)).toMatchObject({ ownerId: c.amalId, organizationId: c.orgId, status: 'archived' });
+    expect(await c.row(c.id)).toMatchObject({ ownerId: c.amalId, organizationId: c.orgId, status: 'archived', heldAt: null, heldOrganizationId: null });
     expect(await c.dossier()).toEqual([200, 403, 403]);
-    expect((await c.row(c.id)).details).toEqual(expect.not.objectContaining({ decisionEnAttente: expect.anything() }));
     const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'listing.attributed'));
     expect(log).toMatchObject({ targetId: c.id, meta: { to: 'organization', organizationId: c.orgId, memberId: c.karimId } });
     expect((await c.trancher('person')).body.code).toBe('NOTHING_TO_ATTRIBUTE');

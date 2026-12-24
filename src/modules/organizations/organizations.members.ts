@@ -3,7 +3,7 @@ import type { Db, DbOrTx } from '../../db/client.js';
 import { auditLogs, listings, memberships, organizationRecruiters, organizations, users } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
-import { holdListings, holdOf, withoutHold } from '../listings/listings.hold.js';
+import { holdListings, holdOf, NOT_HELD } from '../listings/listings.hold.js';
 import { enqueueTuples, orgRef, userRef } from '../authz/authz.service.js';
 import { notifText, notify, teamText } from '../notifications/notifications.service.js';
 import { recordTeamEvent } from '../team-notifications/team-notifications.service.js';
@@ -169,17 +169,17 @@ export async function attributeListing(db: Db, listingId: string, to: 'organizat
     if (!hold && l.organizationId) {
       const [member] = await tx.select({ id: memberships.userId }).from(memberships).where(and(eq(memberships.organizationId, l.organizationId), eq(memberships.userId, l.ownerId)));
       if (!member) {
-        hold = { organizationId: l.organizationId, memberId: l.ownerId, since: '' };
+        hold = { organizationId: l.organizationId, memberId: l.ownerId };
         // Mêmes effets que pour un départ d'aujourd'hui : l'attente ferme tout, la décision ne rouvre que pour son destinataire
-        await holdListings(tx, [l], hold.organizationId, hold.memberId);
+        await holdListings(tx, [l], l.organizationId, l.ownerId);
       }
     }
     if (!hold) throw AppError.conflict('NOTHING_TO_ATTRIBUTE', 'Cette annonce n’attend aucune décision.');
-    const heir = to === 'organization' ? await heirOf(tx, hold.organizationId, hold.memberId) : null;
+    const heir = to === 'organization' && hold.organizationId ? await heirOf(tx, hold.organizationId, hold.memberId) : null;
     if (to === 'organization' && !heir) throw AppError.conflict('NO_ACTIVE_MANAGER', 'Cette structure n’a aucun responsable actif : l’annonce ne peut pas lui être attribuée.');
     const ownerId = heir?.id ?? hold.memberId;
     const organizationId = heir ? hold.organizationId : null;
-    const [u] = await tx.update(listings).set({ ownerId, organizationId, details: withoutHold(l), ...KEEP_DATE }).where(eq(listings.id, l.id)).returning();
+    const [u] = await tx.update(listings).set({ ownerId, organizationId, ...NOT_HELD, ...KEEP_DATE }).where(eq(listings.id, l.id)).returning();
     await enqueueTuples(tx, {
       writes: [{ user: userRef(ownerId), relation: 'owner', object: `listing:${l.id}` }, ...(organizationId ? [{ user: orgRef(organizationId), relation: 'organization', object: `listing:${l.id}` }] : [])],
     });
