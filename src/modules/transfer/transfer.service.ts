@@ -94,7 +94,7 @@ export async function staffReview(db: Db, requestId: string, decision: 'prequali
     }
     await audit(tx, { actorId, action: `transfer.access_${status}`, targetType: 'access_request', targetId: req.id });
     // Jamais la ligne entière : elle contient l'adresse IP et le navigateur du repreneur (preuve de l'engagement)
-    return { id: req.id, status };
+    return { id: req.id, listingId: req.listingId, status };
   });
 }
 

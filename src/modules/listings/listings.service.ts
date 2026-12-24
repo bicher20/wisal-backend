@@ -466,9 +466,13 @@ function publicPriceSql(rubric: Rubric): SQL {
   return sql`${listings.price}`;
 }
 
-/** Détails d'une annonce pour le public : sans le salaire que le recruteur a masqué (montant et unité). */
+/**
+ * Détails d'une annonce pour le public : sans le salaire que le recruteur a masqué (montant et unité), ni le motif d'une cession
+ * (« santé », « retraite »), donné avec le dossier après l'accord du cédant (A20, C5).
+ */
 function publicDetails(l: Listing) {
   const details = l.details as Record<string, unknown>;
+  if (l.rubric === 'transfer') return Object.fromEntries(Object.entries(details).filter(([k]) => k !== 'reason'));
   if (l.rubric !== 'career' || details.salaryVisible !== false) return details;
   const { salaryMax: _max, salaryPeriod: _period, ...rest } = details;
   return rest;
