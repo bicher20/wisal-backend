@@ -15,7 +15,7 @@ import { EMAIL_FOOTER_DEFAULTS, footerFallback, withPublisher, type EmailFooterT
 import { frameText } from './design/text.js';
 import { masquerLiens } from './liens.js';
 import { redirectMail } from './redirect.js';
-import { audienceFor, CODE_VALIDITE_MIN, contenuGarde, isBulk, isCodeTag, journalSubject, normalizePriority, priorityFor, type EmailAudience, type EmailPriority } from './policy.js';
+import { audienceFor, contenuGarde, isBulk, isCodeTag, journalSubject, normalizePriority, priorityFor, validiteMin, type EmailAudience, type EmailPriority } from './policy.js';
 
 export { EMAIL_PRIORITIES, type EmailPriority } from './policy.js';
 
@@ -197,8 +197,9 @@ export async function deliverMail(input: Mail, attempt = { attempt: 1, maxAttemp
 
   const creeLe = ligne?.createdAt.getTime() ?? mail.creeLe;
   // Une demi-minute de marge : le code est créé juste avant la ligne du journal, et doit encore être lu
-  if (isCodeTag(mail.tag) && creeLe && Date.now() - creeLe > CODE_VALIDITE_MIN * 60_000 - 30_000) {
-    if (mail.deliveryId) await recordAttempt(mail.deliveryId, { ok: false, error: 'Code périmé avant l’envoi : non envoyé', final: true });
+  const validite = validiteMin(mail.tag);
+  if (validite && creeLe && Date.now() - creeLe > validite * 60_000 - 30_000) {
+    if (mail.deliveryId) await recordAttempt(mail.deliveryId, { ok: false, error: isCodeTag(mail.tag) ? 'Code périmé avant l’envoi : non envoyé' : 'Invitation expirée avant l’envoi : non envoyée', final: true });
     logger.warn({ tag: mail.tag, deliveryId: mail.deliveryId }, 'Code périmé : non envoyé');
     // Une invitation annonce aussi le compte : personne ne la redemandera, l'équipe doit le savoir
     if (mail.tag === 'staff_invite' || mail.tag === 'account_invite') {

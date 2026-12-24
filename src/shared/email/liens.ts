@@ -20,5 +20,8 @@ const masquer = (texte: string) =>
     return id ? `/accords#demande:${id}` : '/accords';
   });
 
+/** Objet : le lien n'y a pas sa place, le jeton disparaît sans pouvoir être rétabli (W2). */
+export const masquerObjet = (objet: string) => objet.replace(SIGNE, '/accords');
+
 type Contenu = { subject: string; html: string; text: string };
-export const masquerLiens = <C extends Contenu>(c: C): C => ({ ...c, html: masquer(c.html), text: masquer(c.text) });
+export const masquerLiens = <C extends Contenu>(c: C): C => ({ ...c, subject: masquerObjet(c.subject), html: masquer(c.html), text: masquer(c.text) });
