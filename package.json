@@ -18,6 +18,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node dist/src/db/migrate.js",
     "db:migrate:dev": "tsx src/db/migrate.ts",
+    "api:contrat": "tsx scripts/api-contrat.ts --write",
     "authz:test": "fga model test --tests authz/model.fga.yaml",
     "authz:bootstrap": "tsx scripts/authz-bootstrap.ts",
     "authz:transform": "fga model transform --file authz/model.fga > authz/model.json",
