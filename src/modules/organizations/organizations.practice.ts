@@ -7,6 +7,10 @@ import { noticeIdentity, reportIdentityChange } from './organizations.identity.j
 /** Date de modification d'un compte gardée : elle est la version lue par l'équipe, et ne change qu'avec un champ qu'elle voit (Y2). */
 export const KEEP_VERSION = { updatedAt: sql`${users.updatedAt}` };
 
+/** Verrou d'un compte dont on change l'identité ; « no key » : un avis écrit à cette personne pendant ce temps n'attend pas (Y1). */
+// rien-en-dur: mode de verrou PostgreSQL, jamais affiché
+export const LOCK_PERSON = 'no key update' as const;
+
 /** Ce que la vérification d'un praticien atteste. */
 export const practitionerIdentity = (u: { firstName: string; lastName: string; professionalNumber: string | null }, city: string | null) => ({ firstName: u.firstName, lastName: u.lastName, professionalNumber: u.professionalNumber, city });
 /** Ville d'exercice : celle du premier cabinet dont la personne est propriétaire. */
@@ -21,7 +25,7 @@ type Practitioner = typeof users.$inferSelect;
  * partout : personnes, puis structure, puis fiches. Verrou « no key » : un avis écrit à cette personne par une décision en cours sur une de
  * ses fiches n'attend pas, donc aucun interblocage (Y1).
  */
-export const lockPractitioners = (tx: DbOrTx, who: SQL): Promise<Practitioner[]> => tx.select().from(users).where(and(who, inArray(users.professionalVerification, ['approved', 'pending']))).orderBy(users.id).for('no key update');
+export const lockPractitioners = (tx: DbOrTx, who: SQL): Promise<Practitioner[]> => tx.select().from(users).where(and(who, inArray(users.professionalVerification, ['approved', 'pending']))).orderBy(users.id).for(LOCK_PERSON);
 
 export type Practice = { u: Practitioner; city: string | null };
 /** Leur ville d'exercice, à lire une fois la structure verrouillée. */

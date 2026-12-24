@@ -54,7 +54,7 @@ import { setRegistrationStatus } from '../academy/academy.service.js';
 import { myUnlocks } from '../career/career.service.js';
 import { cancelInvitationsBy } from '../organizations/organizations.invitations.js';
 import { noticeIdentity, reportIdentityChange, touchPending, verifiedIdentities } from '../organizations/organizations.identity.js';
-import { followPracticeCity, KEEP_VERSION, lockPractitioners, ownersOf, practiceCity, practiceCityOf, practicesOf, practitionerIdentity } from '../organizations/organizations.practice.js';
+import { followPracticeCity, KEEP_VERSION, LOCK_PERSON, lockPractitioners, ownersOf, practiceCity, practiceCityOf, practicesOf, practitionerIdentity } from '../organizations/organizations.practice.js';
 import { detachMember } from '../organizations/organizations.members.js';
 import { closeAllAccess } from '../transfer/transfer.access.js';
 import { getMyProject } from '../designbuild/designbuild.service.js';
@@ -63,7 +63,7 @@ import { eraseAccountData, eraseFiles } from './account.erasure.js';
 
 export async function updateProfile(db: Db, userId: string, data: { firstName?: string; lastName?: string; phone?: string }) {
   return db.transaction(async (tx) => {
-    const [before] = await tx.select().from(users).where(eq(users.id, userId)).for('no key update');
+    const [before] = await tx.select().from(users).where(eq(users.id, userId)).for(LOCK_PERSON);
     if (!before) throw AppError.unauthorized();
     // Rien de changé : ni écriture, ni nouvelle version (Y2)
     if ((['firstName', 'lastName', 'phone'] as const).every((k) => data[k] === undefined || data[k] === before[k])) return before;
@@ -209,7 +209,7 @@ export async function removeMember(db: Db, actorId: string, orgId: string, membe
 
 export async function requestProfessionalVerification(db: Db, userId: string, professionalNumber: string) {
   await db.transaction(async (tx) => {
-    const [u] = await tx.select().from(users).where(eq(users.id, userId)).for('no key update');
+    const [u] = await tx.select().from(users).where(eq(users.id, userId)).for(LOCK_PERSON);
     if (u?.accountType !== 'practitioner') throw AppError.forbidden('Réservé aux praticiens.');
     // Déjà vérifié : un autre numéro relance la vérification (H1), le même ne change rien
     const verified = u.professionalVerification === 'approved';
@@ -236,7 +236,7 @@ export async function listVerifications(db: Db, status: 'pending' | 'approved' |
 export const decideVerification = (db: Db, userId: string, decision: 'approve' | 'reject', actorId: string, reason?: string, updatedAt?: Date) => db.transaction((tx) => decideVerificationTx(tx, userId, decision, actorId, reason, updatedAt));
 
 async function decideVerificationTx(db: DbOrTx, userId: string, decision: 'approve' | 'reject', actorId: string, reason?: string, updatedAt?: Date) {
-  const [u] = await db.select().from(users).where(eq(users.id, userId)).for('no key update');
+  const [u] = await db.select().from(users).where(eq(users.id, userId)).for(LOCK_PERSON);
   if (!u || u.professionalVerification !== 'pending') throw AppError.conflict('NOT_PENDING', 'Aucune demande de vérification en attente.');
   if (updatedAt && updatedAt.getTime() !== u.updatedAt.getTime()) throw AppError.conflict('VERIFICATION_CHANGED', 'Ce compte a changé depuis l’affichage : relisez sa fiche avant de décider.');
   const approved = decision === 'approve';
