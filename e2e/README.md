@@ -26,9 +26,15 @@ autres scripts de ce dossier restent lancés à la main.
 | Immobilier | 2, 3 | formulaire en six étapes, photo, modération, espace, recherche, fiche, contact | position sur la carte, refus motivé, « À la une » payante |
 | Cession | 4 | demande avec confidentialité, pré-qualification, accord, pièce visible, accès fermé | création de la cession à l'écran (faite par l'API), contenu de la pièce, refus |
 | Fournitures | 5 | panier, commande à la livraison, confirmation par l'équipe, annulation, stock rendu | paiement réel par carte, expédition, remboursement |
-| Financement, Équipement, Emploi, Formation, Campus, Aménagement, Travaux, Laboratoire, Actualités | à écrire | — | tout |
+| Emploi | 6, candidat sur téléphone (390 px) | offre trouvée, candidature avec CV, CV lu par le recruteur, présélection vue par le candidat | création de l'offre à l'écran, CVthèque, crédits |
+| Financement | 7 | simulateur vers dossier, pièce envoyée, pièce visible par l'équipe | justesse des taux, réponse d'une banque |
+| Équipement | 7 | matériel au catalogue, devis demandé sans compte, demande au CRM | revente par un praticien, comparateur |
+| Laboratoire | 8 | fiche publique, bon avec pièce, réception, étape suivie, bon fermé aux autres praticiens | empreintes 3D, messages, livraison |
+| Actualités et équipe | 9 | connexion avec code de l'application, article publié puis corrigé, visible sans attendre | programmation à une date, images, codes de secours |
+| Formation, Campus, Aménagement, Travaux | à écrire | — | tout |
 
-Jamais prouvé ici, par choix : un vrai paiement, un vrai e-mail, l'antivirus, les cartes Google, l'affichage sur téléphone.
+Jamais prouvé ici, par choix : un vrai paiement, un vrai e-mail, l'antivirus, les cartes Google. Le téléphone
+n'est vérifié que dans le parcours 6 : largeur de 390 px simulée dans Chrome, rien ne dépasse de l'écran ; ni Safari, ni un vrai appareil.
 
 En échec : page de l'exécution GitHub, pièce jointe « parcours » (une capture par page ouverte, journaux de l'API, du worker, du site
 et de l'admin). Codes et jetons en sont retirés ; les données sont fictives.

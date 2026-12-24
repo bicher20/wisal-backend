@@ -6,18 +6,19 @@ import { CHROME, hydrated } from '../e2e-env.mjs';
 import { attendre } from './pile.mjs';
 
 const DELAI = 30_000;
+const LARGEUR_TELEPHONE = 390;
 
 export async function ouvrirNavigateur({ captures, noter }) {
   const chrome = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--lang=fr-FR'] });
   const ouverts = [];
   return {
     /** Page dans un contexte neuf : cookies à part. Le port ne sépare pas les cookies, site et admin partagent « localhost ». */
-    async page({ cookies = [] } = {}) {
+    async page({ cookies = [], telephone = false } = {}) {
       const contexte = await chrome.createBrowserContext();
       if (cookies.length) await contexte.setCookie(...cookies);
       const page = await contexte.newPage();
       page.setDefaultTimeout(DELAI);
-      await page.setViewport({ width: 1360, height: 900 });
+      await page.setViewport(telephone ? { width: LARGEUR_TELEPHONE, height: 844, isMobile: true, hasTouch: true } : { width: 1360, height: 900 });
       page.on('pageerror', (e) => noter(`[erreur de page] ${page.url()} ${e.message}`));
       page.on('console', (m) => m.type() === 'error' && noter(`[console] ${page.url()} ${m.text()}`));
       page.on('response', (r) => r.status() >= 400 && r.url().includes('/api/') && noter(`[${r.status()}] ${r.request().method()} ${r.url()}`));
@@ -96,7 +97,12 @@ export async function choisir(page, libelle, option) {
   await page.waitForFunction(() => !document.querySelector('[role="listbox"]'));
 }
 /** Attend que le HTML d'une page du site contienne un motif : son cache est vidé par le worker, juste après une écriture. */
-export const attendrePage = (url, motif) => attendre(`${motif} sur ${url}`, () => fetch(url, { signal: AbortSignal.timeout(20_000) }).then(async (r) => r.ok && (await r.text()).search(motif) >= 0));
+export const attendrePage = (url, motif) => attendre(`${motif} sur ${url}`, () => fetch(url, { signal: AbortSignal.timeout(20_000) }).then(async (r) => r.ok && (motif instanceof RegExp ? motif.test(await r.text()) : (await r.text()).includes(motif))));
+/** Sur téléphone, rien ne doit dépasser de l'écran : sinon la page glisse de côté et des boutons sortent. */
+export async function verifierLargeur(page) {
+  const largeur = await page.evaluate(() => document.documentElement.scrollWidth);
+  if (largeur > LARGEUR_TELEPHONE) throw new Error(`Page de ${largeur} px sur un écran de ${LARGEUR_TELEPHONE} px : ${page.url()}`);
+}
 
 /** Texte réellement affiché dans la page. */
 export const attendreTexte = (page, texte, delai = DELAI) =>

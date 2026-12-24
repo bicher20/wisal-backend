@@ -34,9 +34,16 @@ export async function creerEquipe(pile) {
   const etape = await api('/api/auth/login', { body: { email, password } });
   if (etape.step === 'email_otp') await api('/api/auth/login/verify', { body: { code: await otpFor(email, { after: repere }) } });
   const { secret } = await api('/api/auth/mfa/setup', { method: 'POST' });
-  await api('/api/auth/mfa/enable', { body: { code: totp(secret) } });
+  let fenetre = 0;
+  /** Code de l'application d'authentification. Un code ne sert qu'une fois : attend la fenêtre de 30 secondes suivante s'il le faut. */
+  const codeEquipe = async () => {
+    await attendre('nouveau code de l’application', () => Math.floor(Date.now() / 30_000) > fenetre);
+    fenetre = Math.floor(Date.now() / 30_000);
+    return totp(secret);
+  };
+  await api('/api/auth/mfa/enable', { body: { code: await codeEquipe() } });
   await attendre('droits de l’équipe appliqués par le worker', () => api('/api/admin/moderation/listings'));
-  return { api, email, password, secret };
+  return { api, email, password, codeEquipe };
 }
 
 const image = () => createRequire(path.join(BACKEND_DIR, 'package.json'))('sharp')({ create: { width: 1200, height: 800, channels: 3, background: '#E6EAEE' } }).jpeg().toBuffer();
@@ -90,6 +97,39 @@ export async function produit(equipe) {
   const { cities } = (await equipe.api('/api/supply/meta')).shipping;
   if (!cities.some((c) => c.city === 'Casablanca')) await equipe.api('/api/admin/supply/shipping-cities', { body: { city: 'Casablanca', feeCents: 3000 } });
   return { name, slug };
+}
+
+/** Offre d'emploi en ligne, et la session du recruteur. */
+export async function offre(equipe) {
+  const recruteur = await compte('recruteur', { firstName: 'Leila' });
+  const title = `Assistante dentaire ${unique()}`;
+  const { id, slug } = await recruteur.api('/api/career/my-jobs', { body: { transaction: 'cdi', category: 'dental_assistant', title, description: 'Accueil, aide au fauteuil et stérilisation dans un cabinet de deux fauteuils, à Maârif. Offre fictive, sans suite.', city: 'Casablanca', price: 5000, details: { experienceLevel: 'experienced', schedule: 'full_time', salaryMax: 7000 } } });
+  await recruteur.api(`/api/career/my-jobs/${id}/submit`, { method: 'POST' });
+  await equipe.api(`/api/admin/moderation/listings/${id}/decision`, { body: { decision: 'approve' } });
+  return { id, slug, title, recruteur };
+}
+
+/** Matériel neuf du catalogue Équipement, avec une photo. */
+export async function materiel(equipe) {
+  const { categories } = await equipe.api('/api/equip/meta');
+  const categoryId = categories.flatMap((c) => [c, ...c.children])[0].id;
+  const name = `Autoclave Exemple ${unique()}`;
+  const { id, slug } = await equipe.api('/api/admin/equip/products', { body: { categoryId, name, description: 'Autoclave de classe B, 18 litres. Produit fictif.', condition: 'new', priceMode: 'shown', basePrice: 34500 } });
+  await photo(equipe.api, `/api/admin/equip/products/${id}/photos`);
+  await equipe.api(`/api/admin/equip/products/${id}/status`, { body: { status: 'published' } });
+  return { slug, name };
+}
+
+/** Laboratoire vérifié par l'équipe, sa fiche publiée, et sa session. */
+export async function laboratoire(equipe) {
+  const name = `Laboratoire Exemple ${unique()}`;
+  const labo = await compte('labo', { accountType: 'lab', organizationName: name, firstName: 'Hamid' });
+  const orgId = await attendre('droits du laboratoire', async () => (await labo.api('/api/lab/my-labs')).items[0]?.id);
+  const fiche = { description: 'Laboratoire de prothèse dentaire fictif : gouttières, céramique et prothèse amovible.', workTypes: ['gouttiere_occlusale'], materials: ['zircone'], citiesServed: ['Casablanca'], turnaroundDays: 7, acceptsDigital: true, phone: '05 22 00 00 00', website: null, published: true };
+  await attendre('fiche du laboratoire enregistrée', () => labo.api(`/api/lab/my-labs/${orgId}/profile`, { method: 'PUT', body: fiche }).then(() => true));
+  await equipe.api(`/api/admin/organizations/${orgId}/decision`, { body: { decision: 'approve' } });
+  const { slug } = (await labo.api('/api/lab/labs?verified=true')).items.find((l) => l.name === name);
+  return { orgId, slug, name, labo };
 }
 
 /**

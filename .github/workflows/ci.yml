@@ -186,7 +186,7 @@ jobs:
     # branches main. Pas encore obligatoire : à rendre obligatoire après trois passages verts de suite.
     # Toujours une machine GitHub : Chrome y est installé, et rien ne touche au serveur partagé.
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 25
     permissions:
       contents: read
     services:

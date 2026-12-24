@@ -44,15 +44,18 @@ const echecs = [];
 let navigateur;
 try {
   await pile.demarrer();
-  const { annonceImmo, cession, creerEquipe, produit } = await import('./donnees.mjs');
+  const { creerEquipe, ...donnees } = await import('./donnees.mjs');
   if (donneesSeules) {
     for (const passage of [1, 2]) {
       await viderLimites();
       const equipe = await creerEquipe(pile);
-      const publics = { annonce: `immo/listings/${(await annonceImmo(equipe)).slug}`, cession: `transfer/listings/${(await cession(equipe)).slug}`, produit: `supply/products/${(await produit(equipe)).slug}` };
+      // Chaque donnée de départ doit être publique une fois créée
+      const publics = { annonceImmo: 'immo/listings', cession: 'transfer/listings', produit: 'supply/products', offre: 'career/jobs', materiel: 'equip/products', laboratoire: 'lab/labs' };
       for (const [quoi, chemin] of Object.entries(publics)) {
-        const r = await fetch(`${API}/api/${chemin}`);
-        if (!r.ok) throw new Error(`${quoi} : ${chemin} invisible (${r.status})`);
+        await viderLimites();
+        const { slug } = await donnees[quoi](equipe);
+        const r = await fetch(`${API}/api/${chemin}/${slug}`);
+        if (!r.ok) throw new Error(`${quoi} : ${chemin}/${slug} invisible (${r.status})`);
       }
       dire(`✔ données créées, passage ${passage}`);
     }
