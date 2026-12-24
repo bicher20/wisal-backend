@@ -125,6 +125,51 @@ jobs:
       - name: Build
         run: npm run build
 
+  contrat:
+    # Contrat d'API (docs/contrat-api.md) : rien de retiré pour un site ou un admin déjà en ligne, et chaque appel de leurs branches
+    # main a sa route. La mise à jour du fichier lui-même est vérifiée dans « Tests » (tests/api-contrat.test.ts).
+    runs-on: ${{ vars.RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","wisal"]') || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Aucune rupture par rapport à main
+        run: |
+          set -euo pipefail
+          # Sur main : le commit précédent. Ailleurs : la tête de main.
+          if [ "$GITHUB_REF" = refs/heads/main ]; then avant=HEAD^1; else git fetch --quiet --depth=1 origin main; avant=FETCH_HEAD; fi
+          if [ -z "$(git ls-tree --name-only "$avant" api.contrat.json)" ]; then
+            echo "::notice::Pas encore de contrat sur main : rien à comparer"
+            exit 0
+          fi
+          git show "$avant:api.contrat.json" > "$RUNNER_TEMP/contrat-avant.json"
+          npx tsx scripts/api-contrat.ts --ruptures "$RUNNER_TEMP/contrat-avant.json"
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: bicher20/wisal-front
+          ref: main
+          path: consommateurs/site
+          sparse-checkout: src
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: bicher20/wisal-admin
+          ref: main
+          path: consommateurs/admin
+          sparse-checkout: src
+          persist-credentials: false
+      - name: Appels du site
+        run: node scripts/contrat-consommateurs.mjs api.contrat.json consommateurs/site
+      - name: Appels de l'admin
+        if: success() || failure()
+        run: node scripts/contrat-consommateurs.mjs api.contrat.json consommateurs/admin
+
   # Le job « deploiement » (compose, Traefik, kit) vit désormais dans le dépôt wisal-deploy, dont la CI lit le contrat
   # env.schema.json de ce dépôt (tenu à jour et vérifié ici par tests/env-schema.test.ts, dans « Tests »).
 
@@ -135,6 +180,9 @@ jobs:
     # Runner auto-hébergé (wisal-deploy : scripts/installer-runner-github.sh) si la variable de dépôt RUNNER vaut « self-hosted » ;
     # sinon machines GitHub. Une PR venant d'un fork ne tourne jamais sur le serveur.
     runs-on: ${{ vars.RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","wisal"]') || 'ubuntu-latest' }}
+    env:
+      # Propre à chaque exécution : sur un serveur partagé, deux contrôles ne se remplacent pas l'image
+      IMAGE: wisal-image:${{ github.run_id }}-${{ github.run_attempt }}
     permissions:
       contents: read
       packages: write
@@ -154,12 +202,33 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+      # Même modèle pour le site, l'admin et l'API : construire et charger, contrôler, puis seulement publier.
+      - name: Construire et charger l'image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
-          push: ${{ github.ref == 'refs/heads/main' }}
+          load: true
+          build-args: |
+            WISAL_COMMIT=${{ github.sha }}
+          tags: ${{ env.IMAGE }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Version inscrite dans l'image, aucun reste de Git
+        run: bash scripts/verifier-image.sh "$IMAGE" "$GITHUB_SHA"
+      # Mêmes entrées, même constructeur : les couches contrôlées ci-dessus sont reprises du cache
+      - if: github.ref == 'refs/heads/main'
+        name: Publier l'image contrôlée
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          push: true
+          build-args: |
+            WISAL_COMMIT=${{ github.sha }}
           tags: |
             ghcr.io/bicher20/wisal-backend:${{ github.sha }}
             ${{ steps.main.outputs.dernier == 'oui' && 'ghcr.io/bicher20/wisal-backend:latest' || '' }}
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+      # Le serveur partagé ne garde pas les images de contrôle ; absente si la construction a échoué
+      - if: always()
+        name: Retirer l'image de contrôle
+        run: docker image rm "$IMAGE" || true

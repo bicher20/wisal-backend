@@ -1276,6 +1276,15 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Attribution** (R8). Les comptes candidats sont verrouillés en partage : une désactivation simultanée attend, puis libère la demande.
 - **Lien signé** (R9). Il reste valable 5 minutes après une suspension, une annulation ou un retrait d'accès : risque accepté, le lien est lié au compte qui l'a demandé.
 
+### Contrat d'API et image contrôlée (lot B6) — 24/12/2026
+
+- **Contrat d'API** (A06, point F). `api.contrat.json` (OpenAPI 3.1) est généré depuis les routes et les schémas Zod, sans dépendance ajoutée et sans
+  réécrire de route. La CI refuse un contrat périmé, une rupture non déclarée (`api.ruptures.json`) et un appel du site ou de l'admin sans
+  route. Réponses : schémas pour les parcours essentiels seulement, vérifiés sur les vraies réponses. → `contrat-api.md`
+- **Image de l'API** (A12-10). `/app/VERSION` contient le commit construit ; la CI construit, contrôle, puis seulement publie, comme pour le site et l'admin.
+- **`HOST`** : adresse d'écoute facultative de l'API ; vide, toutes les interfaces comme avant.
+- **`seed:media`** : ses articles portent la marque « exemple », donc retirés par « Supprimer les exemples ».
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.
