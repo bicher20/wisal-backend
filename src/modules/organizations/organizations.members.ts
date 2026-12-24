@@ -1,6 +1,6 @@
-import { and, asc, eq, inArray, isNotNull, ne, notExists, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, ne, notExists, sql } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
-import { auditLogs, contentTrash, listings, memberships, organizationRecruiters, organizations, users } from '../../db/schema.js';
+import { auditLogs, contentTrash, listings, memberships, organizationInvitations, organizationRecruiters, organizations, users } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
 import { holdListings, holdOf, NOT_HELD } from '../listings/listings.hold.js';
@@ -124,6 +124,7 @@ export async function detachMember(tx: DbOrTx, orgId: string, userId: string): P
   if (!member) throw AppError.notFound('Membre introuvable.');
   if (member.role === 'owner') throw AppError.badRequest('OWNER_REMOVAL', 'Le propriétaire ne peut pas être retiré : transférez d’abord la propriété.');
   await tx.delete(memberships).where(and(eq(memberships.organizationId, orgId), eq(memberships.userId, userId)));
+  await tx.update(organizationInvitations).set({ cancelledAt: new Date() }).where(and(eq(organizationInvitations.organizationId, orgId), eq(organizationInvitations.invitedById, userId), isNull(organizationInvitations.acceptedAt), isNull(organizationInvitations.cancelledAt)));
   const recruiter = await tx.delete(organizationRecruiters).where(and(eq(organizationRecruiters.organizationId, orgId), eq(organizationRecruiters.userId, userId))).returning({ id: organizationRecruiters.userId });
   await enqueueTuples(tx, { deletes: [{ user: userRef(userId), relation: member.role, object: orgRef(orgId) }, ...(recruiter.length ? [recruiterTuple(userId, orgId)] : [])] });
   const all = await listingsOf(tx, orgId, userId);

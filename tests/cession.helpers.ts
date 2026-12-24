@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm';
 import { db } from '../src/db/client.js';
 import { accessRequests, leads, leadStages, listings, memberships, users } from '../src/db/schema.js';
 import { enqueueTuples, orgRef, userRef } from '../src/modules/authz/authz.service.js';
-import { flushOutbox, registeredAgent, staffAgent } from './helpers.js';
+import { flushOutbox, joinOrg, registeredAgent, staffAgent } from './helpers.js';
 
 export type Ag = Awaited<ReturnType<typeof registeredAgent>>;
 export const D = 86_400_000;
@@ -20,7 +20,7 @@ export async function equipe(own = false) {
   const ownId = (await karim.get('/api/auth/me')).body.organizations[0].id as string;
   if (!own) await db.delete(memberships).where(eq(memberships.userId, karimId));
   const orgId = (await amal.get('/api/auth/me')).body.organizations[0].id as string;
-  await amal.post(`/api/account/organizations/${orgId}/members`, { email: 'karim@example.ma', role: 'admin' }).expect(201);
+  await joinOrg(orgId, 'karim@example.ma', 'admin');
   await flushOutbox();
   const row = async (id: string) => (await db.select().from(listings).where(eq(listings.id, id)))[0]!;
   return { amal, karim, amalId, karimId, orgId, ownId, row };

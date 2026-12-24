@@ -60,6 +60,7 @@ import { siteRouter } from './modules/site/site.routes.js';
 import { requireTermsForWrites } from './shared/middlewares/terms.js';
 import { searchRouter } from './modules/search/search.routes.js';
 import { adminPartnersRouter, consentsRouter } from './modules/consents/consents.routes.js';
+import { invitationsRouter } from './modules/organizations/invitations.routes.js';
 import { adminStatsRouter, statsPublicRouter } from './modules/stats/stats.routes.js';
 import { serverEventsMiddleware } from './modules/stats/stats.collect.js';
 
@@ -144,6 +145,7 @@ export function createApp() {
   api.use('/notifications', notificationsRouter);
   api.use('/admin/crm', crmRouter);
   api.use('/consents', consentsRouter);
+  api.use('/invitations', invitationsRouter);
   api.use('/admin/partners', adminPartnersRouter);
   api.use('/admin/settings', adminSettingsRouter);
   api.use('/admin/moderation', moderationRouter);

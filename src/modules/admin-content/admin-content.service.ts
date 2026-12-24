@@ -39,6 +39,7 @@ import { orgRef, PLATFORM, userRef, enqueueTuples } from '../authz/authz.service
 import { revalidateListings } from '../listings/listings.revalidate.js';
 import { assertNotHeld } from '../listings/listings.hold.js';
 import { assertPriceUnit, createListing, LISTING_TTL_DAYS, slugAfterEdit } from '../listings/listings.service.js';
+import { purgeEndedInvitations } from '../organizations/organizations.invitations.js';
 import { attributeListing, recordChosenOrganization } from '../organizations/organizations.members.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { uniqueSlug } from '../../shared/utils/slug.js';
@@ -169,6 +170,7 @@ export async function purgeExpiredTrash(db: Db, now = new Date()) {
   }
   // Comptes supprimés : fichiers non effacés et bons de laboratoire terminés depuis (A11-4) ; échecs et reprise au journal technique
   await resumeErasures(db);
+  await purgeEndedInvitations(db);
   return { purged, kept };
 }
 

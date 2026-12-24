@@ -4,7 +4,7 @@ import { db } from '../src/db/client.js';
 import { creditTransactions, jobApplications, users } from '../src/db/schema.js';
 import { runApplicationReminders } from '../src/modules/career/career.service.js';
 import { devOutbox } from '../src/shared/email/mailer.js';
-import { agent, flushOutbox, registeredAgent, resetDb, staffAgent } from './helpers.js';
+import { agent, flushOutbox, joinOrg, registeredAgent, resetDb, staffAgent } from './helpers.js';
 
 beforeEach(resetDb);
 
@@ -136,7 +136,7 @@ describe('Career : offres et candidatures', () => {
     const rh = await registeredAgent({ email: 'rh@example.ma', accountType: 'candidate', organizationName: undefined });
     const orgId = (await dr.get('/api/auth/me')).body.organizations[0].id as string;
     expect((await dr.post(`/api/career/organizations/${orgId}/recruiters`, { userId: await userId('rh@example.ma') })).body.code).toBe('NOT_MEMBER');
-    await dr.post(`/api/account/organizations/${orgId}/members`, { email: 'rh@example.ma', role: 'member' }).expect(201);
+    await joinOrg(orgId, 'rh@example.ma', 'member');
     expect((await rh.get(`/api/career/received/${applied.body.id}`)).status).toBe(403);
     await dr.post(`/api/career/organizations/${orgId}/recruiters`, { userId: await userId('rh@example.ma') }).expect(201);
     await flushOutbox();

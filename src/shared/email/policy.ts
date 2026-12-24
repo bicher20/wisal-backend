@@ -24,8 +24,8 @@ export function normalizePriority(p: string | undefined | null): EmailPriority |
   return (EMAIL_PRIORITIES as readonly string[]).includes(p) ? (p as EmailPriority) : undefined;
 }
 
-/** Codes à usage unique : jamais stockés pour un renvoi, jamais reportés (un code périmé ne sert à rien). */
-const CODE_TAGS = new Set(['verify_email', 'reset_password', 'login_otp', 'login_code', 'staff_invite', 'account_invite']);
+/** Codes et liens à usage unique : jamais stockés pour un renvoi, jamais reportés (un code périmé ne sert à rien). */
+const CODE_TAGS = new Set(['verify_email', 'reset_password', 'login_otp', 'login_code', 'staff_invite', 'account_invite', 'organization_invite']);
 const CRITICAL_PREFIXES = ['supply_order_', 'lab_order_', 'payment_', 'receipt_', 'invoice_'];
 const CRITICAL_TAGS = new Set([...CODE_TAGS, 'academy_registration', 'academy_promoted', 'test_envoi']);
 const ENGAGEMENT_TAGS = new Set(['daily_digest', 'search_alert', 'career_application_reminder']);

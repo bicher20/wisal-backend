@@ -14,6 +14,7 @@ export const API_DEFS: ContentDef[] = [
   // Confirmations renvoyées au site
   a('api.compte.code_envoye', 'Mot de passe oublié / code : confirmation (même réponse pour toute adresse)', 'Si l’adresse est valide, un code vient d’être envoyé par email.', { path: '/mot-de-passe-oublie' }),
   a('api.compte.mot_de_passe_modifie', 'Mot de passe modifié : confirmation', 'Mot de passe modifié. Vous pouvez vous connecter.', { path: '/mot-de-passe-oublie' }),
+  a('api.compte.invitation_envoyee', 'Structures : réponse après une invitation (ne jamais dire si l’adresse a un compte)', 'Invitation envoyée. La personne a 7 jours pour l’accepter.', { path: '/espace/profil' }),
   a('api.compte.verification_pro_envoyee', 'Vérification professionnelle demandée : confirmation', 'Demande envoyée : l’équipe Wisal vérifie votre inscription.', { path: '/espace/profil' }),
   a('api.immo.signalement_recu', 'Signalement d’une annonce : remerciement', 'Merci, l’équipe Wisal va vérifier cette annonce.', { path: '/immo' }),
   a('api.newsletter.verifier', 'Lettre d’information : inscription à confirmer', 'Vérifiez votre boîte email pour confirmer votre inscription.', { path: '/media' }),

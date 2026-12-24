@@ -6,9 +6,9 @@ import { db, pool } from '../src/db/client.js';
 import { devOutbox } from '../src/shared/email/mailer.js';
 import { processOutboxBatch } from '../src/modules/outbox/outbox.processor.js';
 import { eq } from 'drizzle-orm';
-import { leads, partners, proProfiles, projectForwards, projectRequests, rubric, taxonomyTerms, users } from '../src/db/schema.js';
+import { leads, memberships, partners, proProfiles, projectForwards, projectRequests, rubric, taxonomyTerms, users } from '../src/db/schema.js';
 import { consentText, grantConsents, keepText, partnerOf } from '../src/modules/consents/consents.service.js';
-import { enqueueTuples, PLATFORM, userRef } from '../src/modules/authz/authz.service.js';
+import { enqueueTuples, orgRef, PLATFORM, userRef } from '../src/modules/authz/authz.service.js';
 import { hotp, base32Decode, currentCounter } from '../src/shared/utils/totp.js';
 
 export const app = createApp();
@@ -163,4 +163,11 @@ export async function acceptPros(requestId: string) {
     .innerJoin(proProfiles, eq(proProfiles.id, projectForwards.profileId))
     .where(eq(projectForwards.requestId, requestId));
   for (const r of rows) await grantConsents(db, r.lead, { partners: [await partnerOf(db, r.organizationId)], version: await keepText(db, 'partner_share', (await consentText(db, 'partner_share')).version) }, { origin: 'form', userId: null });
+}
+
+/** Compte existant ajouté à une structure, comme après une invitation acceptée. */
+export async function joinOrg(organizationId: string, email: string, role: 'admin' | 'member') {
+  const [u] = await db.select({ id: users.id }).from(users).where(eq(users.email, email));
+  await db.insert(memberships).values({ userId: u!.id, organizationId, role });
+  await enqueueTuples(db, { writes: [{ user: userRef(u!.id), relation: role, object: orgRef(organizationId) }] });
 }

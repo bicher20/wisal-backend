@@ -25,6 +25,7 @@ import {
   memberships,
   messages,
   notifications,
+  organizationInvitations,
   organizations,
   projectRequests,
   proProfiles,
@@ -46,6 +47,7 @@ import { publicLeadData } from '../leads/leads.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { setRegistrationStatus } from '../academy/academy.service.js';
 import { myUnlocks } from '../career/career.service.js';
+import { cancelInvitationsBy } from '../organizations/organizations.invitations.js';
 import { detachMember } from '../organizations/organizations.members.js';
 import { closeAllAccess } from '../transfer/transfer.access.js';
 import { getMyProject } from '../designbuild/designbuild.service.js';
@@ -141,21 +143,6 @@ export async function listMembers(db: Db, userId: string, orgId: string) {
     .from(memberships)
     .innerJoin(users, eq(users.id, memberships.userId))
     .where(eq(memberships.organizationId, orgId));
-}
-
-/** Ajoute un membre existant (par email). Seul le propriétaire nomme des administrateurs. */
-export async function addMember(db: Db, actorId: string, orgId: string, email: string, role: 'admin' | 'member') {
-  const actor = await assertOrgAdmin(db, actorId, orgId);
-  if (role === 'admin' && actor.role !== 'owner') throw AppError.forbidden('Seul le propriétaire nomme des administrateurs.');
-  const [target] = await db.select().from(users).where(sql`lower(${users.email}) = ${email.toLowerCase()}`);
-  if (!target || target.status !== 'active') throw AppError.badRequest('USER_NOT_FOUND', 'Aucun compte actif avec cette adresse : la personne doit d’abord créer son compte Wisal.');
-  if (await membership(db, target.id, orgId)) throw AppError.conflict('ALREADY_MEMBER', 'Cette personne fait déjà partie de la structure.');
-  await db.transaction(async (tx) => {
-    await tx.insert(memberships).values({ userId: target.id, organizationId: orgId, role });
-    await enqueueTuples(tx, { writes: [{ user: userRef(target.id), relation: role, object: orgRef(orgId) }] });
-    await notify(tx, { userId: target.id, type: 'organization.member_added', ...(await notifText(tx, 'structure_membre_ajoute')), link: '/espace/profil' });
-    await audit(tx, { actorId, action: 'organization.member_added', targetType: 'organization', targetId: orgId, meta: { memberId: target.id, role } });
-  });
 }
 
 export async function removeMember(db: Db, actorId: string, orgId: string, memberId: string) {
@@ -314,6 +301,14 @@ export async function exportData(db: Db, userId: string) {
     conversations: await exportConversations(db, userId),
     supplyOrders: await exportOrders(db, userId),
     supplyQuotes: await myQuotes(db, userId, null),
+    // Invitations reçues : seulement si l'adresse est confirmée
+    invitations: u.emailVerifiedAt
+      ? await db
+          .select({ organization: organizations.name, role: organizationInvitations.role, sentAt: organizationInvitations.lastSentAt, expiresAt: organizationInvitations.expiresAt, acceptedAt: organizationInvitations.acceptedAt, cancelledAt: organizationInvitations.cancelledAt })
+          .from(organizationInvitations)
+          .innerJoin(organizations, eq(organizations.id, organizationInvitations.organizationId))
+          .where(eq(organizationInvitations.email, u.email.toLowerCase()))
+      : [],
   };
 }
 
@@ -402,6 +397,9 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
     }
     // Structures dont il était le seul membre : plus personne pour répondre, leurs fiches quittent les annuaires (A04-4)
     const orgIds = owned.map((o) => o.orgId);
+    for (const orgId of orgIds) await cancelInvitationsBy(tx, orgId);
+    // Invitations reçues à son adresse confirmée
+    if (u.emailVerifiedAt) await tx.delete(organizationInvitations).where(eq(organizationInvitations.email, u.email.toLowerCase()));
     const labs = orgIds.length ? await tx.update(labProfiles).set({ published: false }).where(and(inArray(labProfiles.organizationId, orgIds), eq(labProfiles.published, true))).returning({ id: labProfiles.organizationId }) : [];
     const pros = orgIds.length ? await tx.update(proProfiles).set({ status: 'suspended', rejectionReason: 'Compte supprimé : fiche retirée de l’annuaire.' }).where(and(inArray(proProfiles.organizationId, orgIds), inArray(proProfiles.status, ['published', 'pending']))).returning({ id: proProfiles.id }) : [];
     const live = await tx.select({ rubric: listings.rubric, slug: listings.slug }).from(listings).where(and(eq(listings.ownerId, userId), eq(listings.status, 'published')));

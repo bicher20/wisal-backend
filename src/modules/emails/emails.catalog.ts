@@ -167,6 +167,22 @@ const DEFS: EmailDef[] = [
   },
 
   {
+    key: 'organization_invite',
+    group: 'account',
+    label: 'Invitation dans une structure (cabinet, laboratoire, agence…)',
+    when: 'Un responsable, ou l’équipe Wisal, invite une personne dans sa structure. Le même e-mail part que l’adresse ait un compte ou non : ne jamais écrire le contraire.',
+    audience: 'user',
+    vars: [v('organization', 'Nom de la structure', 'Cabinet Dentaire Amal'), v('days', 'Durée de l’invitation, en jours', '7'), v('link', 'Lien personnel de l’invitation (fixé par le code)', 'https://wisal.ma/invitation')],
+    subject: 'Vous êtes invité(e) à rejoindre une structure sur Wisal',
+    body: `<p>Bonjour,</p>
+<p>Vous êtes invité(e) à rejoindre <strong>{{organization}}</strong> sur Wisal, la plateforme des dentistes au Maroc.</p>
+<p>Ouvrez l’invitation, puis connectez-vous ou créez votre compte avec cette même adresse e-mail. Elle est valable {{days}} jours et ne sert qu’une fois.</p>
+<p>{{bouton}}</p>
+<p>Vous ne connaissez pas cette structure ? Ignorez cet e-mail : rien ne change sans votre accord.</p>`,
+    button: { label: 'Voir l’invitation', url: '{{link}}' },
+  },
+
+  {
     key: 'account_email_changed',
     group: 'account',
     label: 'Adresse e-mail changée par l’équipe (à l’ancienne adresse)',

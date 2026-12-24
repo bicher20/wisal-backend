@@ -5,7 +5,7 @@ import { db, type DbOrTx } from '../src/db/client.js';
 import { listings, memberships, organizationRecruiters, users } from '../src/db/schema.js';
 import { check, enqueueTuples, orgRef, userRef } from '../src/modules/authz/authz.service.js';
 import { detachMember, repairDepartedMembers } from '../src/modules/organizations/organizations.members.js';
-import { flushOutbox, registeredAgent, resetDb, staffAgent } from './helpers.js';
+import { flushOutbox, joinOrg, registeredAgent, resetDb, staffAgent } from './helpers.js';
 import { during } from './simultane.js';
 
 /** Départ d'un membre d'une structure : plus aucun droit, la structure garde tout (A03-2, A15-2). */
@@ -27,7 +27,7 @@ async function cabinet() {
   const karimId = await userId('karim@example.ma');
   await db.delete(memberships).where(eq(memberships.userId, karimId));
   const orgId = (await amal.get('/api/auth/me')).body.organizations[0].id as string;
-  await amal.post(`/api/account/organizations/${orgId}/members`, { email: 'karim@example.ma', role: 'admin' }).expect(201);
+  await joinOrg(orgId, 'karim@example.ma', 'admin');
   await amal.post(`/api/career/organizations/${orgId}/recruiters`, { userId: karimId }).expect(201);
   const offer = await karim.post('/api/career/my-jobs', { ...job, organizationId: orgId });
   expect(offer.status, JSON.stringify(offer.body)).toBe(201);
@@ -121,7 +121,7 @@ async function deputy(own: boolean) {
   const ownId = (await karim.get('/api/auth/me')).body.organizations[0].id as string;
   if (!own) await db.delete(memberships).where(eq(memberships.userId, karimId));
   const orgId = (await amal.get('/api/auth/me')).body.organizations[0].id as string;
-  await amal.post(`/api/account/organizations/${orgId}/members`, { email: 'karim@example.ma', role: 'admin' }).expect(201);
+  await joinOrg(orgId, 'karim@example.ma', 'admin');
   await flushOutbox();
   const create = async (body: object, path = '/api/immo/my-listings') => {
     const r = await karim.post(path, body);

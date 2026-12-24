@@ -7,7 +7,7 @@ import { accessRequests, documents, labOrders, labProfiles, leadEvents, leads, l
 import { check, enqueueTuples, userRef } from '../src/modules/authz/authz.service.js';
 import { forwardProject } from '../src/modules/designbuild/designbuild.service.js';
 import { setSetting } from '../src/modules/settings/settings.service.js';
-import { acceptPros, agent, flushOutbox, registeredAgent, resetDb, staffAgent } from './helpers.js';
+import { acceptPros, agent, flushOutbox, joinOrg, registeredAgent, resetDb, staffAgent } from './helpers.js';
 import { during } from './simultane.js';
 
 /** Aménagement, travaux, laboratoires et suppression de compte (lot B5, étape 2). */
@@ -200,7 +200,7 @@ describe('compte supprimé et structures', () => {
     const l = await lab();
     const karim = await registeredAgent({ email: 'karim@example.ma', accountType: 'candidate', organizationName: undefined });
     const karimId = await userId('karim@example.ma');
-    await l.post(`/api/account/organizations/${l.orgId}/members`, { email: 'karim@example.ma', role: 'admin' }).expect(201);
+    await joinOrg(l.orgId, 'karim@example.ma', 'admin');
     const row = (over: object) => ({ rubric: 'immo' as const, transaction: 'rent', category: 'medical_floor', status: 'published' as const, title: 'Annonce', description: 'd', city: 'Fès', ownerId: karimId, publishedAt: new Date(), expiresAt: new Date(Date.now() + 86_400_000), slug: '', ...over });
     const [ofLab, own] = await db.insert(listings).values([row({ slug: 'structure', organizationId: l.orgId, addressPrivate: '1 rue A' }), row({ slug: 'perso', addressPrivate: '2 rue B' })]).returning();
     await remove(karim).expect(204);

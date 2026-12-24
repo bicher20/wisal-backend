@@ -50,6 +50,8 @@ export const NOTIFICATION_DEFS: ContentDef[] = [
   text('notif.equipe.lead_relance.texte', G, 'Équipe : relance d’un lead perdu arrivée à échéance — texte', '{rubrique} — lead perdu ({motif}) revenu dans le pipeline', { max: 500, multiline: true, vars: ['motif', 'rubrique'] }),
   text('notif.equipe.resume_quotidien.titre', G, 'Équipe : résumé quotidien — titre', 'Résumé du {date}', { max: 200, vars: ['date'] }),
   text('notif.equipe.resume_quotidien.texte', G, 'Équipe : résumé quotidien — texte', '{total} nouveau(x) lead(s), {ouverts} ouvert(s), {retard} en retard', { max: 500, multiline: true, vars: ['ouverts', 'retard', 'total'] }),
+  text('notif.structure_invitation_acceptee.titre', G, 'Structures : invitation acceptée (à la personne qui a invité) — titre', 'Invitation acceptée', { max: 200 }),
+  text('notif.structure_invitation_acceptee.texte', G, 'Structures : invitation acceptée (à la personne qui a invité) — texte', '{nom} a rejoint votre structure.', { max: 500, multiline: true, vars: ['nom'] }),
   text('notif.structure_membre_ajoute.titre', G, 'Compte : ajouté à une structure — titre', 'Vous avez été ajouté à une structure', { max: 200 }),
   text('notif.compte_verifie.titre', G, 'Compte : compte praticien vérifié — titre', 'Votre compte praticien est vérifié', { max: 200 }),
   text('notif.compte_verifie.texte', G, 'Compte : compte praticien vérifié — texte', 'Le badge « Vérifié » apparaît désormais sur votre profil.', { max: 500, multiline: true }),
