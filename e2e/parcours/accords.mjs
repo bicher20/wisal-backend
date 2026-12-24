@@ -11,23 +11,23 @@ import path from 'node:path';
 export const FONCTIONS = {
   // ---- Site des accords
   partenaires: {
-    exige: false,
+    exige: true,
     route: '/api/consents/partners',
     site: /consents\/partners|\bpartnerConsents\b/,
   },
   professionnels: {
-    exige: false,
+    exige: true,
     route: '/api/consents/professionals',
     site: /consents\/professionals|\bprofessionalConsents\b/,
   },
   invitations: {
-    exige: false,
+    exige: true,
     route: '/api/invitations/accept',
     site: /api\/invitations\/accept/,
   },
   // ---- Admin des accords : choisir à quel partenaire transmettre, et la liste des partenaires
   transmission: {
-    exige: false,
+    exige: true,
     route: '/api/admin/partners',
     admin: /\/api\/admin\/partners/,
   },
