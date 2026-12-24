@@ -222,6 +222,30 @@ describe('professionnel choisi après la demande (Aménagement, Travaux)', () =>
   });
 });
 
+it('demander un accord à un client sans adresse utilisable : refus clair, aucune trace', async () => {
+  const s = await scene();
+  const v = await agent();
+  await v.post('/api/leads', { rubric: 'transfer', type: 'cession_cabinet', city: 'Rabat', message: 'Je cède.', ...invite }).expect(201);
+  // Adresse effacée avec le compte
+  const [lead] = await db.update(leads).set({ guestEmail: 'supprime-1@wisal.invalid' }).returning();
+  const demander = () => s.sales.post(`/api/admin/crm/leads/${lead!.id}/consent-requests`, { partnerId: s.atlas });
+  for (let i = 0; i < 2; i++) {
+    const r = await demander();
+    expect([r.status, r.body.code]).toEqual([409, 'NO_CLIENT_EMAIL']);
+  }
+  expect(await db.select().from(leadEvents).where(sql`${leadEvents.meta}->>'kind' = 'consent_requested'`)).toEqual([]);
+});
+
+it('lier un partenaire à une structure : un commercial la cherche par nom ou ville, sans rien lire d’autre', async () => {
+  const s = await scene();
+  await registeredAgent({ organizationName: 'Cabinet Agdal', city: 'Rabat' });
+  const chercher = (ag: Ag, q: string) => ag.get(`/api/admin/partners/organizations?q=${encodeURIComponent(q)}`);
+  for (const q of ['agdal', 'Rabat']) expect((await chercher(s.sales as Ag, q).expect(200)).body.items).toEqual([{ id: expect.any(String), name: 'Cabinet Agdal', city: 'Rabat' }]);
+  expect((await chercher(s.sales as Ag, 'a')).status).toBe(400);
+  const redac = await staffAgent('r@wisal.ma', 'editor');
+  expect((await chercher(redac as Ag, 'agdal')).status).toBe(403);
+});
+
 it('partenaires : nom unique, réservé aux commerciaux ; compte supprimé : accords retirés, export complet avant', async () => {
   const s = await scene();
   expect((await s.sales.post('/api/admin/partners', { name: 'banque atlas', rubrics: [] })).body.code).toBe('PARTNER_EXISTS');

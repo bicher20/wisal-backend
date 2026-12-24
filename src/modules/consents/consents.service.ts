@@ -4,6 +4,7 @@ import { env } from '../../config/env.js';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { consentTexts, leadConsents, leadEvents, leads, memberships, organizations, partners, proProfiles, projectForwards, projectRequests, users, type Lead, type LeadConsent, type Partner } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
+import { isDeletedEmail } from '../../shared/example-data.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { cleanName } from './consents.schema.js';
 import { hashToken, safeEqual } from '../../shared/utils/crypto.js';
@@ -276,11 +277,20 @@ export async function pendingRequests(db: DbOrTx, leadId: string): Promise<{ par
 
 type Mail = Parameters<typeof sendMail>[0];
 
+/** Client à qui écrire : son compte, sinon l'adresse saisie. Vide si elle a été effacée avec un compte supprimé. */
+async function clientOf(tx: DbOrTx, lead: Lead): Promise<{ email: string; firstName: string; account: boolean } | null> {
+  const [u] = lead.requesterId ? await tx.select({ email: users.email, firstName: users.firstName }).from(users).where(eq(users.id, lead.requesterId)) : [];
+  const email = u?.email ?? lead.guestEmail;
+  return email && !isDeletedEmail(email) ? { email, firstName: u?.firstName ?? lead.guestName ?? '', account: Boolean(u) } : null;
+}
+
 /**
  * Demande l'accord du client pour des partenaires (transaction de l'appelant, demande verrouillée). Une fois par jour et par
  * partenaire. Renvoie l'e-mail à envoyer après validation, ou `null` si rien n'est à demander.
  */
 export async function requestConsents(tx: DbOrTx, lead: Lead, wanted: Partner[], actorId: string): Promise<Mail | null> {
+  const client = await clientOf(tx, lead);
+  if (!client) return null;
   const known = await activeConsents(tx, lead.id);
   const recent = await tx
     .select({ meta: leadEvents.meta })
@@ -291,13 +301,10 @@ export async function requestConsents(tx: DbOrTx, lead: Lead, wanted: Partner[],
   if (!todo.length) return null;
   await tx.insert(leadEvents).values(todo.map((p) => ({ leadId: lead.id, type: 'note' as const, actorId, meta: { kind: 'consent_requested', partnerId: p.id, partnerName: p.name } })));
   const names = todo.map((p) => p.name).join(', ');
-  const [u] = lead.requesterId ? await tx.select({ email: users.email, firstName: users.firstName }).from(users).where(eq(users.id, lead.requesterId)) : [];
   const path = lead.subjectType === 'project_request' && lead.subjectId ? `/espace/projets/${lead.subjectId}` : '/espace/demandes';
   if (lead.requesterId) await notify(tx, { userId: lead.requesterId, type: 'lead.consent_requested', ...(await notifText(tx, 'accord_demande', { partenaires: names, reference: lead.reference })), link: path });
-  const to = u?.email ?? lead.guestEmail;
-  if (!to) return null;
-  const link = u ? `${env.WEB_URL}${path}` : consentLink(lead)!;
-  return { to, ...(await renderMail(tx, 'consent_request', { name: u?.firstName ?? lead.guestName ?? '', partners: names, reference: lead.reference, link })), tag: 'consent_request' };
+  const link = client.account ? `${env.WEB_URL}${path}` : consentLink(lead)!;
+  return { to: client.email, ...(await renderMail(tx, 'consent_request', { name: client.firstName, partners: names, reference: lead.reference, link })), tag: 'consent_request' };
 }
 
 export async function requestConsent(db: Db, leadId: string, partnerId: string, actorId: string): Promise<void> {
@@ -306,6 +313,7 @@ export async function requestConsent(db: Db, leadId: string, partnerId: string, 
     if (lead.closedAt) throw AppError.conflict('LEAD_CLOSED', 'Cette demande est clôturée.');
     const [p] = await tx.select().from(partners).where(and(eq(partners.id, partnerId), eq(partners.active, true)));
     if (!p) throw unavailable();
+    if (!(await clientOf(tx, lead))) throw AppError.conflict('NO_CLIENT_EMAIL', 'Ce client n’a plus d’adresse e-mail : son accord ne peut pas lui être demandé.');
     const m = await requestConsents(tx, lead, [{ ...p, name: await shownName(tx, p) }], actorId);
     if (!m) throw AppError.conflict('ALREADY_REQUESTED', 'Accord déjà donné, ou déjà demandé aujourd’hui.');
     return m;

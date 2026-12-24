@@ -21519,6 +21519,40 @@
     }
    }
   },
+  "/api/admin/partners/organizations": {
+   "get": {
+    "operationId": "get_api_admin_partners_organizations",
+    "tags": [
+     "admin/partners"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "equipe",
+    "x-wisal-droits": [
+     "can_manage_leads"
+    ],
+    "parameters": [
+     {
+      "name": "q",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "minLength": 2,
+       "maxLength": 100
+      }
+     }
+    ],
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
   "/api/admin/partners/{id}": {
    "patch": {
     "operationId": "patch_api_admin_partners_id",

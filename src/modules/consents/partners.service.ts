@@ -1,4 +1,4 @@
-import { asc, eq, sql } from 'drizzle-orm';
+import { asc, eq, ilike, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '../../db/client.js';
 import { leadConsents, organizations, partners } from '../../db/schema.js';
@@ -29,6 +29,13 @@ export async function listPartners(db: Db) {
     out.push({ ...p, organizationName, shownName: await shownName(db, p), activeConsents: c?.active ?? 0, accepted: Boolean(c) });
   }
   return out;
+}
+
+/** Structure à lier à un partenaire : nom et ville seulement, le droit commercial n'ouvre pas la fiche des structures. */
+export const partnerOrganizationsQuery = z.object({ q: z.string().trim().min(2).max(100) });
+export async function searchPartnerOrganizations(db: Db, q: string) {
+  const like = `%${q.replace(/[%_\\]/g, '')}%`;
+  return db.select({ id: organizations.id, name: organizations.name, city: organizations.city }).from(organizations).where(or(ilike(organizations.name, like), ilike(organizations.city, like))).orderBy(asc(organizations.name), asc(organizations.id)).limit(20);
 }
 
 /**

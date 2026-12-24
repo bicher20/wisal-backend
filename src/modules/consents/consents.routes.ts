@@ -43,6 +43,9 @@ adminPartnersRouter.use(requireAuth, requireRelation('can_manage_leads', () => P
 adminPartnersRouter.get('/', async (_req, res) => {
   res.json({ items: await partners.listPartners(db) });
 });
+adminPartnersRouter.get('/organizations', validate({ query: partners.partnerOrganizationsQuery }), async (req, res) => {
+  res.json({ items: await partners.searchPartnerOrganizations(db, (req.validatedQuery as z.infer<typeof partners.partnerOrganizationsQuery>).q) });
+});
 adminPartnersRouter.post('/', validate({ body: partners.createPartnerSchema }), async (req, res) => {
   res.status(201).json(await partners.savePartner(db, null, req.body, req.auth!.userId));
 });
