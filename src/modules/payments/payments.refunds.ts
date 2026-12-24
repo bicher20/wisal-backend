@@ -20,8 +20,7 @@ const TEXTE = { cancelled: 'equipe.remboursement', refused: 'equipe.une_refusee'
  * `postponed` : session reportée, le participant a le choix entre le report et le remboursement (CGV, article 8) ; rien à
  * examiner encore, donc pas d'e-mail.
  *
- * `since` : date de la décision signalée ; une alerte plus ancienne concerne une décision précédente (une minute de marge :
- * le journal d'audit peut être écrit juste après le changement).
+ * `since` : une alerte plus ancienne que cette date concerne un épisode précédent et ne compte pas.
  *
  * Retourne les e-mails de l'équipe, déjà au journal : à remettre à `envoyerInscrits` après la validation.
  */
@@ -30,7 +29,7 @@ export async function notifyRefundDue(tx: DbOrTx, payableType: PayableType, paya
   let due = (await paidPaymentsFor(tx, payableType, payableIds)).filter((p) => p.status === 'paid');
   if (due.length && kind !== 'postponed') {
     const paymentId = sql<string>`${staffNotifications.payload}->>'paymentId'`;
-    const known = await tx.select({ id: paymentId }).from(staffNotifications).where(and(eq(staffNotifications.link, '/paiements'), inArray(sql`${staffNotifications.payload}->>'kind'`, ['cancelled', 'refused']), inArray(paymentId, due.map((p) => p.id)), opts.since ? gte(staffNotifications.createdAt, new Date(opts.since.getTime() - 60_000)) : undefined));
+    const known = await tx.select({ id: paymentId }).from(staffNotifications).where(and(eq(staffNotifications.link, '/paiements'), inArray(sql`${staffNotifications.payload}->>'kind'`, ['cancelled', 'refused']), inArray(paymentId, due.map((p) => p.id)), opts.since ? gte(staffNotifications.createdAt, opts.since) : undefined));
     due = due.filter((p) => !known.some((k) => k.id === p.id));
   }
   const mails: Mail[] = [];

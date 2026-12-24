@@ -106,19 +106,20 @@ const AUTRES_ETATS = ['listing.approved', 'listing.publish_by_staff', 'listing.r
 
 /**
  * « À la une » payée, puis annonce refusée ou retirée par l'équipe avant la fin de la période : remboursement à examiner,
- * signalé une fois par décision (refusée, remise en ligne, puis refusée de nouveau : deux fois). Le retrait par l'annonceur
+ * signalé une fois par passage en ligne (refusée, remise en ligne, puis refusée de nouveau : deux fois ; refusée puis mise à
+ * la corbeille : une fois). Le retrait par l'annonceur
  * est son choix : rien à examiner. Jamais de remboursement automatique : l'annonce peut encore être remise en ligne.
  */
 async function signalerRefusees(db: Db, now: Date): Promise<number> {
   const dernier = db
-    .select({ action: auditLogs.action, at: auditLogs.createdAt })
+    .select({ action: auditLogs.action })
     .from(auditLogs)
     .where(and(eq(auditLogs.targetType, 'listing'), sql`${auditLogs.targetId} = ${listings.id}::text`, inArray(auditLogs.action, [...RETRAITS_EQUIPE, ...AUTRES_ETATS])))
     .orderBy(desc(auditLogs.createdAt))
     .limit(1)
     .as('dernier');
   const rows = await db
-    .select({ id: promotionOrders.id, label: promotionOrders.label, title: listings.title, reason: listings.rejectionReason, action: dernier.action, at: dernier.at })
+    .select({ id: promotionOrders.id, label: promotionOrders.label, title: listings.title, reason: listings.rejectionReason, publishedAt: listings.publishedAt })
     .from(promotionOrders)
     .innerJoin(listings, eq(listings.id, promotionOrders.listingId))
     .innerJoin(listingPromotions, eq(listingPromotions.id, promotionOrders.promotionId))
@@ -131,8 +132,7 @@ async function signalerRefusees(db: Db, now: Date): Promise<number> {
       ),
     );
   for (const r of rows) {
-    const decision = r.action && RETRAITS_EQUIPE.includes(r.action) ? r.at : null;
-    await envoyerInscrits(await db.transaction((tx) => notifyRefundDue(tx, 'promotion', [r.id], `${r.title} (${r.label})`, { kind: 'refused', reason: r.reason, since: decision })));
+    await envoyerInscrits(await db.transaction((tx) => notifyRefundDue(tx, 'promotion', [r.id], `${r.title} (${r.label})`, { kind: 'refused', reason: r.reason, since: r.publishedAt })));
   }
   return rows.length;
 }

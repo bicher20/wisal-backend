@@ -104,6 +104,19 @@ describe('capture d’une « À la une »', () => {
     expect((await db.select().from(staffNotifications)).filter((n) => n.link === '/paiements')).toHaveLength(1);
   });
 
+  it('refusée, puis mise à la corbeille sans remise en ligne : une seule alerte (S7)', async () => {
+    const boss = await staffAgent('sara@wisal.ma', 'super_admin');
+    const a = await achat();
+    expect((await a.rappel()).text).toBe('ACTION=POSTAUTH');
+    await setListingStatus(db, a.id, 'request_changes', 'Photos floues', boss.id);
+    await expireAbandonedPayments(db);
+    await db.update(staffNotifications).set({ createdAt: sql`created_at - interval '2 hours'` });
+    await db.update(listings).set({ publishedAt: new Date(Date.now() - 5 * 3600_000) }).where(eq(listings.id, a.id));
+    await trashListing(db, a.id, 'Contenu trompeur', boss.id);
+    await expireAbandonedPayments(db);
+    expect((await db.select().from(staffNotifications)).filter((n) => n.link === '/paiements')).toHaveLength(1);
+  });
+
   it('retirée par l’annonceur lui-même : pas d’alerte (F6)', async () => {
     const a = await achat();
     expect((await a.rappel()).text).toBe('ACTION=POSTAUTH');
