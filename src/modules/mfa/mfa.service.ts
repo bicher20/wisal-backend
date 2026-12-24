@@ -4,6 +4,7 @@ import { auditLogs, recoveryCodes, users } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { generateReferralCode, hashToken } from '../../shared/utils/crypto.js';
 import { decryptSecret, encryptSecret, newTotpSecret, otpauthUri, verifyTotp } from '../../shared/utils/totp.js';
+import { KEEP_VERSION } from '../organizations/organizations.practice.js';
 import { audit } from '../audit/audit.service.js';
 
 /** Étape 1 : secret généré (non actif tant qu'un premier code n'est pas validé). */
@@ -12,7 +13,7 @@ export async function setupTotp(db: Db, userId: string) {
   if (!u) throw AppError.unauthorized();
   if (u.totpEnabledAt) throw AppError.conflict('MFA_ALREADY_ENABLED', 'La double authentification est déjà activée.');
   const secret = newTotpSecret();
-  await db.update(users).set({ totpSecretEnc: encryptSecret(secret), totpLastCounter: null }).where(eq(users.id, userId));
+  await db.update(users).set({ totpSecretEnc: encryptSecret(secret), totpLastCounter: null, ...KEEP_VERSION }).where(eq(users.id, userId));
   return { secret, otpauthUri: otpauthUri(secret, u.email) };
 }
 
@@ -47,7 +48,7 @@ async function checkSecondFactor(db: DbOrTx, userId: string, code: string): Prom
     if (counter === null) return false;
     const [used] = await db
       .update(users)
-      .set({ totpLastCounter: counter })
+      .set({ totpLastCounter: counter, ...KEEP_VERSION })
       .where(and(eq(users.id, userId), or(isNull(users.totpLastCounter), lt(users.totpLastCounter, counter))))
       .returning({ id: users.id });
     return Boolean(used);
@@ -71,7 +72,7 @@ export async function enableTotp(db: Db, userId: string, code: string) {
   if (!(await verifySecondFactor(db, userId, code))) throw AppError.badRequest('MFA_INVALID', 'Code invalide.');
   const codes = Array.from({ length: 10 }, () => generateReferralCode() + generateReferralCode().slice(0, 2));
   await db.transaction(async (tx) => {
-    await tx.update(users).set({ totpEnabledAt: new Date() }).where(eq(users.id, userId));
+    await tx.update(users).set({ totpEnabledAt: new Date(), ...KEEP_VERSION }).where(eq(users.id, userId));
     await tx.delete(recoveryCodes).where(eq(recoveryCodes.userId, userId));
     await tx.insert(recoveryCodes).values(codes.map((c) => ({ userId, codeHash: hashToken(`recovery:${c}`) })));
     await audit(tx, { actorId: userId, action: 'mfa.enabled', targetType: 'user', targetId: userId });
@@ -82,7 +83,7 @@ export async function enableTotp(db: Db, userId: string, code: string) {
 /** Réinitialisation par un super admin (téléphone perdu) : l'utilisateur devra reconfigurer. */
 export async function resetTotp(db: Db, userId: string, actorId: string) {
   await db.transaction(async (tx) => {
-    await tx.update(users).set({ totpSecretEnc: null, totpEnabledAt: null, totpLastCounter: null }).where(eq(users.id, userId));
+    await tx.update(users).set({ totpSecretEnc: null, totpEnabledAt: null, totpLastCounter: null, ...KEEP_VERSION }).where(eq(users.id, userId));
     await tx.delete(recoveryCodes).where(eq(recoveryCodes.userId, userId));
     await audit(tx, { actorId, action: 'mfa.reset', targetType: 'user', targetId: userId });
   });

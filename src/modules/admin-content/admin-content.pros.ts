@@ -202,20 +202,26 @@ export async function setProStatus(db: Db, id: string, action: ProAction, reason
 
 // ----------------------------------------------------------------- Portfolio
 
+/** Photos changées par l'équipe : nouvelle version de la fiche, comme pour le professionnel (Y3). */
+const touchProfile = (tx: DbOrTx, id: string) => tx.update(proProfiles).set({ updatedAt: new Date() }).where(eq(proProfiles.id, id));
+
 export async function addProPhotosByStaff(db: Db, id: string, files: { buffer: Buffer; caption?: string | undefined }[], actorId: string, ip?: string) {
   const p = await proOr404(db, id);
   const [{ n }] = (await db.select({ n: count() }).from(proPhotos).where(eq(proPhotos.profileId, id))) as [{ n: number }];
   if (n + files.length > MAX_PORTFOLIO_PHOTOS) throw AppError.badRequest('TOO_MANY_PHOTOS', fmt('{max} photos maximum.', { max: MAX_PORTFOLIO_PHOTOS }));
   const imgOpts = await imageOptions();
   const processed = await Promise.all(files.map((f) => processImage(f.buffer, imgOpts)));
-  const rows = [];
+  const rows: (typeof proPhotos.$inferInsert)[] = [];
   for (const [i, img] of processed.entries()) {
     const key = `pros/${p.id}/${randomUUID()}`;
     await storage.put('public', `${key}-lg.webp`, img.large, 'image/webp');
     await storage.put('public', `${key}-sm.webp`, img.small, 'image/webp');
     rows.push({ profileId: p.id, caption: files[i]!.caption ?? null, storageKey: key, width: img.width, height: img.height, position: n + i });
   }
-  const inserted = await db.insert(proPhotos).values(rows).returning();
+  const inserted = await db.transaction(async (tx) => {
+    await touchProfile(tx, id);
+    return tx.insert(proPhotos).values(rows).returning();
+  });
   await auditChange(db, { actorId, action: 'pro_profile.photos_added_by_staff', targetType: 'pro_profile', targetId: id, ip, extra: { count: inserted.length } });
   await reval();
   return inserted.map((r) => ({ id: r.id, position: r.position }));
@@ -223,8 +229,12 @@ export async function addProPhotosByStaff(db: Db, id: string, files: { buffer: B
 
 export async function deleteProPhotoByStaff(db: Db, id: string, photoId: string, actorId: string, ip?: string) {
   await proOr404(db, id);
-  const [row] = await db.delete(proPhotos).where(and(eq(proPhotos.id, photoId), eq(proPhotos.profileId, id))).returning();
-  if (!row) throw AppError.notFound('Photo introuvable.');
+  const row = await db.transaction(async (tx) => {
+    await touchProfile(tx, id);
+    const [gone] = await tx.delete(proPhotos).where(and(eq(proPhotos.id, photoId), eq(proPhotos.profileId, id))).returning();
+    if (!gone) throw AppError.notFound('Photo introuvable.');
+    return gone;
+  });
   await storage.delete('public', `${row.storageKey}-lg.webp`).catch(() => undefined);
   await storage.delete('public', `${row.storageKey}-sm.webp`).catch(() => undefined);
   await auditChange(db, { actorId, action: 'pro_profile.photo_deleted_by_staff', targetType: 'pro_profile', targetId: id, ip, extra: { photoId } });
@@ -237,6 +247,7 @@ export async function reorderProPhotos(db: Db, id: string, ids: string[], actorI
   const known = new Set(current.map((c) => c.id));
   if (ids.length !== known.size || ids.some((x) => !known.has(x))) throw AppError.badRequest('INVALID_ORDER', 'La liste doit contenir toutes les photos de la fiche, une seule fois.');
   await db.transaction(async (tx) => {
+    await touchProfile(tx, id);
     for (const [i, photoId] of ids.entries()) await tx.update(proPhotos).set({ position: i }).where(and(eq(proPhotos.id, photoId), eq(proPhotos.profileId, id)));
   });
   await auditChange(db, { actorId, action: 'pro_profile.photos_reordered_by_staff', targetType: 'pro_profile', targetId: id, ip });

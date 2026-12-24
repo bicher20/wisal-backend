@@ -16,6 +16,7 @@ import { getSetting } from '../settings/settings.service.js';
 import { renderMail } from '../emails/emails.templates.js';
 import { ORG_FOR_ACCOUNT, type RegisterInput } from './auth.schema.js';
 import { consumeOtp, issueOtp, otpBlocked, type Purpose } from './otp.service.js';
+import { KEEP_VERSION } from '../organizations/organizations.practice.js';
 import { hashPassword, verifyPassword } from './password.js';
 import { createSession, revokeAllSessions, type LoginStep, type Tokens } from './session.service.js';
 import { forgetDevices, isTrustedDevice, trustDevice } from './devices.service.js';
@@ -225,7 +226,7 @@ export async function login(db: Db, email: string, password: string, ctx: Ctx & 
 async function openSession(db: Db, user: User, ctx: Ctx, mfaVerifiedAt: Date | null) {
   return db.transaction(async (tx) => {
     // Date de modification gardée : une connexion ne change pas la fiche qu'un modérateur a lue
-    await tx.update(users).set({ lastLoginAt: new Date(), updatedAt: sql`${users.updatedAt}` }).where(eq(users.id, user.id));
+    await tx.update(users).set({ lastLoginAt: new Date(), ...KEEP_VERSION }).where(eq(users.id, user.id));
     await audit(tx, { actorId: user.id, action: 'auth.login', targetType: 'user', targetId: user.id, ip: ctx.ip, meta: { mfa: Boolean(mfaVerifiedAt) } });
     return { user, tokens: await createSession(tx, user, ctx, undefined, mfaVerifiedAt) };
   });
@@ -318,7 +319,7 @@ export async function verifyLoginCode(db: Db, email: string, code: string, ctx: 
   }
   return db.transaction(async (tx) => {
     // Date de modification gardée : une connexion ne change pas la fiche qu'un modérateur a lue
-    await tx.update(users).set({ lastLoginAt: new Date(), updatedAt: sql`${users.updatedAt}` }).where(eq(users.id, user.id));
+    await tx.update(users).set({ lastLoginAt: new Date(), ...KEEP_VERSION }).where(eq(users.id, user.id));
     await audit(tx, { actorId: user.id, action: 'auth.login', targetType: 'user', targetId: user.id, ip: ctx.ip, meta: { method: 'email_code', mfa: false } });
     const tokens = await createSession(tx, user, ctx);
     return { kind: 'session' as const, user, tokens, deviceToken: await trustDevice(tx, user.id, ctx.userAgent) };
@@ -344,7 +345,7 @@ export async function resetPassword(db: Db, email: string, code: string, newPass
   await consumeOtp(db, user.id, 'reset_password', code).catch(hideLock);
   const passwordHash = await hashPassword(newPassword);
   await db.transaction(async (tx) => {
-    await tx.update(users).set({ passwordHash }).where(eq(users.id, user.id));
+    await tx.update(users).set({ passwordHash, ...KEEP_VERSION }).where(eq(users.id, user.id));
     await revokeAllSessions(tx, user.id);
     await forgetDevices(tx, user.id);
     await audit(tx, { actorId: user.id, action: 'auth.password_reset', targetType: 'user', targetId: user.id, ip: ctx.ip });
@@ -399,7 +400,7 @@ export async function acceptTerms(db: Db, userId: string, ip?: string) {
     const [u] = await tx.select().from(users).where(eq(users.id, userId)).for('update');
     if (!u) throw AppError.unauthorized();
     const version = await currentTermsVersion(tx);
-    await tx.update(users).set({ termsAcceptedAt: new Date(), termsVersion: version }).where(eq(users.id, userId));
+    await tx.update(users).set({ termsAcceptedAt: new Date(), termsVersion: version, ...KEEP_VERSION }).where(eq(users.id, userId));
     await audit(tx, { actorId: userId, action: 'auth.terms_accepted', targetType: 'user', targetId: userId, ip, meta: { version, previous: u.termsVersion ?? null, firstAcceptance: !u.termsAcceptedAt } });
   });
   return getProfile(db, userId);
@@ -455,7 +456,7 @@ export async function loginWithGoogle(db: Db, profile: GoogleProfile, ctx: Ctx):
       .set({
         googleSub: profile.sub,
         // Une connexion ne change pas la fiche qu'un modérateur a lue
-        updatedAt: sql`${users.updatedAt}`,
+        ...KEEP_VERSION,
         lastLoginAt: new Date(),
         ...(wasPending ? { status: 'active' as const, emailVerifiedAt: new Date(), passwordHash: await hashPassword(generateToken(32)) } : {}),
       })

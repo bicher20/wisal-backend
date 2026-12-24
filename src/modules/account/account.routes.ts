@@ -5,7 +5,7 @@ import { db } from '../../db/client.js';
 import { requireAuth } from '../../shared/middlewares/auth.js';
 import { authLimiter } from '../../shared/middlewares/rateLimit.js';
 import { validate } from '../../shared/middlewares/validate.js';
-import { structureName } from '../../shared/validation/noms.js';
+import { personName, structureName } from '../../shared/validation/noms.js';
 import { auMoinsUnChamp } from '../../shared/validation/au-moins-un-champ.js';
 import { PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { email, moroccanPhone, password } from '../auth/auth.schema.js';
@@ -18,7 +18,7 @@ export const accountRouter = Router();
 accountRouter.use(requireAuth);
 const idParams = z.object({ id: z.uuid() });
 
-accountRouter.patch('/profile', validate({ body: auMoinsUnChamp(z.strictObject({ firstName: z.string().trim().min(1).max(80), lastName: z.string().trim().min(1).max(80), phone: moroccanPhone }).partial()) }), async (req, res) => {
+accountRouter.patch('/profile', validate({ body: auMoinsUnChamp(z.strictObject({ firstName: personName, lastName: personName, phone: moroccanPhone }).partial()) }), async (req, res) => {
   res.json(publicUser(await svc.updateProfile(db, req.auth!.userId, req.body)));
 });
 

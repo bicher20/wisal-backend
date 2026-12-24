@@ -23,12 +23,13 @@ export async function noticeIdentity(tx: DbOrTx, target: Target, id: string): Pr
 
 /**
  * Champs montrés à l'équipe avec une fiche, mais venus d'une autre table : leur changement est aussi une nouvelle version de la fiche en
- * attente, sinon la décision porterait sur ce que personne n'a lu (X1). Structure : nom et badge. Vendeur : nom.
+ * attente, sinon la décision porterait sur ce que personne n'a lu (X1). Structure : nom et badge. Vendeur : nom. Une fiche professionnelle
+ * peut être approuvée quel que soit son état : toutes sont suivies (Y4).
  */
 export async function touchPending(tx: DbOrTx, target: Target, id: string): Promise<void> {
   const now = { updatedAt: new Date() };
   if (target === 'userId') return void (await tx.update(products).set(now).where(and(eq(products.sellerId, id), eq(products.status, 'pending_review'))));
-  await tx.update(proProfiles).set(now).where(and(eq(proProfiles.organizationId, id), eq(proProfiles.status, 'pending')));
+  await tx.update(proProfiles).set(now).where(eq(proProfiles.organizationId, id));
   await tx.update(academyCourses).set(now).where(and(eq(academyCourses.organizationId, id), eq(academyCourses.status, 'pending_review')));
 }
 

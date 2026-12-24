@@ -1390,6 +1390,10 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   cabinet et un laboratoire ; pour une autre structure, le badge reste et l'équipe est avisée. Première ville connue (premier cabinet d'un praticien vérifié) : badge gardé, équipe
   avisée. Un champ venu d'une autre table (ville du cabinet, nom de la structure, nom du vendeur) change aussi la version de la fiche en attente. Noms de structure mêlant deux
   alphabets refusés partout, équipe comprise.
+- **Suites** (Y1 à Y5). Verrous dans le même ordre partout : personnes, structure, fiches ; un avis n'attend plus une personne verrouillée. La date de modification d'un compte ne change
+  qu'avec un champ montré à l'équipe : ni mot de passe, ni double authentification, ni enregistrement identique. Un changement fait par un collègue change la version, sans rien
+  relancer. Toute fiche professionnelle suit sa structure, suspendue comprise. Signes ajoutés sur les lettres retirés, lettres décoratives refusées, pour une structure et une
+  personne. Différence d'accent seul : badge gardé, équipe avisée.
 - **Version lue** (409). `updatedAt` facultatif : structure, praticien, laboratoire, fiche professionnelle, formation, produit d'équipement, publicité, « À la une ». `revision` : codes promo et
   ventes flash. Une connexion, un affichage ou un clic ne changent plus la date de modification.
 - **Conservation à 3 ans** : purge écrite et DÉSACTIVÉE (`privacy.retention`). L'activer demande la référence d'un avis juridique et un essai à blanc de moins de 7 jours. [juriste] : point

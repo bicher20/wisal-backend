@@ -27,6 +27,7 @@ import { issueOtp } from '../auth/otp.service.js';
 import { revokeAllSessions } from '../auth/session.service.js';
 import { activeSales, releaseLeads, releaseLostSales } from '../leads/leads.service.js';
 import { cancelInvitationsFrom } from '../organizations/organizations.invitations.js';
+import { KEEP_VERSION } from '../organizations/organizations.practice.js';
 import { resetTotp } from '../mfa/mfa.service.js';
 
 /** Relations de la plateforme attribuables (voir authz/model.fga). */
@@ -211,7 +212,7 @@ export async function listUsers(db: Db, f: { q?: string | undefined; kind?: 'cus
 export async function setUserStatus(db: Db, userId: string, status: 'active' | 'disabled', actorId: string, reason?: string) {
   if (userId === actorId) throw AppError.badRequest('SELF_DISABLE', 'Vous ne pouvez pas désactiver votre propre compte.');
   await db.transaction(async (tx) => {
-    const [u] = await tx.update(users).set({ status }).where(and(eq(users.id, userId), sql`${users.status} <> 'pending_email'`)).returning({ id: users.id });
+    const [u] = await tx.update(users).set({ status, ...KEEP_VERSION }).where(and(eq(users.id, userId), sql`${users.status} <> 'pending_email'`)).returning({ id: users.id });
     if (!u) throw AppError.notFound('Compte introuvable ou non confirmé.');
     if (status === 'disabled') {
       await revokeAllSessions(tx, userId);
