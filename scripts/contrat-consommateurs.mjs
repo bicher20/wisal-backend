@@ -6,7 +6,7 @@
  * Lecture seule du code TypeScript (src/, tests exclus), sans l'exécuter ni installer ses dépendances. Les chemins sont suivis à
  * travers constantes, conditions, paramètres de fonctions et attributs de composants. Ce qui ne peut pas être suivi est compté et
  * listé avec --detail, jamais présenté comme vérifié ; quand seul le type d'un paramètre donne ses valeurs (« renew » ou « archive »),
- * une valeur connue suffit. Code de sortie : 1 si un appel n'a pas de route, 2 si rien n'a été lu.
+ * une valeur connue suffit. Limite : fonction renommée à l'import, ou passée à un composant enfant, non suivie. Code de sortie : 1 si un appel n'a pas de route, 2 si rien n'a été lu.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -140,19 +140,11 @@ export function relever(racine) {
     const r = [...new Set(a.flatMap((x) => (b.length ? b : ['']).map((y) => x + y)))];
     return r.length > LIMITE ? [...new Set(a.map((x) => x + INCONNU))].slice(0, LIMITE) : r;
   };
-  /** `export` devant la fonction ou sa constante, ou nom repris dans `export { … }`. */
-  const exportee = (fn, nom) => {
-    const d = fn.name ? fn : fn.parent.parent.parent;
-    return (d.modifiers ?? []).some((m) => m.kind === ts.SyntaxKind.ExportKeyword) || fn.getSourceFile().statements.some((s) => ts.isExportDeclaration(s) && !s.moduleSpecifier && s.exportClause && ts.isNamedExports(s.exportClause) && s.exportClause.elements.some((e) => (e.propertyName ?? e.name).text === nom));
-  };
   /** Fichier qui a sa propre fonction, ou constante, de ce nom : ses appels ne visent pas celle d'un autre fichier. */
   const aLaSienne = (s, nom) => s.statements.some((st) => (ts.isFunctionDeclaration(st) && st.name?.text === nom) || (ts.isVariableStatement(st) && st.declarationList.declarations.some((d) => ts.isIdentifier(d.name) && d.name.text === nom)));
   /** Appels qui visent vraiment cette fonction : deux fichiers peuvent en avoir chacun une du même nom (`post`). */
   function appelants(fn, nom) {
-    const tous = appelsDe.get(nom) ?? [];
-    const ici = tous.filter((c) => c.getSourceFile() === fn.getSourceFile());
-    if (ici.length && !exportee(fn, nom)) return ici;
-    return tous.filter((c) => c.getSourceFile() === fn.getSourceFile() || !aLaSienne(c.getSourceFile(), nom));
+    return (appelsDe.get(nom) ?? []).filter((c) => c.getSourceFile() === fn.getSourceFile() || !aLaSienne(c.getSourceFile(), nom));
   }
   /** Expressions passées par les appelants pour un paramètre (ou un champ de son objet, attributs JSX compris). */
   function arguments_({ fn, i, champ }) {

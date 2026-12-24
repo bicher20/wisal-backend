@@ -81,6 +81,19 @@ describe('appels d’API relevés dans le site et l’admin', () => {
     }
   });
 
+  it.each([
+    ['exportée à part', `const envoyer = (action: string) => clientFetch(\`/api/jobs/1/\${action}\`, { body: {} });\nexport const g = () => envoyer('archive');\nexport default envoyer;`, `import envoyer from './autre';\nexport const f = () => envoyer('oublie');`],
+    ['rendue par un hook', `export function useEnvoi() { const envoyer = (action: string) => clientFetch(\`/api/jobs/1/\${action}\`, { body: {} }); void envoyer('archive'); return { envoyer }; }`, `const { envoyer } = useEnvoi();\nexport const f = () => envoyer('oublie');`],
+  ])('fonction %s : une adresse fausse demandée par un autre fichier est vue', (_cas, definition, appel) => {
+    const autre = path.join(racine, 'src', 'autre.tsx');
+    writeFileSync(autre, definition);
+    try {
+      expect(raisons(appel)).toEqual(['/api/jobs/1/oublie chemin inconnu']);
+    } finally {
+      rmSync(autre);
+    }
+  });
+
   it('une route retirée est vue même si une route voisine au nom fixe existe', () => {
     const { '/api/jobs/{slug}': _retiree, ...reste } = contrat.paths;
     expect(raisons('const f = (slug: string) => serverGet(`/api/jobs/${slug}`)', { paths: reste })).toEqual(['/api/jobs/{} chemin inconnu']);
