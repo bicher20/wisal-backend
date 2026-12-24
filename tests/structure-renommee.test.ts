@@ -1,7 +1,7 @@
 import { and, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/db/client.js';
-import { auditLogs, leadConsents, leadEvents, leadRoutingRules, leads, organizations, partners, proProfiles, projectForwards, staffNotifications } from '../src/db/schema.js';
+import { auditLogs, leadConsents, leadEvents, leadRoutingRules, leads, notifications, organizations, partners, proProfiles, projectForwards, staffNotifications } from '../src/db/schema.js';
 import { updateOrg } from '../src/modules/admin-content/admin-accounts.service.js';
 import { ensurePartner } from '../src/modules/consents/consents.service.js';
 import { decide } from '../src/modules/organizations/organizations.service.js';
@@ -146,6 +146,63 @@ it('renommée par son responsable : rien ne change avant la décision de l’éq
   await renommer('Studio Ç');
   expect(await statut()).toBe('approved');
   expect((await d.liste()).filter(([, actif]) => actif)).toEqual([['Studio Ç', true]]);
+});
+
+it('« Studio (Atlas) » renommé « Studio » : suivi, même si l’un commence comme l’autre (B8-8)', async () => {
+  const d = await decor();
+  await d.renommer('Studio (Atlas)');
+  const p1 = await d.projet();
+  await d.transmettre(p1);
+  await acceptPros(p1);
+  await d.renommer('Studio');
+  expect(await d.liste()).toEqual([['Studio (Atlas)', false], ['Studio', true]]);
+  expect((await (await agent()).get(`/api/consents/professionals?profileId=${d.profil}`)).body.items[0].name).toBe('Studio');
+  // Homonyme départagé par sa ville : c'est toujours son nom
+  await db.update(organizations).set({ city: 'Rabat' }).where(eq(organizations.id, d.orgId));
+  const [autre] = await db.insert(organizations).values({ type: 'agency', name: 'Studio', city: 'Fès' }).returning();
+  expect((await ensurePartner(db, autre!.id)).name).toBe('Studio (Fès)');
+  await updateOrg(db, autre!.id, { name: 'Studio' }, d.boss.id);
+  expect((await ensurePartner(db, autre!.id)).name).toBe('Studio (Fès)');
+});
+
+it('demande renvoyée sous le nouveau nom : rien n’est annoncé retiré, coordonnées toujours ouvertes (B8-4)', async () => {
+  const d = await decor();
+  const lire = async () => (await (await agent()).get(`/api/consents/professionals?profileId=${d.profil}`)).body.items[0] as { version: string };
+  const envoyer = async () => (await d.dr.post('/api/projects', { ...brief, wishedProfileIds: [d.profil], professionalConsents: [{ profileId: d.profil, consentVersion: (await lire()).version }] }).expect(201)).body.id as string;
+  const p1 = await envoyer();
+  await d.transmettre(p1);
+  expect(await d.contact(p1)).toBe('dr@example.ma');
+  await d.renommer('Studio B');
+  await db.delete(notifications);
+  await envoyer();
+  expect(await db.select().from(leads)).toHaveLength(1);
+  const types = (await db.select().from(notifications)).map((n) => n.type);
+  for (const t of ['lead.consent_withdrawn', 'project.contact_closed', 'project.contact_opened']) expect(types).not.toContain(t);
+  expect((await db.select().from(projectForwards))[0]!.contactShared).toBe(true);
+  expect(await d.contact(p1)).toBe('dr@example.ma');
+  // Un seul accord en vigueur, au nom actuel ; l'ancien garde sa preuve
+  expect((await db.select().from(leadConsents)).map((c) => [c.partnerName, c.withdrawnAt === null]).sort()).toEqual([['Studio A', false], ['Studio B', true]]);
+  // Vrai retrait : annoncé et refermé
+  await d.dr.a.delete(`/api/leads/mine/${(await db.select().from(leads))[0]!.id}/consents`).set('X-CSRF-Token', d.dr.csrf).send({}).expect(204);
+  expect(await d.contact(p1)).toBeNull();
+  expect((await db.select().from(notifications)).map((n) => n.type)).toContain('project.contact_closed');
+});
+
+it('partenaire désactivé entre l’affichage et l’envoi : refus à relire, puis plus proposé, et la demande part sans lui (B8-2)', async () => {
+  const d = await decor();
+  const lire = async () => (await (await agent()).get(`/api/consents/professionals?profileId=${d.profil}`)).body.items as { version: string }[];
+  const [vu] = await lire();
+  await ensurePartner(db, d.orgId);
+  await db.update(partners).set({ active: false }).where(eq(partners.organizationId, d.orgId));
+  const envoi = (accords: object) => d.dr.post('/api/projects', { ...brief, wishedProfileIds: [d.profil], ...accords });
+  expect(code(await envoi({ professionalConsents: [{ profileId: d.profil, consentVersion: vu!.version }] }))).toEqual([400, 'PARTNER_UNAVAILABLE']);
+  expect([await lire(), await db.select().from(leads)]).toEqual([[], []]);
+  const { id } = (await envoi({ professionalConsents: [] }).expect(201)).body as { id: string };
+  await d.transmettre(id);
+  const p = (await d.dr.get(`/api/projects/mine/${id}`)).body.professionals[0] as { forwardId: string; canConsent: boolean };
+  expect(p.canConsent).toBe(false);
+  expect(code(await d.dr.post(`/api/projects/mine/${id}/professionals/${p.forwardId}/consent`, { consentVersion: vu!.version }))).toEqual([400, 'PARTNER_UNAVAILABLE']);
+  expect(await db.select().from(leadConsents)).toEqual([]);
 });
 
 describe('partenaire proposé dans les formulaires', () => {

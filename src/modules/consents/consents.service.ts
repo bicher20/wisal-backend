@@ -259,7 +259,8 @@ async function syncForwards(tx: DbOrTx, leadId: string, organizationIds: string[
     .innerJoin(projectRequests, eq(projectRequests.id, projectForwards.requestId))
     .innerJoin(leads, eq(leads.id, projectRequests.leadId))
     .innerJoin(proProfiles, eq(proProfiles.id, projectForwards.profileId))
-    .where(and(eq(projectRequests.leadId, leadId), inArray(proProfiles.organizationId, organizationIds)));
+    .where(and(eq(projectRequests.leadId, leadId), inArray(proProfiles.organizationId, organizationIds), ne(projectForwards.contactShared, open)));
+  // Rien ne change pour eux (structure déjà acceptée sous un autre nom) : rien n'est annoncé (B8-4)
   if (!rows.length) return;
   await tx.update(projectForwards).set({ contactShared: open }).where(inArray(projectForwards.id, rows.map((r) => r.id)));
   const members = await tx.select({ userId: memberships.userId, organizationId: memberships.organizationId }).from(memberships).innerJoin(users, eq(users.id, memberships.userId)).where(and(inArray(memberships.organizationId, organizationIds), eq(users.status, 'active')));
@@ -294,16 +295,22 @@ async function sentUnder(tx: DbOrTx, leadId: string, gone: LeadConsent[]): Promi
 /**
  * Retrait : plus aucune transmission, tout de suite. `partnerIds` absent : tous les accords, ancien accord général compris. Ce qui a
  * déjà été transmis n'est pas repris : l'équipe est chargée de prévenir le partenaire. Sans effet s'il n'y a rien à retirer.
+ * Structure renommée et encore acceptée sous son autre nom : l'ancienne ligne est datée, sans rien refermer ni annoncer (B8-4). Rend le
+ * nombre d'accords vraiment perdus.
  */
 export async function withdrawConsents(tx: DbOrTx, lead: LeadRef & Pick<Lead, 'partnerConsentAt'>, by: { origin: Origin; userId: string | null }, partnerIds?: string[]): Promise<number> {
   if (partnerIds && !partnerIds.length) return 0;
-  const gone = await tx
+  const dated = await tx
     .update(leadConsents)
     .set({ withdrawnAt: sql`greatest(now(), ${leadConsents.grantedAt})` })
     .where(and(active(lead.id), partnerIds ? inArray(leadConsents.partnerId, partnerIds) : undefined))
     .returning();
   const general = partnerIds ? null : lead.partnerConsentAt;
   if (general) await tx.update(leads).set({ partnerConsentAt: null }).where(eq(leads.id, lead.id));
+  const still = dated.length ? await acceptedOrganizations(tx, lead.id) : new Set<string>();
+  const renamed = still.size ? (await tx.select({ id: partners.id }).from(partners).where(and(inArray(partners.id, dated.map((c) => c.partnerId)), inArray(partners.organizationId, [...still])))).map((p) => p.id) : [];
+  for (const c of dated.filter((x) => renamed.includes(x.partnerId))) await audit(tx, { actorId: by.userId, action: 'lead.consent_replaced', targetType: 'lead', targetId: lead.id, meta: { origin: by.origin, partnerId: c.partnerId, partnerName: c.partnerName, reason: 'organization_renamed' } });
+  const gone = dated.filter((c) => !renamed.includes(c.partnerId));
   if (!gone.length && !general) return 0;
   const events = [...gone.map((c) => ({ partnerId: c.partnerId, partnerName: c.partnerName })), ...(general ? [{ generalConsentAt: general.toISOString() }] : [])];
   for (const e of events) {
@@ -451,7 +458,10 @@ async function wasConcerned(tx: DbOrTx, leadId: string, partnerId: string): Prom
 
 async function withdrawLater(db: Db, access: Access, partnerId: string | null): Promise<void> {
   await db.transaction(async (tx) => {
-    await withdrawConsents(tx, await lockLead(tx, access.where), access.by, partnerId ? [partnerId] : undefined);
+    const lead = await lockLead(tx, access.where);
+    // Un nom retiré vaut pour la structure, même acceptée sous un autre nom : le client ne veut plus qu'elle reçoive ses coordonnées
+    const names = partnerId ? await tx.select({ id: partners.id }).from(partners).where(sql`${partners.id} = ${partnerId} or ${partners.organizationId} = (select x.organization_id from partners x where x.id = ${partnerId})`) : [];
+    await withdrawConsents(tx, lead, access.by, partnerId ? names.map((p) => p.id) : undefined);
   });
 }
 
