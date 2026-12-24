@@ -2,6 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { db, pool } from './client.js';
+import { refuserFautives } from './durcissement.js';
 import { verifierJournalMigrations } from './migrations.controle.js';
 
 /** Applique les migrations versionnées (dossier drizzle/). Lancé avant chaque démarrage en production. */
@@ -13,6 +14,7 @@ export async function runMigrations(): Promise<void> {
   const folder = candidates.find((p) => existsSync(path.join(p, 'meta/_journal.json')));
   if (!folder) throw new Error('Dossier des migrations introuvable');
   await verifierJournalMigrations(db, folder);
+  await refuserFautives(db);
   await migrate(db, { migrationsFolder: folder });
 }
 

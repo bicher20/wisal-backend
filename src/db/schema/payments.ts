@@ -5,6 +5,7 @@
  */
 import { sql } from 'drizzle-orm';
 import { bigserial, boolean, check, index, integer, jsonb, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { reglesDe } from '../durcissement.js';
 import { users } from '../schema.js';
 
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
@@ -55,6 +56,7 @@ export const payments = pgTable(
     index('payments_payable_idx').on(t.payableType, t.payableId),
     index('payments_status_expires_idx').on(t.status, t.expiresAt),
     check('payments_amount_positive', sql`${t.amountCents} > 0`),
+    ...reglesDe('payments'),
   ],
 );
 
@@ -90,5 +92,5 @@ export const creditPackOrders = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [index('credit_pack_orders_user_idx').on(t.userId, t.createdAt)],
+  (t) => [index('credit_pack_orders_user_idx').on(t.userId, t.createdAt), ...reglesDe('credit_pack_orders')],
 );

@@ -6,6 +6,7 @@ import { sql } from 'drizzle-orm';
 import { bigserial, boolean, check, index, integer, jsonb, pgEnum, pgTable, pgView, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { users } from '../schema.js';
 import { taxonomyTerms } from './taxonomy.js';
+import { reglesDe } from '../durcissement.js';
 import { searchText } from '../search-types.js';
 
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
@@ -137,7 +138,7 @@ export const supplyPromoCodes = pgTable(
     isExample: boolean('is_example').notNull().default(false),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex('supply_promo_codes_code_uq').on(t.code), check('supply_promo_used_le_max', sql`${t.maxUses} is null or ${t.usedCount} <= ${t.maxUses}`)],
+  (t) => [uniqueIndex('supply_promo_codes_code_uq').on(t.code), check('supply_promo_used_le_max', sql`${t.maxUses} is null or ${t.usedCount} <= ${t.maxUses}`), ...reglesDe('supply_promo_codes')],
 );
 
 /** Ventes flash : remise en pourcentage sur une liste de produits, pendant une période. */
@@ -153,7 +154,7 @@ export const supplyFlashSales = pgTable('supply_flash_sales', {
   /** Donnée d'exemple (démo client) : badge « Exemple », supprimée par `seed:demo -- --supprimer` ou depuis l'admin. */
   isExample: boolean('is_example').notNull().default(false),
   createdAt: createdAt(),
-});
+}, () => reglesDe('supply_flash_sales'));
 
 export const supplyFlashSaleProducts = pgTable(
   'supply_flash_sale_products',

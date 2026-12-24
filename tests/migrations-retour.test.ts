@@ -59,6 +59,33 @@ describe('scripts de retour arrière', () => {
     }
   });
 
+  it('0061, dernière appliquée : schéma d’avant, puis rejouable ; refusé si une structure renommée a deux partenaires', async () => {
+    const body = (await script('0061_durcissement_envois.down.sql')).replace(/^(BEGIN|COMMIT);$/gm, '');
+    const entry = (await journal())[61]!;
+    const client = await pool.connect();
+    const etat = async () =>
+      (await client.query("select (select count(*)::int from pg_constraint where conname like '%\\_ck' and conrelid::regclass::text in ('listings', 'payments', 'credit_pack_orders', 'supply_flash_sales', 'supply_promo_codes')) as ck, to_regclass('idempotency_keys')::text as cles, (select count(*)::int from information_schema.columns where table_name = 'email_deliveries' and column_name = 'user_id') as compte, to_regclass('partners_organization_uq')::text as ancien, to_regclass('partners_organization_active_uq')::text as nouveau")).rows[0];
+    try {
+      await client.query('BEGIN');
+      await client.query('DELETE FROM drizzle.__drizzle_migrations WHERE created_at > $1', [entry.when]);
+      const apres = await etat();
+      expect(apres).toEqual({ ck: 12, cles: 'idempotency_keys', compte: 1, ancien: null, nouveau: 'partners_organization_active_uq' });
+      await client.query('SAVEPOINT essai');
+      const { rows } = await client.query<{ id: string }>("insert into organizations (type, name) values ('agency', 'Studio B') returning id");
+      await client.query("insert into partners (name, organization_id, rubrics, active) values ('Studio A', $1, '{}', false), ('Studio B', $1, '{}', true)", [rows[0]!.id]);
+      await expect(client.query(body)).rejects.toThrow(/Retour arrière refusé : une structure renommée/);
+      await client.query('ROLLBACK TO SAVEPOINT essai');
+      await client.query(body);
+      expect(await etat()).toEqual({ ck: 0, cles: null, compte: 0, ancien: 'partners_organization_uq', nouveau: null });
+      // La migration se rejoue après le retour
+      for (const s of (await readFile(path.resolve('drizzle/0061_durcissement_envois.sql'), 'utf8')).split('--> statement-breakpoint')) await client.query(s);
+      expect(await etat()).toEqual(apres);
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
+  });
+
   it('0060, dernière appliquée : tout est retiré, sauf si une annonce attend une décision', async () => {
     const body = (await script('0060_accords_invitations.down.sql')).replace(/^(BEGIN|COMMIT);$/gm, '');
     const when = (await journal())[60]!.when;
