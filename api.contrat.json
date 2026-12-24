@@ -14710,6 +14710,103 @@
              "createdAt"
             ]
            }
+          },
+          "consents": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "partnerId": {
+              "type": "string",
+              "format": "uuid"
+             },
+             "partnerName": {
+              "type": "string"
+             },
+             "grantedAt": {
+              "type": "string",
+              "format": "date-time"
+             },
+             "withdrawnAt": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "date-time"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "offer": {
+              "anyOf": [
+               {
+                "type": "object",
+                "properties": {
+                 "version": {
+                  "type": "string"
+                 },
+                 "text": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "version",
+                 "text"
+                ]
+               },
+               {
+                "type": "null"
+               }
+              ]
+             }
+            },
+            "required": [
+             "partnerId",
+             "partnerName",
+             "grantedAt",
+             "withdrawnAt",
+             "offer"
+            ]
+           }
+          },
+          "consentRequests": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "partnerId": {
+              "type": "string",
+              "format": "uuid"
+             },
+             "partnerName": {
+              "type": "string"
+             },
+             "version": {
+              "type": "string"
+             },
+             "text": {
+              "type": "string"
+             }
+            },
+            "required": [
+             "partnerId",
+             "partnerName",
+             "version",
+             "text"
+            ]
+           }
+          },
+          "generalConsentAt": {
+           "anyOf": [
+            {
+             "type": "string",
+             "format": "date-time"
+            },
+            {
+             "type": "null"
+            }
+           ]
           }
          },
          "required": [
@@ -14738,7 +14835,10 @@
           "data",
           "partnerConsentAt",
           "lostReasonId",
-          "events"
+          "events",
+          "consents",
+          "consentRequests",
+          "generalConsentAt"
          ]
         }
        }
@@ -19836,6 +19936,28 @@
              "updatedAt": {
               "type": "string",
               "format": "date-time"
+             },
+             "heldAt": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "date-time"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "heldOrganizationId": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "uuid"
+               },
+               {
+                "type": "null"
+               }
+              ]
              }
             },
             "required": [
@@ -19852,7 +19974,9 @@
              "ownerId",
              "rejectionReason",
              "createdAt",
-             "updatedAt"
+             "updatedAt",
+             "heldAt",
+             "heldOrganizationId"
             ]
            }
           }
@@ -20021,6 +20145,28 @@
           "updatedAt": {
            "type": "string",
            "format": "date-time"
+          },
+          "heldAt": {
+           "anyOf": [
+            {
+             "type": "string",
+             "format": "date-time"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "heldOrganizationId": {
+           "anyOf": [
+            {
+             "type": "string",
+             "format": "uuid"
+            },
+            {
+             "type": "null"
+            }
+           ]
           }
          },
          "required": [
@@ -20029,7 +20175,9 @@
           "status",
           "rejectionReason",
           "publishedAt",
-          "updatedAt"
+          "updatedAt",
+          "heldAt",
+          "heldOrganizationId"
          ]
         }
        }
@@ -27186,12 +27334,36 @@
           },
           "status": {
            "type": "string"
+          },
+          "prequalifiedAt": {
+           "anyOf": [
+            {
+             "type": "string",
+             "format": "date-time"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "revokedAt": {
+           "anyOf": [
+            {
+             "type": "string",
+             "format": "date-time"
+            },
+            {
+             "type": "null"
+            }
+           ]
           }
          },
          "required": [
           "id",
           "listingId",
-          "status"
+          "status",
+          "prequalifiedAt",
+          "revokedAt"
          ]
         }
        }
@@ -39273,6 +39445,103 @@
           },
           "canAddDocuments": {
            "type": "boolean"
+          },
+          "consents": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "partnerId": {
+              "type": "string",
+              "format": "uuid"
+             },
+             "partnerName": {
+              "type": "string"
+             },
+             "grantedAt": {
+              "type": "string",
+              "format": "date-time"
+             },
+             "withdrawnAt": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "date-time"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "offer": {
+              "anyOf": [
+               {
+                "type": "object",
+                "properties": {
+                 "version": {
+                  "type": "string"
+                 },
+                 "text": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "version",
+                 "text"
+                ]
+               },
+               {
+                "type": "null"
+               }
+              ]
+             }
+            },
+            "required": [
+             "partnerId",
+             "partnerName",
+             "grantedAt",
+             "withdrawnAt",
+             "offer"
+            ]
+           }
+          },
+          "consentRequests": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "partnerId": {
+              "type": "string",
+              "format": "uuid"
+             },
+             "partnerName": {
+              "type": "string"
+             },
+             "version": {
+              "type": "string"
+             },
+             "text": {
+              "type": "string"
+             }
+            },
+            "required": [
+             "partnerId",
+             "partnerName",
+             "version",
+             "text"
+            ]
+           }
+          },
+          "generalConsentAt": {
+           "anyOf": [
+            {
+             "type": "string",
+             "format": "date-time"
+            },
+            {
+             "type": "null"
+            }
+           ]
           }
          },
          "required": [
@@ -39289,7 +39558,10 @@
           "firstContactAt",
           "closedAt",
           "documents",
-          "canAddDocuments"
+          "canAddDocuments",
+          "consents",
+          "consentRequests",
+          "generalConsentAt"
          ]
         }
        }
@@ -40978,6 +41250,61 @@
           "documents": {
            "type": "array",
            "items": {}
+          },
+          "professionals": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "forwardId": {
+              "type": "string",
+              "format": "uuid"
+             },
+             "name": {
+              "type": "string"
+             },
+             "slug": {
+              "type": "string"
+             },
+             "consentAt": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "date-time"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "consent": {
+              "type": "object",
+              "properties": {
+               "name": {
+                "type": "string"
+               },
+               "version": {
+                "type": "string"
+               },
+               "text": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "name",
+               "version",
+               "text"
+              ]
+             }
+            },
+            "required": [
+             "forwardId",
+             "name",
+             "slug",
+             "consentAt",
+             "consent"
+            ]
+           }
           }
          },
          "required": [
@@ -40990,7 +41317,8 @@
           "message",
           "timeline",
           "quotes",
-          "documents"
+          "documents",
+          "professionals"
          ]
         }
        }

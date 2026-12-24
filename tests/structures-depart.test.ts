@@ -107,7 +107,7 @@ describe('départ d’un membre d’une structure', () => {
     expect(await repairDepartedMembers(db, { apply: true })).toEqual(plan);
     expect((await db.select().from(listings).where(eq(listings.id, c.jobId)))[0]!.updatedAt).toEqual(before.updatedAt);
     await expectGone(c);
-    expect(await repairDepartedMembers(db, { apply: true })).toEqual({ recruteurs: 0, transferees: [], aDecider: [] });
+    expect(await repairDepartedMembers(db, { apply: true })).toEqual({ enAttente: 0, recruteurs: 0, transferees: [], aDecider: [] });
   });
 });
 
