@@ -2,7 +2,7 @@
 // le CRM et la note « transmise au partenaire ». Sans accord, la même demande arrive, mais la transmission est refusée.
 import { ADMIN, SITE } from '../e2e-env.mjs';
 import { adresse, annonceImmo, partenaire, unique } from './donnees.mjs';
-import { aller, attendreTexte, cases, cliquer, cocher, saisir } from './navigateur.mjs';
+import { aller, attendreChemin, attendreTexte, cases, cliquer, cocher, erreurAttendue, saisir } from './navigateur.mjs';
 
 export const nom = 'Demande : annonce, contact avec et sans accord, transmission dans le CRM';
 const FORMULAIRE = 'form:has(input[name="website"])';
@@ -37,9 +37,10 @@ async function demander(navigateur, annonce, accord) {
 /** L'équipe ouvre la demande depuis la liste du CRM et note sa transmission. Rend la réponse de l'API et la demande relue. */
 async function transmettre(navigateur, equipe, { demandeur, email }, note) {
   const page = await navigateur.page({ cookies: equipe.api.cookies() });
+  erreurAttendue(page); // un refus est jugé par le parcours, pas une panne
   await aller(page, `${ADMIN}/crm/liste`);
   await cliquer(page, `a[href^="/crm/"] ::-p-text(${demandeur})`);
-  await page.waitForFunction(() => /^\/crm\/[0-9a-f-]{36}$/.test(location.pathname)); // la liste montre déjà le nom et l'e-mail
+  await attendreChemin(page, /^\/crm\/[0-9a-f-]{36}$/); // la liste montre déjà le nom et l'e-mail
   await attendreTexte(page, 'Historique');
   await attendreTexte(page, email);
   await cliquer(page, '.ant-select:has(#type)');

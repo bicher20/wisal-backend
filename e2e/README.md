@@ -31,12 +31,18 @@ autres scripts de ce dossier restent lancés à la main.
 | Équipement | 7 | matériel au catalogue, devis demandé sans compte, demande au CRM | revente par un praticien, comparateur |
 | Laboratoire | 8 | fiche publique, bon avec pièce, réception, étape suivie, bon fermé aux autres praticiens | empreintes 3D, messages, livraison |
 | Actualités et équipe | 9 | connexion avec code de l'application, article publié puis corrigé, visible sans attendre | programmation à une date, images, codes de secours |
-| Formation, Campus, Aménagement, Travaux | à écrire | — | tout |
+| Formation | 10 | information sur les coordonnées, inscription gratuite, inscrit vu par l'organisme, annulation, coordonnées retirées | paiement, liste d'attente, création à l'écran |
+| Campus | 10, sur téléphone (390 px) | stage et événement ouverts depuis la page | création de l'événement à l'écran |
+| Aménagement | 11 | fiche, projet avec accord, transmission par l'équipe, devis avec PDF lu par le praticien | plans joints, clôture |
+| Travaux | 11 | demande sans compte et sans accord : ni coordonnées ni message chez le professionnel | devis de travaux, retrait de l'accord |
 
 Jamais prouvé ici, par choix : un vrai paiement, un vrai e-mail, l'antivirus, les cartes Google. Le téléphone
-n'est vérifié que dans le parcours 6 : largeur de 390 px simulée dans Chrome, rien ne dépasse de l'écran ; ni Safari, ni un vrai appareil.
+n'est vérifié que dans les parcours 6 et 10 : largeur de 390 px simulée dans Chrome, rien ne dépasse de l'écran ; ni Safari, ni un vrai appareil.
 
-En échec : page de l'exécution GitHub, pièce jointe « parcours » (une capture par page ouverte, journaux de l'API, du worker, du site
+Un parcours s'arrête aussitôt, en citant le message, si un champ est signalé en erreur ou si l'API refuse une écriture. Avant chaque clic,
+il relit ce qui a été saisi : un site qui efface une saisie fait échouer le parcours (« Saisie perdue »).
+
+En échec : page de l'exécution GitHub, pièce jointe « parcours » (une capture par page ouverte, le HTML de ses formulaires, journaux de l'API, du worker, du site
 et de l'admin). Codes et jetons en sont retirés ; les données sont fictives.
 
 Lancement à la main dans GitHub (« Run workflow ») : les champs « site » et « admin » essaient une branche avant sa fusion.

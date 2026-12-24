@@ -2,7 +2,7 @@
 // compte et retrouvé dans le CRM.
 import { ADMIN, SITE } from '../e2e-env.mjs';
 import { adresse, compte, fichier, materiel, unique } from './donnees.mjs';
-import { aller, appuyer, attendrePage, attendreTexte, choisir, saisir, trouver } from './navigateur.mjs';
+import { aller, appuyer, attendreChemin, attendrePage, attendreTexte, choisir, saisir, trouver } from './navigateur.mjs';
 
 export const nom = 'Financement et Équipement : dossier avec pièce, devis de matériel';
 
@@ -12,7 +12,7 @@ export async function parcours({ navigateur, equipe, etape }) {
   const page = await navigateur.page({ cookies: client.api.cookies() });
   await aller(page, `${SITE}/finance`);
   await appuyer(page, 'Demander ce financement', { debut: true });
-  await page.waitForFunction(() => location.pathname === '/finance/demande');
+  await attendreChemin(page, '/finance/demande');
   await choisir(page, 'Que voulez-vous financer', Object.values(objects)[0]);
   await choisir(page, 'Votre situation', situations.installing);
   await appuyer(page, 'Continuer vers les pièces');
@@ -46,7 +46,7 @@ export async function parcours({ navigateur, equipe, etape }) {
 
   await aller(admin, `${ADMIN}/crm/liste`);
   await appuyer(admin, demandeur);
-  await admin.waitForFunction(() => /^\/crm\/[0-9a-f-]{36}$/.test(location.pathname));
+  await attendreChemin(admin, /^\/crm\/[0-9a-f-]{36}$/);
   await attendreTexte(admin, email);
   await attendreTexte(admin, 'Demande de devis');
   etape('demande de devis dans le CRM');

@@ -1,7 +1,7 @@
 // Parcours 1 : inscription par code reçu par e-mail, déconnexion, connexion, déconnexion.
 import { logMark, otpFor, SITE } from '../e2e-env.mjs';
 import { adresse, motDePasse } from './donnees.mjs';
-import { aller, attendreChemin, attendreTexte, cliquer, saisir, saisirCode } from './navigateur.mjs';
+import { aller, attendreChemin, attendreEtat, attendreTexte, cliquer, saisir, saisirCode } from './navigateur.mjs';
 
 export const nom = 'Compte : inscription par code, déconnexion, connexion';
 
@@ -37,7 +37,7 @@ export async function parcours({ navigateur, etape }) {
   repere = logMark();
   await cliquer(page, 'form:has(input[name="email"]) button[type="submit"]');
   // Appareil déjà reconnu : l'espace s'ouvre ; sinon un second code est demandé
-  await page.waitForFunction(() => location.pathname === '/espace' || document.querySelector('input[autocomplete="one-time-code"]'));
+  await attendreEtat(page, 'espace ou demande de code', () => location.pathname === '/espace' || !!document.querySelector('input[autocomplete="one-time-code"]'));
   if (new URL(page.url()).pathname !== '/espace') await saisirCode(page, await otpFor(email, { after: repere }));
   await attendreChemin(page, '/espace');
   await attendreTexte(page, 'Yasmine');

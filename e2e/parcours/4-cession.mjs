@@ -2,7 +2,7 @@
 // dossier ouvert, puis fermeture par le cédant : le repreneur ne voit plus aucune pièce.
 import { ADMIN, SITE } from '../e2e-env.mjs';
 import { cession, compte } from './donnees.mjs';
-import { aller, appuyer, attendreTexte, cliquer, cocher, saisir } from './navigateur.mjs';
+import { aller, appuyer, attendreTexte, cliquer, cocher, element, saisir } from './navigateur.mjs';
 import { attendre } from './pile.mjs';
 
 export const nom = 'Cession : demande d’accès, pré-qualification, dossier ouvert puis fermé';
@@ -33,7 +33,7 @@ export async function parcours({ navigateur, equipe, etape }) {
   await aller(cedant, `${SITE}/espace/cessions/demandes`);
   const carte = ['li[data-request]', c.title];
   await appuyer(cedant, 'Ouvrir le dossier', { dans: carte });
-  await cedant.waitForSelector('li[data-request][data-status="approved"]');
+  await element(cedant, 'li[data-request][data-status="approved"]');
   const pieces = () => repreneur.api(`/api/transfer/listings/${c.id}/documents`);
   await attendre('droit de lecture du repreneur appliqué par le worker', pieces);
   await aller(page, `${SITE}/transfer/dossier/${c.id}`);
@@ -43,7 +43,7 @@ export async function parcours({ navigateur, equipe, etape }) {
   await appuyer(cedant, 'Fermer l’accès', { dans: carte });
   await attendreTexte(cedant, 'Fermer l’accès au dossier ?');
   await appuyer(cedant, 'Fermer l’accès', { dans: ['[role="dialog"], [role="alertdialog"]', 'Fermer l’accès au dossier ?'] });
-  await cedant.waitForSelector('li[data-request][data-status="declined"]');
+  await element(cedant, 'li[data-request][data-status="declined"]');
   await aller(page, `${SITE}/transfer/dossier/${c.id}`);
   await attendreTexte(page, 'Accès au dossier fermé');
   if (await page.evaluate((t) => document.body.innerText.includes(t), c.piece)) throw new Error('La pièce du dossier reste affichée après la fermeture');

@@ -1,7 +1,7 @@
 // Parcours 3, Immobilier : un praticien publie une annonce en six étapes, l'équipe l'approuve, elle apparaît sur le site.
 import { ADMIN, SITE } from '../e2e-env.mjs';
 import { compte, fichier, unique } from './donnees.mjs';
-import { aller, appuyer, attendrePage, attendreTexte, choisir, remplir } from './navigateur.mjs';
+import { aller, appuyer, attendreChemin, attendrePage, attendreTexte, choisir, element, remplir } from './navigateur.mjs';
 
 export const nom = 'Immobilier : publication, modération, mise en ligne';
 
@@ -25,7 +25,7 @@ export async function parcours({ navigateur, equipe, etape }) {
   etape('brouillon enregistré');
 
   await (await page.$('input[type="file"]')).uploadFile(await fichier('facade.jpg'));
-  await page.waitForSelector('ul[aria-label="Photos de l’annonce"] li img');
+  await element(page, 'ul[aria-label="Photos de l’annonce"] li img');
   await appuyer(page, 'Continuer');
   await remplir(page, 'Prix', '15000');
   await appuyer(page, 'Continuer');
@@ -42,13 +42,13 @@ export async function parcours({ navigateur, equipe, etape }) {
   etape('annonce approuvée dans l’admin');
 
   await aller(page, `${SITE}/espace/annonces`);
-  await page.waitForSelector('li[data-ad][data-status="published"]');
+  await element(page, 'li[data-ad][data-status="published"]');
   await attendreTexte(page, titre);
   await attendrePage(`${SITE}/immo?city=Rabat`, titre);
   const visiteur = await navigateur.page();
   await aller(visiteur, `${SITE}/immo?city=Rabat`);
   await appuyer(visiteur, titre);
-  await visiteur.waitForFunction(() => location.pathname.startsWith('/immo/annonce/'));
+  await attendreChemin(visiteur, /^\/immo\/annonce\//);
   await attendreTexte(visiteur, 'Être rappelé par Wisal');
   etape('annonce en ligne : espace, recherche et fiche');
 }

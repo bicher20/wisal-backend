@@ -50,7 +50,7 @@ try {
       await viderLimites();
       const equipe = await creerEquipe(pile);
       // Chaque donnée de départ doit être publique une fois créée
-      const publics = { annonceImmo: 'immo/listings', cession: 'transfer/listings', produit: 'supply/products', offre: 'career/jobs', materiel: 'equip/products', laboratoire: 'lab/labs' };
+      const publics = { annonceImmo: 'immo/listings', cession: 'transfer/listings', produit: 'supply/products', offre: 'career/jobs', materiel: 'equip/products', laboratoire: 'lab/labs', formation: 'academy/courses', evenement: 'campus/events', professionnel: 'pros' };
       for (const [quoi, chemin] of Object.entries(publics)) {
         await viderLimites();
         const { slug } = await donnees[quoi](equipe);

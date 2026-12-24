@@ -2,7 +2,7 @@
 // Référence de patient neutre et fictive : jamais un nom.
 import { SITE } from '../e2e-env.mjs';
 import { compte, fichier, laboratoire } from './donnees.mjs';
-import { aller, appuyer, attendrePage, attendreTexte, choisir, saisir } from './navigateur.mjs';
+import { aller, appuyer, attendreChemin, attendrePage, attendreTexte, choisir, cliquer, saisir, trouver } from './navigateur.mjs';
 import { attendre } from './pile.mjs';
 
 export const nom = 'Laboratoire : bon de travail, réception, suivi';
@@ -18,15 +18,15 @@ export async function parcours({ navigateur, equipe, etape }) {
   const page = await navigateur.page({ cookies: dentiste.api.cookies() });
   await aller(page, `${SITE}/lab/${l.slug}`);
   await attendreTexte(page, l.name);
-  await (await page.waitForSelector(`a[href="/espace/lab/nouveau?lab=${l.orgId}"]`)).asLocator().click();
-  await page.waitForFunction(() => location.pathname === '/espace/lab/nouveau');
+  await cliquer(page, `a[href="/espace/lab/nouveau?lab=${l.orgId}"]`);
+  await attendreChemin(page, '/espace/lab/nouveau');
   await saisir(page, 'input[name="patientRef"]', PATIENT);
   await choisir(page, 'Type de travail', `${workCategories[travail.category]} · ${travail.label}`);
   await saisir(page, 'textarea[name="notes"]', 'Contacts légers en occlusion. Bon fictif.');
   await (await page.$('input[type="file"]')).uploadFile(await fichier('prescription-fictive.pdf'));
   await attendreTexte(page, 'prescription-fictive.pdf');
   await appuyer(page, 'Envoyer le bon de travail');
-  await page.waitForFunction(() => /^\/espace\/lab\/commandes\/[0-9a-f-]{36}$/.test(location.pathname));
+  await attendreChemin(page, /^\/espace\/lab\/commandes\/[0-9a-f-]{36}$/);
   await attendreTexte(page, PATIENT);
   await attendreTexte(page, 'prescription-fictive.pdf');
   const bon = new URL(page.url()).pathname;
@@ -45,7 +45,8 @@ export async function parcours({ navigateur, equipe, etape }) {
   await aller(page, `${SITE}/espace/lab`);
   await attendreTexte(page, statuses.received);
   await aller(page, `${SITE}${bon}`);
-  await page.waitForFunction((t) => document.querySelector('ol [aria-current="step"]')?.innerText.includes(t), {}, statuses.received);
+  // Étape en cours annoncée aux lecteurs d'écran (aria-current), sous son nom court : « Reçu », pas « Reçu par le laboratoire »
+  await trouver(page, 'ol[aria-label="Avancement"] [aria-current="step"]', '2. Reçu');
   const autre = await compte('curieux');
   const refus = await autre.api(`/api/lab/orders/${id}`).then(() => null, (e) => e.message);
   if (!/ → 40[34] /.test(refus ?? '')) throw new Error(`Bon lisible par un autre praticien (${refus ?? 'réponse acceptée'})`);

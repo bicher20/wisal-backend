@@ -100,10 +100,10 @@ export async function produit(equipe) {
 }
 
 /** Offre d'emploi en ligne, et la session du recruteur. */
-export async function offre(equipe) {
+export async function offre(equipe, { stage = false } = {}) {
   const recruteur = await compte('recruteur', { firstName: 'Leila' });
-  const title = `Assistante dentaire ${unique()}`;
-  const { id, slug } = await recruteur.api('/api/career/my-jobs', { body: { transaction: 'cdi', category: 'dental_assistant', title, description: 'Accueil, aide au fauteuil et stérilisation dans un cabinet de deux fauteuils, à Maârif. Offre fictive, sans suite.', city: 'Casablanca', price: 5000, details: { experienceLevel: 'experienced', schedule: 'full_time', salaryMax: 7000 } } });
+  const title = `${stage ? 'Stage au fauteuil' : 'Assistante dentaire'} ${unique()}`;
+  const { id, slug } = await recruteur.api('/api/career/my-jobs', { body: { transaction: stage ? 'internship' : 'cdi', category: 'dental_assistant', title, description: 'Accueil, aide au fauteuil et stérilisation dans un cabinet de deux fauteuils, à Maârif. Offre fictive, sans suite.', city: 'Casablanca', price: 5000, details: { experienceLevel: stage ? 'student' : 'experienced', schedule: 'full_time', salaryMax: 7000 } } });
   await recruteur.api(`/api/career/my-jobs/${id}/submit`, { method: 'POST' });
   await equipe.api(`/api/admin/moderation/listings/${id}/decision`, { body: { decision: 'approve' } });
   return { id, slug, title, recruteur };
@@ -130,6 +130,39 @@ export async function laboratoire(equipe) {
   await equipe.api(`/api/admin/organizations/${orgId}/decision`, { body: { decision: 'approve' } });
   const { slug } = (await labo.api('/api/lab/labs?verified=true')).items.find((l) => l.name === name);
   return { orgId, slug, name, labo };
+}
+
+/** Formation en présentiel, gratuite, avec une session dans dix jours, publiée par l'équipe ; et la session de l'organisme. */
+export async function formation(equipe) {
+  const organisme = await compte('organisme', { accountType: 'training_org', organizationName: `Organisme Exemple ${unique()}`, firstName: 'Leila' });
+  const organizationId = await attendre('droits de l’organisme', async () => (await organisme.api('/api/academy/manage/organizations')).items[0]?.id);
+  const title = `Chirurgie guidée ${unique()}`;
+  // Structure déjà listée, droit de la gérer appliqué un instant plus tard par le worker
+  const { id, slug } = await attendre('formation créée', () => organisme.api('/api/academy/manage/courses', { body: { title, summary: 'Planifier et poser des implants avec un guide chirurgical, du scanner à la pose.', description: 'Une journée pratique : planification numérique, conception du guide, protocole opératoire et cas cliniques. Formation fictive.', objectives: ['Planifier un cas simple'], theme: 'implantologie', audiences: ['dentist'], format: 'in_person', durationHours: 7, organizationId } }));
+  const jour = (n) => new Date(Date.now() + n * 24 * 3600_000).toISOString();
+  await organisme.api(`/api/academy/manage/courses/${id}/sessions`, { body: { startsAt: jour(10), endsAt: jour(10.3), city: 'Casablanca', venue: 'Salle fictive', capacity: 5, price: 0 } });
+  await organisme.api(`/api/academy/manage/courses/${id}/submit`, { method: 'POST' });
+  await equipe.api(`/api/admin/academy/courses/${id}/decision`, { body: { decision: 'approve' } });
+  return { id, slug, title, organisme };
+}
+
+/** Événement Campus en ligne. */
+export async function evenement(equipe) {
+  const title = `Forum des étudiants ${unique()}`;
+  const { campusEventKinds } = await equipe.api('/api/career/meta');
+  const { slug } = await equipe.api('/api/admin/campus/events', { body: { title, kind: Object.keys(campusEventKinds)[0], description: 'Rencontres avec des cabinets et ateliers CV. Événement fictif.', city: 'Rabat', venue: 'Salle fictive', startsAt: new Date(Date.now() + 15 * 24 * 3600_000).toISOString(), organizer: 'Organisateur Exemple', status: 'published' } });
+  return { slug, title };
+}
+
+/** Professionnel de l'aménagement (`design`) ou des travaux (`build`), fiche publiée par l'équipe ; et sa session. */
+export async function professionnel(equipe, rubrique = 'design') {
+  const name = `Atelier Exemple ${unique()}`;
+  const pro = await compte('pro', { firstName: 'Hamid', organizationName: name });
+  const { id, slug } = await pro.api('/api/pros/me/profiles', { body: { organizationName: name, rubrics: [rubrique], headline: 'Spécialiste des cabinets dentaires', description: 'Conception et travaux de cabinets dentaires. Professionnel fictif.', services: [rubrique === 'design' ? 'space_planning' : 'electricity'], cities: ['Casablanca'], priceUnit: 'per_m2' } });
+  await photo(pro.api, `/api/pros/me/profiles/${id}/photos`);
+  await pro.api(`/api/pros/me/profiles/${id}/submit`, { method: 'POST' });
+  await equipe.api(`/api/admin/designbuild/profiles/${id}/moderate`, { body: { decision: 'approve' } });
+  return { slug, name, pro };
 }
 
 /**

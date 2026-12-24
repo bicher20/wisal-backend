@@ -1,12 +1,12 @@
 // Parcours 5, Fournitures : panier, commande payée à la livraison, confirmation par l'équipe, annulation par le client.
 import { ADMIN, SITE } from '../e2e-env.mjs';
 import { compte, produit } from './donnees.mjs';
-import { aller, appuyer, attendrePage, attendreTexte, cases, choisir, cocher, saisir } from './navigateur.mjs';
+import { aller, appuyer, attendreChemin, attendrePage, attendreTexte, cases, choisir, cocher, erreurAttendue, saisir } from './navigateur.mjs';
 
 export const nom = 'Fournitures : commande à la livraison, confirmation, annulation';
 const FORMULAIRE = 'form:has(input[name="address"])';
 
-export async function parcours({ navigateur, equipe, etape }) {
+export async function parcours({ navigateur, equipe, etape, avertir }) {
   const p = await produit(equipe);
   const client = await compte('acheteur');
   const page = await navigateur.page({ cookies: client.api.cookies() });
@@ -15,7 +15,7 @@ export async function parcours({ navigateur, equipe, etape }) {
   await attendreTexte(page, p.name);
   await appuyer(page, 'Ajouter au panier');
   await appuyer(page, 'Commander');
-  await page.waitForFunction(() => location.pathname === '/supply/panier');
+  await attendreChemin(page, '/supply/panier');
   etape('produit ajouté au panier');
 
   for (const [champ, valeur] of Object.entries({ firstName: 'Samir', lastName: 'Exemple', email: client.email, phone: '0612345678', address: '12 rue des Orangers, Maârif' })) await saisir(page, `${FORMULAIRE} input[name="${champ}"]`, valeur);
@@ -24,8 +24,19 @@ export async function parcours({ navigateur, equipe, etape }) {
   const conditions = (await cases(page, FORMULAIRE)).findIndex((l) => l.includes('conditions générales'));
   if (conditions < 0) throw new Error('Case des conditions générales de vente introuvable');
   await cocher(page, FORMULAIRE, conditions);
+
+  // Numéro refusé par l'API : l'erreur est loin du bouton, le site doit y amener la personne
+  erreurAttendue(page);
+  await saisir(page, `${FORMULAIRE} input[name="phone"]`, '0512');
   await appuyer(page, 'Valider la commande');
-  await page.waitForFunction(() => /^\/supply\/commande\/S-/.test(location.pathname));
+  await attendreTexte(page, 'Numéro de téléphone marocain invalide');
+  if (!(await page.evaluate(() => document.activeElement?.getAttribute('name') === 'phone'))) avertir('après « Valider la commande », le site montre l’erreur du téléphone mais n’y amène pas la personne (le champ n’a pas le focus). Défaut du site à corriger ; cet avertissement deviendra alors un échec.');
+  await saisir(page, `${FORMULAIRE} input[name="phone"]`, '0612345678');
+  erreurAttendue(page, false);
+  etape('numéro invalide refusé, erreur affichée sous le champ');
+
+  await appuyer(page, 'Valider la commande');
+  await attendreChemin(page, /^\/supply\/commande\/S-/);
   const code = new URL(page.url()).pathname.split('/').pop();
   await attendreTexte(page, `Commande ${code} enregistrée`);
   const commande = () => equipe.api(`/api/admin/supply/orders/${code}`);
@@ -42,7 +53,7 @@ export async function parcours({ navigateur, equipe, etape }) {
 
   await aller(page, `${SITE}/espace/commandes`);
   await appuyer(page, code, { debut: true });
-  await page.waitForFunction((c) => location.pathname.endsWith(c), {}, code);
+  await attendreChemin(page, `/supply/commande/${code}`);
   await appuyer(page, 'Annuler la commande');
   await appuyer(page, 'Oui, annuler');
   await attendreTexte(page, 'Commande annulée');
