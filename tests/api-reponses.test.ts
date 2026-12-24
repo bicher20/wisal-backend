@@ -25,21 +25,30 @@ const formes = Object.keys(REPONSES).map((cle) => ({ cle, forme: new RegExp(`^${
 const LISTE = 'tests/api-reponses.non-declares.json';
 const toleres = JSON.parse(readFileSync(LISTE, 'utf8')) as Record<string, string[]>;
 const releves: Record<string, Set<string>> = {};
-const SENSIBLE = /password|hash|secret|pepper|token|totp|recovery|useragent/i;
+const SENSIBLE = /password|hash|secret|pepper|token|totp|recovery|useragent|iban|passe?port|cardnumber|^(cin|cni|rib|cvv)$/i;
 const ADRESSE_IP = /^ip(Address)?$|Ip(Address)?$/;
 /** Noms sensibles attendus. Les deux derniers sont un défaut connu (controles/B6.md) : l'équipe reçoit l'adresse IP du repreneur. */
 const ATTENDUS = new Set(['GET /api/auth/csrf 200 csrfToken', 'POST /api/admin/transfer/access-requests/{id} 200 ndaIp', 'POST /api/admin/transfer/access-requests/{id} 200 ndaUserAgent']);
 
 type Schema = { properties?: Record<string, Schema>; additionalProperties?: Schema | boolean; items?: Schema; anyOf?: Schema[] };
-/** Champs d'une réponse absents de son schéma. Un objet au contenu libre (`details`, `data`…) n'est pas détaillé. */
+/** Tous les champs d'un contenu que le schéma ne décrit pas, un à un, à toute profondeur. */
+function detail(v: unknown, ou: string): string[] {
+  if (v === null || typeof v !== 'object') return [];
+  if (Array.isArray(v)) return v.flatMap((x) => detail(x, `${ou}[]`));
+  return Object.entries(v).flatMap(([nom, x]) => [`${ou}.${nom}`, ...detail(x, `${ou}.${nom}`)]);
+}
+const libre = (s: Schema) => !s.properties && !s.items && (!s.additionalProperties || Object.keys(s.additionalProperties).length === 0);
+/** Champs d'une réponse absents de son schéma, contenus libres (`details`, `data`, `profile`…) compris (C5). */
 export function nonDeclares(corps: unknown, schema: Schema, ou = ''): string[] {
   if (corps === null || typeof corps !== 'object') return [];
   const formes = schema.anyOf?.filter((s) => s.properties || s.items || s.additionalProperties) ?? [schema];
   if (formes.length > 1) throw new Error(`${ou} : plusieurs formes possibles, non prises en charge ici`);
   const s = formes[0] ?? {};
-  if (Array.isArray(corps)) return s.items ? [...new Set(corps.flatMap((x) => nonDeclares(x, s.items!, `${ou}[]`)))] : [];
+  const net = (champs: string[]) => [...new Set(champs.map((x) => x.replace(/^\./, '')))];
+  if (libre(s)) return net(detail(corps, ou));
+  if (Array.isArray(corps)) return s.items ? net(corps.flatMap((x) => nonDeclares(x, s.items!, `${ou}[]`))) : [];
   if (!s.properties) return [];
-  return Object.entries(corps).flatMap(([nom, v]) => (s.properties![nom] ? nonDeclares(v, s.properties![nom], `${ou}.${nom}`) : [`${ou}.${nom}`])).map((x) => x.replace(/^\./, ''));
+  return net(Object.entries(corps).flatMap(([nom, v]) => (s.properties![nom] ? nonDeclares(v, s.properties![nom], `${ou}.${nom}`) : [`${ou}.${nom}`, ...detail(v, `${ou}.${nom}`)])));
 }
 export function sensibles(corps: unknown): string[] {
   if (corps === null || typeof corps !== 'object') return [];
@@ -127,7 +136,7 @@ describe('réponses des parcours essentiels', () => {
 
   it('cession : demande d’accès, pré-qualification, accord, dossier, fermeture', async () => {
     const cedant = await account('cedant@example.ma');
-    const cree = await vu<Id>(cedant.post('/api/transfer/my-listings', { transaction: 'full_sale', category: 'general', title: 'Cabinet d’omnipratique à céder', description: 'Cabinet installé depuis 18 ans, deux fauteuils, assistante formée, bail commercial récent.', city: 'Rabat', price: 900000 }), 201);
+    const cree = await vu<Id>(cedant.post('/api/transfer/my-listings', { transaction: 'full_sale', category: 'general', title: 'Cabinet d’omnipratique à céder', description: 'Cabinet installé depuis 18 ans, deux fauteuils, assistante formée, bail commercial récent.', city: 'Rabat', price: 900000, details: { revenueRange: '1m_2m', profitRange: 'lt_500k', chairs: 2, staffCount: 2, yearsActive: 18, premises: 'lease', activePatientsRange: '500_1500', equipmentSummary: 'Deux fauteuils récents.', reason: 'relocation', timeline: 'lt_6_months', accompanimentMonths: 3 } }), 201);
     expect((await cedant.photo(`/api/transfer/my-listings/${cree.id}/photos`)).status).toBe(201);
     expect((await cedant.post(`/api/transfer/my-listings/${cree.id}/submit`)).status).toBe(200);
     expect((await moderation.post(`/api/admin/moderation/listings/${cree.id}/decision`, { decision: 'approve' })).status).toBe(200);
@@ -222,6 +231,8 @@ describe('réponses des parcours essentiels', () => {
     expect((await moderation.post(`/api/admin/moderation/listings/${offre.id}/decision`, { decision: 'approve' })).status).toBe(200);
     const candidat = await registeredAgent({ email: 'salma@example.ma', accountType: 'candidate', organizationName: undefined });
     await vu(candidat.get('/api/career/jobs'));
+    // Profil rempli : ses champs sont ceux que le recruteur reçoit avec la candidature
+    expect((await candidat.a.put('/api/career/profile').set('X-CSRF-Token', candidat.csrf).send({ headline: 'Assistante dentaire, cinq ans', profession: 'dental_assistant', experienceLevel: 'experienced', yearsExperience: 5, city: 'Casablanca', summary: 'Résumé fictif.', skills: ['Stérilisation'], languages: ['fr'], experiences: [{ title: 'Assistante', employer: 'Cabinet Exemple', from: '2021-01' }] })).status).toBe(200);
     await vu(candidat.get(`/api/career/jobs/${offre.slug}`));
     const pdf = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF');
     const candidature = await vu<Id>(candidat.a.post(`/api/career/jobs/${offre.id}/apply`).set('X-CSRF-Token', candidat.csrf).field('coverLetter', 'Disponible immédiatement.').attach('cv', pdf, 'cv.pdf'), 201);
@@ -234,8 +245,9 @@ describe('réponses des parcours essentiels', () => {
   it('un champ ajouté sans être déclaré, ou au nom sensible, est refusé', () => {
     const schema = z.toJSONSchema(z.object({ items: z.array(z.object({ id: z.string(), auteur: z.object({ nom: z.string() }).nullable(), data: z.record(z.string(), z.unknown()) })) })) as Schema;
     const item = { id: '1', auteur: { nom: 'A' }, data: { libre: 1 } };
-    expect(nonDeclares({ items: [item, { ...item, auteur: null }] }, schema)).toEqual([]);
-    expect(nonDeclares({ items: [item, { ...item, x: 1, auteur: { nom: 'A', email: 'b' } }], total: 1 }, schema)).toEqual(['items[].auteur.email', 'items[].x', 'total']);
+    // Contenu libre (`data`) et champ non déclaré : leurs propres champs sont listés un à un (C5)
+    expect(nonDeclares({ items: [item, { ...item, auteur: null }] }, schema)).toEqual(['items[].data.libre']);
+    expect(nonDeclares({ items: [{ ...item, x: { iban: 1, l: [{ y: 2 }] }, auteur: { nom: 'A', email: 'b' } }], total: 1 }, schema)).toEqual(['items[].auteur.email', 'items[].data.libre', 'items[].x', 'items[].x.iban', 'items[].x.l', 'items[].x.l[].y', 'total']);
     expect(sensibles({ items: [{ data: { passwordHash: 'x' } }], ndaIp: '::1', zip: '1' })).toEqual(['passwordHash', 'ndaIp']);
   });
 
