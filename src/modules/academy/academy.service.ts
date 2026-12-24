@@ -19,7 +19,7 @@ import { logger } from '../../shared/utils/logger.js';
 import { uniqueSlug } from '../../shared/utils/slug.js';
 import { audit } from '../audit/audit.service.js';
 import { check, enqueueTuples, orgRef, PLATFORM } from '../authz/authz.service.js';
-import { keepText } from '../consents/consents.service.js';
+import { consentText, keepText } from '../consents/consents.service.js';
 import { createLead } from '../leads/leads.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { cancelPendingPayments, createPayment, isCardPaymentAvailable } from '../payments/payments.service.js';
@@ -525,8 +525,22 @@ async function startRegistrationPayment(tx: DbOrTx, registrationId: string, user
 
 export type RegistrationResult = { registration: typeof academyRegistrations.$inferSelect; payment: { reference: string; form: Awaited<ReturnType<typeof startRegistrationPayment>>['form'] } | null };
 
-/** Preuve que la personne a lu à qui vont ses coordonnées : date et texte exact. Un texte changé entre-temps est à relire (409). */
-const noticeRead = async (tx: DbOrTx, input: RegisterInput) => (input.contactNoticeVersion ? { contactNoticeAt: new Date(), contactNoticeVersion: await keepText(tx, 'academy_contact', input.contactNoticeVersion) } : {});
+/** Nom de l'organisme montré au public ; une formation sans organisme est celle de Wisal. */
+async function organizerName(db: DbOrTx, c: Pick<AcademyCourse, 'organizationId'>): Promise<string> {
+  const [org] = c.organizationId ? await db.select({ name: organizations.name }).from(organizations).where(eq(organizations.id, c.organizationId)) : [];
+  return org?.name ?? 'Wisal';
+}
+
+/** Ce que la personne lit avant de s'inscrire à une formation publiée. */
+export async function contactNotice(db: Db, courseId: string): Promise<{ name: string; version: string; text: string }> {
+  const c = await courseOr404(db, courseId);
+  if (c.status !== 'published') throw AppError.notFound('Formation introuvable.');
+  const name = await organizerName(db, c);
+  return { name, ...(await consentText(db, 'academy_contact', name)) };
+}
+
+/** Preuve que la personne a lu à qui vont ses coordonnées : date, texte exact et nom. L'un ou l'autre changé entre-temps : à relire (409). */
+const noticeRead = async (tx: DbOrTx, c: AcademyCourse, input: RegisterInput) => (input.contactNoticeVersion ? { contactNoticeAt: new Date(), contactNoticeVersion: await keepText(tx, 'academy_contact', await organizerName(tx, c), input.contactNoticeVersion) } : {});
 
 /**
  * Inscription à une session. Formation payante avec paiement en ligne : la place est réservée (« en attente de paiement »)
@@ -553,7 +567,7 @@ export async function registerToSession(db: Db, userId: string, sessionId: strin
     if (hasSeat) await tx.update(academySessions).set({ seatsTaken: sql`${academySessions.seatsTaken} + 1` }).where(eq(academySessions.id, sessionId));
     let [r] = await tx
       .insert(academyRegistrations)
-      .values({ sessionId, courseId: c.id, userId, status, message: input.message ?? null, partnerConsent: input.partnerConsent, ...(await noticeRead(tx, input)) })
+      .values({ sessionId, courseId: c.id, userId, status, message: input.message ?? null, partnerConsent: input.partnerConsent, ...(await noticeRead(tx, c, input)) })
       .returning();
     let payment: RegistrationResult['payment'] = null;
     if (online) {
@@ -577,7 +591,7 @@ export async function enrollElearning(db: Db, userId: string, courseId: string, 
     res = await db.transaction(async (tx) => {
       let [r] = await tx
         .insert(academyRegistrations)
-        .values({ courseId, userId, status: online ? 'pending_payment' : 'confirmed', message: input.message ?? null, partnerConsent: input.partnerConsent, ...(await noticeRead(tx, input)) })
+        .values({ courseId, userId, status: online ? 'pending_payment' : 'confirmed', message: input.message ?? null, partnerConsent: input.partnerConsent, ...(await noticeRead(tx, c, input)) })
         .returning();
       let payment: RegistrationResult['payment'] = null;
       if (online) {
@@ -886,16 +900,20 @@ export async function listForReview(db: Db, status: AcademyCourse['status'] | un
   return rows.map((r) => ({ ...r.c, organizationName: r.orgName ?? 'Wisal', organizationVerified: r.orgVerified === 'approved', authorEmail: r.authorEmail }));
 }
 
-export async function decide(db: Db, staffId: string, courseId: string, decision: 'approve' | 'reject', reason?: string, ip?: string) {
-  const c = await courseOr404(db, courseId);
-  if (c.status !== 'pending_review') throw AppError.conflict('INVALID_STATUS', 'Cette formation n’est pas en attente de modération.');
-  const [u] = await db
-    .update(academyCourses)
-    .set(decision === 'approve' ? { status: 'published', publishedAt: c.publishedAt ?? new Date(), rejectionReason: null, reviewedById: staffId } : { status: 'rejected', rejectionReason: reason ?? null, reviewedById: staffId })
-    .where(and(eq(academyCourses.id, courseId), eq(academyCourses.status, 'pending_review')))
-    .returning();
-  if (!u) throw AppError.conflict('INVALID_STATUS', 'Cette formation vient d’être traitée.');
-  await audit(db, { actorId: staffId, action: `academy.course_${decision === 'approve' ? 'approved' : 'rejected'}`, targetType: 'academy_course', targetId: courseId, meta: reason ? { reason } : {}, ip });
+export async function decide(db: Db, staffId: string, courseId: string, decision: 'approve' | 'reject', reason?: string, ip?: string, updatedAt?: Date) {
+  const { c, u } = await db.transaction(async (tx) => {
+    const [c] = await tx.select().from(academyCourses).where(eq(academyCourses.id, courseId)).for('update');
+    if (!c) throw AppError.notFound('Formation introuvable.');
+    if (c.status !== 'pending_review') throw AppError.conflict('INVALID_STATUS', 'Cette formation n’est pas en attente de modération.');
+    if (updatedAt && updatedAt.getTime() !== c.updatedAt.getTime()) throw AppError.conflict('COURSE_CHANGED', 'L’organisme a modifié cette formation depuis son affichage : relisez-la avant de décider.');
+    const [u] = await tx
+      .update(academyCourses)
+      .set(decision === 'approve' ? { status: 'published', publishedAt: c.publishedAt ?? new Date(), rejectionReason: null, reviewedById: staffId } : { status: 'rejected', rejectionReason: reason ?? null, reviewedById: staffId })
+      .where(eq(academyCourses.id, courseId))
+      .returning();
+    await audit(tx, { actorId: staffId, action: `academy.course_${decision === 'approve' ? 'approved' : 'rejected'}`, targetType: 'academy_course', targetId: courseId, meta: reason ? { reason } : {}, ip });
+    return { c, u: u! };
+  });
   const [author] = await db.select().from(users).where(eq(users.id, c.createdById));
   if (author) {
     await notify(db, { userId: author.id, type: 'academy.moderation', title: (await notifText(db, decision === 'approve' ? 'formation_publish' : 'formation_request_changes')).title, body: c.title, link: `/espace/academy/organisateur/${c.id}` });
@@ -1027,6 +1045,7 @@ export async function listSessionsForAdmin(db: Db, q: AdminSessionQuery) {
       city: s.city,
       venue: s.venue,
       online: !s.city,
+      onlineUrl: s.onlineUrl,
       capacity: s.capacity,
       seatsTaken: s.seatsTaken,
       price: s.price,

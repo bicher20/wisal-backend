@@ -5,11 +5,12 @@ import { leadConsents, organizations, partners } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
 import { LEAD_RUBRICS } from '../leads/leads.schema.js';
-import { everAccepted } from './consents.service.js';
+import { cleanName, mixedScripts } from './consents.schema.js';
+import { everAccepted, shownName } from './consents.service.js';
 
 /** Partenaires proposés dans les formulaires (A06-1). Jamais supprimés : les accords les citent ; `active: false` les retire. */
 const fields = {
-  name: z.string().trim().min(2).max(160),
+  name: z.string().max(400).transform(cleanName).pipe(z.string().min(2).max(160).refine((v) => !mixedScripts(v), 'Ce nom mélange des lettres de plusieurs alphabets qui se ressemblent : ressaisissez-le.')),
   organizationId: z.uuid().nullable(),
   rubrics: z.array(z.enum(LEAD_RUBRICS)).max(13),
   active: z.boolean(),
@@ -21,10 +22,13 @@ export async function listPartners(db: Db) {
   const rows = await db.select({ p: partners, organizationName: organizations.name }).from(partners).leftJoin(organizations, eq(organizations.id, partners.organizationId)).orderBy(asc(partners.name));
   const n = await db.select({ id: leadConsents.partnerId, active: sql<number>`count(*) filter (where ${leadConsents.withdrawnAt} is null)::int` }).from(leadConsents).groupBy(leadConsents.partnerId);
   // `accepted` : au moins un accord, même retiré ; nom et structure ne se modifient plus
-  return rows.map(({ p, organizationName }) => {
+  const out = [];
+  for (const { p, organizationName } of rows) {
     const c = n.find((x) => x.id === p.id);
-    return { ...p, organizationName, activeConsents: c?.active ?? 0, accepted: Boolean(c) };
-  });
+    // `shownName` : nom que le client lit, structure comprise (W1)
+    out.push({ ...p, organizationName, shownName: await shownName(db, p), activeConsents: c?.active ?? 0, accepted: Boolean(c) });
+  }
+  return out;
 }
 
 /**

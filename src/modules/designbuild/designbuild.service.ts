@@ -29,7 +29,7 @@ import { env } from '../../config/env.js';
 import { audit } from '../audit/audit.service.js';
 import { deleteDocument, getDocument, releaseDocumentFiles, supprimerDocuments } from '../documents/documents.service.js';
 import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
-import { acceptedAtSql, acceptedOrganizations, ensurePartner, grantMine, organizationOffer, requestConsents, withdrawMine } from '../consents/consents.service.js';
+import { acceptedAtSql, acceptedOrganizations, ensurePartner, grantMine, organizationOffer, requestConsents, shownName, withdrawMine } from '../consents/consents.service.js';
 import { createLead, type GuestContact } from '../leads/leads.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
@@ -769,7 +769,10 @@ export async function forwardProject(db: Db, staffId: string, requestId: string,
     .where(and(inArray(proProfiles.id, ids), eq(proProfiles.status, 'published'), arrayContains(proProfiles.rubrics, [row.r.rubric]), hasActiveMember(db)));
   if (profiles.length !== ids.length) throw AppError.badRequest('INVALID_PROFILES', 'Professionnel introuvable, non publié ou hors rubrique.');
   const named = new Map<string, Partner>();
-  for (const p of profiles) named.set(p.organizationId, await ensurePartner(db, p.organizationId));
+  for (const p of profiles) {
+    const partner = await ensurePartner(db, p.organizationId);
+    named.set(p.organizationId, { ...partner, name: await shownName(db, partner) });
+  }
   const { created, sent, mail } = await db.transaction(async (tx) => {
     // Projet verrouillé avant de compter : deux transmissions simultanées ne dépassent pas le maximum, ni ne suivent une annulation
     const [now] = await tx.select({ status: projectRequests.status }).from(projectRequests).where(eq(projectRequests.id, requestId)).for('update');
