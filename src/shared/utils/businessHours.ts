@@ -52,3 +52,19 @@ export function addBusinessMinutes(start: Date, minutes: number, cfg: BusinessHo
   }
   return t;
 }
+
+/**
+ * Début (minuit local) du jour qui contient `date`, décalé de `jours`. Calculé avec le vrai décalage du fuseau à cette date :
+ * le Maroc change d'heure autour du ramadan, une journée peut durer 23 ou 25 heures.
+ */
+export function debutDuJour(date: Date, timeZone: string, jours = 0): Date {
+  const [y, m, d] = localParts(date, timeZone).ymd.split('-').map(Number) as [number, number, number];
+  const minuitUtc = Date.UTC(y, m - 1, d + jours);
+  const decalage = (t: number) => {
+    const p = localParts(new Date(t), timeZone);
+    return Date.parse(`${p.ymd}T00:00:00Z`) + p.minutes * 60_000 - t;
+  };
+  // Deux passes : le décalage lu à minuit UTC peut différer de celui de minuit local le jour du changement
+  const essai = minuitUtc - decalage(minuitUtc);
+  return new Date(minuitUtc - decalage(essai));
+}

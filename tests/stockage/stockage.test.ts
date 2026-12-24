@@ -5,14 +5,14 @@
  */
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { eq } from 'drizzle-orm';
 import { PDFDocument } from 'pdf-lib';
 import PDFKit from 'pdfkit';
 import sharp from 'sharp';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { env } from '../../src/config/env.js';
 import { db } from '../../src/db/client.js';
 import { candidateProfiles, contentTrash, documents, jobApplications, listings, mediaAssets, settings, users } from '../../src/db/schema.js';
@@ -375,10 +375,12 @@ describe('cycle de vie : orphelins, corbeille, candidatures, temporaires', () =>
 // ======================================================================= Reprise
 
 describe('reprise des fichiers existants (script idempotent)', () => {
-  const rroot = path.resolve('storage-test-reprise');
+  let rroot = '';
+  beforeAll(async () => {
+    rroot = await mkdtemp(path.join(tmpdir(), 'wisal-reprise-'));
+  });
   afterAll(() => rm(rroot, { recursive: true, force: true }));
   it('réduit les photos trop grandes, régénère les vignettes manquantes, optimise et regroupe les anciens documents ; 2e passage : rien', async () => {
-    await rm(rroot, { recursive: true, force: true });
     const before = env.STORAGE_LOCAL_ROOT;
     (env as { STORAGE_LOCAL_ROOT: string }).STORAGE_LOCAL_ROOT = rroot;
     try {
@@ -402,7 +404,8 @@ describe('reprise des fichiers existants (script idempotent)', () => {
       const first = await reprise(db, { root: rroot, apply: true });
       expect(first.images).toMatchObject({ scanned: 2, resized: 1, thumbsRebuilt: 1 });
       expect(first.documents).toMatchObject({ scanned: 2, optimized: 2, deduplicated: 1 });
-      expect((await sharp(path.join(rroot, 'public', 'listings', 'x', 'p1-lg.webp')).metadata()).width).toBe(1600);
+      // Lu en mémoire : ouvert par son chemin, le fichier reste tenu par le cache de sharp et Windows refuse de l'effacer
+      expect((await sharp(await readFile(path.join(rroot, 'public', 'listings', 'x', 'p1-lg.webp'))).metadata()).width).toBe(1600);
       expect(await readdir(path.join(rroot, 'public', 'listings', 'x'))).toEqual(expect.arrayContaining(['p1-sm.webp', 'p2-sm.webp']));
       const docs = await db.select().from(documents);
       expect(new Set(docs.map((d) => d.storageKey)).size).toBe(1);

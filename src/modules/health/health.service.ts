@@ -4,16 +4,20 @@ import { db } from '../../db/client.js';
 import { outbox } from '../../db/schema.js';
 import { redis } from '../../shared/jobs/redis.js';
 import { logger } from '../../shared/utils/logger.js';
+import { compterEchecs } from '../outbox/outbox.service.js';
+import { workerSain } from './worker.temoin.js';
 
 /**
  * Vérifications de santé (voir docs/00-decisions.md, 22/12/2026).
  * - `/health/live`  : le processus répond (sonde de vie Docker), aucune dépendance vérifiée ;
  * - `/health`       : base et Redis (doctor, contrôle manuel) ;
- * - `/health/ready` : base, Redis et retard de l'outbox OpenFGA (supervision Gatus).
+ * - `/health/ready` : base, Redis et retard de l'outbox OpenFGA (supervision Gatus). Deux états d'information, sans effet sur
+ *   `status` ni sur le code HTTP (décision du 23/12/2026) : `outbox_echecs` (`a_traiter` : échecs définitifs non acquittés) et
+ *   `worker` (`ko` : le worker ne s'est pas déclaré sain depuis trois minutes) ;
  * Chaque vérification est bornée par HEALTH_CHECK_TIMEOUT_MS. La réponse ne contient que des états (ok / ko / en_retard) :
  * ni version, ni hôte, ni message d'erreur (journalisés côté serveur uniquement).
  */
-export type CheckState = 'ok' | 'ko' | 'en_retard';
+export type CheckState = 'ok' | 'ko' | 'en_retard' | 'a_traiter';
 export type HealthReport = { ok: boolean; checks: Record<string, CheckState> };
 
 /** Sondes injectables (tests : client bouchonné, panne simulée). */
@@ -24,6 +28,10 @@ export type HealthProbes = {
   redis: () => Promise<unknown>;
   /** Âge en secondes du plus ancien message d'outbox non traité (`pending`), null si aucun. */
   outboxOldestPendingAgeS: () => Promise<number | null>;
+  /** Information : échecs définitifs non acquittés de l'outbox. */
+  outboxEchecs?: () => Promise<number>;
+  /** Information : le worker s'est déclaré sain récemment. */
+  worker?: () => Promise<boolean>;
 };
 
 export const defaultProbes: HealthProbes = {
@@ -36,11 +44,13 @@ export const defaultProbes: HealthProbes = {
   outboxOldestPendingAgeS: async () => {
     // Index outbox_pending_idx (status, available_at) : requête légère même avec un historique volumineux
     const [row] = await db
-      .select({ age: sql<number | null>`extract(epoch from now() - min(${outbox.createdAt}))::float8` })
+      .select({ age: sql<number | null>`extract(epoch from now() - min(coalesce(${outbox.requeuedAt}, ${outbox.createdAt})))::float8` })
       .from(outbox)
       .where(eq(outbox.status, 'pending'));
     return row?.age ?? null;
   },
+  outboxEchecs: () => compterEchecs(db),
+  worker: workerSain,
 };
 
 export type HealthOptions = { probes?: HealthProbes; timeoutMs?: number; outboxMaxLagS?: number };
@@ -79,16 +89,32 @@ async function runOutbox(probe: HealthProbes['outboxOldestPendingAgeS'], ms: num
   }
 }
 
+/** État d'information : jamais compté dans la réponse globale. */
+async function informer(name: string, probe: () => Promise<CheckState>, ms: number): Promise<CheckState> {
+  try {
+    return await withTimeout(Promise.resolve().then(probe), ms);
+  } catch (err) {
+    logger.warn({ err, check: name }, 'santé : vérification en échec');
+    return 'ko';
+  }
+}
+
 /** Base et Redis (et, si demandé, retard de l'outbox), vérifiés en parallèle. */
 export async function checkHealth(withOutbox: boolean, opts: HealthOptions = {}): Promise<HealthReport> {
   const probes = opts.probes ?? defaultProbes;
   const ms = opts.timeoutMs ?? env.HEALTH_CHECK_TIMEOUT_MS;
-  const [database, redisState, outboxState] = await Promise.all([
+  const { outboxEchecs, worker } = probes;
+  const [database, redisState, outboxState, echecs, workerState] = await Promise.all([
     run('database', probes.database, ms),
     run('redis', probes.redis, ms),
     withOutbox ? runOutbox(probes.outboxOldestPendingAgeS, ms, opts.outboxMaxLagS ?? env.HEALTH_OUTBOX_MAX_LAG_S) : Promise.resolve(undefined),
+    withOutbox && outboxEchecs ? informer('outbox_echecs', async () => ((await outboxEchecs()) > 0 ? 'a_traiter' : 'ok'), ms) : Promise.resolve(undefined),
+    withOutbox && worker ? informer('worker', async () => ((await worker()) ? 'ok' : 'ko'), ms) : Promise.resolve(undefined),
   ]);
   const checks: Record<string, CheckState> = { database, redis: redisState };
   if (outboxState) checks.outbox = outboxState;
-  return { ok: Object.values(checks).every((v) => v === 'ok'), checks };
+  const ok = Object.values(checks).every((v) => v === 'ok');
+  if (echecs) checks.outbox_echecs = echecs;
+  if (workerState) checks.worker = workerState;
+  return { ok, checks };
 }

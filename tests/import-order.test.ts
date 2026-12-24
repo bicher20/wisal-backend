@@ -6,6 +6,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 const root = path.resolve(__dirname, '..');
@@ -21,7 +22,7 @@ describe('ordre des imports (scripts et cycles de modules)', () => {
   it('academy.schema.ts peut être le premier module importé (seed:demo)', () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'ordre-import-'));
     const f = path.join(dir, 'entree.mts');
-    writeFileSync(f, `import '${path.join(root, 'src/modules/academy/academy.schema.ts')}';\nconsole.log('IMPORT_OK');\nprocess.exit(0);\n`);
+    writeFileSync(f, `import '${pathToFileURL(path.join(root, 'src/modules/academy/academy.schema.ts')).href}';\nconsole.log('IMPORT_OK');\nprocess.exit(0);\n`);
     const out = execFileSync(process.execPath, ['--import', 'tsx', f], { cwd: root, encoding: 'utf8', env: { ...process.env, NODE_ENV: 'test' } });
     expect(out).toContain('IMPORT_OK');
   }, 60_000);

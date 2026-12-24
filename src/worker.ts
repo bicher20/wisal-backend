@@ -1,46 +1,43 @@
 import './shared/validation/zod-fr.js'; // messages de validation en français (parcours-09, admin-07)
-import { DelayedError, Worker } from 'bullmq';
+import { DelayedError, Worker, type Job } from 'bullmq';
 import { db, pool } from './db/client.js';
+import { checkHealth } from './modules/health/health.service.js';
+import { SuiviWorker, TemoinWorker } from './modules/health/worker.temoin.js';
+import { closeLeadsQueue, LEADS_QUEUE, leadsQueue } from './modules/leads/leads.jobs.js';
 import { processOutboxBatch } from './modules/outbox/outbox.processor.js';
-import { LEADS_QUEUE, LEADS_RECONTACT_JOB, registerRecurringJobs, sendDailyDigest } from './modules/leads/leads.jobs.js';
-import { checkSla, overdueLeadIds, runDueRecontacts } from './modules/leads/leads.service.js';
-import { runListingLifecycle } from './modules/listings/listings.service.js';
-import { publishScheduled } from './modules/cms/cms.service.js';
-import { runAlerts } from './modules/alerts/alerts.service.js';
-import { endStalePromotions } from './modules/promotions/promotions.service.js';
-import { runApplicationReminders } from './modules/career/career.service.js';
-import { ACADEMY_REMINDERS_JOB, registerAcademyJobs } from './modules/academy/academy.jobs.js';
-import { runReminders } from './modules/academy/academy.service.js';
-import { reassignNeighborhoods } from './modules/geo/geo.service.js';
-import { expireAbandonedPayments } from './modules/payments/payments.service.js';
+import { signalerEchecs } from './modules/outbox/outbox.service.js';
 import './modules/payments/credit-packs.js';
 import './modules/supply/supply.service.js';
-import { expireUnpaidRegistrations } from './modules/academy/academy.payments.js';
 import './modules/promotions/promotions.payments.js';
-import { deliverMail, type Mail } from './shared/email/mailer.js';
-import { EMAILS_MAINTENANCE_JOB, registerEmailJobs } from './modules/emails/emails.jobs.js';
-import { emailsMaintenance } from './modules/emails/emails.service.js';
-import { QUEUES } from './shared/jobs/queues.js';
-import { bullConnection } from './shared/jobs/redis.js';
-import { callSiteRevalidate, SITE_QUEUE } from './shared/revalidate.js';
-import { logger } from './shared/utils/logger.js';
-import { CONTENT_TRASH_PURGE_JOB, registerContentJobs } from './modules/admin-content/admin-content.jobs.js';
-import { purgeExpiredTrash } from './modules/admin-content/admin-content.service.js';
-import { AUTOMATION_JOBS, registerAutomationJobs } from './modules/automations/automations.jobs.js';
-import { runCadence } from './modules/automations/automations.service.js';
-import { AUDIT_RETENTION_JOB, DB_VACUUM_JOB, registerMaintenanceJobs } from './modules/maintenance/maintenance.jobs.js';
-import { purgeExpiredAudit, vacuumAnalyze } from './modules/maintenance/maintenance.service.js';
-import { VISUELS_QUEUE } from './modules/visuels/visuels.jobs.js';
+import { refreshCache, startCacheRefresh } from './modules/taxonomy/taxonomy.service.js';
+import { closeVisuelsQueue, VISUELS_QUEUE, visuelsQueue } from './modules/visuels/visuels.jobs.js';
 import { executerGeneration } from './modules/visuels/visuels.service.js';
-import { purgeAudience, registerStatsJobs, STATS_RETENTION_JOB } from './modules/stats/stats.jobs.js';
+import { deliverMail, type Mail } from './shared/email/mailer.js';
+import { borner } from './shared/jobs/producteur.js';
+import { closeQueues, getEmailQueue, QUEUES } from './shared/jobs/queues.js';
+import { bullConnection } from './shared/jobs/redis.js';
+import { callSiteRevalidate, closeSiteQueue, SITE_QUEUE, siteQueue } from './shared/revalidate.js';
+import { logger } from './shared/utils/logger.js';
+import { arreterDans } from './worker.arret.js';
+import { BATTEMENT_JOB, garderPlanifications, traiterTache } from './worker.jobs.js';
 
 /**
  * Processus séparé du serveur web : emails, outbox (droits OpenFGA), et plus tard
  * relances, alertes, routage des leads, résumés quotidiens.
  */
+const MIN = 60_000;
+// Seuils du témoin de santé : durée sans aucune prise quand des tâches attendent, durée maximale d'une tâche
+const suivi = new SuiviWorker([
+  { nom: LEADS_QUEUE, concurrence: 5, seuilMs: 5 * MIN, tacheMaxMs: 60 * MIN, battement: true },
+  { nom: QUEUES.emails, concurrence: 2, seuilMs: 5 * MIN, tacheMaxMs: 10 * MIN },
+  { nom: SITE_QUEUE, concurrence: 2, seuilMs: 5 * MIN, tacheMaxMs: 10 * MIN },
+  { nom: VISUELS_QUEUE, concurrence: 1, seuilMs: 15 * MIN, tacheMaxMs: 20 * MIN },
+]);
+const nomTache = (job: Job) => job.name;
+
 const emailWorker = new Worker<Mail>(
   QUEUES.emails,
-  async (job, token) => {
+  suivi.suivre(QUEUES.emails, nomTache, async (job: Job<Mail>, token?: string) => {
     const r = await deliverMail(job.data, { attempt: job.attemptsMade + 1, maxAttempts: job.opts.attempts ?? 1 });
     // Report (plafond, priorité, 429) : le travail attend la date prévue sans consommer de tentative
     if (r.status === 'deferred' && r.deferredUntil) {
@@ -48,7 +45,7 @@ const emailWorker = new Worker<Mail>(
       throw new DelayedError();
     }
     return r;
-  },
+  }),
   // Cadence Resend (2 requêtes/s sur l'offre gratuite) : au plus 2 envois par seconde
   { connection: bullConnection, concurrency: 2, limiter: { max: 2, duration: 1000 } },
 );
@@ -56,55 +53,32 @@ emailWorker.on('failed', (job, err) => logger.error({ err, jobId: job?.id }, 'É
 
 const leadsWorker = new Worker<{ leadId?: string }>(
   LEADS_QUEUE,
-  async (job) => {
-    if (job.name === 'sla-check' && job.data.leadId) return checkSla(db, job.data.leadId);
-    if (job.name === 'sla-sweep') {
-      for (const id of await overdueLeadIds(db)) await checkSla(db, id);
-      return;
-    }
-    if (job.name === LEADS_RECONTACT_JOB) return runDueRecontacts(db);
-    if (job.name === 'daily-digest') return sendDailyDigest(db);
-    if (job.name === 'listing-lifecycle') return runListingLifecycle(db);
-    if (job.name === 'cms-publish') return publishScheduled(db);
-    if (job.name === 'search-alerts') return runAlerts(db);
-    if (job.name === 'promotions-expire') return endStalePromotions(db);
-    if (job.name === 'career-reminders') return runApplicationReminders(db);
-    if (job.name === ACADEMY_REMINDERS_JOB) return runReminders(db);
-    if (job.name === 'geo-reassign') return reassignNeighborhoods(db);
-    if (job.name === CONTENT_TRASH_PURGE_JOB) return purgeExpiredTrash(db);
-    if (job.name === EMAILS_MAINTENANCE_JOB) return emailsMaintenance(db);
-    if (job.name === AUDIT_RETENTION_JOB) return purgeExpiredAudit(db);
-    if (job.name === DB_VACUUM_JOB) return vacuumAnalyze(db);
-    if (job.name === STATS_RETENTION_JOB) return purgeAudience();
-    if (job.name in AUTOMATION_JOBS) return runCadence(db, AUTOMATION_JOBS[job.name as keyof typeof AUTOMATION_JOBS]);
-    if (job.name === 'payments-expire') {
-      // Paiements abandonnés d'abord, puis inscriptions Academy restées sans paiement après leur délai
-      const expired = await expireAbandonedPayments(db);
-      return { expired, academy: await expireUnpaidRegistrations(db) };
-    }
-  },
-  { connection: bullConnection, concurrency: 5 },
+  suivi.suivre(LEADS_QUEUE, nomTache, async (job: Job<{ leadId?: string }>) => {
+    if (job.name === BATTEMENT_JOB) return suivi.battement();
+    return traiterTache(db, job.name, job.data);
+  }),
+  // Démarré après le premier chargement des catégories : les alertes et les publications valident leurs codes
+  { connection: bullConnection, concurrency: 5, autorun: false },
 );
 // Studio visuel : une génération à la fois (un serveur stable-diffusion.cpp sur CPU ne traite qu'une image à la fois)
-const visuelsWorker = new Worker<{ generationId: string }>(VISUELS_QUEUE, async (job) => executerGeneration(db, job.data.generationId), { connection: bullConnection, concurrency: 1, lockDuration: 15 * 60 * 1000 });
+const visuelsWorker = new Worker<{ generationId: string }>(VISUELS_QUEUE, suivi.suivre(VISUELS_QUEUE, nomTache, async (job: Job<{ generationId: string }>) => executerGeneration(db, job.data.generationId)), { connection: bullConnection, concurrency: 1, lockDuration: 15 * 60 * 1000 });
 visuelsWorker.on('failed', (job, err) => logger.error({ err, jobId: job?.id }, 'Échec tâche studio visuel'));
 // Revalidation du site après publication (reprises exponentielles en cas d'échec)
-const siteWorker = new Worker<{ tags: string[] }>(SITE_QUEUE, async (job) => callSiteRevalidate(job.data.tags), { connection: bullConnection, concurrency: 2 });
+const siteWorker = new Worker<{ tags: string[] }>(SITE_QUEUE, suivi.suivre(SITE_QUEUE, nomTache, async (job: Job<{ tags: string[] }>) => callSiteRevalidate(job.data.tags)), { connection: bullConnection, concurrency: 2 });
 siteWorker.on('failed', (job, err) => logger.warn({ err, jobId: job?.id }, 'Échec revalidation du site'));
 leadsWorker.on('failed', (job, err) => logger.error({ err, jobId: job?.id, name: job?.name }, 'Échec tâche leads'));
-void registerRecurringJobs().catch((err) => logger.error({ err }, 'Planification des tâches récurrentes'));
-void registerContentJobs().catch((err) => logger.error({ err }, 'Planification de la purge de la corbeille'));
-void registerAcademyJobs().catch((err) => logger.error({ err }, 'Planification des rappels Academy'));
-void registerEmailJobs().catch((err) => logger.error({ err }, 'Planification de la maintenance des e-mails'));
-void registerAutomationJobs().catch((err) => logger.error({ err }, 'Planification des automatisations'));
-void registerMaintenanceJobs().catch((err) => logger.error({ err }, 'Planification de la maintenance de la base'));
-void registerStatsJobs().catch((err) => logger.error({ err }, 'Planification de la purge de la mesure d’audience'));
 
 let stopping = false;
 async function outboxLoop() {
+  let dernierSignalement = 0;
   while (!stopping) {
     try {
-      const n = await processOutboxBatch(db);
+      const n = await processOutboxBatch(db, 50, () => stopping);
+      suivi.passeOutbox();
+      if (Date.now() - dernierSignalement > 60_000) {
+        dernierSignalement = Date.now();
+        await signalerEchecs(db).catch((err: unknown) => logger.error({ err }, 'Signalement des échecs de l’outbox'));
+      }
       if (n === 0) await new Promise((r) => setTimeout(r, 1000));
     } catch (err) {
       logger.error({ err }, 'Boucle outbox');
@@ -112,14 +86,64 @@ async function outboxLoop() {
     }
   }
 }
-void outboxLoop();
+
+/** Catégories créées dans l'admin (A03-3) : chargées avant de prendre des tâches, puis rafraîchies comme dans l'API. */
+async function chargerCategories() {
+  while (!stopping) {
+    try {
+      await refreshCache(db);
+      return startCacheRefresh(db);
+    } catch (err) {
+      logger.error({ err }, 'Catégories non chargées : les tâches attendent');
+      await new Promise((r) => setTimeout(r, 5000));
+    }
+  }
+}
+
+const boucleOutbox = outboxLoop();
+const arreterPlanifications = garderPlanifications();
+void chargerCategories().then(async () => {
+  if (stopping) return;
+  void leadsWorker.run().catch((err: unknown) => logger.error({ err }, 'Consommateur de la file leads arrêté'));
+  // Premier battement tout de suite : le worker se déclare sain sans attendre la planification
+  await leadsQueue().add(BATTEMENT_JOB, {}, { attempts: 1, removeOnComplete: true, removeOnFail: true });
+}).catch((err: unknown) => logger.error({ err }, 'Premier battement'));
+
+const files = { [QUEUES.emails]: getEmailQueue, [VISUELS_QUEUE]: visuelsQueue, [SITE_QUEUE]: siteQueue };
+const temoin = new TemoinWorker({
+  suivi,
+  enAttente: async () =>
+    Object.fromEntries(
+      await Promise.all(
+        Object.entries(files).map(async ([nom, file]) => {
+          const n = await borner(() => file().getJobCounts('waiting', 'prioritized'));
+          return [nom, Object.values(n).reduce((a, b) => a + b, 0)] as const;
+        }),
+      ),
+    ),
+  dependances: async () => (await checkHealth(false)).ok,
+  relancer: (raisons) => {
+    logger.fatal({ raisons }, 'Worker bloqué : arrêt pour relance');
+    process.exit(1);
+  },
+});
+void temoin.demarrer();
 logger.info('Worker Wisal démarré');
 
 async function shutdown() {
+  if (stopping) return;
   stopping = true;
-  await Promise.allSettled([emailWorker.close(), leadsWorker.close(), siteWorker.close(), visuelsWorker.close()]);
-  await pool.end();
-  process.exit(0);
+  logger.info('Arrêt du worker en cours');
+  arreterPlanifications();
+  await arreterDans(
+    [
+      () => temoin.arreter(),
+      () => Promise.allSettled([emailWorker.close(), leadsWorker.close(), siteWorker.close(), visuelsWorker.close(), boucleOutbox]),
+      () => Promise.allSettled([closeQueues(), closeLeadsQueue(), closeVisuelsQueue(), closeSiteQueue()]),
+      () => pool.end(),
+    ],
+    { enCours: () => suivi.enCours() },
+  );
 }
-process.on('SIGTERM', shutdown);
-process.on('SIGINT', shutdown);
+process.on('SIGTERM', () => void shutdown());
+process.on('SIGINT', () => void shutdown());

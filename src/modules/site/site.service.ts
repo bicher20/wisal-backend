@@ -138,7 +138,10 @@ export async function publicSiteInfo(db: DbOrTx) {
  * l'identité de la société et le contact public (ICE et IF seulement s'ils sont renseignés).
  */
 export async function effectiveSeller(db: DbOrTx): Promise<SettingValue<'supply.seller'>> {
-  const [seller, identity, contact] = await Promise.all([getSetting(db, 'supply.seller'), getSetting(db, 'company.identity'), getSetting(db, 'contact.public')]);
+  // L'une après l'autre : appelé dans la transaction d'une commande (une requête à la fois par connexion)
+  const seller = await getSetting(db, 'supply.seller');
+  const identity = await getSetting(db, 'company.identity');
+  const contact = await getSetting(db, 'contact.public');
   return {
     name: seller.name,
     legalMentions: seller.legalMentions.trim() || companyLegalLine(identity),

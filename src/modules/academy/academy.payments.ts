@@ -11,16 +11,17 @@ import { academyCourses, academyRegistrations, academySessions } from '../../db/
 import { logger } from '../../shared/utils/logger.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { hasLivePayment, registerPayable } from '../payments/payments.service.js';
-import { afterRegistration, notifyPromoted, notifyRegistrationCancelled, promoteWaitlist, resumeCancelledSessionMails } from './academy.service.js';
+import { afterRegistration, notifyPromoted, notifyRegistrationCancelled, promoteWaitlist } from './academy.service.js';
 
 registerPayable('academy_registration', {
-  sweep: resumeCancelledSessionMails,
   async canCapture(tx, registrationId) {
     // Session d'abord (verrou partagé), puis inscription : une annulation de session simultanée attend, ou est déjà visible
-    const [r0] = await tx.select({ sessionId: academyRegistrations.sessionId }).from(academyRegistrations).where(eq(academyRegistrations.id, registrationId));
+    const [r0] = await tx.select({ sessionId: academyRegistrations.sessionId, courseId: academyRegistrations.courseId }).from(academyRegistrations).where(eq(academyRegistrations.id, registrationId));
     const s = r0?.sessionId ? (await tx.select({ status: academySessions.status }).from(academySessions).where(eq(academySessions.id, r0.sessionId)).for('share'))[0] : null;
+    // E-learning : la formation peut avoir été retirée pendant le paiement (une session prévue, elle, a toujours lieu)
+    const c = r0 && !r0.sessionId ? (await tx.select({ status: academyCourses.status }).from(academyCourses).where(eq(academyCourses.id, r0.courseId)).for('share'))[0] : null;
     const [r] = await tx.select({ status: academyRegistrations.status }).from(academyRegistrations).where(eq(academyRegistrations.id, registrationId)).for('update');
-    return r?.status === 'pending_payment' && (!r0?.sessionId || s?.status === 'scheduled');
+    return r?.status === 'pending_payment' && (r0?.sessionId ? s?.status === 'scheduled' : c?.status === 'published');
   },
   async onPaid(tx, registrationId) {
     const [r] = await tx.select().from(academyRegistrations).where(eq(academyRegistrations.id, registrationId)).for('update');
@@ -40,12 +41,14 @@ registerPayable('academy_registration', {
   },
   // Refus de la carte : la place reste réservée jusqu'au délai, le participant peut réessayer depuis son espace.
   // Abandon : la tâche expireUnpaidRegistrations annule l'inscription (une fois qu'aucun paiement n'est plus en cours).
-  async onRefunded(tx, registrationId) {
+  async onRefunded(tx, registrationId, payment) {
     // Session puis inscription, comme les autres chemins
     const [r0] = await tx.select({ sessionId: academyRegistrations.sessionId }).from(academyRegistrations).where(eq(academyRegistrations.id, registrationId));
     const s = r0?.sessionId ? (await tx.select().from(academySessions).where(eq(academySessions.id, r0.sessionId)).for('update'))[0] : null;
     const [r] = await tx.select().from(academyRegistrations).where(eq(academyRegistrations.id, registrationId)).for('update');
-    if (!r || r.status === 'cancelled') return;
+    if (!r) return;
+    // Déjà annulée (par la personne ou avec la session) : il reste à lui dire que le remboursement est fait
+    if (r.status === 'cancelled') return { afterCommit: (db) => notifyRegistrationCancelled(db, r, { refund: payment.id, silent: true }) };
     let promoted: Awaited<ReturnType<typeof promoteWaitlist>> = [];
     await tx.update(academyRegistrations).set({ status: 'cancelled', cancelledAt: new Date() }).where(eq(academyRegistrations.id, registrationId));
     if (s && ['confirmed', 'attended', 'no_show', 'pending_payment'].includes(r.status)) {
@@ -55,7 +58,7 @@ registerPayable('academy_registration', {
     return {
       afterCommit: async (db) => {
         await notifyPromoted(db, promoted);
-        await notifyRegistrationCancelled(db, r);
+        await notifyRegistrationCancelled(db, r, { refund: payment.id });
       },
     };
   },
