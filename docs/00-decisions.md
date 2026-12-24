@@ -1403,6 +1403,12 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   motifs de perte ; les modifier reste réservé au droit commercial.
 - **Champs vidés** : `null` vide un champ facultatif d'une offre d'emploi. Une modification sans aucun champ répond 400.
 
+## Performance de l'API — 24/12/2026 (lot PERF, corrections sans migration)
+
+Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4 cœurs, 20 utilisateurs simultanés.
+
+- **Demande sans compte** : le compte est cherché sur `lower(email)`, comme à la connexion, donc par l'index unique.
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.
