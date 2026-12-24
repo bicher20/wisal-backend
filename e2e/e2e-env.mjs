@@ -2,9 +2,11 @@
 // Par défaut : l'environnement d'intégration (site :3000, API :4000, base wisal_dev, /tmp/worker.log, /home/claude/wisal-backend).
 // Un environnement isolé se décrit par variables (voir e2e.env.example et README.md) :
 //   SITE, API, ADMIN_URL, DB, WORKER_LOG, BACKEND_DIR, E2E_STATE, FAKE_CMI_PORT
+//   PGHOST, PGPORT, PGUSER, CHROME_PATH, REDIS_URL (A14-5 : ni socket, ni Chrome, ni redis-cli imposés)
 // Les anciens noms (FRONT_URL, BASE, WISAL_BASE, API_URL, WISAL_API, PGDB, WISAL_DB, API_DIR) restent acceptés.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -20,8 +22,8 @@ export const BACKEND_DIR = env.BACKEND_DIR ?? env.API_DIR ?? '/home/claude/wisal
 /** Dossier des fichiers d'état propres à l'environnement (slugs de démo, compte équipe de seed). */
 export const STATE = env.E2E_STATE ?? '/tmp';
 export const FAKE_CMI_PORT = Number(env.FAKE_CMI_PORT ?? 4296);
-export const CHROME = '/usr/bin/google-chrome';
-export const SHOTS = '/tmp/shots';
+export const CHROME = env.CHROME_PATH ?? (process.platform === 'win32' ? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe' : '/usr/bin/google-chrome');
+export const SHOTS = env.E2E_SHOTS ?? '/tmp/shots';
 mkdirSync(SHOTS, { recursive: true });
 mkdirSync(STATE, { recursive: true });
 
@@ -32,9 +34,25 @@ mkdirSync(STATE, { recursive: true });
  * au début de chaque e2e. Sans REDIS_DB, rien n'est touché (jamais de remise à zéro d'un Redis partagé par défaut).
  */
 export const REDIS_DB = env.REDIS_DB;
-if (REDIS_DB !== undefined && env.E2E_KEEP_RATE_LIMITS !== '1') {
-  execFileSync('sh', ['-c', `redis-cli -n ${Number(REDIS_DB)} --scan --pattern 'rl:*' | xargs -r redis-cli -n ${Number(REDIS_DB)} del`], { stdio: 'ignore' });
+/** Remet à zéro les compteurs rl:* de la base REDIS_DB (client Redis de l'API, sans redis-cli). */
+export async function viderLimites() {
+  if (REDIS_DB === undefined || env.E2E_KEEP_RATE_LIMITS === '1') return;
+  const { Redis } = createRequire(path.join(BACKEND_DIR, 'package.json'))('ioredis');
+  const url = new URL(env.REDIS_URL ?? 'redis://127.0.0.1:6379');
+  url.pathname = `/${Number(REDIS_DB)}`;
+  const redis = new Redis(url.href);
+  try {
+    let curseur = '0';
+    do {
+      const [suite, cles] = await redis.scan(curseur, 'MATCH', 'rl:*', 'COUNT', 500);
+      curseur = suite;
+      if (cles.length) await redis.del(...cles);
+    } while (curseur !== '0');
+  } finally {
+    redis.disconnect();
+  }
 }
+await viderLimites();
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -74,8 +92,8 @@ export async function reloadReady(page, { timeout = 120000 } = {}) {
   return res;
 }
 
-/** Requête SQL sur la base de l'environnement (socket Unix /tmp, utilisateur postgres). */
-export const psql = (sql) => execFileSync('psql', ['-h', '/tmp', '-U', 'postgres', DB, '-Atc', sql], { encoding: 'utf8' }).trim();
+/** Requête SQL sur la base de l'environnement (par défaut : socket Unix /tmp, utilisateur postgres ; PGHOST, PGPORT, PGUSER). */
+export const psql = (sql) => execFileSync('psql', ['-h', env.PGHOST ?? '/tmp', '-p', env.PGPORT ?? '5432', '-U', env.PGUSER ?? 'postgres', DB, '-Atc', sql], { encoding: 'utf8' }).trim();
 
 /** Fichier d'état de l'environnement (ex. state('slug') → <E2E_STATE>/slug). */
 export const statePath = (name) => path.join(STATE, name);
@@ -107,6 +125,7 @@ export async function otpFor(email, { after = 0, timeoutMs = 60000 } = {}) {
 /** Client HTTP de l'API avec cookies et jeton CSRF (comme un navigateur). */
 export function apiClient(base = API, extraHeaders = {}) {
   const jar = new Map();
+  const chemins = new Map();
   let csrf;
   async function call(p, { method, body, form } = {}) {
     method ??= body === undefined && form === undefined ? 'GET' : 'POST';
@@ -119,6 +138,7 @@ export function apiClient(base = API, extraHeaders = {}) {
       const [kv] = c.split(';');
       const i = kv.indexOf('=');
       jar.set(kv.slice(0, i), kv.slice(i + 1));
+      chemins.set(kv.slice(0, i), /;\s*path=([^;]+)/i.exec(c)?.[1] ?? '/');
     }
     const text = await res.text();
     let data = null;
@@ -127,5 +147,7 @@ export function apiClient(base = API, extraHeaders = {}) {
     return data;
   }
   call.jar = jar;
+  /** Session ouverte ici, à poser dans un navigateur : `browserContext.setCookie(...call.cookies())`. */
+  call.cookies = () => [...jar].filter(([, value]) => value).map(([name, value]) => ({ name, value, domain: new URL(base).hostname, path: chemins.get(name) }));
   return call;
 }
