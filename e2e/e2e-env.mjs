@@ -133,7 +133,8 @@ export function apiClient(base = API, extraHeaders = {}) {
     const headers = { Accept: 'application/json', Cookie: [...jar].map(([k, v]) => `${k}=${v}`).join('; '), ...extraHeaders };
     if (method !== 'GET') headers['X-CSRF-Token'] = csrf;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
-    const res = await fetch(base + p, { method, headers, body: form ?? (body === undefined ? undefined : JSON.stringify(body)) });
+    // L'API ne renvoie jamais ailleurs : suivre un renvoi enverrait mots de passe et cookies à un autre serveur
+    const res = await fetch(base + p, { method, headers, redirect: 'error', body: form ?? (body === undefined ? undefined : JSON.stringify(body)) });
     for (const c of res.headers.getSetCookie?.() ?? []) {
       const [kv] = c.split(';');
       const i = kv.indexOf('=');

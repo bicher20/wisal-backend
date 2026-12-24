@@ -4,6 +4,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
+import net from 'node:net';
 import path from 'node:path';
 
 const secret = () => randomBytes(32).toString('hex');
@@ -29,6 +30,47 @@ export function verifierAdresses(env = process.env) {
   if (env.DATABASE_URL) verifierBase(env.DATABASE_URL);
 }
 
+/** Un programme écoute-t-il déjà sur ce port, sur l'une des adresses de la machine ? */
+async function portPris(port) {
+  const ecoute = (host) =>
+    new Promise((ok) => {
+      const s = net.createServer();
+      s.once('error', (e) => ok(e.code === 'EADDRINUSE' || e.code === 'EACCES'));
+      s.listen({ port, host, exclusive: true }, () => s.close(() => ok(false)));
+    });
+  const repond = (host) =>
+    new Promise((ok) => {
+      const s = net.connect({ port, host, timeout: 3_000 });
+      const dire = (r) => {
+        s.destroy();
+        ok(r);
+      };
+      s.once('connect', () => dire(true)).once('error', () => dire(false)).once('timeout', () => dire(false));
+    });
+  for (const h of ['127.0.0.1', '::1']) if (await repond(h)) return true;
+  for (const h of ['127.0.0.1', '0.0.0.0', '::']) if (await ecoute(h)) return true;
+  return false;
+}
+/** Refuse un port déjà pris : les parcours enverraient comptes et mots de passe à un autre programme (installation locale, tunnel). */
+export async function verifierPorts(urls) {
+  for (const [nom, url] of Object.entries(urls)) {
+    const port = Number(new URL(url).port || 80);
+    if (await portPris(port)) throw new Error(`${nom} : le port ${port} est déjà pris par un autre programme. L'arrêter, ou choisir une autre adresse (SITE, API, ADMIN_URL)`);
+  }
+}
+/**
+ * L'API qui répond est-elle celle de ce passage ? Elle seule connaît le jeton interne tiré au hasard : elle exempte sa demande de la limite
+ * globale (pas d'en-tête RateLimit), jamais une demande sans jeton ou avec un autre.
+ */
+export async function verifierIdentite(api, jeton) {
+  const limitee = async (headers) => {
+    const r = await fetch(`${api}/api/career/meta`, { headers, redirect: 'error', signal: AbortSignal.timeout(20_000) });
+    if (!r.ok) throw new Error(`${api} : réponse ${r.status}`);
+    return r.headers.has('ratelimit');
+  };
+  if ((await limitee({ 'X-Wisal-Internal': jeton })) || !(await limitee({})) || !(await limitee({ 'X-Wisal-Internal': secret() }))) throw new Error(`${api} n'est pas l'API lancée pour ce passage`);
+}
+
 /**
  * Barrière réseau de Chrome : tout passe par un relais qui n'existe pas (port 9, fermé), sauf les services nommés, hôte et port. Une
  * page du site qui appelle l'extérieur, ou une vraie API inscrite à sa construction, n'atteint donc rien.
@@ -48,6 +90,8 @@ export function masquer(texte) {
   let t = String(texte).replace(/\x1b\[[0-9;]*m/g, '');
   for (const s of secrets) t = t.replaceAll(s, '[masqué]');
   return t
+    // Liens reçus par e-mail : le jeton est après « # »
+    .replace(/(\/(?:invitation|accords)#)[^\s"'<>)]+/g, '$1[masqué]')
     .replace(/otpauth:\/\/[^\s"'<>]+/gi, '[masqué]')
     .replace(/eyJ[\w-]+\.[\w-]+\.[\w-]+/g, '[jeton]')
     .replace(/\b(Bearer\s+)[\w.~+/=-]+/gi, '$1[masqué]')
@@ -146,9 +190,11 @@ export function creerPile({ api: API_DIR, site: SITE_DIR, admin: ADMIN_DIR, urls
       vivant(nom, p);
       return fait();
     }, { delai: 120_000 });
+    // Une réponse peut venir d'un autre programme pendant que le nôtre échoue à prendre son port
+    vivant(nom, p);
     console.log(`✔ ${nom} prêt`);
   }
-  const repond = (url) => fetch(url, { signal: AbortSignal.timeout(20_000) }).then((r) => r.ok, () => false);
+  const repond = (url) => fetch(url, { redirect: 'error', signal: AbortSignal.timeout(20_000) }).then((r) => r.ok, () => false);
 
   // API compilée (CI, comme en production) si elle existe, sinon les sources par tsx (poste)
   const compilee = existsSync(path.join(API_DIR, 'dist/src/server.js'));
@@ -165,12 +211,14 @@ export function creerPile({ api: API_DIR, site: SITE_DIR, admin: ADMIN_DIR, urls
   return {
     script,
     async demarrer() {
+      await verifierPorts({ API: urls.api, ...(SITE_DIR ? { site: urls.site } : {}), ...(ADMIN_DIR ? { admin: urls.admin } : {}) });
       execFileSync(process.execPath, source('db/migrate'), { cwd: API_DIR, env, stdio: 'inherit' });
       const ids = script('scripts/authz-bootstrap.ts');
       for (const nom of ['OPENFGA_STORE_ID', 'OPENFGA_MODEL_ID']) env[nom] = new RegExp(`${nom}=(\\S+)`).exec(ids)[1];
       const api = lancer('api', API_DIR, source('server'));
       const worker = lancer('worker', API_DIR, source('worker'));
       await pret('api', api, () => repond(`${urls.api}/health`));
+      await verifierIdentite(urls.api, interne);
       await pret('worker', worker, () => readFileSync(journal('worker'), 'utf8').includes('Worker Wisal démarré'));
       if (SITE_DIR) await pret('site', serveurNext('site', SITE_DIR, urls.site), () => repond(`${urls.site}/connexion`));
       if (ADMIN_DIR) await pret('admin', serveurNext('admin', ADMIN_DIR, urls.admin), () => repond(`${urls.admin}/connexion`));
