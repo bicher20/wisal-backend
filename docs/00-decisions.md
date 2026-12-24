@@ -1318,8 +1318,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 ## Accords par partenaire, invitations et annonces en attente — 24/12/2026 (lot B5, migration 0060)
 
 - **Accord par partenaire nommé** (A06-1). Tables `partners`, `lead_consents`, `consent_texts`. Le formulaire montre les partenaires de la rubrique et le texte
-  (`GET /api/consents/partners`) ; une case par partenaire, décochée. Preuve : partenaire et nom montré, texte exact, date, origine, retrait. Texte changé entre-temps :
-  409 `CONSENT_TEXT_CHANGED`. Un accord général ancien (`partner_consent_at`) reste en historique et ne permet plus aucune transmission.
+  (`GET /api/consents/partners`) ; une case par partenaire, décochée. Preuve : partenaire et nom montré, texte exact, date, origine, retrait. Chaque partenaire a son texte et
+  son empreinte (`version`), qui couvre aussi le nom ; elle revient avec l'accord (`consentVersion`). Texte ou nom changé entre-temps : 409 `CONSENT_TEXT_CHANGED` (U2). Un accord général ancien (`partner_consent_at`) reste en historique et ne permet plus aucune transmission.
 - **Transmission**. L'étape et l'activité « Transmis au partenaire » exigent un accord valable : `partnerId`, facultatif s'il n'y en a qu'un (`PARTNER_REQUIRED`
   sinon). Partenaire ajouté plus tard : l'équipe demande l'accord, une fois par jour et par partenaire.
 - **Professionnel choisi après la demande** (Aménagement, Travaux). Transmis avec la ville et le besoin structuré ; coordonnées, message et pièces s'ouvrent quand le
@@ -1337,6 +1337,17 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   PDF d'un devis restent à leur auteur. [juriste]
 - **Attribution d'une demande** (T9). Droit commercial lu après le verrou. À la main, la demande peut toujours être confiée à tout membre actif, qui ne voit qu'elle
   (décision du 17/12/2026) ; elle lui reste quand ses autres accès changent.
+- **Partenaire déjà accepté** (U1). Dès le premier accord, même retiré, son nom et sa structure ne changent plus : 409 `PARTNER_ACCEPTED`, créer un autre partenaire et
+  désactiver l'ancien. Seconde barrière : les coordonnées ne s'ouvrent que si la structure actuelle est celle gardée dans l'événement de l'accord. Un professionnel jamais
+  accepté suit le nom de sa structure ; ensuite, le nom accepté reste affiché. Limite : une structure n'a qu'un partenaire (index unique), donc une structure qui change de
+  nom garde l'ancien nom dans ses accords ; en ouvrir un second demande une migration.
+- **Liens signés** (U3). Le journal des e-mails garde la demande concernée, jamais le jeton. Reprise ou renvoi : lien recalculé, seulement vers l'adresse actuelle de la
+  demande. Confirmation de la newsletter : contenu jamais gardé, donc non renvoyable ; la personne s'inscrit de nouveau.
+- **Invitations** (U5 à U7). Valables tant que leur auteur est actif et pourrait encore les envoyer, relu à l'ouverture et à l'acceptation. Annulées au transfert de
+  propriété (administrateurs) et à la désactivation du compte. Renvoi impossible ce jour-là : l'ancien lien reste bon ; l'écran ne le dit pas, ce serait révéler d'autres
+  invitations.
+- **Compte supprimé** (U8). Les notifications de l'équipe sur ses demandes, et celle de la personne qui l'avait invité, perdent la ligne où figurait son nom.
+- **Ancienne marque d'attente** (U9). `scripts/structures-reprise.ts` passe `details.decisionEnAttente` dans les colonnes de la migration 0060 (`enAttente` au rapport).
 
 ## Liens et ressources du projet
 
