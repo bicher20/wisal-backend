@@ -9,6 +9,7 @@ import { isDeletedEmail, isExampleEmail } from '../example-data.js';
 import { fileEmails } from '../jobs/queues.js';
 import { AppError } from '../utils/AppError.js';
 import { logger } from '../utils/logger.js';
+import { apresEnvoi, transactionEnvoi } from '../envoi-contexte.js';
 import { resolveLogo, type InlineAttachment } from './design/assets.js';
 import { FOOTER_SLOT, renderFooter } from './design/shell.js';
 import { EMAIL_FOOTER_DEFAULTS, footerFallback, withPublisher, type EmailFooterTexts } from './design/footer.constants.js';
@@ -25,6 +26,11 @@ export type Mail = {
   html: string;
   text: string;
   tag?: string;
+  /**
+   * Compte dont `to` est l'adresse ; `null` : visiteur, équipe, invité. À fournir à chaque envoi : c'est ce qui permet à l'e-mail de
+   * suivre un changement d'adresse et d'être effacé avec le compte (tests/emails-comptes.test.ts vérifie chaque appel).
+   */
+  userId?: string | null;
   /** Ligne du journal des envois (créée par sendMail si absente). */
   deliveryId?: string;
   /**
@@ -285,10 +291,11 @@ function idDeCle(cle: string): string {
 type Inscription = { id?: string | undefined; conserve: boolean; deja?: boolean };
 
 /** Inscrit l'e-mail au journal (ou complète la ligne créée par l'appelant). Un échec du journal ne bloque pas l'envoi. */
-async function journal(mail: Mail): Promise<Inscription> {
+async function journal(mail: Mail, tx?: DbOrTx): Promise<Inscription> {
   try {
-    const { db, emailDeliveries } = await dbModules();
-    const common = { priority: mail.priority!, audience: mail.audience!, payload: payloadOf(mail) };
+    const { db: racine, emailDeliveries } = await dbModules();
+    const db = tx ?? racine;
+    const common = { priority: mail.priority!, audience: mail.audience!, payload: payloadOf(mail), ...(mail.userId === undefined ? {} : { userId: mail.userId }) };
     if (mail.deliveryId) {
       await db.update(emailDeliveries).set(common).where(eq(emailDeliveries.id, mail.deliveryId));
       return { id: mail.deliveryId, conserve: common.payload !== null };
@@ -300,8 +307,8 @@ async function journal(mail: Mail): Promise<Inscription> {
       .returning({ id: emailDeliveries.id });
     return row ? { id: row.id, conserve: common.payload !== null } : { conserve: false, deja: true };
   } catch (err) {
-    // Sans journal, l'unicité ne peut pas être vérifiée : l'appelant reprendra son lot plus tard
-    if (mail.cle) throw err;
+    // Sans journal, l'unicité ne peut pas être vérifiée : l'appelant reprendra son lot plus tard. Dans une transaction, elle est annulée
+    if (mail.cle || tx) throw err;
     logger.error({ err, tag: mail.tag }, 'Journal des envois : ligne non créée');
     return { id: mail.deliveryId, conserve: false };
   }
@@ -318,7 +325,7 @@ export async function inscrireMail(tx: DbOrTx, input: Mail, category: (typeof Jo
   const mail = await prepareMail(input, tx);
   const [row] = await tx
     .insert(emailDeliveries)
-    .values({ category, template: mail.tag ?? 'autre', recipients: [mail.to], subject: journalSubject(mail.subject, mail.tag), maxAttempts: isTest ? 1 : EMAIL_MAX_ATTEMPTS, priority: mail.priority!, audience: mail.audience!, payload: payloadOf(mail) })
+    .values({ category, template: mail.tag ?? 'autre', recipients: [mail.to], subject: journalSubject(mail.subject, mail.tag), maxAttempts: isTest ? 1 : EMAIL_MAX_ATTEMPTS, priority: mail.priority!, audience: mail.audience!, payload: payloadOf(mail), userId: mail.userId ?? null })
     .returning({ id: emailDeliveries.id });
   return { ...mail, deliveryId: row!.id };
 }
@@ -341,9 +348,23 @@ export async function sendMail(input: Mail): Promise<DeliverResult | void> {
   }
   // Compte supprimé : un envoi serait rejeté et abîmerait la réputation du domaine
   if (isDeletedEmail(input.to)) return;
+  // Écriture à clé d'envoi : e-mail inscrit au journal dans sa transaction, mis en file après sa validation
+  const tx = transactionEnvoi();
+  if (tx) {
+    const inscrit = await tx.transaction(async (sp) => {
+      const mail = await prepareMail(input, sp);
+      return { mail, ...(await journal(mail, sp)) };
+    });
+    if (!inscrit.deja) apresEnvoi(() => mettreEnFile(inscrit.mail, inscrit), !inscrit.conserve);
+    return;
+  }
   const mail = await prepareMail(input);
-  const { id: deliveryId, conserve, deja } = await journal(mail);
-  if (deja) return;
+  const inscrit = await journal(mail);
+  if (inscrit.deja) return;
+  return mettreEnFile(mail, inscrit);
+}
+
+async function mettreEnFile(mail: Mail, { id: deliveryId, conserve }: Inscription): Promise<DeliverResult | void> {
   const ready = { ...mail, creeLe: Date.now(), ...(deliveryId ? { deliveryId } : {}) };
   if (isTest) return deliverMail(ready);
   try {

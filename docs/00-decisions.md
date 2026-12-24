@@ -1331,7 +1331,7 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Fichiers**. Effacés après la validation de la suppression. Leur liste est écrite dans la même transaction (`account.files_pending`) : un échec est repris chaque
   nuit avec la purge de la corbeille (`resumeErasures`), jusqu'à `account.files_erased`. Ce passage reprend aussi les comptes supprimés avant cette règle.
 - **Export du compte**. Ajout des bons de laboratoire et messages, projets et devis, liste des documents, échanges avec l'équipe, commandes et devis Fournitures.
-- **Avant la migration de durcissement** (A08-6). `scripts/controle-durcissement.ts` compte, en lecture seule, les lignes que chaque contrainte refuserait. Un code
+- **Avant la migration de durcissement** (A08-6, posée par la 0061). `scripts/controle-durcissement.ts` compte, en lecture seule, les lignes que chaque contrainte refuserait. Un code
   promo refusé par la base donne le message de la règle concernée, plus toujours celui du plafond d'utilisations.
 - **Cession archivée** (A19, E7). `reopenable` est faux tant que la cession est retirée : l'API refusait déjà la réouverture (`LISTING_ARCHIVED`).
 - **Textes du site** (lot F2). Ses clés sont modifiables dans l'admin. Règles du site ajoutées le 23/12/2026 : voir `docs/decisions-front.md` du site
@@ -1371,6 +1371,27 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   invitations.
 - **Compte supprimé** (U8). Les notifications de l'équipe sur ses demandes, et celle de la personne qui l'avait invité, perdent la ligne où figurait son nom.
 - **Ancienne marque d'attente** (U9). `scripts/structures-reprise.ts` passe `details.decisionEnAttente` dans les colonnes de la migration 0060 (`enAttente` au rapport).
+
+## Durcissement de la base, compte des e-mails et clé d'envoi — 24/12/2026 (lot B8, migration 0061)
+
+- **12 contraintes CHECK** (A08-6), posées directement : toutes les migrations en attente passent dans une seule transaction, donc `NOT VALID` puis `VALIDATE` garderait
+  les mêmes verrous. La même règle sert au schéma, au contrôle et à la base (`src/db/durcissement.ts`). Une ligne fautive arrête la mise à jour **avant** la première
+  instruction, avec sa table, sa règle et son identifiant ; rien n'est modifié, l'API en place continue. Mesuré sur 50 000 annonces, 200 000 e-mails et 20 000 comptes :
+  2,3 s ; annonces bloquées 0,3 s, comptes en écriture et journal des e-mails 1,3 s. À lancer hors sauvegarde.
+- **Compte de chaque e-mail** : `email_deliveries.user_id`. Chaque appel de `sendMail` ou `inscrireMail` fournit `userId`, ou `null` (visiteur, équipe, invité) ; un test
+  le vérifie. L'ancienne déduction (modèle, journal d'audit) ne sert plus qu'aux lignes d'avant la 0061. Commande : compte seulement si elle part à son adresse. L'avis de
+  changement d'adresse reste à l'ancienne adresse, et s'efface avec le compte.
+- **Partenaires** : un seul partenaire **actif** par structure (index unique partiel).
+- **Clé d'envoi** (J1, pratique de Stripe) : en-tête `Idempotency-Key`, 16 à 128 caractères `A-Z a-z 0-9 - _`, une par geste, gardée pour les nouveaux essais. Même
+  compte, route, clé et contenu : la première réponse, avec `Idempotent-Replayed: true`. Autre contenu : 422 `IDEMPOTENCY_KEY_REUSED`. Premier envoi en cours : 409
+  `IDEMPOTENCY_IN_PROGRESS`. Mal formée : 400 `IDEMPOTENCY_KEY_INVALID`. Absente : comme avant. Gardée 24 heures, purgée chaque heure, effacée avec le compte.
+  - La clé et l'effet sont écrits dans **une seule transaction** (`src/shared/envoi-unique.ts`) ; la clé en cours est un verrou de PostgreSQL, rendu même si l'API
+    s'arrête. Un refus (4xx, 5xx) ne garde pas la clé.
+  - Après la validation, il ne reste que la mise en file. Arrêt à cet instant : un e-mail dont le contenu est au journal est repris ; un code ou un lien d'invitation,
+    jamais gardé, est à renvoyer par un nouveau geste.
+  - Ne sont jamais gardés : le contenu envoyé (seulement son empreinte), ni une réponse qui aurait un champ jeton, secret ou mot de passe (refusée).
+  - Achats par carte (packs, « À la une » en ligne) : non couverts, leur réponse contient le formulaire signé de la banque ; un second envoi ne fait qu'une commande non payée.
+  - Nouvelle route : `cleEnvoi` puis `envoiUnique` ; le service n'écrit qu'avec la base reçue, et remet à `apresValidation` ce qui sort de la base ou dont l'échec est toléré.
 
 ## Liens et ressources du projet
 

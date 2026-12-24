@@ -13,6 +13,7 @@ import { textOf } from '../content/content.service.js';
 import { and, count, desc, eq, ilike, inArray, lt, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { paymentEvents, payments } from '../../db/schema.js';
+import { apresValidation } from '../../shared/envoi-contexte.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
@@ -266,7 +267,8 @@ export async function markRefunded(db: Db, paymentId: string, actorId: string, n
     await audit(tx, { actorId, action: 'payment.refund', targetType: 'payment', targetId: paymentId, meta: { reference: p.reference, amountCents: p.amountCents, note, ...outcome.details }, ip });
     return { refunded: r!, outcome };
   });
-  await outcome.afterCommit?.(db).catch((err: unknown) => logger.error({ err, paymentId }, 'Suites du remboursement'));
+  const { afterCommit } = outcome;
+  if (afterCommit) await apresValidation(db, (d) => afterCommit(d).catch((err: unknown) => logger.error({ err, paymentId }, 'Suites du remboursement')));
   return { ...refunded, ...(outcome.details ? { refundDetails: outcome.details } : {}) };
 }
 

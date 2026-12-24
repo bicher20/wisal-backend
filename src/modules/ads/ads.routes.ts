@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { db } from '../../db/client.js';
 import { adCampaigns } from '../../db/schema.js';
 import { requireAuth } from '../../shared/middlewares/auth.js';
+import { cleEnvoi, envoiUnique } from '../../shared/envoi-unique.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { storage } from '../../shared/storage/storage.js';
 import { AppError } from '../../shared/utils/AppError.js';
@@ -89,11 +90,11 @@ const createCampaign = z
 adminAdsRouter.get('/', async (_req, res) => {
   res.json({ placements: AD_PLACEMENTS, items: await db.select().from(adCampaigns).orderBy(asc(adCampaigns.placement), desc(adCampaigns.startsAt)) });
 });
-adminAdsRouter.post('/', validate({ body: createCampaign }), async (req, res) => {
+adminAdsRouter.post('/', validate({ body: createCampaign }), cleEnvoi, (req, res) => envoiUnique(req, res, async (db) => {
   const [c] = await db.insert(adCampaigns).values({ ...req.body, createdById: req.auth!.userId }).returning();
   await audit(db, { actorId: req.auth!.userId, action: 'ads.campaign_created', targetType: 'ad_campaign', targetId: c!.id });
-  res.status(201).json(c);
-});
+  return { status: 201, body: c };
+}));
 adminAdsRouter.patch('/:id', validate({ params: z.object({ id: z.uuid() }), body: z.strictObject(campaignFields).partial() }), async (req, res) => {
   const [c] = await db.update(adCampaigns).set(req.body).where(eq(adCampaigns.id, String(req.params.id))).returning();
   if (!c) throw AppError.notFound();

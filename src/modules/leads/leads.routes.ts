@@ -7,6 +7,7 @@ import { db } from '../../db/client.js';
 import { leadLostReasons, leadRoutingRules, leadStages } from '../../db/schema.js';
 import { optionalAuth, requireAuth } from '../../shared/middlewares/auth.js';
 import { guestContactEmailLimiter, guestContactIpLimiter } from '../../shared/middlewares/rateLimit.js';
+import { cleEnvoi, envoiUnique } from '../../shared/envoi-unique.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
@@ -116,9 +117,9 @@ crmRouter.post('/leads/:id/stage', validate({ params: idParams, body: stageChang
   res.json(await svc.changeStage(db, { leadId: String(req.params.id), ...req.body, actorId: req.auth!.userId }));
 });
 
-crmRouter.post('/leads/:id/activities', validate({ params: idParams, body: activitySchema }), async (req, res) => {
+crmRouter.post('/leads/:id/activities', validate({ params: idParams, body: activitySchema }), cleEnvoi, async (req, res) => {
   await assertLeadAccess(req.auth!.userId, String(req.params.id));
-  res.status(201).json(await svc.addActivity(db, { leadId: String(req.params.id), ...req.body, actorId: req.auth!.userId }));
+  await envoiUnique(req, res, async (db) => ({ status: 201, body: await svc.addActivity(db, { leadId: String(req.params.id), ...req.body, actorId: req.auth!.userId }) }));
 });
 
 /** Demande au client son accord pour un partenaire nommé (notification et e-mail, une fois par jour). */

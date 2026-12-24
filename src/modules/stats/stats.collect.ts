@@ -306,7 +306,7 @@ function routeEvents(req: Request, res: Response, next: NextFunction) {
   if (!match) return next();
   res.on('finish', () => {
     const ok = match.status ? match.status.includes(res.statusCode) : res.statusCode >= 200 && res.statusCode < 300;
-    if (!ok) return;
+    if (!ok || res.locals.envoiRejoue) return;
     let props: Record<string, unknown> = {};
     try {
       props = match.props(req);

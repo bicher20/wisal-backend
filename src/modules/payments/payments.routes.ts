@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { isTest } from '../../config/env.js';
 import { db } from '../../db/client.js';
 import { optionalAuth, requireAuth } from '../../shared/middlewares/auth.js';
+import { cleEnvoi, envoiUnique } from '../../shared/envoi-unique.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { logger } from '../../shared/utils/logger.js';
 import { PLATFORM, requireRelation } from '../authz/authz.service.js';
@@ -101,7 +102,6 @@ adminPaymentsRouter.post(
   '/:id/refund',
   requireRelation('can_manage_payments', () => PLATFORM),
   validate({ params: z.object({ id: z.uuid() }), body: z.strictObject({ note: z.string().trim().min(5).max(500) }) }),
-  async (req, res) => {
-    res.json(await markRefunded(db, String(req.params.id), req.auth!.userId, req.body.note, req.ip));
-  },
+  cleEnvoi,
+  (req, res) => envoiUnique(req, res, async (db) => ({ status: 200, body: await markRefunded(db, String(req.params.id), req.auth!.userId, req.body.note, req.ip) })),
 );
