@@ -5,6 +5,13 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      site:
+        description: "Parcours : branche ou commit du site"
+        default: main
+      admin:
+        description: "Parcours : branche ou commit de l'admin"
+        default: main
 
 env:
   # Version et empreinte SHA-256 de l'archive linux_amd64 vont ensemble (empreinte inscrite ici, pas lue depuis la release)
@@ -130,6 +137,10 @@ jobs:
     # main a sa route. La mise à jour du fichier lui-même est vérifiée dans « Tests » (tests/api-contrat.test.ts).
     runs-on: ${{ vars.RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","wisal"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
+    # « actions » en lecture : trouver la dernière image publiée depuis main (scripts/contrat-reference.mjs)
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -141,19 +152,24 @@ jobs:
       - run: npm ci
       - name: Aucune rupture par rapport à main
         env:
-          AVANT: ${{ github.event.before }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # Sur main : l'état d'avant l'envoi, même s'il compte plusieurs commits (lancement manuel : commit précédent). Ailleurs : la tête de main.
-          if [ "$GITHUB_REF" != refs/heads/main ]; then git fetch --quiet --depth=1 origin main; avant=FETCH_HEAD
-          elif [ -n "$AVANT" ]; then git fetch --quiet --depth=1 origin "$AVANT"; avant=FETCH_HEAD
-          else avant=HEAD^1; fi
-          if [ -z "$(git ls-tree --name-only "$avant" api.contrat.json)" ]; then
-            echo "::notice::Pas encore de contrat sur main : rien à comparer"
+          # PR : la version de main de sa fusion d'essai. Sur main : la dernière image publiée, jamais un envoi refusé.
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then reference=HEAD^1
+          else
+            reference=$(node scripts/contrat-reference.mjs)
+            if [ -n "$reference" ]; then git fetch --quiet --depth=1 origin "$reference"
+            else echo "::warning::Aucune image publiée avant ce commit : comparaison avec le commit précédent"; reference=HEAD^1; fi
+          fi
+          echo "Comparaison avec $(git rev-parse "$reference")"
+          if [ -z "$(git ls-tree --name-only "$reference" api.contrat.json)" ]; then
+            echo "::notice::Pas encore de contrat dans cette version : rien à comparer"
             exit 0
           fi
-          git show "$avant:api.contrat.json" > "$RUNNER_TEMP/contrat-avant.json"
-          npx tsx scripts/api-contrat.ts --ruptures "$RUNNER_TEMP/contrat-avant.json"
+          git show "$reference:api.contrat.json" > "$RUNNER_TEMP/contrat-avant.json"
+          git show "$reference:api.ruptures.json" > "$RUNNER_TEMP/ruptures-avant.json" 2>/dev/null || echo '{}' > "$RUNNER_TEMP/ruptures-avant.json"
+          npx tsx scripts/api-contrat.ts --ruptures "$RUNNER_TEMP/contrat-avant.json" "$RUNNER_TEMP/ruptures-avant.json"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: bicher20/wisal-front
@@ -173,6 +189,98 @@ jobs:
       - name: Appels de l'admin
         if: success() || failure()
         run: node scripts/contrat-consommateurs.mjs api.contrat.json consommateurs/admin
+
+  parcours:
+    # Parcours essentiels dans un vrai navigateur (A14-4, A14-5 ; e2e/README.md) : API et worker de ce commit, site et admin de leurs
+    # branches main. Pas encore obligatoire : à rendre obligatoire après trois passages verts de suite.
+    # Toujours une machine GitHub : Chrome y est installé, et rien ne touche au serveur partagé.
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgis/postgis:16-3.5-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: wisal_parcours
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    env:
+      # Adresses locales et valeurs factices : aucun secret. Les jetons sont tirés au hasard par e2e/parcours/pile.mjs
+      NEXT_PUBLIC_API_URL: http://localhost:4000
+      NEXT_PUBLIC_SITE_URL: http://localhost:3000
+      NEXT_PUBLIC_MEDIA_URL: http://localhost:4000/media
+      NEXT_TELEMETRY_DISABLED: 1
+    steps:
+      # Trois dossiers côte à côte : un fichier package-lock.json au-dessus du site changerait la racine que Next.js calcule
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: api
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: bicher20/wisal-front
+          ref: ${{ inputs.site || 'main' }}
+          path: site
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: bicher20/wisal-admin
+          ref: ${{ inputs.admin || 'main' }}
+          path: admin
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            api/package-lock.json
+            api/e2e/package-lock.json
+            site/package-lock.json
+            admin/package-lock.json
+      - name: Construire l'API
+        run: npm ci --no-audit --no-fund && npm run build && npm ci --no-audit --no-fund --prefix e2e
+        working-directory: api
+      # Serveur autonome avec ses fichiers statiques, comme dans l'image Docker
+      - name: Construire le site
+        run: npm ci --no-audit --no-fund && npm run build && cp -r .next/static .next/standalone/.next/ && cp -r public .next/standalone/
+        working-directory: site
+      - name: Construire l'admin
+        run: npm ci --no-audit --no-fund && npm run build && cp -r .next/static .next/standalone/.next/ && cp -r public .next/standalone/
+        working-directory: admin
+      - name: OpenFGA (serveur officiel, empreinte vérifiée)
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/openfga.tar.gz" "https://github.com/openfga/openfga/releases/download/v${OPENFGA_VERSION}/openfga_${OPENFGA_VERSION}_linux_amd64.tar.gz"
+          echo "${OPENFGA_SHA256}  $RUNNER_TEMP/openfga.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/openfga.tar.gz" -C "$RUNNER_TEMP" openfga
+          nohup "$RUNNER_TEMP/openfga" run --datastore-engine memory --playground-enabled=false --log-level error > "$RUNNER_TEMP/openfga.log" 2>&1 &
+          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:8080/healthz
+      - name: Parcours
+        run: node parcours/lancer.mjs
+        working-directory: api/e2e
+        env:
+          DATABASE_URL: postgresql://postgres@127.0.0.1:5432/wisal_parcours
+          REDIS_URL: redis://127.0.0.1:6379/1
+          OPENFGA_API_URL: http://127.0.0.1:8080
+          SITE_DIR: ${{ github.workspace }}/site
+          ADMIN_DIR: ${{ github.workspace }}/admin
+          E2E_SORTIE: ${{ github.workspace }}/sortie
+      # Données fictives ; codes, jetons et secrets retirés des journaux (masquer, e2e/parcours/pile.mjs)
+      - name: Captures et journaux
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: parcours-${{ github.run_attempt }}
+          path: sortie
+          if-no-files-found: ignore
+          retention-days: 7
 
   # Le job « deploiement » (compose, Traefik, kit) vit désormais dans le dépôt wisal-deploy, dont la CI lit le contrat
   # env.schema.json de ce dépôt (tenu à jour et vérifié ici par tests/env-schema.test.ts, dans « Tests »).

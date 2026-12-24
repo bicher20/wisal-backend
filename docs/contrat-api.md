@@ -14,15 +14,20 @@ Conflit de fusion sur `api.contrat.json` : prendre l'une des deux versions, puis
 
 ## Ce que la CI bloque
 1. **Contrat pas à jour** (job « qualite », tests).
-2. **Rupture** (job « contrat »), par rapport à `main` : route retirée, champ, valeur ou corps retiré, champ devenu obligatoire, type refusé,
+2. **Rupture** (job « contrat »), par rapport à `main` : route retirée, champ, valeur ou corps retiré, champ devenu obligatoire, type refusé, valeur par défaut changée,
    limite durcie (longueur, montant, nombre d'éléments, format), champs en plus refusés, accès restreint, jeton CSRF devenu exigé, champ retiré
    d'une réponse vérifiée. Les choix imbriqués sont comparés à toute profondeur ; une forme que le script ne sait pas lire est signalée dès qu'elle change.
    Une **garde affaiblie** (compte ou droit plus exigé) est signalée de la même façon : à relire avant de la déclarer.
 3. **Appel sans route** (job « contrat ») : un chemin et une méthode utilisés par la branche `main` du site ou de l'admin n'existent pas.
 
 Rupture voulue (plus aucun site ni admin en ligne ne s'en sert) : l'écrire dans `api.ruptures.json`, à la racine, avec le texte exact
-affiché par la CI : `{ "DELETE /api/x/{id} : route retirée": "24/12/2026, plus appelée depuis l'admin 1a2b3c4" }`. À retirer dès
-la PR suivante : une dérogation qui ne sert plus fait échouer la CI.
+affiché par la CI : `{ "DELETE /api/x/{id} : route retirée": "24/12/2026, plus appelée depuis l'admin 1a2b3c4" }`. Elle ne sert
+qu'une fois : la même rupture, plus tard, demande une nouvelle date et une nouvelle raison. Une dérogation déjà fusionnée ne bloque
+personne ; la CI rappelle par un avis de la retirer.
+
+Version comparée : pour une PR, la version de `main` avec laquelle elle est essayée ; sur `main`, la dernière image publiée avant ce
+commit (`scripts/contrat-reference.mjs`). Après un envoi refusé, ni une relance ni l'envoi suivant ne laissent donc passer la rupture.
+Aucune image dans les 500 dernières exécutions : le job échoue, il ne se rabat pas sur le commit précédent.
 
 L'image n'est publiée que si les jobs « qualite » et « contrat » réussissent.
 
@@ -38,7 +43,8 @@ Un nom sensible (mot de passe, jeton, adresse IP…) est refusé dans tous les c
 - Un contrôle fait dans le service (propriétaire, membre d'une structure) n'apparaît pas dans la garde d'accès du contrat.
 - Le générateur ne voit pas : une garde écrite à la main dans une route (seules `requireAuth`, `optionalAuth` et `requireRelation` sont lues), ni
   `req.body` ou `req.query` lu par une fonction appelée par la route. Il refuse une route masquée par une autre.
-- Un champ non déclaré mais toléré n'est pas détaillé : un champ ajouté à l'intérieur ne se voit que si son nom est sensible.
+- Un champ renvoyé seulement dans un cas que les parcours ne jouent pas n'est pas vu.
+- Fausses alertes possibles, à déclarer : motif de texte élargi, liste à cases fixes devenue liste simple, champ commun redéclaré dans un choix.
 - Contrôle des appels : le corps et les paramètres envoyés ne sont pas comparés ; un chemin que le script ne sait pas lire est compté à part.
 - Entrées lues à la main par une route : décrites dans `scripts/contrat/complements.ts`. La génération s'arrête si une route lit
   `req.body` ou `req.query` sans schéma et sans entrée dans ce fichier.
