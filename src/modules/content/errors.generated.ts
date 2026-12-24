@@ -158,6 +158,7 @@ export const ERROR_MESSAGES: GeneratedError[] = [
   {"key":"erreur.400acd997c","codes":["NOT_FOUND"],"message":"Cette automatisation n’a pas de modèle d’e-mail.","vars":[],"modules":["automations"]},
   {"key":"erreur.159abef775","codes":["ALREADY_SENT"],"message":"Cette newsletter est déjà partie.","vars":[],"modules":["automations"]},
   {"key":"erreur.46a4fa733f","codes":["EMAIL_NOT_VERIFIED"],"message":"Confirmez d’abord votre adresse e-mail.","vars":[],"modules":["automations"]},
+  {"key":"erreur.da204ab2eb","codes":["NEWSLETTER_SENDING"],"message":"L’envoi de cette newsletter a commencé : elle ne peut plus être modifiée ni abandonnée.","vars":[],"modules":["automations"]},
   {"key":"erreur.d33a0cffeb","codes":["PRO_MODE_REQUIRED"],"message":"Newsletter validée : elle partira automatiquement dès le passage en mode Pro (E-mails → Plafonds).","vars":[],"modules":["automations"]},
   {"key":"erreur.1cefe4f645","codes":["NOT_MEMBER"],"message":"Ajoutez d’abord cette personne comme membre de la structure.","vars":[],"modules":["career"]},
   {"key":"erreur.56c84daf92","codes":["NOT_FOUND"],"message":"Aucun CV sur votre profil.","vars":[],"modules":["career"]},

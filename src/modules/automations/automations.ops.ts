@@ -482,21 +482,32 @@ export async function buildNewsletterDraft(db: Db, now = new Date(), maxItems = 
 
 /** Envoi d'une newsletter validée aux abonnés confirmés (priorité marketing : uniquement en mode Pro). */
 export async function sendNewsletterDraft(db: Db, id: string) {
-  const [d] = await db.select().from(newsletterDrafts).where(eq(newsletterDrafts.id, id));
-  if (!d || d.status !== 'approved') return 0;
+  // Début d'envoi posé en base : le texte est figé jusqu'à la fin, modification et abandon sont refusés (automations.service.ts)
+  const [d] = await db
+    .update(newsletterDrafts)
+    .set({ sentAt: sql`coalesce(${newsletterDrafts.sentAt}, now())` })
+    .where(and(eq(newsletterDrafts.id, id), eq(newsletterDrafts.status, 'approved')))
+    .returning();
+  if (!d) return 0;
   // Marquée « envoyée » une fois tous les abonnés traités : un arrêt au milieu est repris au passage suivant. La clé d'unicité
   // garantit un seul e-mail par abonné, même si deux tâches tournent en même temps (A09-11)
   let complet = true;
+  let traites = 0;
   const subs = await db.select({ email: newsletterSubscribers.email }).from(newsletterSubscribers).where(eq(newsletterSubscribers.status, 'confirmed'));
   for (const s of subs) {
     const body = `${d.body}<p style="font-size:13px;color:#666"><a href="${escape(newsletterUnsubscribeLink(s.email))}">Se désinscrire de la newsletter</a></p>`;
     const mail = renderEmail({ subject: d.subject, body }, {});
-    await sendMail({ to: s.email, ...mail, tag: 'newsletter_issue', priority: 'marketing', audience: 'user', cle: `newsletter:${id}:${s.email}` }).catch((err) => {
-      complet = false;
-      logger.error({ err, draftId: id }, 'Newsletter : envoi en échec, repris au passage suivant');
-    });
+    await sendMail({ to: s.email, ...mail, tag: 'newsletter_issue', priority: 'marketing', audience: 'user', cle: `newsletter:${id}:${s.email}` }).then(
+      () => void traites++,
+      (err: unknown) => {
+        complet = false;
+        logger.error({ err, draftId: id }, 'Newsletter : envoi en échec, repris au passage suivant');
+      },
+    );
   }
   if (complet) await db.update(newsletterDrafts).set({ status: 'sent', sentAt: new Date(), recipients: subs.length }).where(and(eq(newsletterDrafts.id, id), eq(newsletterDrafts.status, 'approved')));
+  // Personne n'a rien reçu (journal indisponible) : la newsletter redevient modifiable
+  else if (!traites) await db.update(newsletterDrafts).set({ sentAt: null }).where(and(eq(newsletterDrafts.id, id), eq(newsletterDrafts.status, 'approved')));
   return subs.length;
 }
 
