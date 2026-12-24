@@ -23,7 +23,7 @@ import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service
 import { renderMail } from '../emails/emails.templates.js';
 import { revalidateListings } from '../listings/listings.revalidate.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
-import { cancelInvitationsBy, invite, listInvitations } from '../organizations/organizations.invitations.js';
+import { cancelAdminInvitationsBy, cancelInvitationsBy, cancelInvitationsFrom, invite, listInvitations } from '../organizations/organizations.invitations.js';
 import { detachMember, lockMembers } from '../organizations/organizations.members.js';
 import { auditChange } from './admin-content.audit.js';
 
@@ -266,7 +266,10 @@ export async function setUserStatus(db: Db, id: string, status: 'active' | 'disa
   if (before.deletionRequestedAt) throw AppError.conflict('ERASED', 'Ce compte a été anonymisé.');
   await db.transaction(async (tx) => {
     await tx.update(users).set({ status }).where(eq(users.id, id));
-    if (status === 'disabled') await revokeAllSessions(tx, id);
+    if (status === 'disabled') {
+      await revokeAllSessions(tx, id);
+      await cancelInvitationsFrom(tx, id);
+    }
     await auditChange(tx, { actorId, action: status === 'disabled' ? 'user.disabled' : 'user.enabled', targetType: 'user', targetId: id, before: { status: before.status }, after: { status }, ip, extra: reason ? { reason } : undefined });
   });
 }
@@ -391,6 +394,7 @@ export async function setMember(db: Db, orgId: string, input: z.infer<typeof mem
       const owners = members.filter((m) => m.role === 'owner' && m.userId !== u.id);
       for (const o of owners) {
         await tx.update(memberships).set({ role: 'admin' }).where(and(eq(memberships.organizationId, orgId), eq(memberships.userId, o.userId)));
+        await cancelAdminInvitationsBy(tx, orgId, o.userId);
         await enqueueTuples(tx, { deletes: [{ user: userRef(o.userId), relation: 'owner', object: orgRef(orgId) }], writes: [{ user: userRef(o.userId), relation: 'admin', object: orgRef(orgId) }] });
       }
     }

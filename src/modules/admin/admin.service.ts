@@ -26,6 +26,7 @@ import { hashPassword } from '../auth/password.js';
 import { issueOtp } from '../auth/otp.service.js';
 import { revokeAllSessions } from '../auth/session.service.js';
 import { activeSales, releaseLeads, releaseLostSales } from '../leads/leads.service.js';
+import { cancelInvitationsFrom } from '../organizations/organizations.invitations.js';
 import { resetTotp } from '../mfa/mfa.service.js';
 
 /** Relations de la plateforme attribuables (voir authz/model.fga). */
@@ -202,6 +203,7 @@ export async function setUserStatus(db: Db, userId: string, status: 'active' | '
     if (status === 'disabled') {
       await revokeAllSessions(tx, userId);
       await releaseLeads(tx, userId, actorId);
+      await cancelInvitationsFrom(tx, userId);
     }
     await audit(tx, { actorId, action: `user.${status === 'disabled' ? 'disabled' : 'enabled'}`, targetType: 'user', targetId: userId, meta: reason ? { reason } : undefined });
   });
