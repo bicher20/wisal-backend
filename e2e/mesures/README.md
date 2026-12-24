@@ -5,8 +5,11 @@ Mesurer d'abord, corriger ensuite ce que la mesure prouve. Données fictives, se
 ## Lancer
 
 GitHub → Actions → « Mesures » → « Run workflow », ou `gh workflow run mesures.yml --ref <branche>`. GitHub ne propose le lancement que si le fichier est aussi dans `main`.
-Résultats : résumé de chaque job, et pièces jointes `mesures-api` et `mesures-plans` (tableaux, chiffres en JSON, plans complets, journaux masqués). Un résultat lent n'est jamais un
+Six jobs en parallèle : API, plans, worker, recherche, site, admin ; ou un seul, avec l'entrée « mesure ». Résultats : résumé de chaque job, et pièces jointes `mesures-<job>` (tableaux, chiffres en JSON, plans complets, journaux masqués). Un résultat lent n'est jamais un
 échec ; une réponse en erreur en est un, car les temps ne veulent alors plus rien dire.
+
+**Comparer deux versions de l'API** : `gh workflow run mesures.yml -f mesure=comparer -f comparer=<branche ou commit> -f avec=main -f 'routes=texte|Suggestions'`. Même machine, même base, passages A, B, B, A ; les réponses
+sont aussi comparées à l'octet près. Ne jamais comparer deux exécutions : les machines GitHub vont du simple au double. Les deux versions doivent avoir les mêmes migrations.
 
 Sur un poste, seulement pour essayer les scripts (les temps n'y valent rien), avec une base migrée et vide dont le nom contient « mesures », Redis et OpenFGA :
 
@@ -21,8 +24,12 @@ node --import tsx e2e/mesures/plans.mts
 |---|---|
 | `donnees.sql`, `remplir.mjs` | données synthétiques ; refusées si la base n'est pas locale, si son nom ne contient pas « mesures » ou si elle a déjà des comptes |
 | `routes.mjs` | routes mesurées et leur part dans le mélange |
-| `api.mjs`, `pile.mjs` | temps de réponse, mémoire, connexions ; API et worker dans des conteneurs limités |
+| `api.mjs`, `charge.mjs`, `pile.mjs` | temps de réponse, mémoire, connexions ; API et worker dans des conteneurs limités |
+| `comparer.mjs` | deux versions de l'API, en alternant |
+| `recherche.mjs` | recherche texte : temps de chaque morceau par saisie, variantes et leur écart avec la recherche exacte |
 | `plans.mts` | plans réels des requêtes envoyées par l'API ; index retirés ou essayés dans une transaction annulée |
+| `worker.mjs`, `file-emails.mts` | débit des e-mails (faux envoi) et de l'outbox, reprise de 5 000 tâches après un arrêt brutal, attente d'un code de connexion pendant un envoi de masse |
+| `ecrans.mjs`, `ecrans.outils.mjs` | site et admin construits comme en production, dans Chrome : LCP, CLS, temps bloquant, INP simulé, poids par type, avertissements de construction |
 | `objectifs.mjs` | objectifs proposés et leur source |
 | `services.sh` | PostgreSQL, Redis et OpenFGA sur la machine GitHub |
 
@@ -46,4 +53,6 @@ Chaque valeur est tirée d'un hachage du numéro de ligne : deux remplissages do
 - Les machines GitHub n'ont ni le processeur ni le disque du serveur prévu (VPS de 8 cœurs) : comparer deux passages entre eux, ne pas lire un temps comme celui de la production.
 - La charge, la base et l'API partagent la machine. Ni HTTPS, ni proxy, ni réseau : à ajouter au temps vu par un visiteur.
 - La part de chaque route est estimée. OpenFGA garde ses droits en mémoire. Les écrans qui demandent Umami répondent « non connecté ».
-- Non mesurés pour l'instant : espace personnel, formations, laboratoires, envoi de fichiers, worker, site et admin.
+- Écrans : Chrome sur une machine GitHub, réseau et processeur ralentis par Chrome. Ni Safari, ni vrai téléphone, ni CDN, ni compression du proxy. L'INP vient de quelques gestes simulés : les visiteurs réels feront foi (écran Statistiques de l'admin).
+- Worker : le temps de réponse de Resend n'est pas compté.
+- Non mesurés : espace personnel, formations, laboratoires, envoi de fichiers.

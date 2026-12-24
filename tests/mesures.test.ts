@@ -43,6 +43,16 @@ describe('mesures de performance', () => {
     expect([verdict!(null, 300), verdict!(undefined, 300), verdict!(300, 300), verdict!(301, 300)]).toEqual(['non mesuré', 'non mesuré', 'atteint', 'NON atteint']);
   });
 
+  it('écrans : avertissements de Next par page, temps bloquant après le premier affichage, 75e centile', async () => {
+    const { avertissementsCache, tempsBloquant, resumerEcran } = await charger('ecrans.outils.mjs');
+    const avis = (p: string) => `Error: Route "${p}": Unexpected cache miss after cache warming phase during prerendering.`;
+    expect(avertissementsCache!(['ok', avis('/campus'), avis('/supply'), avis('/campus')].join('\n'))).toEqual({ '/campus': 2, '/supply': 1 });
+    // Avant l'affichage (1 000 ms) : rien ; à cheval : 100 ms après, donc 50 ; courte : rien ; longue : 150
+    expect(tempsBloquant!([[100, 400], [900, 200], [1500, 40], [2000, 200]], 1000)).toBe(200);
+    const essais = [1000, 3000, 2000, 4000].map((lcp) => ({ lcp, inp: null }));
+    expect(resumerEcran!(essais)).toMatchObject({ lcp: 3000, inp: null, js: null });
+  });
+
   it('même graine, mêmes requêtes', async () => {
     const { hasard } = await charger('routes.mjs');
     const suite = (g: number) => { const r = hasard!(g); return Array.from({ length: 5 }, () => r()); };
@@ -55,8 +65,9 @@ describe('mesures de performance', () => {
     expect(w.slice(w.indexOf('\non:\n'), w.indexOf('\npermissions:'))).toMatch(/^\non:\n {2}workflow_dispatch:\n( {4}.*\n)*$/);
     expect(w).toContain('\npermissions:\n  contents: read\n');
     expect(w).not.toMatch(/secrets[.[]|: write|self-hosted/);
-    expect([...w.matchAll(/runs-on: (.*)/g)].map((m) => m[1])).toEqual(['ubuntu-latest']);
-    // Une saisie n'entre jamais directement dans une commande
-    expect(w.split('\n').filter((l) => l.includes('inputs.')).every((l) => /^\s+(ECHELLE|DUREE): \$\{\{ inputs\.\w+ \}\}$/.test(l))).toBe(true);
+    expect([...w.matchAll(/runs-on: (.*)/g)].map((m) => m[1])).toEqual(['ubuntu-latest', 'ubuntu-latest', 'ubuntu-latest']);
+    // Une saisie libre n'entre dans une commande que par une variable ; « mesure » est une liste fermée
+    const autres = w.split('\n').filter((l) => l.includes('inputs.') && !/^\s+(ECHELLE|DUREE|COMPARER|AVEC|ROUTES|ref): \$\{\{ inputs\.\w+ \}\}$/.test(l));
+    expect(autres.every((l) => /^\s+(if|mesure|appli): /.test(l) && [...l.matchAll(/inputs\.(\w+)/g)].every((m) => m[1] === 'mesure')), autres.join('\n')).toBe(true);
   });
 });
