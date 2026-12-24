@@ -47,7 +47,7 @@ la fonction dans le `main` du site, leur condition doit disparaître d'`attendus
 
 | Fonction attendue | Parcours | Ce qui sera vérifié |
 |---|---|---|
-| Accord par partenaire nommé | 2 | une case décochée par partenaire, seule celle du partenaire choisi cochée ; transmission à un autre partenaire refusée (API) ; accord retiré dans l'espace, transmission ensuite refusée (API) |
+| Accord par partenaire nommé | 2 | une case décochée par partenaire, avec la phrase exacte de l'API, seule celle du partenaire choisi cochée ; transmission à un autre partenaire refusée (API) ; accord retiré par le lien de l'e-mail, qui ne montre pas la personne, et dans l'espace, transmission ensuite refusée (API) ; partenaire renommé pendant la lecture : rien n'est envoyé, case décochée avec la nouvelle phrase, puis demande acceptée |
 | Accord par professionnel nommé | 11 | case du professionnel proposée et laissée vide ; ni e-mail ni message chez le professionnel avant l'accord (écran et API) ; accord donné dans l'espace, coordonnées alors lues |
 | Invitation dans une structure | 12 | invitation envoyée et en attente, lien de l'e-mail, refus pour un autre compte, connexion, acceptation, nouveau membre vu par le responsable |
 

@@ -8,7 +8,10 @@ export const ATTENDUS = {
   '1-compte.mjs': { etapes: ['inscription envoyée', 'code accepté, espace ouvert', 'déconnexion', 'connexion par mot de passe', 'seconde déconnexion'] },
   '2-demande.mjs': {
     etapes: ['annonce publiée par l’API', 'sans accord : demande reçue, transmission refusée et expliquée à l’équipe', 'demande envoyée avec accord', 'avec accord : demande transmise au partenaire',
-      { nom: 'autre partenaire : transmission refusée', si: 'partenaires' }, { nom: 'accord retiré dans l’espace : transmission refusée ensuite', si: 'partenaires' }],
+      { nom: 'autre partenaire : transmission refusée', si: 'partenaires' },
+      { nom: 'accord retiré par le lien reçu par e-mail : transmission refusée ensuite', si: 'partenaires' },
+      { nom: 'texte changé pendant la lecture : rien n’est envoyé, la case est à relire et à recocher', si: 'partenaires' },
+      { nom: 'accord retiré dans l’espace : transmission refusée ensuite', si: 'partenaires' }],
     tolerables: { 'avec accord : demande transmise au partenaire': 'partenaires' },
   },
   '3-immobilier.mjs': { etapes: ['brouillon enregistré', 'annonce envoyée avec sa photo', 'annonce approuvée dans l’admin', 'annonce en ligne : espace, recherche et fiche'] },
