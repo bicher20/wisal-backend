@@ -52,7 +52,10 @@ export async function decide(
       meta: input.reason ? { reason: input.reason } : undefined,
       ip: input.ip,
     });
-    if (approved) await followRename(tx, org.id, input.actorId, (await verifiedIdentities(tx, 'organizationId', [{ id: org.id, decidedAt: org.verifiedAt }])).get(org.id)?.name ?? undefined);
+    if (approved) {
+      const last = (await verifiedIdentities(tx, 'organizationId', [{ id: org.id, decidedAt: org.verifiedAt }])).get(org.id);
+      await followRename(tx, org.id, input.actorId, last?.name ? { name: last.name, city: last.city ?? null } : undefined);
+    }
     return updated!;
   });
 }

@@ -390,7 +390,7 @@ export async function updateOrg(db: Db, id: string, data: z.infer<typeof updateO
     await auditChange(tx, { actorId, action: 'organization.updated_by_staff', targetType: 'organization', targetId: id, before: before as unknown as Record<string, unknown>, after: after as unknown as Record<string, unknown>, ip });
     // Nom corrigé par l'équipe : vérifié. Les prochains clients lisent le nom actuel
     if (after!.name !== before.name) {
-      await followRename(tx, id, actorId, before.name);
+      await followRename(tx, id, actorId, before);
       await touchPending(tx, 'organizationId', id);
     }
     return after!;

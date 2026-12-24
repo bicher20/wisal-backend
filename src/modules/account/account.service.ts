@@ -193,7 +193,7 @@ export async function updateOrganization(db: Db, userId: string, orgId: string, 
     else if (verified && moved) await noticeIdentity(tx, 'organizationId', orgId);
     if (relaunched || org!.name !== before.name) await touchPending(tx, 'organizationId', orgId);
     // Nouvelle écriture du même nom vérifié (accents) : rien à décider, les prochains clients la lisent. Autre nom : à la décision de l'équipe
-    if (verified && !relaunched && org!.name !== before.name) await followRename(tx, orgId, userId, before.name);
+    if (verified && !relaunched && org!.name !== before.name) await followRename(tx, orgId, userId, before);
     return { org: org!, relaunched };
   });
   // Badge retiré tout de suite du site : annonces, annuaires et formations de la structure
