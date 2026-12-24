@@ -261,8 +261,7 @@
              "nextStartsAt",
              "minPrice",
              "upcomingSessions"
-            ],
-            "additionalProperties": false
+            ]
            }
           },
           "total": {
@@ -284,8 +283,7 @@
           "page",
           "pages",
           "perPage"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -487,8 +485,7 @@
             "name",
             "city",
             "verified"
-           ],
-           "additionalProperties": false
+           ]
           },
           "canManage": {
            "type": "boolean"
@@ -562,8 +559,7 @@
              "full",
              "status",
              "registrationOpen"
-            ],
-            "additionalProperties": false
+            ]
            }
           }
          },
@@ -585,8 +581,7 @@
           "canManage",
           "cardPayment",
           "sessions"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -1507,8 +1502,7 @@
            "required": [
             "id",
             "title"
-           ],
-           "additionalProperties": false
+           ]
           },
           "session": {
            "type": "object",
@@ -1541,8 +1535,7 @@
             "endsAt",
             "capacity",
             "status"
-           ],
-           "additionalProperties": false
+           ]
           },
           "items": {
            "type": "array",
@@ -1610,8 +1603,7 @@
              "lastName",
              "email",
              "phone"
-            ],
-            "additionalProperties": false
+            ]
            }
           }
          },
@@ -1619,8 +1611,7 @@
           "course",
           "session",
           "items"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -1754,8 +1745,7 @@
                "slug",
                "title",
                "format"
-              ],
-              "additionalProperties": false
+              ]
              },
              "session": {
               "anyOf": [
@@ -1797,8 +1787,7 @@
                  "city",
                  "venue",
                  "status"
-                ],
-                "additionalProperties": false
+                ]
                },
                {
                 "type": "null"
@@ -1816,15 +1805,13 @@
              "priceMad",
              "course",
              "session"
-            ],
-            "additionalProperties": false
+            ]
            }
           }
          },
          "required": [
           "items"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -1875,8 +1862,7 @@
          "required": [
           "id",
           "status"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -2033,8 +2019,7 @@
              },
              "required": [
               "reference"
-             ],
-             "additionalProperties": false
+             ]
             },
             {
              "type": "null"
@@ -2047,8 +2032,7 @@
           "status",
           "paymentDueAt",
           "payment"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -14107,8 +14091,7 @@
                  "lastName",
                  "email",
                  "phone"
-                ],
-                "additionalProperties": false
+                ]
                },
                {
                 "type": "null"
@@ -14143,8 +14126,7 @@
                  "name",
                  "email",
                  "phone"
-                ],
-                "additionalProperties": false
+                ]
                },
                {
                 "type": "null"
@@ -14178,8 +14160,7 @@
              "requester",
              "guest",
              "labels"
-            ],
-            "additionalProperties": false
+            ]
            }
           },
           "total": {
@@ -14189,8 +14170,7 @@
          "required": [
           "items",
           "total"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -14376,8 +14356,7 @@
               "lastName",
               "email",
               "phone"
-             ],
-             "additionalProperties": false
+             ]
             },
             {
              "type": "null"
@@ -14412,8 +14391,7 @@
               "name",
               "email",
               "phone"
-             ],
-             "additionalProperties": false
+             ]
             },
             {
              "type": "null"
@@ -14501,8 +14479,7 @@
              "body",
              "meta",
              "createdAt"
-            ],
-            "additionalProperties": false
+            ]
            }
           }
          },
@@ -14533,8 +14510,7 @@
           "partnerConsentAt",
           "lostReasonId",
           "events"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -14637,8 +14613,7 @@
           "type",
           "body",
           "createdAt"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -14736,8 +14711,7 @@
           "reference",
           "stageId",
           "assigneeId"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -14874,8 +14848,7 @@
           "reference",
           "stageId",
           "assigneeId"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -19583,15 +19556,13 @@
              "rejectionReason",
              "createdAt",
              "updatedAt"
-            ],
-            "additionalProperties": false
+            ]
            }
           }
          },
          "required": [
           "items"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -19762,8 +19733,7 @@
           "rejectionReason",
           "publishedAt",
           "updatedAt"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -23165,8 +23135,7 @@
              "city",
              "totalCents",
              "createdAt"
-            ],
-            "additionalProperties": false
+            ]
            }
           },
           "total": {
@@ -23176,8 +23145,7 @@
          "required": [
           "items",
           "total"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -26596,8 +26564,7 @@
                "firstName",
                "lastName",
                "accountType"
-              ],
-              "additionalProperties": false
+              ]
              }
             },
             "required": [
@@ -26612,15 +26579,13 @@
              "ndaAcceptedAt",
              "createdAt",
              "buyer"
-            ],
-            "additionalProperties": false
+            ]
            }
           }
          },
          "required": [
           "items"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -26704,8 +26669,7 @@
           "id",
           "listingId",
           "status"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -27606,8 +27570,7 @@
          },
          "required": [
           "csrfToken"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -27823,8 +27786,7 @@
          },
          "required": [
           "step"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -27875,8 +27837,7 @@
          },
          "required": [
           "message"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -27998,14 +27959,12 @@
             "emailVerifiedAt",
             "mfaEnabled",
             "createdAt"
-           ],
-           "additionalProperties": false
+           ]
           }
          },
          "required": [
           "user"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -28139,14 +28098,12 @@
             "emailVerifiedAt",
             "mfaEnabled",
             "createdAt"
-           ],
-           "additionalProperties": false
+           ]
           }
          },
          "required": [
           "user"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -28303,8 +28260,7 @@
              "city",
              "verificationStatus",
              "role"
-            ],
-            "additionalProperties": false
+            ]
            }
           },
           "termsAcceptedAt": {
@@ -28339,8 +28295,7 @@
           "organizations",
           "termsAcceptedAt",
           "termsRequired"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -28525,8 +28480,7 @@
          },
          "required": [
           "message"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -28731,14 +28685,12 @@
             "emailVerifiedAt",
             "mfaEnabled",
             "createdAt"
-           ],
-           "additionalProperties": false
+           ]
           }
          },
          "required": [
           "user"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -28879,8 +28831,7 @@
                  "title",
                  "city",
                  "status"
-                ],
-                "additionalProperties": false
+                ]
                },
                {
                 "type": "null"
@@ -28901,15 +28852,13 @@
              "createdAt",
              "job",
              "organization"
-            ],
-            "additionalProperties": false
+            ]
            }
           }
          },
          "required": [
           "items"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -29471,8 +29420,7 @@
                 "w",
                 "url",
                 "type"
-               ],
-               "additionalProperties": false
+               ]
               }
              },
              "photosCount": {
@@ -29530,8 +29478,7 @@
                "salaryMax",
                "salaryPeriod",
                "startDate"
-              ],
-              "additionalProperties": false
+              ]
              }
             },
             "required": [
@@ -29557,8 +29504,7 @@
              "lat",
              "lng",
              "job"
-            ],
-            "additionalProperties": false
+            ]
            }
           },
           "total": {
@@ -29672,8 +29618,7 @@
                 "w",
                 "url",
                 "type"
-               ],
-               "additionalProperties": false
+               ]
               }
              },
              "photosCount": {
@@ -29731,8 +29676,7 @@
                "salaryMax",
                "salaryPeriod",
                "startDate"
-              ],
-              "additionalProperties": false
+              ]
              }
             },
             "required": [
@@ -29758,8 +29702,7 @@
              "lat",
              "lng",
              "job"
-            ],
-            "additionalProperties": false
+            ]
            }
           },
           "perPage": {
@@ -29773,8 +29716,7 @@
           "pages",
           "featured",
           "perPage"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -29889,8 +29831,7 @@
          "required": [
           "id",
           "status"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -30057,8 +29998,7 @@
              "w",
              "url",
              "type"
-            ],
-            "additionalProperties": false
+            ]
            }
           },
           "photosCount": {
@@ -30116,8 +30056,7 @@
             "salaryMax",
             "salaryPeriod",
             "startDate"
-           ],
-           "additionalProperties": false
+           ]
           },
           "description": {
            "type": "string"
@@ -30155,8 +30094,7 @@
           "job",
           "description",
           "details"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -30423,8 +30361,7 @@
           "id",
           "slug",
           "status"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -30766,8 +30703,7 @@
                  "id",
                  "firstName",
                  "lastName"
-                ],
-                "additionalProperties": false
+                ]
                },
                {
                 "type": "null"
@@ -30780,8 +30716,7 @@
              "status",
              "createdAt",
              "candidate"
-            ],
-            "additionalProperties": false
+            ]
            }
           },
           "counts": {
@@ -30797,8 +30732,7 @@
          "required": [
           "items",
           "counts"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -31526,8 +31460,7 @@
             "id",
             "title",
             "slug"
-           ],
-           "additionalProperties": false
+           ]
           },
           "candidate": {
            "anyOf": [
@@ -31563,8 +31496,7 @@
               "lastName",
               "email",
               "phone"
-             ],
-             "additionalProperties": false
+             ]
             },
             {
              "type": "null"
@@ -31596,8 +31528,7 @@
               "filename",
               "sizeBytes",
               "createdAt"
-             ],
-             "additionalProperties": false
+             ]
             },
             {
              "type": "null"
@@ -31620,8 +31551,7 @@
             "required": [
              "toStatus",
              "createdAt"
-            ],
-            "additionalProperties": false
+            ]
            }
           }
          },
@@ -31635,8 +31565,7 @@
           "candidate",
           "cv",
           "timeline"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -31686,8 +31615,7 @@
          "required": [
           "url",
           "expiresAt"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -34439,8 +34367,7 @@
                 "w",
                 "url",
                 "type"
-               ],
-               "additionalProperties": false
+               ]
               }
              },
              "photosCount": {
@@ -34481,8 +34408,7 @@
              "photosCount",
              "lat",
              "lng"
-            ],
-            "additionalProperties": false
+            ]
            }
           },
           "total": {
@@ -34596,8 +34522,7 @@
                 "w",
                 "url",
                 "type"
-               ],
-               "additionalProperties": false
+               ]
               }
              },
              "photosCount": {
@@ -34638,8 +34563,7 @@
              "photosCount",
              "lat",
              "lng"
-            ],
-            "additionalProperties": false
+            ]
            }
           },
           "perPage": {
@@ -34653,8 +34577,7 @@
           "pages",
           "featured",
           "perPage"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -34823,8 +34746,7 @@
          },
          "required": [
           "reference"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -35114,8 +35036,7 @@
              "w",
              "url",
              "type"
-            ],
-            "additionalProperties": false
+            ]
            }
           },
           "photosCount": {
@@ -35185,8 +35106,7 @@
                 "w",
                 "url",
                 "type"
-               ],
-               "additionalProperties": false
+               ]
               }
              }
             },
@@ -35197,8 +35117,7 @@
              "width",
              "height",
              "variants"
-            ],
-            "additionalProperties": false
+            ]
            }
           }
          },
@@ -35227,8 +35146,7 @@
           "description",
           "contactMode",
           "photos"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -35373,8 +35291,7 @@
                 "w",
                 "url",
                 "type"
-               ],
-               "additionalProperties": false
+               ]
               }
              },
              "photosCount": {
@@ -35450,15 +35367,13 @@
              "contactsCount",
              "expiresAt",
              "deletable"
-            ],
-            "additionalProperties": false
+            ]
            }
           }
          },
          "required": [
           "items"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -35679,8 +35594,7 @@
           "id",
           "slug",
           "status"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -36589,8 +36503,7 @@
              "turnaroundDays",
              "acceptsDigital",
              "photo"
-            ],
-            "additionalProperties": false
+            ]
            }
           },
           "total": {
@@ -36608,8 +36521,7 @@
           "total",
           "page",
           "pages"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -37056,8 +36968,7 @@
          "required": [
           "id",
           "reference"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -37261,8 +37172,7 @@
              "labName",
              "dentistName",
              "unreadMessages"
-            ],
-            "additionalProperties": false
+            ]
            }
           },
           "total": {
@@ -37280,8 +37190,7 @@
           "total",
           "page",
           "pages"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -37425,8 +37334,7 @@
             "cancelReason",
             "createdAt",
             "updatedAt"
-           ],
-           "additionalProperties": false
+           ]
           },
           "lab": {
            "anyOf": [
@@ -37444,8 +37352,7 @@
              "required": [
               "id",
               "name"
-             ],
-             "additionalProperties": false
+             ]
             },
             {
              "type": "null"
@@ -37463,8 +37370,7 @@
              },
              "required": [
               "name"
-             ],
-             "additionalProperties": false
+             ]
             },
             {
              "type": "null"
@@ -37494,8 +37400,7 @@
              "status",
              "note",
              "createdAt"
-            ],
-            "additionalProperties": false
+            ]
            }
           },
           "role": {
@@ -37515,8 +37420,7 @@
             "isDentist",
             "isLab",
             "isStaff"
-           ],
-           "additionalProperties": false
+           ]
           },
           "allowedTransitions": {
            "type": "array",
@@ -37541,8 +37445,7 @@
           "allowedTransitions",
           "canCancel",
           "files"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -37963,8 +37866,7 @@
           "cancelReason",
           "createdAt",
           "updatedAt"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -38234,8 +38136,7 @@
          "required": [
           "id",
           "reference"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -38304,15 +38205,13 @@
              "title",
              "status",
              "createdAt"
-            ],
-            "additionalProperties": false
+            ]
            }
           }
          },
          "required": [
           "items"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -38434,8 +38333,7 @@
           "closedAt",
           "documents",
           "canAddDocuments"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -38817,8 +38715,7 @@
              "title",
              "body",
              "createdAt"
-            ],
-            "additionalProperties": false
+            ]
            }
           },
           "unread": {
@@ -38828,8 +38725,7 @@
          "required": [
           "items",
           "unread"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -39615,8 +39511,7 @@
          "required": [
           "id",
           "reference"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -39718,15 +39613,13 @@
              "createdAt",
              "forwardsCount",
              "quotesCount"
-            ],
-            "additionalProperties": false
+            ]
            }
           }
          },
          "required": [
           "items"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -39817,8 +39710,7 @@
              "type",
              "note",
              "createdAt"
-            ],
-            "additionalProperties": false
+            ]
            }
           },
           "quotes": {
@@ -39841,8 +39733,7 @@
           "timeline",
           "quotes",
           "documents"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -40659,15 +40550,13 @@
              "forwardedAt",
              "hasQuote",
              "profileName"
-            ],
-            "additionalProperties": false
+            ]
            }
           }
          },
          "required": [
           "items"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -40755,8 +40644,7 @@
              },
              "required": [
               "email"
-             ],
-             "additionalProperties": false
+             ]
             },
             {
              "type": "null"
@@ -40782,8 +40670,7 @@
           "contact",
           "documents",
           "quote"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -41249,6 +41136,17 @@
      }
     ],
     "x-wisal-acces": "public, compte reconnu",
+    "parameters": [
+     {
+      "name": "X-Cart-Token",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{32,64}$"
+      }
+     }
+    ],
     "responses": {
      "200": {
       "description": "Vérifiée par tests/api-reponses.test.ts",
@@ -41315,8 +41213,7 @@
              "image",
              "problem",
              "maxQty"
-            ],
-            "additionalProperties": false
+            ]
            }
           },
           "count": {
@@ -41344,8 +41241,7 @@
           "subtotalCents",
           "freeShippingThresholdCents",
           "remainingForFreeShippingCents"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -41367,6 +41263,17 @@
     ],
     "x-wisal-acces": "public, compte reconnu",
     "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "X-Cart-Token",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{32,64}$"
+      }
+     }
+    ],
     "requestBody": {
      "required": true,
      "content": {
@@ -41459,8 +41366,7 @@
              "image",
              "problem",
              "maxQty"
-            ],
-            "additionalProperties": false
+            ]
            }
           },
           "count": {
@@ -41488,8 +41394,7 @@
           "subtotalCents",
           "freeShippingThresholdCents",
           "remainingForFreeShippingCents"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -41551,6 +41456,17 @@
     ],
     "x-wisal-acces": "public, compte reconnu",
     "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "X-Cart-Token",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{32,64}$"
+      }
+     }
+    ],
     "requestBody": {
      "required": true,
      "content": {
@@ -41673,8 +41589,7 @@
               "lastName",
               "email",
               "phone"
-             ],
-             "additionalProperties": false
+             ]
             },
             "shipping": {
              "type": "object",
@@ -41703,8 +41618,7 @@
               "city",
               "postalCode",
               "trackingNumber"
-             ],
-             "additionalProperties": false
+             ]
             },
             "items": {
              "type": "array",
@@ -41737,8 +41651,7 @@
                "unitPriceCents",
                "qty",
                "lineTotalCents"
-              ],
-              "additionalProperties": false
+              ]
              }
             },
             "subtotalCents": {
@@ -41788,8 +41701,7 @@
                "status",
                "note",
                "at"
-              ],
-              "additionalProperties": false
+              ]
              }
             },
             "canCancel": {
@@ -41817,8 +41729,7 @@
             "history",
             "canCancel",
             "canPay"
-           ],
-           "additionalProperties": false
+           ]
           },
           "payment": {
            "anyOf": [
@@ -41831,8 +41742,7 @@
              },
              "required": [
               "reference"
-             ],
-             "additionalProperties": false
+             ]
             },
             {
              "type": "null"
@@ -41843,8 +41753,7 @@
          "required": [
           "order",
           "payment"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -41866,6 +41775,17 @@
     ],
     "x-wisal-acces": "public, compte reconnu",
     "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "X-Cart-Token",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{32,64}$"
+      }
+     }
+    ],
     "requestBody": {
      "required": true,
      "content": {
@@ -41969,15 +41889,13 @@
              "totalCents",
              "createdAt",
              "itemsCount"
-            ],
-            "additionalProperties": false
+            ]
            }
           }
          },
          "required": [
           "items"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -42064,8 +41982,7 @@
             "lastName",
             "email",
             "phone"
-           ],
-           "additionalProperties": false
+           ]
           },
           "shipping": {
            "type": "object",
@@ -42094,8 +42011,7 @@
             "city",
             "postalCode",
             "trackingNumber"
-           ],
-           "additionalProperties": false
+           ]
           },
           "items": {
            "type": "array",
@@ -42128,8 +42044,7 @@
              "unitPriceCents",
              "qty",
              "lineTotalCents"
-            ],
-            "additionalProperties": false
+            ]
            }
           },
           "subtotalCents": {
@@ -42179,8 +42094,7 @@
              "status",
              "note",
              "at"
-            ],
-            "additionalProperties": false
+            ]
            }
           },
           "canCancel": {
@@ -42208,8 +42122,7 @@
           "history",
           "canCancel",
           "canPay"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -42309,8 +42222,7 @@
             "lastName",
             "email",
             "phone"
-           ],
-           "additionalProperties": false
+           ]
           },
           "shipping": {
            "type": "object",
@@ -42339,8 +42251,7 @@
             "city",
             "postalCode",
             "trackingNumber"
-           ],
-           "additionalProperties": false
+           ]
           },
           "items": {
            "type": "array",
@@ -42373,8 +42284,7 @@
              "unitPriceCents",
              "qty",
              "lineTotalCents"
-            ],
-            "additionalProperties": false
+            ]
            }
           },
           "subtotalCents": {
@@ -42424,8 +42334,7 @@
              "status",
              "note",
              "at"
-            ],
-            "additionalProperties": false
+            ]
            }
           },
           "canCancel": {
@@ -42453,8 +42362,7 @@
           "history",
           "canCancel",
           "canPay"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -42748,8 +42656,7 @@
              "compareAtCents",
              "multiplePrices",
              "inStock"
-            ],
-            "additionalProperties": false
+            ]
            }
           },
           "total": {
@@ -42767,8 +42674,7 @@
           "total",
           "page",
           "pages"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -42875,8 +42781,7 @@
              "required": [
               "slug",
               "name"
-             ],
-             "additionalProperties": false
+             ]
             },
             {
              "type": "null"
@@ -42922,8 +42827,7 @@
              "basePriceCents",
              "compareAtCents",
              "inStock"
-            ],
-            "additionalProperties": false
+            ]
            }
           }
          },
@@ -42942,8 +42846,7 @@
           "status",
           "category",
           "variants"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -43676,8 +43579,7 @@
                 "w",
                 "url",
                 "type"
-               ],
-               "additionalProperties": false
+               ]
               }
              },
              "photosCount": {
@@ -43721,8 +43623,7 @@
                "revenueRange",
                "chairs",
                "yearsActive"
-              ],
-              "additionalProperties": false
+              ]
              }
             },
             "required": [
@@ -43748,8 +43649,7 @@
              "lat",
              "lng",
              "keyFigures"
-            ],
-            "additionalProperties": false
+            ]
            }
           },
           "total": {
@@ -43863,8 +43763,7 @@
                 "w",
                 "url",
                 "type"
-               ],
-               "additionalProperties": false
+               ]
               }
              },
              "photosCount": {
@@ -43908,8 +43807,7 @@
                "revenueRange",
                "chairs",
                "yearsActive"
-              ],
-              "additionalProperties": false
+              ]
              }
             },
             "required": [
@@ -43935,8 +43833,7 @@
              "lat",
              "lng",
              "keyFigures"
-            ],
-            "additionalProperties": false
+            ]
            }
           },
           "perPage": {
@@ -43950,8 +43847,7 @@
           "pages",
           "featured",
           "perPage"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -44033,8 +43929,7 @@
          "required": [
           "id",
           "status"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -44092,16 +43987,14 @@
             "required": [
              "id",
              "filename"
-            ],
-            "additionalProperties": false
+            ]
            }
           }
          },
          "required": [
           "role",
           "items"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -44295,8 +44188,7 @@
              "w",
              "url",
              "type"
-            ],
-            "additionalProperties": false
+            ]
            }
           },
           "photosCount": {
@@ -44340,8 +44232,7 @@
             "revenueRange",
             "chairs",
             "yearsActive"
-           ],
-           "additionalProperties": false
+           ]
           },
           "description": {
            "type": "string"
@@ -44395,8 +44286,7 @@
                 "w",
                 "url",
                 "type"
-               ],
-               "additionalProperties": false
+               ]
               }
              }
             },
@@ -44407,8 +44297,7 @@
              "width",
              "height",
              "variants"
-            ],
-            "additionalProperties": false
+            ]
            }
           }
          },
@@ -44438,8 +44327,7 @@
           "description",
           "contactMode",
           "photos"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -44549,8 +44437,7 @@
                "firstName",
                "lastName",
                "accountType"
-              ],
-              "additionalProperties": false
+              ]
              }
             },
             "required": [
@@ -44565,15 +44452,13 @@
              "ndaAcceptedAt",
              "createdAt",
              "buyer"
-            ],
-            "additionalProperties": false
+            ]
            }
           }
          },
          "required": [
           "items"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -44795,8 +44680,7 @@
           "id",
           "slug",
           "status"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -45208,8 +45092,7 @@
          "required": [
           "id",
           "status"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }
@@ -45631,15 +45514,13 @@
              "status",
              "createdAt",
              "suspended"
-            ],
-            "additionalProperties": false
+            ]
            }
           }
          },
          "required": [
           "items"
-         ],
-         "additionalProperties": false
+         ]
         }
        }
       }

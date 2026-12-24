@@ -181,8 +181,10 @@ export function relever(racine) {
       const nom = ts.isCallExpression(n) && ts.isIdentifier(n.expression) ? n.expression.text : undefined;
       if (!nom || !(nom in APPELS) || !n.arguments.length || (definition && !n.arguments[0].getText().includes('/api/'))) return;
       parcourir(n.arguments[0], (x) => lus.add(x));
-      const chemins = textes(n.arguments[0]).filter((c) => c.includes('/api/')).map((c) => c.slice(c.indexOf('/api/')));
-      if (!chemins.length) return void (nom !== 'fetch' && nonLus.push(`${ou(n)} ${nom}(${n.arguments[0].getText().slice(0, 60)})`));
+      const lisibles = textes(n.arguments[0]);
+      const chemins = lisibles.filter((c) => c.includes('/api/')).map((c) => c.slice(c.indexOf('/api/')));
+      // Adresse entièrement lue et hors de l'API : rien à vérifier. Sinon, comptée comme non lue
+      if (!chemins.length) return void (lisibles.some((c) => c.includes(INCONNU)) && nonLus.push(`${ou(n)} ${nom}(${n.arguments[0].getText().slice(0, 60)})`));
       const m = APPELS[nom] ? [APPELS[nom]] : methodes(n.arguments[1]);
       const uniques = new Set(chemins);
       // `id ? PATCH /x/{id} : POST /x` : chemin et méthode changent ensemble, une méthode connue par chemin suffit

@@ -2,10 +2,16 @@
  * Réponses vérifiées du contrat d'API : les parcours essentiels sont joués par les vraies routes, et chaque réponse est
  * comparée à son schéma (scripts/contrat/reponses.ts), que le contrat publie. Un champ retiré d'une réponse échoue ici ; un
  * schéma changé pour suivre échoue au contrôle des ruptures. Tout schéma déclaré doit avoir été joué au moins une fois.
+ *
+ * Un champ renvoyé sans être déclaré échoue aussi, sauf s'il est dans api-reponses.non-declares.json (champs déjà renvoyés le
+ * 24/12/2026, à ne pas étendre sans y penser). Un nom sensible (mot de passe, jeton, adresse IP…) est refusé même s'il y est.
+ *   API_REPONSES_ECRIRE=1 : réécrit cette liste d'après les réponses, à relire avant de la garder.
  */
+import { readFileSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
 import { REPONSES } from '../scripts/contrat/reponses.js';
 import { NDA_VERSION } from '../src/modules/transfer/transfer.nda.js';
@@ -15,6 +21,31 @@ import { annonceImmo, brouillonSoumis, visiteurSansCompte } from './parcours/fix
 
 const jouees = new Set<string>();
 const formes = Object.keys(REPONSES).map((cle) => ({ cle, forme: new RegExp(`^${cle.replace(/\{\w+\}/g, '[^/ ]+')}$`), fixes: cle.split('{').length }));
+
+const LISTE = 'tests/api-reponses.non-declares.json';
+const toleres = JSON.parse(readFileSync(LISTE, 'utf8')) as Record<string, string[]>;
+const releves: Record<string, Set<string>> = {};
+const SENSIBLE = /password|hash|secret|pepper|token|totp|recovery|useragent/i;
+const ADRESSE_IP = /^ip(Address)?$|Ip(Address)?$/;
+/** Noms sensibles attendus. Les deux derniers sont un défaut connu (controles/B6.md) : l'équipe reçoit l'adresse IP du repreneur. */
+const ATTENDUS = new Set(['GET /api/auth/csrf 200 csrfToken', 'POST /api/admin/transfer/access-requests/{id} 200 ndaIp', 'POST /api/admin/transfer/access-requests/{id} 200 ndaUserAgent']);
+
+type Schema = { properties?: Record<string, Schema>; additionalProperties?: Schema | boolean; items?: Schema; anyOf?: Schema[] };
+/** Champs d'une réponse absents de son schéma. Un objet au contenu libre (`details`, `data`…) n'est pas détaillé. */
+export function nonDeclares(corps: unknown, schema: Schema, ou = ''): string[] {
+  if (corps === null || typeof corps !== 'object') return [];
+  const formes = schema.anyOf?.filter((s) => s.properties || s.items || s.additionalProperties) ?? [schema];
+  if (formes.length > 1) throw new Error(`${ou} : plusieurs formes possibles, non prises en charge ici`);
+  const s = formes[0] ?? {};
+  if (Array.isArray(corps)) return s.items ? [...new Set(corps.flatMap((x) => nonDeclares(x, s.items!, `${ou}[]`)))] : [];
+  if (!s.properties) return [];
+  return Object.entries(corps).flatMap(([nom, v]) => (s.properties![nom] ? nonDeclares(v, s.properties![nom], `${ou}.${nom}`) : [`${ou}.${nom}`])).map((x) => x.replace(/^\./, ''));
+}
+export function sensibles(corps: unknown): string[] {
+  if (corps === null || typeof corps !== 'object') return [];
+  if (Array.isArray(corps)) return [...new Set(corps.flatMap(sensibles))];
+  return Object.entries(corps).flatMap(([nom, v]) => [...(SENSIBLE.test(nom) || ADRESSE_IP.test(nom) ? [nom] : []), ...sensibles(v)]);
+}
 
 type Reponse = { status: number; body: unknown; req?: unknown; request?: { method: string; url: string } };
 /** Attend `statut`, compare le corps au schéma publié, et rend le corps tel que reçu. */
@@ -28,7 +59,12 @@ async function vu<T = Record<string, never>>(appel: PromiseLike<unknown>, statut
   if (!schema) throw new Error(`Pas de schéma de réponse ${statut} pour ${appelee}`);
   const lu = schema.safeParse(r.body);
   expect(lu.success ? [] : lu.error.issues.map((i) => `${cle} ${i.path.join('.')} : ${i.message}`)).toEqual([]);
-  jouees.add(`${cle} ${statut}`);
+  const reponse = `${cle} ${statut}`;
+  expect(sensibles(r.body).filter((nom) => !ATTENDUS.has(`${reponse} ${nom}`)), `${reponse} : nom sensible dans la réponse`).toEqual([]);
+  const enPlus = nonDeclares(r.body, z.toJSONSchema(schema, { io: 'output', unrepresentable: 'any' }) as Schema);
+  for (const champ of enPlus) (releves[reponse] ??= new Set()).add(champ);
+  if (!process.env.API_REPONSES_ECRIRE) expect(enPlus.filter((c) => !toleres[reponse]?.includes(c)), `${reponse} : champs renvoyés sans être déclarés (scripts/contrat/reponses.ts)`).toEqual([]);
+  jouees.add(reponse);
   return r.body as T;
 }
 type Id = { id: string };
@@ -195,8 +231,17 @@ describe('réponses des parcours essentiels', () => {
     await vu(recruteur.get(`/api/career/received/${candidature.id}/cv-link`));
   });
 
+  it('un champ ajouté sans être déclaré, ou au nom sensible, est refusé', () => {
+    const schema = z.toJSONSchema(z.object({ items: z.array(z.object({ id: z.string(), auteur: z.object({ nom: z.string() }).nullable(), data: z.record(z.string(), z.unknown()) })) })) as Schema;
+    const item = { id: '1', auteur: { nom: 'A' }, data: { libre: 1 } };
+    expect(nonDeclares({ items: [item, { ...item, auteur: null }] }, schema)).toEqual([]);
+    expect(nonDeclares({ items: [item, { ...item, x: 1, auteur: { nom: 'A', email: 'b' } }], total: 1 }, schema)).toEqual(['items[].auteur.email', 'items[].x', 'total']);
+    expect(sensibles({ items: [{ data: { passwordHash: 'x' } }], ndaIp: '::1', zip: '1' })).toEqual(['passwordHash', 'ndaIp']);
+  });
+
   it('chaque schéma déclaré a été joué', () => {
     const declares = Object.entries(REPONSES).flatMap(([cle, r]) => Object.keys(r).map((statut) => `${cle} ${statut}`));
     expect(declares.filter((d) => !jouees.has(d))).toEqual([]);
+    if (process.env.API_REPONSES_ECRIRE) writeFileSync(LISTE, `${JSON.stringify(Object.fromEntries(Object.keys(releves).sort().map((k) => [k, [...releves[k]!].sort()])), null, 1)}\n`);
   });
 });

@@ -19,6 +19,8 @@ export type Complement = {
   /** Corps lu à la main. */
   corps?: z.ZodType;
   requete?: z.ZodType;
+  /** En-têtes propres à la route. */
+  entetes?: z.ZodType;
   /** Noms qui doivent se trouver dans le code de la route. */
   cite?: string[];
   /** Entrée volontairement non décrite, et pourquoi. */
@@ -26,6 +28,9 @@ export type Complement = {
 };
 
 const legendes = z.object({ captions: z.union([z.string(), z.array(z.string())]).optional() });
+
+/** Panier d'un visiteur : jeton rendu par l'API à la première écriture. Inutile pour un compte connecté. */
+const panier: Complement = { entetes: z.object({ 'X-Cart-Token': z.string().regex(/^[A-Za-z0-9_-]{32,64}$/).optional() }), cite: ['cartOwner'] };
 
 export const COMPLEMENTS: Record<string, Complement> = {
   'POST /api/leads': { compte: createLeadSchema, visiteur: guestLeadSchema, cite: ['createLeadSchema', 'guestLeadSchema'] },
@@ -41,6 +46,10 @@ export const COMPLEMENTS: Record<string, Complement> = {
   'POST /api/admin/equip/import': { requete: z.object({ dryRun: z.enum(['true', 'false']).optional() }), cite: ['dryRun'] },
   'GET /api/admin/stockage/usage': { requete: z.object({ refresh: z.literal('1').optional() }), cite: ['refresh'] },
   'GET /api/emails/unsubscribe': { requete: z.object({ t: z.string() }), note: 'Page HTML ouverte depuis un e-mail' },
+  'GET /api/supply/cart': panier,
+  'POST /api/supply/cart/items': panier,
+  'POST /api/supply/checkout': panier,
+  'POST /api/supply/checkout/totals': panier,
   'POST /api/emails/unsubscribe': { requete: z.object({ t: z.string().optional() }), note: 'Formulaire ou clic du client de messagerie (RFC 8058)' },
   'POST /api/webhooks/resend': { note: 'Corps signé, défini par Resend' },
   'POST /api/payments/cmi/callback': { note: 'Formulaire signé, défini par la banque (CMI)' },

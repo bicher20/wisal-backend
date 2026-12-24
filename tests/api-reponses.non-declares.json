@@ -1,0 +1,322 @@
+{
+ "GET /api/academy/courses 200": [
+  "items[].accreditation",
+  "items[].elearningPrice",
+  "items[].nextCity",
+  "items[].organizationVerified",
+  "items[].publishedAt",
+  "items[].tags"
+ ],
+ "GET /api/academy/courses/{slug} 200": [
+  "accreditation",
+  "elearningPrice",
+  "elearningUrl",
+  "myRegistration",
+  "publishedAt",
+  "sessions[].cancelReason",
+  "sessions[].myRegistration",
+  "sessions[].onlineUrl",
+  "sessions[].registrationDeadline",
+  "status",
+  "tags",
+  "trainers",
+  "updatedAt"
+ ],
+ "GET /api/academy/manage/sessions/{id}/registrations 200": [
+  "items[].promotedAt",
+  "session.cancelReason",
+  "session.city",
+  "session.courseId",
+  "session.createdAt",
+  "session.onlineUrl",
+  "session.price",
+  "session.registrationDeadline",
+  "session.reminder1SentAt",
+  "session.reminder7SentAt",
+  "session.seatsTaken",
+  "session.updatedAt",
+  "session.venue"
+ ],
+ "GET /api/academy/my-registrations 200": [
+  "items[].course.organizationName",
+  "items[].elearningUrl",
+  "items[].session.onlineUrl",
+  "items[].session.price"
+ ],
+ "GET /api/admin/crm/leads 200": [
+  "items[].firstResponseAt",
+  "items[].firstResponseMinutes",
+  "items[].firstResponseOnTime"
+ ],
+ "GET /api/admin/crm/leads/{id} 200": [
+  "events[].leadId",
+  "firstResponseAt",
+  "firstResponseMinutes",
+  "firstResponseOnTime",
+  "source"
+ ],
+ "GET /api/admin/moderation/listings 200": [
+  "items[].addressPrivate",
+  "items[].contactMode",
+  "items[].contactsCount",
+  "items[].details",
+  "items[].district",
+  "items[].expiresAt",
+  "items[].expiryReminderAt",
+  "items[].featuredUntil",
+  "items[].isExample",
+  "items[].lat",
+  "items[].lng",
+  "items[].location",
+  "items[].locationFlag",
+  "items[].locationPublic",
+  "items[].locationSource",
+  "items[].moderatedById",
+  "items[].neighborhoodId",
+  "items[].organizationId",
+  "items[].placeId",
+  "items[].prescreen",
+  "items[].priceUnit",
+  "items[].publishedAt",
+  "items[].surfaceM2",
+  "items[].viewsCount"
+ ],
+ "GET /api/admin/supply/orders 200": [
+  "items[].address",
+  "items[].cancelReason",
+  "items[].discountCents",
+  "items[].note",
+  "items[].postalCode",
+  "items[].promoCode",
+  "items[].promoCodeId",
+  "items[].sellerName",
+  "items[].shippingCents",
+  "items[].stockReleased",
+  "items[].subtotalCents",
+  "items[].trackingNumber",
+  "items[].updatedAt",
+  "items[].userId"
+ ],
+ "GET /api/auth/me 200": [
+  "professionalVerification"
+ ],
+ "GET /api/career/applications 200": [
+  "items[].job.category",
+  "items[].job.transaction"
+ ],
+ "GET /api/career/jobs 200": [
+  "items[].tags"
+ ],
+ "GET /api/career/jobs/{slug} 200": [
+  "contactMode",
+  "expiresAt",
+  "photos",
+  "tags"
+ ],
+ "GET /api/career/my-jobs/{id}/applications 200": [
+  "items[].city",
+  "items[].experienceLevel",
+  "items[].headline",
+  "items[].statusChangedAt"
+ ],
+ "GET /api/career/received/{id} 200": [
+  "profile"
+ ],
+ "GET /api/immo/listings/{slug} 200": [
+  "details"
+ ],
+ "GET /api/immo/my-listings 200": [
+  "items[].blockers"
+ ],
+ "GET /api/lab/labs 200": [
+  "items[].photos"
+ ],
+ "GET /api/lab/orders 200": [
+  "items[].details"
+ ],
+ "GET /api/lab/orders/{id} 200": [
+  "dentist.email",
+  "dentist.phone",
+  "lab.city",
+  "lab.phone",
+  "lab.slug",
+  "order.details"
+ ],
+ "GET /api/leads/mine/{id} 200": [
+  "data"
+ ],
+ "GET /api/projects/mine 200": [
+  "items[].details"
+ ],
+ "GET /api/projects/mine/{id} 200": [
+  "details",
+  "listingId",
+  "partnerConsent"
+ ],
+ "GET /api/pros/me/requests 200": [
+  "items[].details"
+ ],
+ "GET /api/pros/me/requests/{id} 200": [
+  "details"
+ ],
+ "GET /api/supply/cart 200": [
+  "items[].vatRateBp"
+ ],
+ "GET /api/supply/orders/{code} 200": [
+  "items[].productId",
+  "items[].vatRateBp",
+  "seller",
+  "vat"
+ ],
+ "GET /api/supply/products 200": [
+  "items[].flash",
+  "items[].rating"
+ ],
+ "GET /api/supply/products/{slug} 200": [
+  "canReview",
+  "flash",
+  "images",
+  "rating",
+  "reviews",
+  "tagItems",
+  "variants[].lowStock",
+  "variants[].tiers",
+  "wished"
+ ],
+ "GET /api/transfer/listings/{slug} 200": [
+  "details"
+ ],
+ "GET /api/transfer/my-requests 200": [
+  "items[].ndaVersion"
+ ],
+ "POST /api/admin/crm/leads/{id}/activities 201": [
+  "actorId",
+  "meta"
+ ],
+ "POST /api/admin/crm/leads/{id}/assign 200": [
+  "city",
+  "closedAt",
+  "createdAt",
+  "data",
+  "escalatedAt",
+  "firstContactAt",
+  "guestEmail",
+  "guestName",
+  "guestPhone",
+  "invoicedAt",
+  "isExample",
+  "lostReasonId",
+  "message",
+  "partnerConsentAt",
+  "recontactAt",
+  "requesterId",
+  "rubric",
+  "slaDueAt",
+  "source",
+  "subjectId",
+  "subjectType",
+  "type",
+  "updatedAt"
+ ],
+ "POST /api/admin/crm/leads/{id}/stage 200": [
+  "city",
+  "closedAt",
+  "createdAt",
+  "data",
+  "escalatedAt",
+  "firstContactAt",
+  "guestEmail",
+  "guestName",
+  "guestPhone",
+  "invoicedAt",
+  "isExample",
+  "lostReasonId",
+  "message",
+  "partnerConsentAt",
+  "recontactAt",
+  "requesterId",
+  "rubric",
+  "slaDueAt",
+  "source",
+  "subjectId",
+  "subjectType",
+  "type",
+  "updatedAt"
+ ],
+ "POST /api/admin/moderation/listings/{id}/decision 200": [
+  "addressPrivate",
+  "category",
+  "city",
+  "contactMode",
+  "contactsCount",
+  "createdAt",
+  "description",
+  "details",
+  "district",
+  "expiresAt",
+  "expiryReminderAt",
+  "featuredUntil",
+  "isExample",
+  "lat",
+  "lng",
+  "location",
+  "locationFlag",
+  "locationPublic",
+  "locationSource",
+  "moderatedById",
+  "neighborhoodId",
+  "organizationId",
+  "ownerId",
+  "placeId",
+  "price",
+  "priceUnit",
+  "rubric",
+  "surfaceM2",
+  "title",
+  "transaction",
+  "viewsCount"
+ ],
+ "POST /api/admin/transfer/access-requests/{id} 200": [
+  "buyerId",
+  "createdAt",
+  "decidedAt",
+  "decidedById",
+  "leadId",
+  "message",
+  "ndaAcceptedAt",
+  "ndaIp",
+  "ndaUserAgent",
+  "ndaVersion",
+  "updatedAt"
+ ],
+ "POST /api/auth/login/code/verify 200": [
+  "user.professionalVerification"
+ ],
+ "POST /api/auth/login/verify 200": [
+  "user.professionalVerification"
+ ],
+ "POST /api/auth/verify-email 200": [
+  "user.professionalVerification"
+ ],
+ "POST /api/immo/listings/{id}/contact 201": [
+  "lead"
+ ],
+ "POST /api/lab/orders/{id}/status 200": [
+  "details"
+ ],
+ "POST /api/supply/cart/items 200": [
+  "items[].vatRateBp"
+ ],
+ "POST /api/supply/checkout 201": [
+  "order.items[].productId",
+  "order.items[].vatRateBp",
+  "order.seller",
+  "order.vat"
+ ],
+ "POST /api/supply/orders/{code}/cancel 200": [
+  "items[].productId",
+  "items[].vatRateBp",
+  "seller",
+  "vat"
+ ]
+}

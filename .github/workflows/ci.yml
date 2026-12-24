@@ -147,10 +147,14 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Aucune rupture par rapport à main
+        env:
+          AVANT: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          # Sur main : le commit précédent. Ailleurs : la tête de main.
-          if [ "$GITHUB_REF" = refs/heads/main ]; then avant=HEAD^1; else git fetch --quiet --depth=1 origin main; avant=FETCH_HEAD; fi
+          # Sur main : l'état d'avant l'envoi, même s'il compte plusieurs commits (lancement manuel : commit précédent). Ailleurs : la tête de main.
+          if [ "$GITHUB_REF" != refs/heads/main ]; then git fetch --quiet --depth=1 origin main; avant=FETCH_HEAD
+          elif [ -n "$AVANT" ]; then git fetch --quiet --depth=1 origin "$AVANT"; avant=FETCH_HEAD
+          else avant=HEAD^1; fi
           if [ -z "$(git ls-tree --name-only "$avant" api.contrat.json)" ]; then
             echo "::notice::Pas encore de contrat sur main : rien à comparer"
             exit 0
@@ -273,7 +277,7 @@ jobs:
   # env.schema.json de ce dépôt (tenu à jour et vérifié ici par tests/env-schema.test.ts, dans « Tests »).
 
   image:
-    needs: qualite
+    needs: [qualite, contrat]
     # Image Docker construite seulement sur main (ou à la demande) : les PR ne la construisent plus.
     if: github.event_name != 'pull_request'
     # Runner auto-hébergé (wisal-deploy : scripts/installer-runner-github.sh) si la variable de dépôt RUNNER vaut « self-hosted » ;
