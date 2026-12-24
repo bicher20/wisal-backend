@@ -190,7 +190,7 @@ describe('jeton d’accès expiré sur une route ouverte à tous (S-2)', () => {
     const down = vi.spyOn(db, 'transaction').mockRejectedValueOnce(new Error('base indisponible'));
     try {
       const res = await refresh(rt);
-      expect(res.status).toBe(500);
+      expect(res.status).toBe(503);
       expect(setCookie(res, 'wisal_at')).toBeUndefined();
       expect(setCookie(res, 'wisal_rt')).toBeUndefined();
     } finally {
