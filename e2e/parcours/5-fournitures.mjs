@@ -7,7 +7,7 @@ import { aller, appuyer, attendreChemin, attendrePage, attendreTexte, cases, cho
 export const nom = 'Fournitures : commande à la livraison, confirmation, annulation';
 const FORMULAIRE = 'form:has(input[name="address"])';
 
-export async function parcours({ navigateur, equipe, corrections, etape, avertir }) {
+export async function parcours({ navigateur, equipe, etape }) {
   const p = await produit(equipe);
   const client = await compte('acheteur');
   const page = await navigateur.page({ cookies: client.api.cookies() });
@@ -32,14 +32,10 @@ export async function parcours({ navigateur, equipe, corrections, etape, avertir
   await appuyer(page, 'Valider la commande', { envoie: 'POST /api/supply/checkout' });
   await attendreTexte(page, 'Numéro de téléphone marocain invalide');
   const amene = await page.waitForFunction(() => document.activeElement?.getAttribute('name') === 'phone', { timeout: 3_000 }).then(() => true, () => false);
-  if (!amene) {
-    const defaut = 'après « Valider la commande », le site montre l’erreur du téléphone mais n’y amène pas la personne (le champ n’a pas le focus)';
-    if (corrections.focus) throw new Error(defaut);
-    avertir(`${defaut}. Deviendra un échec quand le site contiendra sa correction.`);
-  }
+  if (!amene) throw new Error('Après « Valider la commande », le site montre l’erreur du téléphone mais n’y amène pas la personne (le champ n’a pas le focus)');
   await saisir(page, `${FORMULAIRE} input[name="phone"]`, '0612345678');
   erreurAttendue(page, false);
-  etape('numéro invalide refusé, erreur affichée sous le champ');
+  etape('numéro invalide refusé, la personne amenée au champ en erreur');
 
   await appuyer(page, 'Valider la commande', { envoie: 'POST /api/supply/checkout' });
   await attendreChemin(page, /^\/supply\/commande\/S-/);

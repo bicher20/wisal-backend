@@ -7,9 +7,9 @@ export const passager = (e) => /context was destroyed|detached|Cannot find conte
 
 /**
  * Exécutée dans la page : où cliquer sur `e`, ou pourquoi c'est impossible maintenant. Mêmes règles que Puppeteer 26 (immobile entre
- * deux images, au-dessus au point cliqué), mais avec la raison. Se suffit à elle-même : son texte est envoyé à Chrome.
+ * deux images, au-dessus au point cliqué), mais avec la raison. `memeBloque` : accepte un élément désactivé, pour essayer de le forcer. Se suffit à elle-même : son texte est envoyé à Chrome.
  */
-export async function pretPourClic(e) {
+export async function pretPourClic(e, memeBloque = false) {
   const image = () => new Promise((ok) => requestAnimationFrame(ok));
   const cadre = () => {
     const r = [...e.getClientRects()].find((x) => x.width >= 1 && x.height >= 1);
@@ -34,7 +34,7 @@ export async function pretPourClic(e) {
   const etat = async () => {
     if (!e.isConnected) return { raison: 'retiré de la page' };
     if (!e.checkVisibility({ visibilityProperty: true })) return { raison: 'caché' };
-    if (e.disabled || e.getAttribute('aria-disabled') === 'true') return { raison: 'désactivé' };
+    if (!memeBloque && (e.disabled || e.getAttribute('aria-disabled') === 'true')) return { raison: 'désactivé' };
     if (e.closest('[inert]')) return { raison: 'inerte : une fenêtre est ouverte par-dessus' };
     await image();
     const a = cadre();
@@ -68,7 +68,7 @@ export async function pretPourClic(e) {
  * Pas le « locator » de Puppeteer 26 : créé depuis un élément, il jette sa seule référence au premier clic refusé (« Node is covered
  * by… »), puis réessaie sur cette référence morte jusqu'à la fin du délai, sans dire pourquoi (N1, panneau du panier en train de sortir).
  */
-export async function toucher(page, chercher, nom, { delai = 30_000, pas = 100, gel = 5_000 } = {}) {
+export async function toucher(page, chercher, nom, { delai = 30_000, pas = 100, gel = 5_000, memeBloque = false } = {}) {
   const fin = Date.now() + delai;
   let element, raison;
   for (;;) {
@@ -81,7 +81,7 @@ export async function toucher(page, chercher, nom, { delai = 30_000, pas = 100, 
       element = trouve ?? element;
       if (!element) raison = 'introuvable, caché ou désactivé';
       else {
-        const lecture = element.evaluate(pretPourClic);
+        const lecture = element.evaluate(pretPourClic, memeBloque);
         lecture.catch(() => undefined);
         let minuterie;
         const fige = new Promise((ok) => (minuterie = setTimeout(ok, gel, { raison: 'page figée : Chrome n’affiche plus d’image' })));
@@ -103,6 +103,21 @@ export async function toucher(page, chercher, nom, { delai = 30_000, pas = 100, 
   }
 }
 
+/**
+ * Ce qu'un texte montre d'une personne : prénom, e-mail, numéro de téléphone quelle que soit son écriture (« 06 55 44 33 22 », « +212 6-55… »).
+ * Rend la liste de ce qui est trouvé.
+ */
+export function traces(texte, { prenom, email, telephone }) {
+  const chiffres = (t) => t.replace(/\D/g, '');
+  const bas = texte.toLowerCase();
+  return [
+    ...(prenom && new RegExp(`(?<!\\p{L})${prenom}(?!\\p{L})`, 'iu').test(texte) ? [prenom] : []),
+    ...(email && bas.includes(email.toLowerCase()) ? [email] : []),
+    // Neuf derniers chiffres : les mêmes avec 0, +212 ou 00212 devant
+    ...(telephone && chiffres(texte).includes(chiffres(telephone).slice(-9)) ? [telephone] : []),
+  ];
+}
+
 const enMotif = (envoie) => new RegExp(`^${envoie.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replaceAll('*', '[^/ ]+')}$`);
 /** Jeton de session ou CSRF périmé : le site renouvelle et renvoie la même requête, ce n'est ni un refus ni un double envoi. */
 const PERIME = [401, 403];
@@ -116,7 +131,8 @@ export function suivreRequetes({ maintenant = Date.now } = {}) {
   const suivi = {
     liste,
     attendu: false,
-    partie: (id, methode, chemin) => liste.push({ id, cle: `${methode} ${chemin}`, ecrit: !['GET', 'HEAD'].includes(methode), attendu: suivi.attendu, statut: null, message: '', le: 0 }),
+    /** `corps` : ce que la requête envoie ; `undefined` s'il est illisible (fichier). */
+    partie: (id, methode, chemin, corps) => liste.push({ id, corps, cle: `${methode} ${chemin}`, ecrit: !['GET', 'HEAD'].includes(methode), attendu: suivi.attendu, statut: null, message: '', le: 0 }),
     /** `statut` 0 : aucune réponse ; -1 : page quittée avant la réponse. Seule la première nouvelle compte. */
     repondue(id, statut, message = '') {
       const r = liste.find((x) => x.id === id && x.statut === null);
@@ -141,11 +157,12 @@ export function suivreRequetes({ maintenant = Date.now } = {}) {
       clics.push(c);
       return { ...c, parties: () => liste.slice(c.depuis).filter((r) => motif.test(r.cle)) };
     },
-    /** Clics partis plus d'une fois vers l'API. */
+    /** Clics partis plus d'une fois vers l'API : même adresse exacte et même contenu. Deux objets écrits par un clic ne sont pas un double envoi. */
     doubles: () =>
       clics.flatMap(({ nom, envoie, depuis, fin }) => {
-        const n = liste.slice(depuis, fin).filter((r) => enMotif(envoie).test(r.cle) && !PERIME.includes(r.statut)).length;
-        return n > 1 ? [`Clic sur « ${nom} » envoyé ${n} fois : « ${envoie} »`] : [];
+        const envois = liste.slice(depuis, fin).filter((r) => enMotif(envoie).test(r.cle) && !PERIME.includes(r.statut));
+        const pareils = envois.map((r) => envois.filter((x) => x.cle === r.cle && x.corps === r.corps)).find((l) => l.length > 1);
+        return pareils ? [`Clic sur « ${nom} » envoyé ${pareils.length} fois : « ${pareils[0].cle} »`] : [];
       }),
     enAttente: () => liste.filter((r) => r.ecrit && r.statut === null).map((r) => r.cle),
     /** Arrête le parcours sur une écriture refusée ou envoyée deux fois. */

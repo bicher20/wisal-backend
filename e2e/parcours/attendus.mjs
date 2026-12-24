@@ -7,8 +7,12 @@ import { readdirSync } from 'node:fs';
 export const ATTENDUS = {
   '1-compte.mjs': { etapes: ['inscription envoyée', 'code accepté, espace ouvert', 'déconnexion', 'connexion par mot de passe', 'seconde déconnexion'] },
   '2-demande.mjs': {
-    etapes: ['annonce publiée par l’API', 'sans accord : demande reçue, transmission refusée et expliquée à l’équipe', 'demande envoyée avec accord', 'avec accord : demande transmise au partenaire',
-      { nom: 'autre partenaire : transmission refusée', si: 'partenaires' }, { nom: 'accord retiré dans l’espace : transmission refusée ensuite', si: 'partenaires' }],
+    etapes: [{ nom: 'partenaire créé par l’équipe dans l’admin', si: 'transmission' }, 'annonce publiée par l’API', 'sans accord : demande reçue, transmission refusée et expliquée à l’équipe', 'demande envoyée avec accord', 'avec accord : demande transmise au partenaire',
+      { nom: 'dans l’admin, seul le partenaire accepté peut être choisi', si: ['partenaires', 'transmission'] },
+      { nom: 'autre partenaire : transmission refusée', si: 'partenaires' },
+      { nom: 'accord retiré par le lien reçu par e-mail : transmission refusée ensuite', si: 'partenaires' },
+      { nom: 'texte changé pendant la lecture : rien n’est envoyé, la case est à relire et à recocher', si: 'partenaires' },
+      { nom: 'accord retiré dans l’espace : transmission refusée ensuite', si: 'partenaires' }],
     tolerables: { 'avec accord : demande transmise au partenaire': 'partenaires' },
   },
   '3-immobilier.mjs': { etapes: ['brouillon enregistré', 'annonce envoyée avec sa photo', 'annonce approuvée dans l’admin', 'annonce en ligne : espace, recherche et fiche'] },
@@ -16,7 +20,7 @@ export const ATTENDUS = {
     etapes: ['cession publiée par l’API, avec une pièce', 'demande envoyée, confidentialité acceptée', 'repreneur pré-qualifié dans l’admin', 'accord du cédant, pièce visible par le repreneur', 'accès fermé : plus aucune pièce'],
   },
   '5-fournitures.mjs': {
-    etapes: ['produit ajouté au panier', 'numéro invalide refusé, erreur affichée sous le champ', 'commande passée, 80 MAD et 30 MAD de livraison', 'commande confirmée dans l’admin, 49 en stock à l’écran', 'commande annulée par le client', 'stock rendu, 50 à l’écran'],
+    etapes: ['produit ajouté au panier', 'numéro invalide refusé, la personne amenée au champ en erreur', 'commande passée, 80 MAD et 30 MAD de livraison', 'commande confirmée dans l’admin, 49 en stock à l’écran', 'commande annulée par le client', 'stock rendu, 50 à l’écran'],
   },
   '6-emploi.mjs': { etapes: ['sur téléphone : offre trouvée, candidature envoyée avec son CV', 'candidature lue et CV téléchargé par le recruteur', 'présélection vue par le candidat'] },
   '7-financement-equipement.mjs': {
@@ -45,8 +49,22 @@ export function fichiersAttendus(dossier, attendus = ATTENDUS) {
   return Object.keys(attendus);
 }
 
-/** L'API et le site ont-ils tous les deux `quoi` ? Toujours vrai sans condition. */
-export const applicable = (quoi, accords) => !quoi || !!(accords?.[quoi]?.api && accords[quoi].site);
+/** L'API et l'écran ont-ils tous les deux `quoi`, ou chacune des fonctions d'une liste ? Toujours vrai sans condition. */
+export const applicable = (quoi, accords) => [quoi ?? []].flat().every((q) => accords?.[q]?.api && accords[q].site);
+
+/** À partir de ce jour, une fonction présente partout mais pas encore exigée fait échouer « contrat ». Avant : avertissement. */
+export const ECHEANCE = '2027-01-04';
+/**
+ * Conditions des parcours devenues vraies (A1) : la fonction est là des deux côtés, elle doit être exigée (`exige`, accords.mjs). Sinon, une
+ * réécriture du site qui ne contiendrait plus la trace cherchée la remettrait « en attente » sans bruit.
+ * `bloquant` : seulement quand plus aucune fonction n'est attendue et que l'échéance est passée. Entre la fusion du site et celle de
+ * l'admin, ou le temps de poser le retrait, les PR de l'API restent possibles.
+ */
+export function conditionsDevenues(accords, { attendus = ATTENDUS, jour = new Date().toISOString().slice(0, 10), echeance = ECHEANCE } = {}) {
+  const citees = [...new Set(Object.values(attendus).flatMap(({ si, etapes = [], tolerables = {} }) => [si, ...etapes.map((e) => e.si), ...Object.values(tolerables)]).flat())].filter((q) => q && !accords[q]?.exige);
+  const vraies = citees.filter((q) => applicable(q, accords));
+  return { vraies, attendues: citees.filter((q) => !vraies.includes(q)), bloquant: vraies.length > 0 && vraies.length === citees.length && jour >= echeance };
+}
 
 /** Suit les étapes d'un parcours : chacune à sa place, et toutes faites à la fin. */
 export function suivreEtapes({ etapes: toutes, tolerables = {} }, { accords, dire, avertir, verifier = () => undefined }) {

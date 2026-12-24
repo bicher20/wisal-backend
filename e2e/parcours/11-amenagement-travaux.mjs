@@ -2,6 +2,7 @@
 // praticien ; puis demande de travaux d'un visiteur sans accord, transmise sans ses coordonnées.
 import { ADMIN, SITE } from '../e2e-env.mjs';
 import { adresse, compte, fichier, professionnel, unique } from './donnees.mjs';
+import { traces } from './gestes.mjs';
 import { aller, appuyer, attendreCase, attendreChemin, attendrePage, attendreTexte, cases, choisir, cliquer, cocher, estCochee, joindre, saisir } from './navigateur.mjs';
 
 export const nom = 'Aménagement et Travaux : projet transmis, devis, demande sans accord';
@@ -71,7 +72,8 @@ export async function parcours({ navigateur, equipe, accords, etape, tolerer }) 
   const { id } = (await dentiste.api('/api/projects/mine')).items.find((p) => p.reference === reference);
   if (nommes) {
     const vu = JSON.stringify(await design.pro.api(`/api/pros/me/requests/${forward}`)) + (await chezPro.evaluate(() => document.body.innerText));
-    for (const secret of [dentiste.email, projet]) if (vu.includes(secret)) throw new Error(`Avant l'accord, le professionnel reçoit « ${secret} »`);
+    // Pas de numéro : celui du compte du professionnel est le même (donnees.mjs)
+    for (const secret of [...traces(vu, { prenom: 'Samir', email: dentiste.email }), ...(vu.includes(projet) ? [projet] : [])]) throw new Error(`Avant l'accord, le professionnel reçoit « ${secret} »`);
     etape('avant l’accord : le professionnel ne voit ni coordonnées ni message');
     await aller(page, `${SITE}/espace/projets/${id}`);
     await cocher(page, 'main', await attendreCase(page, 'main', design.name));
@@ -105,7 +107,7 @@ export async function parcours({ navigateur, equipe, accords, etape, tolerer }) 
   const chezBuild = await navigateur.page({ cookies: build.pro.api.cookies() });
   const recue = await build.pro.api(`/api/pros/me/requests/${await ouvrir(chezBuild, sans)}`);
   const texte = JSON.stringify(recue) + (await chezBuild.evaluate(() => document.body.innerText));
-  for (const secret of [email, demandeur, '655443322', message]) if (texte.includes(secret)) throw new Error(`Sans accord, le professionnel reçoit « ${secret} »`);
+  for (const secret of [...traces(texte, { prenom: 'Nadia', email, telephone: '0655443322' }), ...(texte.includes(message) ? [message] : [])]) throw new Error(`Sans accord, le professionnel reçoit « ${secret} »`);
   await attendreTexte(chezBuild, 'Casablanca');
   etape('travaux sans accord : le professionnel voit la ville, ni coordonnées ni message');
 }

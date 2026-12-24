@@ -6,7 +6,7 @@ est désormais la source (`/home/claude/tools` est un lien symbolique vers lui s
 
 ## Parcours de la CI
 
-`parcours/` contient les parcours essentiels joués par le job « parcours » de `.github/workflows/ci.yml`, sur une base vide. Les
+`parcours/` contient les parcours essentiels joués par `.github/workflows/parcours.yml`, sur une base vide : dans la CI de l'API (job « parcours », exigé pour fusionner), et dans celles du site et de l'admin. Les
 autres scripts de ce dossier restent lancés à la main.
 
 | Fichier | Rôle |
@@ -17,7 +17,8 @@ autres scripts de ce dossier restent lancés à la main.
 | `attendus.mjs` | liste des parcours et de leurs étapes ; un parcours absent, en trop, vide ou arrêté trop tôt est un échec |
 | `navigateur.mjs` | gestes communs : attendre un état, jamais un délai fixe |
 | `gestes.mjs` | clic, relecture des saisies, attente d'une page : sans Chrome, essayés dans `tests/parcours-navigateur.test.ts` |
-| `accords.mjs` | l'API et le site ont-ils l'accord nommé, les invitations, telle correction ? Lu dans le contrat et dans le code, jamais déduit d'une erreur |
+| `conditions.mjs` | signale, dans les PR de l'API, une partie encore facultative alors que l'API et le site ont la fonction |
+| `accords.mjs` | l'API et le site (ou l'admin) ont-ils l'accord nommé, les invitations, le choix du partenaire ? Lu dans le contrat et dans le code, jamais déduit d'une erreur |
 | `1-compte.mjs`, `2-demande.mjs`… | un parcours par fichier, joué dans l'ordre des numéros : exporter `nom` et `parcours()` |
 
 ### Ce que les parcours prouvent, rubrique par rubrique
@@ -30,7 +31,7 @@ autres scripts de ce dossier restent lancés à la main.
 | Demandes et CRM | 2 | demande sans compte, avec et sans accord ; transmission notée avec accord, refusée sans (écran et API) | envoi réel au partenaire, retrait de l'accord, relances |
 | Immobilier | 2, 3 | formulaire en six étapes, photo, modération, espace, recherche, fiche, contact | position sur la carte, refus motivé, « À la une » payante |
 | Cession | 4 | demande avec confidentialité, pré-qualification, accord, pièce visible, accès fermé | création de la cession à l'écran (faite par l'API), contenu de la pièce, refus |
-| Fournitures | 5 | panier, commande à la livraison, confirmation par l'équipe, annulation ; stock affiché dans l'admin : 49 après la commande, 50 après l'annulation. API : montants (80 et 30 MAD), mode de paiement, et confirmation par l'équipe (acceptée ; à l'écran, seul le message de l'admin le dit) | paiement réel par carte, expédition, remboursement |
+| Fournitures | 5 | panier, numéro refusé et personne amenée au champ, commande à la livraison, confirmation par l'équipe, annulation ; stock affiché dans l'admin : 49 après la commande, 50 après l'annulation. API : montants (80 et 30 MAD), mode de paiement, et confirmation par l'équipe (acceptée ; à l'écran, seul le message de l'admin le dit) | paiement réel par carte, expédition, remboursement |
 | Emploi | 6, candidat sur téléphone (390 px) | offre trouvée, candidature avec CV, CV téléchargé par le recruteur et identique à l'envoi, présélection vue par le candidat | affichage du CV, création de l'offre à l'écran, CVthèque, crédits |
 | Financement | 7 | dossier ouvert depuis le simulateur, pièce envoyée, nom de la pièce visible par l'équipe | montant et durée repris du simulateur, ouverture de la pièce, justesse des taux, réponse d'une banque |
 | Équipement | 7 | matériel au catalogue, devis demandé sans compte, demande au CRM | revente par un praticien, comparateur |
@@ -41,11 +42,14 @@ autres scripts de ce dossier restent lancés à la main.
 | Aménagement | 11 | lien de la fiche vers le projet, accord général, transmission par l'équipe, coordonnées lues par le professionnel, devis lu par le praticien, présence de son PDF | ouverture du PDF, plans joints, clôture |
 | Travaux | 11 | lien de la fiche vers la demande, sans compte et sans accord : le professionnel voit la ville, ni coordonnées ni message (écran et API) | détail du besoin affiché, devis de travaux, retrait de l'accord |
 
-**Écrit d'avance, pas encore joué.** Ces parties deviennent obligatoires dès que l'API et le site ont la fonction ; d'ici là, le journal les dit « en attente ».
+**Joué selon les versions.** Ces parties sont jouées dès que l'API et le site (ou l'admin) ont la fonction ; d'ici là, le journal les dit « en attente ». Une fois
+la fonction dans leur `main`, la mettre à `exige: true` dans `accords.mjs`, une application à la fois : elle est alors obligatoire, quoi que contienne le
+code. Oubli : le job « contrat » des PR de l'API avertit, puis échoue quand plus aucune fonction n'est attendue et que `ECHEANCE` (`attendus.mjs`) est passée.
 
 | Fonction attendue | Parcours | Ce qui sera vérifié |
 |---|---|---|
-| Accord par partenaire nommé | 2 | une case décochée par partenaire, seule celle du partenaire choisi cochée ; transmission à un autre partenaire refusée (API) ; accord retiré dans l'espace, transmission ensuite refusée (API) |
+| Accord par partenaire nommé | 2 | une case décochée par partenaire, avec la phrase exacte de l'API, seule celle du partenaire choisi cochée ; transmission à un autre partenaire refusée (API) ; accord retiré par le lien de l'e-mail, qui ne montre pas la personne, et dans l'espace, transmission ensuite refusée (API) ; partenaire renommé pendant la lecture : rien n'est envoyé, case décochée avec la nouvelle phrase, puis demande acceptée |
+| Partenaire choisi dans l'admin | 2 | partenaire créé dans CRM → Partenaires ; sans accord, « Ajouter » bloqué et raison affichée ; avec accord, le partenaire non accepté est visible, bloqué, et un clic ne le choisit pas ; après chaque retrait, plus choisissable. L'API refuse aussi l'appel direct |
 | Accord par professionnel nommé | 11 | case du professionnel proposée et laissée vide ; ni e-mail ni message chez le professionnel avant l'accord (écran et API) ; accord donné dans l'espace, coordonnées alors lues |
 | Invitation dans une structure | 12 | invitation envoyée et en attente, lien de l'e-mail, refus pour un autre compte, connexion, acceptation, nouveau membre vu par le responsable |
 
@@ -63,7 +67,7 @@ Une erreur JavaScript de la page est notée dans le journal, mais n'arrête aucu
 ouverture est finie et que rien ne le recouvre. En échec, le message dit pourquoi : caché, désactivé, instable, retiré de la page, recouvert par tel élément, page figée.
 
 **Effet d'un clic.** Tout clic qui écrit donne la requête qu'il doit faire partir (`envoie`) : une seule fois, et acceptée par l'API. Si elle ne part
-pas en dix secondes, le parcours échoue avec les autres écritures parties et les messages vus, même effacés depuis. Partie deux fois : échec. Un
+pas en dix secondes, le parcours échoue avec les autres écritures parties et les messages vus, même effacés depuis. Même adresse et même contenu partis deux fois : échec. Un
 bouton désactivé, recouvert ou en mouvement plus de trois secondes, ou encore occupé trois secondes après la réponse, donne un avertissement. Un clic n'est jamais rejoué. Pour une bulle ou fenêtre de confirmation :
 `confirmer(page, question, bouton, requête)`.
 
@@ -78,7 +82,40 @@ prouver qu'elle connaît le jeton tiré au hasard pour ce passage. Aucun renvoi 
 En échec : page de l'exécution GitHub, pièce jointe « parcours » (une capture par page ouverte, le HTML de ses formulaires, journaux de l'API, du worker, du site
 et de l'admin). Codes, jetons, cookies, mots de passe et clés en sont retirés (`masquer`) ; les données sont fictives. Les captures d'écran ne sont pas masquées.
 
-Lancement à la main dans GitHub (« Run workflow ») : les champs « site » et « admin » essaient une branche avant sa fusion.
+### Dans la CI du site et de l'admin
+
+Un changement du site ou de l'admin est essayé dans sa propre PR, avec l'API et l'autre application de `main`. Job à ajouter sous `jobs:` de leur
+`.github/workflows/ci.yml`. Site :
+
+```yaml
+  parcours:
+    # Parcours de bout en bout, dans Chrome (wisal-backend, e2e/README.md) : ce commit du site, API et admin de main
+    uses: bicher20/wisal-backend/.github/workflows/parcours.yml@main
+    permissions:
+      contents: read
+    with:
+      site: ${{ github.sha }}
+```
+
+Admin :
+
+```yaml
+  parcours:
+    # Parcours de bout en bout, dans Chrome (wisal-backend, e2e/README.md) : ce commit de l'admin, API et site de main
+    uses: bicher20/wisal-backend/.github/workflows/parcours.yml@main
+    permissions:
+      contents: read
+    with:
+      admin: ${{ github.sha }}
+```
+
+- Le contrôle s'appelle « parcours / chrome » : c'est ce nom qu'une règle de fusion doit exiger.
+- Seulement avec les évènements `pull_request`, `push` et `workflow_dispatch`. `pull_request_target` et `workflow_run` sont refusés : ils donneraient les droits du
+  dépôt au code d'un fork. Ne rien ajouter : ni `secrets`, ni droit d'écriture, ni `runs-on`.
+- **Un texte suivi par un parcours change** : d'abord une PR de l'API qui accepte les deux textes (`appuyer(page, ['Ancien', 'Nouveau'])`, de même pour `attendreTexte`
+  et `trouver`), puis la PR du site ou de l'admin, enfin le retrait de l'ancien. Dans un autre ordre, chaque PR attend l'autre.
+
+Lancement à la main dans GitHub (« Run workflow » du workflow « Parcours ») : les champs « api », « site » et « admin » essaient des branches ensemble, avant leur fusion.
 
 Sur un poste, avec une base **vide et réservée** (son nom doit contenir « e2e » ou « parcours »), Redis et OpenFGA. Les ports du site, de l'API et de
 l'admin doivent être libres (3000, 4000 et 3200, ou ceux de `SITE`, `API` et `ADMIN_URL`) : arrêter d'abord une installation locale qui les occupe. Le
