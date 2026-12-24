@@ -195,7 +195,7 @@ describe('professionnel choisi après la demande (Aménagement, Travaux)', () =>
     expect(await vu(p, fp)).toEqual([null, null]);
 
     const mien = (await dr.get(`/api/projects/mine/${id}`)).body;
-    expect(mien.professionals).toEqual([{ forwardId: fp, name: 'Atelier Concept', slug: expect.any(String), consentAt: null, consent: expect.objectContaining({ name: 'Atelier Concept' }) }, { forwardId: fq, name: 'Studio Deux', slug: expect.any(String), consentAt: null, consent: expect.objectContaining({ name: 'Studio Deux' }) }]);
+    expect(mien.professionals).toEqual([{ forwardId: fp, name: 'Atelier Concept', slug: expect.any(String), consentAt: null, consent: expect.objectContaining({ name: 'Atelier Concept' }), canConsent: true }, { forwardId: fq, name: 'Studio Deux', slug: expect.any(String), consentAt: null, consent: expect.objectContaining({ name: 'Studio Deux' }), canConsent: true }]);
     const url = `/api/projects/mine/${id}/professionals/${fp}/consent`;
     await dr.post(url, { consentVersion: mien.professionals[0].consent.version }).expect(204);
     expect(await vu(p, fp)).toEqual(['dr@example.ma', 'Appelez-moi au 0612345678.']);

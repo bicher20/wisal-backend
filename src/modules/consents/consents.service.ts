@@ -96,12 +96,11 @@ async function nameFor(db: DbOrTx, organizationId: string): Promise<{ partner: P
   return { partner, name: await freeName(db, organizationId, partner?.id ?? null) };
 }
 
-/** Ce que le client lit avant d'accepter cette structure. N'écrit rien. Vide : l'équipe l'a désactivée comme partenaire (W3). */
-export async function organizationOffer(db: DbOrTx, organizationId: string): Promise<{ name: string; version: string; text: string } | null> {
+/** Ce que le client lit avant d'accepter cette structure. N'écrit rien. `active` faux : l'équipe l'a désactivée comme partenaire, un accord serait refusé (W3). */
+export async function organizationOffer(db: DbOrTx, organizationId: string): Promise<{ offer: { name: string; version: string; text: string }; active: boolean }> {
   const found = await nameFor(db, organizationId);
-  if (found.partner && !found.partner.active) return null;
   const name = await shownName(db, { name: found.name, organizationId });
-  return { name, ...(await consentText(db, 'partner_share', name)) };
+  return { offer: { name, ...(await consentText(db, 'partner_share', name)) }, active: found.partner?.active ?? true };
 }
 
 /** Professionnels publiés que le client souhaite, à accepter dès le formulaire. */
@@ -109,8 +108,8 @@ export async function offeredProfessionals(db: DbOrTx, profileIds: string[]) {
   const rows = await db.select({ profileId: proProfiles.id, organizationId: proProfiles.organizationId }).from(proProfiles).where(and(inArray(proProfiles.id, profileIds), eq(proProfiles.status, 'published')));
   const out = [];
   for (const { profileId, organizationId } of rows) {
-    const offer = await organizationOffer(db, organizationId);
-    if (offer) out.push({ profileId, ...offer });
+    const { offer, active } = await organizationOffer(db, organizationId);
+    if (active) out.push({ profileId, ...offer });
   }
   return out;
 }

@@ -27441,12 +27441,36 @@
           },
           "status": {
            "type": "string"
+          },
+          "prequalifiedAt": {
+           "anyOf": [
+            {
+             "type": "string",
+             "format": "date-time"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "revokedAt": {
+           "anyOf": [
+            {
+             "type": "string",
+             "format": "date-time"
+            },
+            {
+             "type": "null"
+            }
+           ]
           }
          },
          "required": [
           "id",
           "listingId",
-          "status"
+          "status",
+          "prequalifiedAt",
+          "revokedAt"
          ]
         }
        }
@@ -41418,30 +41442,26 @@
               ]
              },
              "consent": {
-              "anyOf": [
-               {
-                "type": "object",
-                "properties": {
-                 "name": {
-                  "type": "string"
-                 },
-                 "version": {
-                  "type": "string"
-                 },
-                 "text": {
-                  "type": "string"
-                 }
-                },
-                "required": [
-                 "name",
-                 "version",
-                 "text"
-                ]
+              "type": "object",
+              "properties": {
+               "name": {
+                "type": "string"
                },
-               {
-                "type": "null"
+               "version": {
+                "type": "string"
+               },
+               "text": {
+                "type": "string"
                }
+              },
+              "required": [
+               "name",
+               "version",
+               "text"
               ]
+             },
+             "canConsent": {
+              "type": "boolean"
              }
             },
             "required": [
@@ -41449,7 +41469,8 @@
              "name",
              "slug",
              "consentAt",
-             "consent"
+             "consent",
+             "canConsent"
             ]
            }
           }

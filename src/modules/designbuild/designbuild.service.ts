@@ -426,7 +426,10 @@ export async function getMyProject(db: Db, userId: string, requestId: string) {
     db.select({ id: documents.id, filename: documents.filename, mime: documents.mime, sizeBytes: documents.sizeBytes, createdAt: documents.createdAt }).from(documents).where(and(eq(documents.contextType, 'project_request'), eq(documents.contextId, requestId))).orderBy(desc(documents.createdAt)),
   ]);
   const professionals = [];
-  for (const q of quotes.filter((x) => x.forwardStatus !== 'declined')) professionals.push({ forwardId: q.forwardId, name: q.proName, slug: q.profileSlug, consentAt: q.consentAt, consent: await organizationOffer(db, q.organizationId) });
+  for (const q of quotes.filter((x) => x.forwardStatus !== 'declined')) {
+    const { offer, active } = await organizationOffer(db, q.organizationId);
+    professionals.push({ forwardId: q.forwardId, name: q.proName, slug: q.profileSlug, consentAt: q.consentAt, consent: offer, canConsent: active });
+  }
   return {
     id: row.r.id,
     reference: row.reference,
