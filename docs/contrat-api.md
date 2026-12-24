@@ -39,7 +39,7 @@ l'API : ajouter ces deux étapes à la CI de `wisal-front` et de `wisal-admin`, 
 n'a pas à être analysé) :
 
 ```yaml
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: bicher20/wisal-backend
           ref: main
