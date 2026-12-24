@@ -49,6 +49,26 @@ async function vider() {
 const dansRedis = async () => JSON.stringify((await queue.getJobs(['completed', 'failed', 'waiting', 'delayed', 'prioritized'])).map((j) => j.data));
 
 describe('contenu gardé dans Redis (F7)', () => {
+  it('compte supprimé : ses e-mails en attente quittent la file tout de suite, sans attendre la reprise (B5)', async () => {
+    await registeredAgent({ email: 'partante@example.ma' });
+    const [u] = await db.select().from(users).where(eq(users.email, 'partante@example.ma'));
+    // La file de l'API elle-même, pas celle réservée à ces tests
+    const file = fileEmails.get();
+    const attendre = async (to: string) => {
+      const { id, mail } = await enFile('lead_ack', { to, delay: 24 * 3600_000 });
+      await file.add('send', mail, { jobId: id, delay: 24 * 3600_000 });
+      return id;
+    };
+    const [id, autre] = [await attendre('partante@example.ma'), await attendre('reste@example.ma')];
+    try {
+      await anonymizeAccount(db, u!, u!.id);
+      expect([await file.getJob(id), (await file.getJob(autre))?.id]).toEqual([undefined, autre]);
+      expect((await lire(id)).status).toBe('suppressed');
+    } finally {
+      for (const j of [id, autre]) await (await file.getJob(j))?.remove();
+    }
+  });
+
   it('effacé dès l’envoi, et après un échec définitif', async () => {
     const envoye = await enFile('lead_ack');
     await vider();

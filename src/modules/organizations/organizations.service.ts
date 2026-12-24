@@ -4,6 +4,7 @@ import { organizations } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
 import { followRename, lockPartnersOf } from '../consents/consents.service.js';
+import { verifiedIdentities } from './organizations.identity.js';
 
 type Status = 'pending' | 'approved' | 'rejected';
 
@@ -14,13 +15,15 @@ export async function listForReview(db: Db, status: Status, limit: number, offse
   const where = and(eq(organizations.verificationStatus, status), type ? eq(organizations.type, type) : undefined);
   const items = await db.select().from(organizations).where(where).orderBy(desc(organizations.createdAt), desc(organizations.id)).limit(limit).offset(offset);
   const [agg] = await db.select({ total: count() }).from(organizations).where(where);
-  return { items, total: agg?.total ?? 0 };
+  // `previous` : identité vérifiée avant le changement qui a relancé la vérification (H1)
+  const before = status === 'pending' ? await verifiedIdentities(db, 'organizationId', items.map((o) => ({ id: o.id, decidedAt: o.verifiedAt }))) : new Map();
+  return { items: items.map((o) => ({ ...o, previous: before.get(o.id) ?? null })), total: agg?.total ?? 0 };
 }
 
 /** Décision de l'équipe Wisal (boutons Approuver / Refuser de l'admin). */
 export async function decide(
   db: Db,
-  input: { organizationId: string; decision: 'approve' | 'reject'; reason?: string | undefined; actorId: string; ip?: string | undefined },
+  input: { organizationId: string; decision: 'approve' | 'reject'; reason?: string | undefined; updatedAt?: Date | undefined; actorId: string; ip?: string | undefined },
 ) {
   return db.transaction(async (tx) => {
     await lockPartnersOf(tx, input.organizationId);
@@ -29,6 +32,7 @@ export async function decide(
     if (org.verificationStatus !== 'pending') {
       throw AppError.conflict('ALREADY_DECIDED', 'Cette structure a déjà été traitée.');
     }
+    if (input.updatedAt && input.updatedAt.getTime() !== org.updatedAt.getTime()) throw AppError.conflict('ORGANIZATION_CHANGED', 'Cette structure a changé depuis l’affichage : relisez-la avant de décider.');
     const approved = input.decision === 'approve';
     const [updated] = await tx
       .update(organizations)
@@ -48,7 +52,7 @@ export async function decide(
       meta: input.reason ? { reason: input.reason } : undefined,
       ip: input.ip,
     });
-    if (approved) await followRename(tx, org.id, input.actorId);
+    if (approved) await followRename(tx, org.id, input.actorId, (await verifiedIdentities(tx, 'organizationId', [{ id: org.id, decidedAt: org.verifiedAt }])).get(org.id)?.name ?? undefined);
     return updated!;
   });
 }

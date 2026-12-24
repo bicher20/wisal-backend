@@ -62,6 +62,11 @@ export const createLeadSchema = z.strictObject({
 });
 export type CreateLeadInput = z.infer<typeof createLeadSchema>;
 
+/** Compte connecté qui cède son cabinet : `organizationId`, au nom de qui (une structure qu'il administre, ou `null` : en son nom). Absent : ancien site. */
+export const accountLeadSchema = createLeadSchema
+  .extend({ organizationId: z.uuid().nullable().optional() })
+  .refine((v) => v.organizationId === undefined || v.type === 'cession_cabinet', { path: ['organizationId'], message: 'Ce champ ne concerne que la cession d’un cabinet.' });
+
 /** Types de demande ouverts aux visiteurs sans compte via POST /api/leads (rubrique imposée). */
 export const GUEST_LEAD_TYPES = { cession_cabinet: 'transfer' } as const satisfies Record<string, Rubric>;
 

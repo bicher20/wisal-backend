@@ -232,7 +232,7 @@ adminDesignBuildRouter.get('/candidates', sales, validate({ query: s.searchProsQ
   res.json(await svc.searchPros(db, req.validatedQuery as z.infer<typeof s.searchProsQuery>));
 });
 adminDesignBuildRouter.post('/profiles/:id/moderate', moderator, validate({ params: idParams, body: s.moderateProfileSchema }), async (req, res) => {
-  res.json(await svc.moderateProfile(db, req.auth!.userId, String(req.params.id), req.body.decision, req.body.reason));
+  res.json(await svc.moderateProfile(db, req.auth!.userId, String(req.params.id), req.body));
 });
 
 adminDesignBuildRouter.get('/inspirations', editor, async (_req, res) => {

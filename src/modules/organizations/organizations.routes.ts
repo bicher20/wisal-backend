@@ -23,6 +23,8 @@ const idParams = z.object({ id: z.uuid() });
 const decisionBody = z.strictObject({
   decision: z.enum(['approve', 'reject']),
   reason: z.string().trim().min(3).max(500).optional(),
+  /** Version affichée à l'équipe ; structure changée depuis : 409 ORGANIZATION_CHANGED. Absente : ancien admin. */
+  updatedAt: z.coerce.date().optional(),
 });
 
 adminOrganizationsRouter.get('/', validate({ query: listQuery }), async (req, res) => {
@@ -35,6 +37,7 @@ adminOrganizationsRouter.post('/:id/decision', validate({ params: idParams, body
     organizationId: String(req.params.id),
     decision: req.body.decision,
     reason: req.body.reason,
+    updatedAt: req.body.updatedAt,
     actorId: req.auth!.userId,
     ip: req.ip,
   });

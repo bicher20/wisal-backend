@@ -46,6 +46,7 @@ import { uniqueSlug } from '../../shared/utils/slug.js';
 import { resolveUserTags, setContentTags, tagsOfOne } from '../tags/tags.service.js';
 import { imageFileKeys } from '../uploads/images.js';
 import { assertNoAttendees } from '../academy/academy.service.js';
+import { purgeRetention } from '../privacy/retention.service.js';
 import { resumeErasures } from '../account/account.erasure.js';
 import { auditChange } from './admin-content.audit.js';
 import { MORE_TRASH_TYPES } from './admin-content.trash-types.js';
@@ -171,6 +172,7 @@ export async function purgeExpiredTrash(db: Db, now = new Date()) {
   // Comptes supprimés : fichiers non effacés et bons de laboratoire terminés depuis (A11-4) ; échecs et reprise au journal technique
   await resumeErasures(db);
   await purgeEndedInvitations(db);
+  await purgeRetention(db, now);
   return { purged, kept };
 }
 

@@ -2,7 +2,7 @@ import { randomInt } from 'node:crypto';
 import { listLabels, textOf } from '../content/content.service.js';
 import { and, arrayOverlaps, asc, desc, eq, exists, gt, gte, ilike, inArray, isNull, lt, lte, or, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
-import { leadEvents, leadLostReasons, leadRoutingRules, leads, leadStages, staffGrants, staffRoleMembers, staffRoles, users, type Lead } from '../../db/schema.js';
+import { leadEvents, leadLostReasons, leadRoutingRules, leads, leadStages, organizations, staffGrants, staffRoleMembers, staffRoles, users, type Lead } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
 import { guestLeadAckEmail, leadAckEmail, leadAlertEmail, leadEscalationEmail, leadRecontactEmail } from './leads.emails.js';
 import { AppError } from '../../shared/utils/AppError.js';
@@ -12,6 +12,7 @@ import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
 import { check, enqueueTuples, PLATFORM, userRef } from '../authz/authz.service.js';
 import { notifText, notify, teamText } from '../notifications/notifications.service.js';
+import { publishingOrganization } from '../organizations/organizations.members.js';
 import { getSetting } from '../settings/settings.service.js';
 import { scheduleSlaCheck } from './leads.jobs.js';
 import { LEAD_TYPE_LABELS, RUBRIC_LABELS, type CreateLeadInput, type LeadRubric as Rubric, type StageInput } from './leads.schema.js';
@@ -112,6 +113,19 @@ export async function releaseLostSales(tx: DbOrTx, before: Set<string>, actorId:
   const ids = [...before].sort();
   const valid = await activeSales(tx, ids);
   for (const id of ids) if (!valid.has(id)) await releaseLeads(tx, id, actorId, 'access_removed');
+}
+
+/**
+ * Demande de cession : au nom de qui, vérifié et nommé pour l'équipe, qui le reprend en créant l'annonce. Ces clés ne sont jamais
+ * reprises de ce qu'envoie le navigateur. Sans choix (ancien site, visiteur), rien n'est écrit : l'équipe le demande.
+ */
+export async function saleData(db: Db, userId: string | null, sent: Record<string, unknown>, organizationId: string | null | undefined): Promise<Record<string, unknown>> {
+  const { onBehalfOf: _b, organizationId: _i, organizationName: _n, ...data } = sent;
+  if (organizationId === undefined || !userId) return data;
+  if (organizationId === null) return { ...data, onBehalfOf: 'self' };
+  await publishingOrganization(db, userId, organizationId, true);
+  const [org] = await db.select({ name: organizations.name }).from(organizations).where(eq(organizations.id, organizationId));
+  return { ...data, onBehalfOf: 'organization', organizationId, organizationName: org!.name };
 }
 
 /** Coordonnées d'un visiteur sans compte. */

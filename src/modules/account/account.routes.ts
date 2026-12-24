@@ -6,6 +6,8 @@ import { requireAuth } from '../../shared/middlewares/auth.js';
 import { authLimiter } from '../../shared/middlewares/rateLimit.js';
 import { cleEnvoi, envoiUnique } from '../../shared/envoi-unique.js';
 import { validate } from '../../shared/middlewares/validate.js';
+import { structureName } from '../../shared/validation/noms.js';
+import { auMoinsUnChamp } from '../../shared/validation/au-moins-un-champ.js';
 import { PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { email, moroccanPhone, password } from '../auth/auth.schema.js';
 import { clearAuthCookies } from '../auth/cookies.js';
@@ -17,7 +19,7 @@ export const accountRouter = Router();
 accountRouter.use(requireAuth);
 const idParams = z.object({ id: z.uuid() });
 
-accountRouter.patch('/profile', validate({ body: z.strictObject({ firstName: z.string().trim().min(1).max(80), lastName: z.string().trim().min(1).max(80), phone: moroccanPhone }).partial() }), async (req, res) => {
+accountRouter.patch('/profile', validate({ body: auMoinsUnChamp(z.strictObject({ firstName: z.string().trim().min(1).max(80), lastName: z.string().trim().min(1).max(80), phone: moroccanPhone }).partial()) }), async (req, res) => {
   res.json(publicUser(await svc.updateProfile(db, req.auth!.userId, req.body)));
 });
 
@@ -34,8 +36,8 @@ accountRouter.delete('/sessions/:id', validate({ params: idParams }), async (req
   res.status(204).end();
 });
 
-accountRouter.post('/organizations', validate({ body: z.strictObject({ type: z.enum(['cabinet', 'agency', 'supplier', 'lab', 'training_org', 'advertiser']), name: z.string().trim().min(2).max(160), city: z.string().trim().min(2).max(80).optional() }) }), cleEnvoi, (req, res) => envoiUnique(req, res, async (db) => ({ status: 201, body: await svc.createOrganization(db, req.auth!.userId, req.body) })));
-accountRouter.patch('/organizations/:id', validate({ params: idParams, body: z.strictObject({ name: z.string().trim().min(2).max(160), city: z.string().trim().min(2).max(80) }).partial() }), async (req, res) => {
+accountRouter.post('/organizations', validate({ body: z.strictObject({ type: z.enum(['cabinet', 'agency', 'supplier', 'lab', 'training_org', 'advertiser']), name: structureName, city: z.string().trim().min(2).max(80).optional() }) }), cleEnvoi, (req, res) => envoiUnique(req, res, async (db) => ({ status: 201, body: await svc.createOrganization(db, req.auth!.userId, req.body) })));
+accountRouter.patch('/organizations/:id', validate({ params: idParams, body: z.strictObject({ name: structureName, city: z.string().trim().min(2).max(80) }).partial() }), async (req, res) => {
   res.json(await svc.updateOrganization(db, req.auth!.userId, String(req.params.id), req.body));
 });
 accountRouter.get('/organizations/:id/members', validate({ params: idParams }), async (req, res) => {
@@ -86,7 +88,7 @@ adminVerificationsRouter.use(requireAuth, requireRelation('can_moderate', () => 
 adminVerificationsRouter.get('/', validate({ query: z.object({ status: z.enum(['pending', 'approved', 'rejected']).default('pending') }) }), async (req, res) => {
   res.json({ items: await svc.listVerifications(db, (req.validatedQuery as { status: 'pending' }).status) });
 });
-adminVerificationsRouter.post('/:id', validate({ params: idParams, body: z.strictObject({ decision: z.enum(['approve', 'reject']), reason: z.string().trim().min(3).max(500).optional() }) }), async (req, res) => {
-  await svc.decideVerification(db, String(req.params.id), req.body.decision, req.auth!.userId, req.body.reason);
+adminVerificationsRouter.post('/:id', validate({ params: idParams, body: z.strictObject({ decision: z.enum(['approve', 'reject']), reason: z.string().trim().min(3).max(500).optional(), updatedAt: z.coerce.date().optional() }) }), async (req, res) => {
+  await svc.decideVerification(db, String(req.params.id), req.body.decision, req.auth!.userId, req.body.reason, req.body.updatedAt);
   res.status(204).end();
 });

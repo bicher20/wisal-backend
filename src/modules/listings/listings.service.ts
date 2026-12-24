@@ -84,13 +84,15 @@ type ListingData = {
   /** À la création : structure choisie (null : en son nom). Absente : voir publishingOrganization. */
   organizationId?: string | null | undefined;
 };
+/** Modification : `null` vide un champ facultatif (S-3). */
+type ListingPatch = Partial<Omit<ListingData, 'district' | 'price'>> & { district?: string | null | undefined; price?: number | null | undefined };
 
 /**
  * Position d'une annonce : uniquement l'épingle confirmée par l'annonceur (décision du 17/12/2026).
  * Des coordonnées sans confirmation explicite sont refusées — c'est ce qui garantit qu'aucune
  * coordonnée Google Places n'est enregistrée telle quelle. Seul le place_id Google est conservé.
  */
-function locationValues<T extends Partial<ListingData>>(data: T) {
+function locationValues<T extends ListingPatch>(data: T) {
   const { locationConfirmed, placeId, lat, lng, ...rest } = data;
   const hasCoords = lat !== undefined || lng !== undefined;
   if (!hasCoords) {
@@ -182,7 +184,7 @@ export function assertPriceUnit(l: Pick<Listing, 'rubric' | 'price' | 'priceUnit
   if (price !== null && !unit) throw AppError.badRequest('PRICE_UNIT_REQUIRED', 'Précisez l’unité du prix.');
 }
 
-export async function updateListing(db: Db, listing: Listing, patch: Partial<ListingData>, actorId: string): Promise<Listing> {
+export async function updateListing(db: Db, listing: Listing, patch: ListingPatch, actorId: string): Promise<Listing> {
   const { rest, location } = locationValues(patch);
   const { before, updated } = await db.transaction(async (tx) => {
     // Relue sous verrou : l'annonce a pu être approuvée, expirer ou être retirée depuis sa lecture
@@ -464,9 +466,13 @@ function publicPriceSql(rubric: Rubric): SQL {
   return sql`${listings.price}`;
 }
 
-/** Détails d'une annonce pour le public : sans le salaire que le recruteur a masqué (montant et unité). */
+/**
+ * Détails d'une annonce pour le public : sans le salaire que le recruteur a masqué (montant et unité), ni le motif d'une cession
+ * (« santé », « retraite »), donné avec le dossier après l'accord du cédant (A20, C5).
+ */
 function publicDetails(l: Listing) {
   const details = l.details as Record<string, unknown>;
+  if (l.rubric === 'transfer') return Object.fromEntries(Object.entries(details).filter(([k]) => k !== 'reason'));
   if (l.rubric !== 'career' || details.salaryVisible !== false) return details;
   const { salaryMax: _max, salaryPeriod: _period, ...rest } = details;
   return rest;

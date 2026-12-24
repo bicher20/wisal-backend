@@ -7,6 +7,7 @@
  */
 import { and, asc, count, desc, eq, ilike, inArray, ne, or, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
+import { structureName } from '../../shared/validation/noms.js';
 import { env } from '../../config/env.js';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { auditLogs, listings, memberships, organizations, organizationType, users } from '../../db/schema.js';
@@ -22,6 +23,7 @@ import { revokeAllSessions } from '../auth/session.service.js';
 import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
 import { followRename, lockPartnersOf } from '../consents/consents.service.js';
 import { suivreAdresse } from '../emails/emails.adresse.js';
+import { touchPending } from '../organizations/organizations.identity.js';
 import { signalerInvitation } from '../emails/emails.invitations.js';
 import { renderMail } from '../emails/emails.templates.js';
 import { revalidateListings } from '../listings/listings.revalidate.js';
@@ -55,7 +57,7 @@ export const createUserBody = z.strictObject({
   phone: moroccanPhone,
   accountType: accountTypeEnum,
   /** Structure à créer pour le compte (cabinet, agence…) ; nom obligatoire pour les comptes à structure. */
-  organizationName: z.string().trim().min(2).max(160).optional(),
+  organizationName: structureName.optional(),
   city: z.string().trim().min(2).max(80).optional(),
   /** Envoyer tout de suite l'invitation (par défaut oui). */
   sendInvite: z.boolean().default(true),
@@ -85,11 +87,11 @@ export type OrgsQuery = z.infer<typeof orgsQuery>;
 export const createOrgBody = z.strictObject({
   ownerId: z.uuid(),
   type: z.enum(organizationType.enumValues),
-  name: z.string().trim().min(2).max(160),
+  name: structureName,
   city: z.string().trim().min(2).max(80).optional(),
 });
 export const updateOrgBody = z
-  .strictObject({ name: z.string().trim().min(2).max(160), city: z.string().trim().min(2).max(80).nullable(), type: z.enum(organizationType.enumValues) })
+  .strictObject({ name: structureName, city: z.string().trim().min(2).max(80).nullable(), type: z.enum(organizationType.enumValues) })
   .partial()
   .refine((v) => Object.keys(v).length > 0, { message: 'Aucune modification.' });
 export const memberBody = z.strictObject({ userId: z.uuid(), role: z.enum(['owner', 'admin', 'member']) });
@@ -387,7 +389,10 @@ export async function updateOrg(db: Db, id: string, data: z.infer<typeof updateO
     const [after] = await tx.update(organizations).set(data).where(eq(organizations.id, id)).returning();
     await auditChange(tx, { actorId, action: 'organization.updated_by_staff', targetType: 'organization', targetId: id, before: before as unknown as Record<string, unknown>, after: after as unknown as Record<string, unknown>, ip });
     // Nom corrigé par l'équipe : vérifié. Les prochains clients lisent le nom actuel
-    if (after!.name !== before.name) await followRename(tx, id, actorId, before.name);
+    if (after!.name !== before.name) {
+      await followRename(tx, id, actorId, before.name);
+      await touchPending(tx, 'organizationId', id);
+    }
     return after!;
   });
 }

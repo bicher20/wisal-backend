@@ -1312,7 +1312,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Parcours dans un navigateur** (A14-4, A14-5). Le job « parcours » lance l'API et le worker du commit avec le site et l'admin de `main`, sur une base vide
   remplie par l'API. Obligatoire seulement après trois passages verts de suite. → `e2e/README.md`
 - **Parcours : ce qui compte comme réussi** (A20, N1 à N7). Liste des parcours et des étapes figée dans `e2e/parcours/attendus.mjs`. Une seule
-  tolérance : l'accord nommé que le site ne propose pas encore, lu dans son code. Adresses locales seulement, et Chrome limité aux services du job.
+  tolérance : l'accord nommé que le site ne propose pas encore, lu dans son code. Adresses locales seulement, et Chrome limité aux services du job. Une écriture refusée ou envoyée deux fois fait toujours échouer ;
+  l'accord nommé et les invitations sont écrits d'avance et deviennent obligatoires dès que l'API et le site les ont (24/12/2026).
 - **`HOST`** : adresse d'écoute facultative de l'API ; vide, toutes les interfaces comme avant.
 - **`seed:media`** : ses articles portent la marque « exemple », donc retirés par « Supprimer les exemples ».
 
@@ -1372,6 +1373,31 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Compte supprimé** (U8). Les notifications de l'équipe sur ses demandes, et celle de la personne qui l'avait invité, perdent la ligne où figurait son nom.
 - **Ancienne marque d'attente** (U9). `scripts/structures-reprise.ts` passe `details.decisionEnAttente` dans les colonnes de la migration 0060 (`enAttente` au rapport).
 
+## Suites des accords, vérifications et conservation — 24/12/2026 (lot B5, seconde remise, sans migration)
+
+- **Partenaire lié à une structure du site** (W1). Le client lit le nom de la structure qui recevra ses coordonnées ; si le nom choisi par l'équipe diffère, les deux
+  (« Banque Atlas, structure Studio B »). Partenaire désactivé : ni proposé, ni accepté (W3). Noms normalisés : espaces, caractères invisibles ; alphabets mêlés refusés (W7).
+- **E-mails** (W2, W4, W5). Pas de lien dans l'objet d'un modèle. Une invitation de structure n'est plus envoyée après 7 jours. Compte supprimé : ses e-mails en attente
+  quittent la file tout de suite ; demandes d'accord et avis de changement partis à une ancienne adresse sont anonymisés aussi.
+- **Formation** (A03-4). Avant l'inscription, le site montre à qui vont les coordonnées ; texte, nom de l'organisme et date sont gardés. Facultatif tant que l'ancien site est en service.
+- **Cession**. Motif de vente (dont « santé ») retiré de toute réponse publique : donné avec le dossier, une fois le dossier ouvert (A20, C5). `prequalified_at` et `revoked_at` distinguent
+  un accès fermé (`closedBy` : cédant ou équipe) d'un refus, même quand le journal est purgé. Adresse IP et navigateur du repreneur ne sortent plus de l'API.
+- **Demande « céder mon cabinet »** : au nom de qui, vérifié par l'API. Le nom envoyé par le navigateur n'est jamais repris.
+- **Identité vérifiée puis modifiée** (H1). Structure : nom, ville. Praticien : prénom, nom, numéro, ville d'exercice (celle du premier cabinet dont il est propriétaire). Changée par la
+  personne : à vérifier de nouveau, badge et publication directe retirés, annonces en ligne gardées. Un laboratoire ne reçoit plus de nouveau bon jusqu'à la décision, comme avant sa
+  première vérification. Correction par l'équipe : rien n'est relancé. L'identité d'avant est gardée dans l'avis à l'équipe, donc effaçable avec le compte, et non au journal d'audit.
+- **Précisions sur l'identité vérifiée** (A21, X1 à X5). Casse, accents seuls et espaces en trop : même identité, la nouvelle écriture est gardée. La ville compte pour un praticien, un
+  cabinet et un laboratoire ; pour une autre structure, le badge reste et l'équipe est avisée. Première ville connue (premier cabinet d'un praticien vérifié) : badge gardé, équipe
+  avisée. Un champ venu d'une autre table (ville du cabinet, nom de la structure, nom du vendeur) change aussi la version de la fiche en attente. Noms de structure mêlant deux
+  alphabets refusés partout, équipe comprise.
+- **Version lue** (409). `updatedAt` facultatif : structure, praticien, laboratoire, fiche professionnelle, formation, produit d'équipement, publicité, « À la une ». `revision` : codes promo et
+  ventes flash. Une connexion, un affichage ou un clic ne changent plus la date de modification.
+- **Conservation à 3 ans** : purge écrite et DÉSACTIVÉE (`privacy.retention`). L'activer demande la référence d'un avis juridique et un essai à blanc de moins de 7 jours. [juriste] : point
+  de départ, bons de laboratoire, preuve d'accord effacée avec la demande.
+- **CRM**. L'étape « Transmise » est refusée en lot (400 `TRANSFER_ONE_BY_ONE`) : une transmission nomme son partenaire. Un membre à qui une demande est confiée lit les étapes et les
+  motifs de perte ; les modifier reste réservé au droit commercial.
+- **Champs vidés** : `null` vide un champ facultatif d'une offre d'emploi. Une modification sans aucun champ répond 400.
+
 ## Durcissement de la base, compte des e-mails et clé d'envoi — 24/12/2026 (lot B8, migration 0061)
 
 - **12 contraintes CHECK** (A08-6), posées directement : toutes les migrations en attente passent dans une seule transaction, donc `NOT VALID` puis `VALIDATE` garderait
@@ -1401,6 +1427,7 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Déconnexion, base coupée** : cookies effacés et 503. Ce navigateur est déconnecté ; la session n'est pas fermée côté serveur, et expire à son terme (30 jours) ou par « déconnecter partout ».
 - **OpenFGA arrêté** : une action protégée répond 503, plus 403 ni 404 (la personne croyait avoir perdu ses droits). L'accès reste refusé. Les pages publiques qui montrent
   seulement plus à l'équipe (produit, formation) sont servies comme à un visiteur (`peut`).
+  `GET /api/auth/me` d'un membre de l'équipe répond aussi 503, jamais une liste de droits vide ; un client n'en dépend pas.
 - **`/health/ready`** : `checks.openfga`, `ok` ou `ko` (arrêté, figé, clé refusée, magasin absent), sans effet sur `status` ni sur le code HTTP.
 - **Droits refusés par OpenFGA** (T2) : la demande est coupée en deux jusqu'à isoler le droit invalide. Cent droits dont un refusé : quinze appels au plus, au lieu de 101. Un arrêt
   demandé pendant un message rend la main tout de suite, sans compter d'échec.
@@ -1408,6 +1435,7 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Structure renommée après un accord** : quand le nouveau nom est vérifié (décision de l'équipe, ou correction faite par elle), l'ancien partenaire est désactivé et un nouveau s'ouvre au
   nom actuel, dans les mêmes rubriques. Les accords donnés ne changent pas et valent toujours pour leur demande, car la structure est la même : coordonnées ouvertes, rien n'est
   redemandé, et le retrait les referme quel que soit le nom. Jamais accepté : renommé sur place. Nom commercial choisi par l'équipe : inchangé. Désactivé par l'équipe : le reste.
+  Structure approuvée renommée par son responsable : à vérifier de nouveau (H1) ; jusqu'à la décision, le client lit les deux noms. Autre écriture du même nom (accents) : suivie tout de suite.
   Retour à l'ancien nom : le premier partenaire est rouvert. Second partenaire actif pour une structure : 409 `ORGANIZATION_HAS_PARTNER`.
 
 ## Liens et ressources du projet

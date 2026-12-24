@@ -126,14 +126,26 @@ it('renommée par son responsable : rien ne change avant la décision de l’éq
   const p1 = await d.projet();
   await d.transmettre(p1);
   await acceptPros(p1);
-  await d.pro.a.patch(`/api/account/organizations/${d.orgId}`).set('X-CSRF-Token', d.pro.csrf).send({ name: 'Studio C' }).expect(200);
+  await db.update(organizations).set({ verificationStatus: 'approved', verifiedAt: new Date() }).where(eq(organizations.id, d.orgId));
+  const statut = async () => (await db.select().from(organizations).where(eq(organizations.id, d.orgId)))[0]!.verificationStatus;
+  const renommer = (name: string) => d.pro.a.patch(`/api/account/organizations/${d.orgId}`).set('X-CSRF-Token', d.pro.csrf).send({ name }).expect(200);
+  // Structure approuvée : changer son nom relance la vérification (H1)
+  await renommer('Studio C');
+  expect(await statut()).toBe('pending');
   expect(await d.liste()).toEqual([['Studio A', true]]);
-  await db.update(organizations).set({ verificationStatus: 'pending' }).where(eq(organizations.id, d.orgId));
+  // En attendant, le client lit les deux noms
+  expect((await (await agent()).get(`/api/consents/professionals?profileId=${d.profil}`)).body.items[0].name).toMatch(/Studio A.*Studio C/);
   await decide(db, { organizationId: d.orgId, decision: 'reject', reason: 'Justificatif illisible', actorId: d.boss.id });
   expect(await d.liste()).toEqual([['Studio A', true]]);
   await db.update(organizations).set({ verificationStatus: 'pending' }).where(eq(organizations.id, d.orgId));
   await decide(db, { organizationId: d.orgId, decision: 'approve', actorId: d.boss.id });
   expect(await d.liste()).toEqual([['Studio A', false], ['Studio C', true]]);
+  expect(await d.contact(p1)).toBe('dr@example.ma');
+  expect((await (await agent()).get(`/api/consents/professionals?profileId=${d.profil}`)).body.items[0].name).toBe('Studio C');
+  // Même nom, autre écriture : rien à décider, badge gardé, partenaire à jour
+  await renommer('Studio Ç');
+  expect(await statut()).toBe('approved');
+  expect((await d.liste()).filter(([, actif]) => actif)).toEqual([['Studio Ç', true]]);
 });
 
 describe('partenaire proposé dans les formulaires', () => {

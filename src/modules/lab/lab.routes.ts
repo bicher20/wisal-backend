@@ -12,7 +12,7 @@ import { labOrderLimiter } from '../../shared/middlewares/rateLimit.js';
 import { cleEnvoi, envoiUnique } from '../../shared/envoi-unique.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
-import { deleteDocument, documentMaxBytes, getDocument, listDocuments, signedLink, storeDocument } from '../documents/documents.service.js';
+import { deleteDocument, documentMaxBytes, getDocument, signedLink, storeDocument } from '../documents/documents.service.js';
 import { MAX_IMAGE_BYTES } from '../uploads/images.js';
 import { LAB_MAX_FILE_BYTES, LAB_MAX_FILES_PER_ORDER, MATERIALS, ORDER_STATUSES, SHADE_SYSTEMS, WORK_CATEGORIES, WORK_TYPES, DECIDUOUS_TEETH, PERMANENT_TEETH } from './lab.constants.js';
 import { cancelSchema, createOrderSchema, directoryQuery, labProfileSchema, messageSchema, ordersQuery, statusSchema } from './lab.schema.js';
@@ -29,7 +29,10 @@ import {
   listOrders,
   loadOrderAsParty,
   myLabs,
+  orderClosed,
   orderDetail,
+  orderFiles,
+  ownSide,
   postMessage,
   staffListOrders,
   upsertProfile,
@@ -122,7 +125,7 @@ labRouter.get('/orders', requireAuth, validate({ query: ordersQuery }), async (r
 
 labRouter.get('/orders/:id', requireAuth, validate({ params: id }), async (req, res) => {
   const detail = await orderDetail(db, req.auth!.userId, String(req.params.id));
-  res.json({ ...detail, files: await listDocuments(db, 'lab_order', detail.order.id) });
+  res.json({ ...detail, files: await orderFiles(db, detail) });
 });
 
 labRouter.post('/orders/:id/status', requireAuth, validate({ params: id, body: statusSchema }), async (req, res) => {
@@ -159,8 +162,8 @@ labRouter.delete('/orders/:id/files/:docId', requireAuth, validate({ params: z.o
   const { order, role } = await loadOrderAsParty(db, req.auth!.userId, String(req.params.id));
   const doc = await getDocument(db, String(req.params.docId));
   if (doc.contextType !== 'lab_order' || doc.contextId !== order.id) throw AppError.notFound('Document introuvable.');
-  if ((doc.uploadedById === order.dentistId) !== role.isDentist) throw AppError.forbidden('Seul le cabinet ou le laboratoire qui a déposé cette pièce peut la retirer.');
-  if (order.status === 'cancelled' || order.status === 'delivered') throw AppError.conflict('ORDER_CLOSED', 'Ce bon de travail est clôturé.');
+  if (!ownSide(doc, order, role)) throw AppError.forbidden('Seul le cabinet ou le laboratoire qui a déposé cette pièce peut la retirer.');
+  if (orderClosed(order)) throw AppError.conflict('ORDER_CLOSED', 'Ce bon de travail est clôturé.');
   await deleteDocument(db, doc.id, { actorId: req.auth!.userId });
   res.status(204).end();
 });

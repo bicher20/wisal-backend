@@ -12,7 +12,7 @@ import { AppError } from '../../shared/utils/AppError.js';
  * modèle n'est envoyé qu'à des comptes (liste ci-dessous), ou si un lien en base le prouve (automatisation, commande, demande). Un
  * modèle absent de la liste reste donc à son adresse. Liste close : un nouveau modèle fournit `userId`. À retirer quand le journal ne contient
  * plus de ligne d'avant (12 mois par défaut). N'y sont pas : `consent_request`,
- * envoyé aussi à un visiteur, et `organization_invite`, liée à l'adresse invitée, qui n'a parfois pas de compte.
+ * envoyé aussi à un visiteur (rattaché par la référence de la demande), et `organization_invite`, liée à l'adresse invitée, qui n'a parfois pas de compte.
  */
 const MODELES_COMPTE = [
   ...CODE_TAGS,
@@ -45,7 +45,7 @@ function duCompteAvant(userId: string): SQL {
     or (${d.template} like 'supply_order_%' and exists (
       select 1 from supply_orders o where o.user_id = ${userId}
         and (position(o.code in ${d.subject}) > 0 or position(o.code in coalesce(${d.payload}::text, '')) > 0)))
-    or (${d.template} = 'project_quote' and exists (
+    or (${d.template} in ('project_quote', 'consent_request') and exists (
       select 1 from leads l where l.requester_id = ${userId}
         and (position(l.reference in ${d.subject}) > 0 or position(l.reference in coalesce(${d.payload}::text, '')) > 0))))`;
 }
@@ -95,6 +95,11 @@ async function anciennesAdresses(tx: DbOrTx, userId: string): Promise<{ adresse:
 export async function effacerAnciennesAdresses(tx: DbOrTx, userId: string, anonyme: string): Promise<void> {
   await tx.update(emailDeliveries).set({ recipients: [anonyme], payload: null }).where(eq(emailDeliveries.userId, userId));
   for (const a of await anciennesAdresses(tx, userId)) {
+    // Avis de changement envoyé à l'ancienne adresse juste après : il porte le prénom (W5). Jamais transféré ni renvoyé ailleurs
+    await tx
+      .update(emailDeliveries)
+      .set({ recipients: [anonyme], payload: null })
+      .where(and(eq(emailDeliveries.template, 'account_email_changed'), aAdresse(a.adresse), gte(emailDeliveries.createdAt, new Date(a.au.getTime() - 60_000)), lte(emailDeliveries.createdAt, new Date(a.au.getTime() + 10 * 60_000))));
     await tx
       .update(emailDeliveries)
       .set({ recipients: [anonyme], payload: null })

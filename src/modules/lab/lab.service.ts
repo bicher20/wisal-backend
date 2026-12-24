@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { and, arrayContains, asc, count, desc, eq, ilike, inArray, ne, or, sql, type SQL } from 'drizzle-orm';
 import { env } from '../../config/env.js';
 import type { Db, DbOrTx } from '../../db/client.js';
-import { labOrderEvents, labOrderMessages, labOrders, labProfilePhotos, labProfiles, memberships, organizations, users } from '../../db/schema.js';
+import { documents, labOrderEvents, labOrderMessages, labOrders, labProfilePhotos, labProfiles, memberships, organizations, users } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
 import { storage } from '../../shared/storage/storage.js';
 import { AppError } from '../../shared/utils/AppError.js';
@@ -314,6 +314,21 @@ export async function orderDetail(db: DbOrTx, userId: string, orderId: string) {
     allowedTransitions: role.isLab ? LAB_TRANSITIONS[order.status] : [],
     canCancel: (role.isDentist && DENTIST_CANCELLABLE.includes(order.status)) || (role.isLab && LAB_TRANSITIONS[order.status].includes('cancelled')),
   };
+}
+
+/** Pièce déposée par le côté (praticien ou laboratoire) de ce lecteur. */
+export const ownSide = (doc: { uploadedById: string | null }, order: { dentistId: string }, role: { isDentist: boolean }) => (doc.uploadedById === order.dentistId) === role.isDentist;
+export const orderClosed = (o: { status: OrderStatus }) => o.status === 'cancelled' || o.status === 'delivered';
+
+/** Pièces du bon. `removable` : ce lecteur peut la retirer (même règle que `DELETE /orders/:id/files/:docId`). */
+export async function orderFiles(db: Db, { order, role }: { order: { id: string; status: OrderStatus }; role: { isDentist: boolean } }) {
+  const rows = await db
+    .select({ id: documents.id, filename: documents.filename, mime: documents.mime, sizeBytes: documents.sizeBytes, createdAt: documents.createdAt, uploadedById: documents.uploadedById, dentistId: labOrders.dentistId })
+    .from(documents)
+    .innerJoin(labOrders, eq(labOrders.id, documents.contextId))
+    .where(and(eq(documents.contextType, 'lab_order'), eq(documents.contextId, order.id)))
+    .orderBy(desc(documents.createdAt));
+  return rows.map(({ uploadedById, dentistId, ...f }) => ({ ...f, removable: !orderClosed(order) && ownSide({ uploadedById }, { dentistId }, role) }));
 }
 
 function publicOrder(o: typeof labOrders.$inferSelect) {

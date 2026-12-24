@@ -68,6 +68,8 @@ export async function eraseAccountData(tx: DbOrTx, userId: string, actorId: stri
   const mine = tx.select({ id: sql<string>`${leads.id}::text` }).from(leads).where(or(eq(leads.requesterId, userId), eq(leads.guestEmail, `supprime-${userId}@wisal.invalid`)));
   await tx.update(staffNotifications).set({ summary: null }).where(and(isNotNull(staffNotifications.summary), sql`${staffNotifications.payload} ? 'hasAccount'`, inArray(sql`${staffNotifications.payload}->>'leadId'`, mine)));
   await tx.update(notifications).set({ body: null }).where(and(eq(notifications.type, 'lead.assigned'), isNotNull(notifications.body), inArray(sql`replace(${notifications.link}, '/crm/leads/', '')`, mine)));
+  // Identité d'avant un changement, gardée pour la vérification (H1)
+  await tx.update(staffNotifications).set({ payload: sql`${staffNotifications.payload} - 'before'` }).where(and(sql`${staffNotifications.payload}->>'userId' = ${userId}`, sql`${staffNotifications.payload} ? 'before'`));
   // Invitation acceptée : « … a rejoint votre structure », écrite dans la même transaction que l'entrée au journal
   await tx.update(notifications).set({ body: null }).where(and(eq(notifications.type, 'organization.invitation_accepted'), isNotNull(notifications.body), sql`exists (select 1 from audit_logs a where a.action = 'organization.member_added' and a.meta->>'memberId' = ${userId} and a.created_at = ${notifications.createdAt})`));
   const docs = await supprimerDocuments(tx, eq(dossierOwner, userId), actorId);

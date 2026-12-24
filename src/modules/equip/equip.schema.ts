@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { auMoinsUnChamp } from '../../shared/validation/au-moins-un-champ.js';
 import { partnerShareFields } from '../consents/consents.schema.js';
 import { email, moroccanPhone } from '../auth/auth.schema.js';
 import { CONDITIONS, PRICE_MODES, SERVICES } from './equip.constants.js';
@@ -43,7 +44,7 @@ export const productInput = z.strictObject({
 });
 
 export const createProductSchema = productInput.refine((v) => v.priceMode === 'quote' || v.basePrice !== undefined, { path: ['basePrice'], message: 'Indiquez un prix de base ou choisissez « sur devis ».' });
-export const updateProductSchema = z.strictObject(productFields).partial();
+export const updateProductSchema = auMoinsUnChamp(z.strictObject(productFields).partial());
 
 /** Revente par un praticien : occasion ou reconditionné uniquement, prix affiché. */
 export const resaleSchema = z.strictObject({

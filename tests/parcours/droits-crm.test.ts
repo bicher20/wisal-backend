@@ -50,6 +50,17 @@ describe('parcours : droits d’accès au CRM', () => {
     expect((await commercial.post(`/api/admin/crm/leads/${sien.body.id}/stage`, { stage: 'contacted' })).status).toBe(200);
     expect((await commercial.post(`/api/admin/crm/leads/${sien.body.id}/activities`, { type: 'note', body: 'Dossier complet.' })).status).toBe(201);
 
+    // Étapes et motifs de perte lisibles : il choisit l'étape de sa demande. Les modifier reste réservé, et sans demande confiée, rien
+    for (const liste of ['stages', 'lost-reasons']) expect((await commercial.get(`/api/admin/crm/config/${liste}`)).body.items.length, liste).toBeGreaterThan(0);
+    expect((await commercial.post('/api/admin/crm/config/stages', { key: 'x_y', label: 'X', position: 90 })).status).toBe(403);
+    expect((await commercial.get('/api/admin/crm/config/routing-rules')).status).toBe(403);
+    const sansDemande = await staffAgent('redaction@wisal.ma', 'editor');
+    expect((await sansDemande.get('/api/admin/crm/config/stages')).status).toBe(403);
+
+    // Étape « Transmise » en lot : refusée, chaque transmission nomme son partenaire
+    const lot = await responsable.post('/api/admin/ops/leads/bulk', { ids: [sien.body.id, autre.body.id], action: 'stage', stage: 'transferred' });
+    expect([lot.status, lot.body.code]).toEqual([400, 'TRANSFER_ONE_BY_ONE']);
+
     // Le lead d'un autre : tout est refusé
     expect((await commercial.get(`/api/admin/crm/leads/${autre.body.id}`)).status).toBe(403);
     expect((await commercial.post(`/api/admin/crm/leads/${autre.body.id}/stage`, { stage: 'contacted' })).status).toBe(403);

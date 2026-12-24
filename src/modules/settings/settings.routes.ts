@@ -7,6 +7,7 @@ import { audit } from '../audit/audit.service.js';
 import { PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { invalidateProviderState } from '../geo/geo.usage.js';
 import { checkQuotaThresholds } from '../emails/emails.service.js';
+import { assertRetentionReady, dryRunRetention } from '../privacy/retention.service.js';
 import { getSetting, setSetting, SETTINGS, type SettingKey } from './settings.service.js';
 import { requestSiteRevalidation } from '../../shared/revalidate.js';
 import { SITE_INFO_KEYS, SITE_INFO_TAGS } from '../site/site.service.js';
@@ -43,8 +44,14 @@ adminSettingsRouter.get('/schema', (_req, res) => {
   res.json({ items });
 });
 
+/** Conservation limitée : ce que la purge effacerait, sans rien effacer. Exigé avant de l'activer. */
+adminSettingsRouter.post('/privacy.retention/dry-run', async (req, res) => {
+  res.json(await dryRunRetention(db, req.auth!.userId, req.ip));
+});
+
 adminSettingsRouter.put('/:key', validate({ params: keyParams, body: z.strictObject({ value: z.unknown() }) }), async (req, res) => {
   const key = req.params.key as SettingKey;
+  if (key === 'privacy.retention') await assertRetentionReady(db, SETTINGS[key].schema.parse(req.body.value));
   const value = await setSetting(db, key, req.body.value, req.auth!.userId);
   if (key === 'geo.providers') invalidateProviderState();
   if (key === 'emails.quota') await checkQuotaThresholds(db); // plafond abaissé sous la consommation (admin-18)

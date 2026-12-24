@@ -45,12 +45,15 @@ export async function actsForTeam(db: DbOrTx, l: Pick<Listing, 'ownerId'>, actor
   return u?.kind === 'staff';
 }
 
-/** Dernière étape journalisée d'une demande : une fermeture individuelle n'a pas de statut propre (« refusée »), le journal la distingue d'un refus. */
+/** Dernière étape journalisée d'une demande : distingue une fermeture d'un refus pour les demandes d'avant `revoked_at` (24/12/2026). */
 export const lastStepSql = sql<string | null>`(select a.action from audit_logs a where a.target_type = 'access_request' and a.target_id = access_requests.id::text and a.action like 'transfer.access%' order by a.created_at desc limit 1)`;
-const revokedSql = sql<boolean>`(access_requests.status = 'declined' and coalesce(${lastStepSql} = 'transfer.access_revoked', false))`;
+const revokedSql = sql<boolean>`(access_requests.status = 'declined' and (access_requests.revoked_at is not null or coalesce(${lastStepSql} = 'transfer.access_revoked', false)))`;
 /** Accès fermé côté cédant (même règle que actsForTeam). Auteur inconnu : ni l'un ni l'autre ne peut défaire la décision de l'autre. */
 const closedBySellerSql = sql<boolean>`(select o.owner_id = access_requests.decided_by_id or exists (select 1 from users c where c.id = access_requests.decided_by_id and c.kind <> 'staff') from listings o where o.id = access_requests.listing_id)`;
 export const closureSql = { revoked: revokedSql, bySeller: sql<boolean>`coalesce(${closedBySellerSql}, false)` };
+
+/** Qui a fermé un accès ouvert (`declined`) ; vide pour un refus, ou si l'auteur n'est pas connu. */
+export const closedBySql = sql<'seller' | 'team' | null>`(case when ${revokedSql} then case ${closedBySellerSql} when true then 'seller' when false then 'team' end end)`;
 
 /** Demande que ce lecteur peut rouvrir : l'équipe, toute fermeture ; le cédant, seulement les siennes. Jamais sur une cession retirée (A19, E7). */
 export const reopenableSql = (viewerId: string) =>
@@ -66,7 +69,7 @@ export async function closeAllAccess(tx: DbOrTx, l: Pick<Listing, 'id' | 'rubric
   if (l.rubric !== 'transfer') return;
   const closed = await tx
     .update(accessRequests)
-    .set({ status: 'prequalified', decidedById: null, decidedAt: null })
+    .set({ status: 'prequalified', decidedById: null, decidedAt: null, revokedAt: new Date() })
     .where(and(eq(accessRequests.listingId, l.id), eq(accessRequests.status, 'approved')))
     .returning({ id: accessRequests.id, buyerId: accessRequests.buyerId });
   if (!closed.length) return;

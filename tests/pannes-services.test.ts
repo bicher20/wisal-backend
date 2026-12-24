@@ -150,11 +150,17 @@ describe('OpenFGA', () => {
     regler({ url: 'http://127.0.0.1:9' });
     for (const url of ['/api/admin/overview', '/api/admin/crm/leads', `/api/admin/crm/leads/${u!.id}`, '/api/admin/accounts/users', '/api/admin/chat']) expect([url, ...vu(await boss.get(url))]).toEqual([url, ...INDISPONIBLE]);
     expect(vu(await boss.post(`/api/admin/credits/${u!.id}`, { amount: 5, channel: 'phone', note: 'Geste' }))).toEqual(INDISPONIBLE);
+    // Profil : jamais une liste de droits vide pour l'équipe ; un client n'en dépend pas
+    const moi = await boss.get('/api/auth/me');
+    expect(vu(moi)).toEqual(INDISPONIBLE);
+    expect(cookie(moi, 'wisal_at')).toBeUndefined();
+    expect((await dr.get('/api/auth/me')).status).toBe(200);
     expect((await dr.get('/api/equip/products')).status).toBe(200);
     expect((await dr.get('/api/equip/products/inconnu')).status).toBe(404);
     expect((await dr.get('/api/supply/products/inconnu')).status).toBe(404);
     regler({});
     expect((await boss.get('/api/admin/crm/leads')).status).toBe(200);
+    expect((await boss.get('/api/auth/me')).body.staffPermissions).toContain('can_manage_leads');
     expect((await dr.get('/api/admin/crm/leads')).status).toBe(403);
   });
 });

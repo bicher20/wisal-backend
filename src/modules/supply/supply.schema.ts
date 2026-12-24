@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { auMoinsUnChamp } from '../../shared/validation/au-moins-un-champ.js';
 import { staffTagsInput, tagQueryParam } from '../tags/tags.schema.js';
 import { moroccanPhone } from '../auth/auth.schema.js';
 
@@ -81,7 +82,7 @@ export const productInput = z.strictObject({
   variants: z.array(variantInput).min(1).max(30),
 });
 // Mise à jour : champs indépendants, sans valeurs par défaut réappliquées
-export const productUpdate = z.strictObject({
+export const productUpdate = auMoinsUnChamp(z.strictObject({
   name: z.string().trim().min(3).max(160).optional(),
   brand: z.string().trim().max(80).nullable().optional(),
   description: z.string().max(20_000).optional(),
@@ -90,7 +91,7 @@ export const productUpdate = z.strictObject({
   featured: z.boolean().optional(),
   vatRateBp: vatRateBp.optional(),
   tags: staffTagsInput.optional(),
-});
+}));
 /** `expectedStock` : stock affiché à l'ouverture. S'il a changé depuis (commande, retour) : 409 STOCK_CHANGED, rien n'est enregistré (A02-7). */
 export const variantUpdate = variantInput.partial().extend({ expectedStock: z.number().int().min(0).max(1_000_000).optional() });
 
@@ -106,6 +107,10 @@ export const promoInput = z.strictObject({
   active: z.boolean().optional(),
 });
 
+/** `revision` : version lue par la personne. Changée depuis : 409, rien n'est enregistré. Absente : pas de contrôle (ancien admin). */
+const revision = { revision: z.number().int().min(1).optional() };
+export const promoUpdate = promoInput.extend(revision);
+
 export const flashInput = z.strictObject({
   name: z.string().trim().min(2).max(120),
   discountPercent: z.number().int().min(1).max(90),
@@ -114,6 +119,8 @@ export const flashInput = z.strictObject({
   active: z.boolean().optional(),
   productIds: z.array(z.uuid()).min(1).max(500),
 });
+
+export const flashUpdate = flashInput.extend(revision);
 
 export const shippingCityInput = z.strictObject({ city: z.string().trim().min(2).max(80), feeCents: z.number().int().min(0).max(1_000_000), active: z.boolean().optional() });
 

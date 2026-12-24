@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { structureName } from '../../shared/validation/noms.js';
 
 export const email = z
   .string()
@@ -63,7 +64,7 @@ export const registerSchema = z
     lastName: z.string().trim().min(1).max(80),
     phone: moroccanPhone,
     accountType: z.enum(PUBLIC_ACCOUNT_TYPES),
-    organizationName: z.string().trim().min(2).max(160).optional(),
+    organizationName: structureName.optional(),
     city: z.string().trim().min(2).max(80).optional(),
     referralCode: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{8}$/).optional(),
     acceptTerms: acceptTermsCompat,
@@ -94,7 +95,7 @@ export const googleCompleteSchema = z
     lastName: z.string().trim().min(1).max(80).optional(),
     phone: moroccanPhone,
     accountType: z.enum(PUBLIC_ACCOUNT_TYPES),
-    organizationName: z.string().trim().min(2).max(160).optional(),
+    organizationName: structureName.optional(),
     city: z.string().trim().min(2).max(80).optional(),
     referralCode: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{8}$/).optional(),
     acceptTerms: acceptTermsCompat,

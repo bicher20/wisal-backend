@@ -53,6 +53,12 @@ academyRouter.get('/courses/:slug', optionalAuth, validate({ params: z.object({ 
   res.json({ ...c, tags: await tagsSvc.tagsOfOne(db, 'course', c.id) });
 });
 
+/** À lire avant l'inscription : à qui vont les coordonnées (A03-4). Phrase entière, nom de l'organisme compris, et son empreinte. */
+academyRouter.get('/courses/:id/contact-notice', validate({ params: idParams }), async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  res.json(await svc.contactNotice(db, String(req.params.id)));
+});
+
 academyRouter.get('/sitemap', async (_req, res) => {
   res.set('Cache-Control', 'public, max-age=3600');
   res.json({ items: await svc.sitemapEntries(db) });
@@ -183,5 +189,5 @@ adminAcademyRouter.get('/sessions', validate({ query: adminSessionsQuery }), asy
 });
 
 adminAcademyRouter.post('/courses/:id/decision', validate({ params: idParams, body: decisionSchema }), async (req, res) => {
-  res.json(await svc.decide(db, req.auth!.userId, String(req.params.id), req.body.decision, req.body.reason, req.ip));
+  res.json(await svc.decide(db, req.auth!.userId, String(req.params.id), req.body.decision, req.body.reason, req.ip, req.body.updatedAt));
 });

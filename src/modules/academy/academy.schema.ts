@@ -107,6 +107,8 @@ export const cancelSessionSchema = z.strictObject({ reason: text(3, 500) });
 export const registerSchema = z.strictObject({
   message: text(1, 1000).optional(),
   partnerConsent: z.boolean().default(false),
+  /** Version du texte d'information lu avant de valider (`GET /academy/courses/:id/contact-notice`) : texte et nom de l'organisme gardés comme preuve. Absente : ancien site. */
+  contactNoticeVersion: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   source: sourceSchema,
 });
 
@@ -115,7 +117,8 @@ export const registrationStatusSchema = z.strictObject({
 });
 
 export const decisionSchema = z
-  .strictObject({ decision: z.enum(['approve', 'reject']), reason: text(3, 500).optional() })
+  /** `updatedAt` : version lue par l'équipe ; formation changée depuis : 409 COURSE_CHANGED. Absente : ancien admin. */
+  .strictObject({ decision: z.enum(['approve', 'reject']), reason: text(3, 500).optional(), updatedAt: z.coerce.date().optional() })
   .refine((v) => v.decision === 'approve' || !!v.reason, { path: ['reason'], message: 'Motif du refus obligatoire.' });
 
 export const catalogQuery = z.object({
