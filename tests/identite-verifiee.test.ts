@@ -1,0 +1,218 @@
+import { eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { db } from '../src/db/client.js';
+import { academyCourses, adCampaigns, equipCategories, products, emailDeliveries, leadConsents, leads, memberships, organizations, partners, proProfiles, staffNotifications, users } from '../src/db/schema.js';
+import { anonymizeAccount } from '../src/modules/account/account.service.js';
+import { deliverMail, devOutbox } from '../src/shared/email/mailer.js';
+import { account, makeListing, reload } from './annonces.helpers.js';
+import { agent, flushOutbox, login, registeredAgent, resetDb, staffAgent } from './helpers.js';
+
+/** Identité vérifiée puis modifiée (H1), décisions sur la version lue, et suites du contrôle A21 (W1 à W7). */
+beforeEach(resetDb);
+
+type Ag = Awaited<ReturnType<typeof registeredAgent>>;
+const send = (ag: Ag, method: 'patch' | 'put', url: string, body: object) => ag.a[method](url).set('X-CSRF-Token', ag.csrf).send(body);
+const code = (r: { status: number; body: { code?: string } }) => [r.status, r.body.code];
+const orgDe = async (userId: string) => (await db.select({ id: memberships.organizationId }).from(memberships).where(eq(memberships.userId, userId)))[0]!.id;
+
+describe('structure vérifiée puis modifiée (H1)', () => {
+  async function verifiee() {
+    const dr = await account('dr.amal@example.ma', { organizationName: 'Cabinet Agdal', city: 'Rabat' });
+    const id = await orgDe(dr.id);
+    const mod = await staffAgent('nadia@wisal.ma', 'moderator');
+    const file = async () => (await mod.get('/api/admin/organizations?status=pending')).body.items as { id: string; updatedAt: string; previous: object | null }[];
+    const decider = (body: object = {}) => mod.post(`/api/admin/organizations/${id}/decision`, { decision: 'approve', ...body });
+    await decider().expect(200);
+    const modifier = (body: object) => send(dr, 'patch', `/api/account/organizations/${id}`, body);
+    const statut = async () => (await db.select().from(organizations).where(eq(organizations.id, id)))[0]!.verificationStatus;
+    return { dr, id, mod, file, decider, modifier, statut };
+  }
+
+  it('nom ou ville changés par la personne : à vérifier de nouveau, publication modérée ; l’équipe lit l’avant et l’après', async () => {
+    const s = await verifiee();
+    const enLigne = await makeListing(s.dr.id, { organizationId: s.id });
+    // Même nom : rien ne change
+    expect((await s.modifier({ name: 'Cabinet Agdal', city: 'Rabat' }).expect(200)).body).toMatchObject({ verificationStatus: 'approved' });
+    expect((await s.modifier({ name: 'Clinique Internationale' }).expect(200)).body).toMatchObject({ verificationStatus: 'pending' });
+    await s.modifier({ city: 'Casablanca' }).expect(200);
+    expect(await s.file()).toMatchObject([{ id: s.id, name: 'Clinique Internationale', city: 'Casablanca', previous: { name: 'Cabinet Agdal', city: 'Rabat' } }]);
+    expect((await db.select().from(staffNotifications)).filter((n) => (n.payload as { kind?: string }).kind === 'identity_changed')).toHaveLength(1);
+    // Déjà en ligne : y reste, sans badge ; modifiée, elle repasse en vérification
+    expect((await reload(enLigne.id)).status).toBe('published');
+    expect((await (await agent()).get(`/api/immo/listings/${enLigne.slug}`)).body.verified).toBe(false);
+    await send(s.dr, 'patch', `/api/immo/my-listings/${enLigne.id}`, { title: 'Plateau médical lumineux' }).expect(200);
+    expect((await reload(enLigne.id)).status).toBe('pending_review');
+    await s.decider().expect(200);
+    expect(await s.file()).toEqual([]);
+  });
+
+  it('décision sur la version lue : 409 si la structure a changé ; correction par l’équipe : rien n’est relancé', async () => {
+    const s = await verifiee();
+    await s.modifier({ name: 'Clinique Un' }).expect(200);
+    const [lu] = await s.file();
+    await s.modifier({ name: 'Clinique Deux' }).expect(200);
+    expect(code(await s.decider({ updatedAt: lu!.updatedAt }))).toEqual([409, 'ORGANIZATION_CHANGED']);
+    await s.decider({ updatedAt: (await s.file())[0]!.updatedAt }).expect(200);
+    const boss = await staffAgent('sara@wisal.ma', 'super_admin');
+    await send(boss as Ag, 'patch', `/api/admin/accounts/organizations/${s.id}`, { name: 'Clinique Trois' }).expect(200);
+    expect(await s.statut()).toBe('approved');
+  });
+});
+
+describe('praticien vérifié puis modifié (H1)', () => {
+  it('nom, prénom ou numéro : à vérifier de nouveau ; le téléphone, non ; décision sur la version lue', async () => {
+    const dr = await account('dr.amal@example.ma', { firstName: 'Amal', lastName: 'Bennani', city: 'Rabat' });
+    const mod = await staffAgent('nadia@wisal.ma', 'moderator');
+    const file = async () => (await mod.get('/api/admin/verifications')).body.items as { id: string; updatedAt: string; city: string | null; previous: object | null }[];
+    const decider = (body: object = {}) => mod.post(`/api/admin/verifications/${dr.id}`, { decision: 'approve', ...body });
+    const numero = (professionalNumber: string) => dr.post('/api/account/verification', { professionalNumber });
+    const statut = async () => (await db.select().from(users).where(eq(users.id, dr.id)))[0]!.professionalVerification;
+    await numero('ORD-1').expect(202);
+    const [lu] = await file();
+    await numero('ORD-2').expect(202);
+    expect(code(await decider({ updatedAt: lu!.updatedAt }))).toEqual([409, 'VERIFICATION_CHANGED']);
+    // Une connexion entre-temps ne change pas la version
+    const [relu] = await file();
+    expect(relu).toMatchObject({ city: 'Rabat', previous: null });
+    await login(await agent(), 'dr.amal@example.ma', 'MotDePasse2026');
+    await decider({ updatedAt: relu!.updatedAt }).expect(204);
+    expect(code(await numero('ORD-2'))).toEqual([409, 'ALREADY_VERIFIED']);
+    await send(dr, 'patch', '/api/account/profile', { phone: '0661223345', lastName: 'Bennani' }).expect(200);
+    expect(await statut()).toBe('approved');
+    expect((await send(dr, 'patch', '/api/account/profile', { lastName: 'Tazi' }).expect(200)).body.professionalVerification).toBe('pending');
+    expect(await file()).toMatchObject([{ id: dr.id, lastName: 'Tazi', previous: { firstName: 'Amal', lastName: 'Bennani', professionalNumber: 'ORD-2' } }]);
+    await decider().expect(204);
+    await numero('ORD-3').expect(202);
+    expect(await statut()).toBe('pending');
+    expect(await file()).toMatchObject([{ professionalNumber: 'ORD-3', previous: { lastName: 'Tazi', professionalNumber: 'ORD-2' } }]);
+    // Ville d'exercice : celle de son cabinet
+    await decider().expect(204);
+    await send(dr, 'patch', `/api/account/organizations/${await orgDe(dr.id)}`, { city: 'Casablanca' }).expect(200);
+    expect(await file()).toMatchObject([{ city: 'Casablanca', previous: { city: 'Rabat' } }]);
+  });
+});
+
+it('formation modifiée depuis sa lecture : 409 COURSE_CHANGED ; à jour ou ancien admin : décidée', async () => {
+  const u = await account('organisme@example.ma', { accountType: 'training_org', organizationName: 'Implanto Academy' });
+  const [c] = await db.insert(academyCourses).values({ slug: 'guidee', title: 'Chirurgie guidée', summary: 's', description: 'd', theme: 'implantologie', format: 'in_person', durationHours: 7, organizationId: await orgDe(u.id), createdById: u.id, status: 'pending_review' } as typeof academyCourses.$inferInsert).returning();
+  const mod = await staffAgent('nadia@wisal.ma', 'moderator');
+  const decider = (body: object) => mod.post(`/api/admin/academy/courses/${c!.id}/decision`, { decision: 'approve', ...body });
+  const lu = c!.updatedAt.toISOString();
+  await flushOutbox();
+  await send(u, 'patch', `/api/academy/manage/courses/${c!.id}`, { title: 'Chirurgie guidée avancée' }).expect(200);
+  expect(code(await decider({ updatedAt: lu }))).toEqual([409, 'COURSE_CHANGED']);
+  const [now] = await db.select().from(academyCourses);
+  await decider({ updatedAt: now!.updatedAt.toISOString() }).expect(200);
+});
+
+it('équipement, publicités, À la une : décision sur la version lue', async () => {
+  const boss = (await staffAgent('sara@wisal.ma', 'super_admin')) as Ag;
+  const o = await account('proprio@example.ma');
+  const l = await makeListing(o.id);
+  const [cat] = await db.select().from(equipCategories).limit(1);
+  const [p] = await db.insert(products).values({ name: 'Fauteuil', slug: 'fauteuil', description: '', categoryId: cat!.id, sku: 'F-1' } as typeof products.$inferInsert).returning();
+  const [c] = await db.insert(adCampaigns).values({ advertiserName: 'Pub', placement: 'home', title: 'T', href: 'https://exemple.ma', startsAt: new Date(), endsAt: new Date(Date.now() + 86_400_000) }).returning();
+  const m = (await boss.post('/api/admin/promotions', { listingId: l.id, kind: 'editorial', priority: 1, startsAt: new Date().toISOString(), endsAt: new Date(Date.now() + 86_400_000).toISOString() })).body as { id: string; updatedAt: string };
+  const vieux = new Date(Date.now() - 60_000).toISOString();
+  const statut = (updatedAt: string) => boss.post(`/api/admin/equip/products/${p!.id}/status`, { status: 'published', updatedAt });
+  const pub = (updatedAt: string) => send(boss, 'patch', `/api/admin/ads/${c!.id}`, { active: false, updatedAt });
+  const une = (updatedAt: string) => send(boss, 'patch', `/api/admin/promotions/${m.id}`, { status: 'paused', updatedAt });
+  expect([code(await statut(vieux)), code(await pub(vieux)), code(await une(vieux))]).toEqual([[409, 'PRODUCT_CHANGED'], [409, 'CAMPAIGN_CHANGED'], [409, 'PROMOTION_CHANGED']]);
+  // Affichages : la publicité n'a pas changé pour l'équipe
+  await (await agent()).get('/api/ads?placement=home');
+  await statut(p!.updatedAt.toISOString()).expect(200);
+  await pub(c!.updatedAt.toISOString()).expect(200);
+  await une(m.updatedAt).expect(200);
+  // Dates incohérentes : refusées sans rien écrire
+  expect(code(await send(boss, 'patch', `/api/admin/ads/${c!.id}`, { endsAt: '2020-01-01T00:00:00Z' }))).toEqual([400, 'INVALID_DATES']);
+  expect((await db.select().from(adCampaigns))[0]!.endsAt).toEqual(c!.endsAt);
+});
+
+describe('suites du contrôle A21', () => {
+  async function pro(email: string, name: string) {
+    const p = await registeredAgent({ email });
+    const { id } = (await p.post('/api/pros/me/profiles', { organizationName: name, rubrics: ['design'], headline: 'Spécialiste des cabinets dentaires', services: ['space_planning'], cities: ['Casablanca'] })).body as { id: string };
+    const [row] = await db.update(proProfiles).set({ status: 'published', publishedAt: new Date() }).where(eq(proProfiles.id, id)).returning();
+    await flushOutbox();
+    return { ...p, id, orgId: row!.organizationId };
+  }
+  const brief = (over: object = {}) => ({ rubric: 'design', city: 'Casablanca', message: 'Appelez-moi.', details: { surfaceM2: 110, chairs: 2, timeline: 'within_3_months', premises: 'found_elsewhere', services: ['space_planning'] }, ...over });
+  const offres = async (rubric: string) => (await (await agent()).get(`/api/consents/partners?rubric=${rubric}`)).body.partners as { id: string; name: string; version: string; text: string }[];
+
+  it('partenaire lié à une structure : le client lit le nom de la structure qui recevra ses coordonnées (W1)', async () => {
+    const s = await staffAgent('karim@wisal.ma', 'sales');
+    const b = await pro('b@example.ma', 'Studio B');
+    const { id } = (await s.post('/api/admin/partners', { name: 'Banque Atlas', rubrics: ['design'], organizationId: b.orgId }).expect(201)).body;
+    const [o] = await offres('design');
+    expect(o).toMatchObject({ id, name: 'Banque Atlas, structure Studio B', text: expect.stringContaining('Banque Atlas, structure Studio B') });
+    expect((await (await agent()).get(`/api/consents/professionals?profileId=${b.id}`)).body.items[0].version).toBe(o!.version);
+    await db.update(organizations).set({ name: 'Studio Bis' }).where(eq(organizations.id, b.orgId));
+    const dr = await registeredAgent({ email: 'dr@example.ma' });
+    const envoi = (version: string) => dr.post('/api/projects', brief({ partnerConsents: [{ partnerId: id, consentVersion: version }] }));
+    expect(code(await envoi(o!.version))).toEqual([409, 'CONSENT_TEXT_CHANGED']);
+    await envoi((await offres('design'))[0]!.version).expect(201);
+    expect((await db.select().from(leadConsents))[0]!.partnerName).toBe('Banque Atlas, structure Studio Bis');
+  });
+
+  it('lien dans l’objet d’un modèle : refusé à l’enregistrement, et masqué dans le journal (W2)', async () => {
+    const boss = (await staffAgent('sara@wisal.ma', 'super_admin')) as Ag;
+    const r = await send(boss, 'put', '/api/admin/cms/email-templates/guest_lead_ack', { subject: 'Demande {{reference}} {{consentLink}}', body: '<p>{{name}} {{reference}} {{link}}</p>' });
+    expect(code(r)).toEqual([400, 'INVALID_TEMPLATE']);
+    const v = await agent();
+    await v.post('/api/leads', { rubric: 'transfer', type: 'cession_cabinet', city: 'Rabat', name: 'Yasmine', email: 'yasmine@example.ma', phone: '0661223344' }).expect(201);
+    const mail = devOutbox.find((m) => m.tag === 'guest_lead_ack')!;
+    const lien = /\/accords#[\w-]+\.[\w-]+/.exec(mail.html)![0];
+    const { sendMail } = await import('../src/shared/email/mailer.js');
+    await sendMail({ to: 'yasmine@example.ma', subject: `Votre demande ${lien}`, html: '<p>x</p>', text: 'x', tag: 'guest_lead_ack' });
+    expect(JSON.stringify(await db.select().from(emailDeliveries))).not.toMatch(/accords#[\w-]+\.[\w-]+/);
+  });
+
+  it('professionnel désactivé comme partenaire : ni proposé, ni accepté dans le formulaire (W3)', async () => {
+    const p = await pro('archi@example.ma', 'Atelier A');
+    const lire = async () => (await (await agent()).get(`/api/consents/professionals?profileId=${p.id}`)).body.items as { version: string }[];
+    const [o] = await lire();
+    await db.insert(partners).values({ name: 'Atelier A', organizationId: p.orgId, rubrics: [], active: false });
+    expect(await lire()).toEqual([]);
+    const dr = await registeredAgent({ email: 'dr@example.ma' });
+    const r = await dr.post('/api/projects', brief({ wishedProfileIds: [p.id], professionalConsents: [{ profileId: p.id, consentVersion: o!.version }] }));
+    expect(code(r)).toEqual([400, 'PARTNER_UNAVAILABLE']);
+    expect(await db.select().from(leads)).toEqual([]);
+  });
+
+  it('invitation de structure restée 7 jours en attente : jamais envoyée (W4)', async () => {
+    const [l] = await db.insert(emailDeliveries).values({ template: 'organization_invite', recipients: ['salma@example.ma'], subject: 's', status: 'deferred', createdAt: new Date(Date.now() - 7 * 86_400_000) }).returning();
+    devOutbox.length = 0;
+    expect((await deliverMail({ to: 'salma@example.ma', subject: 's', html: '<p>lien</p>', text: 'lien', tag: 'organization_invite', deliveryId: l!.id })).status).toBe('failed');
+    expect(devOutbox).toEqual([]);
+    expect((await db.select().from(emailDeliveries))[0]!.status).toBe('failed');
+  });
+
+  it('adresse changée puis compte supprimé : ni l’ancienne adresse, ni le prénom ne restent au journal des e-mails (W5)', async () => {
+    const s = await staffAgent('karim@wisal.ma', 'sales');
+    const boss = (await staffAgent('sara@wisal.ma', 'super_admin')) as Ag;
+    const dr = await account('ancienne@example.ma', { firstName: 'Ghita' });
+    const { id } = (await dr.post('/api/leads', { rubric: 'finance', type: 'demande_financement' })).body;
+    const partenaire = (await s.post('/api/admin/partners', { name: 'Banque Atlas', rubrics: ['finance'] })).body.id;
+    await s.post(`/api/admin/crm/leads/${id}/consent-requests`, { partnerId: partenaire }).expect(202);
+    // Demande d'un visiteur à la même adresse, sans lien avec ce compte : gardée
+    await db.insert(emailDeliveries).values({ template: 'consent_request', recipients: ['ancienne@example.ma'], subject: 'Votre accord est demandé pour la demande WSL-2026-AUTRE', status: 'sent', payload: { subject: 'x', html: 'x', text: 'x' } });
+    await send(boss, 'patch', `/api/admin/accounts/users/${dr.id}`, { email: 'nouvelle@example.ma' }).expect(200);
+    const lignes = () => db.select().from(emailDeliveries);
+    expect((await lignes()).filter((l) => l.recipients.includes('ancienne@example.ma')).map((l) => l.template)).toEqual(expect.arrayContaining(['consent_request', 'account_email_changed']));
+    const [u] = await db.select().from(users).where(eq(users.id, dr.id));
+    await anonymizeAccount(db, u!, u!.id);
+    const reste = (await lignes()).filter((l) => l.recipients.includes('ancienne@example.ma'));
+    expect(reste.map((l) => l.subject)).toEqual(['Votre accord est demandé pour la demande WSL-2026-AUTRE']);
+    expect(JSON.stringify(await lignes())).not.toContain('Ghita');
+  });
+
+  it('noms de partenaires presque identiques : espaces et caractères invisibles normalisés, alphabets mêlés refusés (W7)', async () => {
+    const s = await staffAgent('karim@wisal.ma', 'sales');
+    const creer = (name: string) => s.post('/api/admin/partners', { name, rubrics: [] });
+    expect((await creer('  Banque\u00a0 Atlas\u200b ').expect(201)).body.name).toBe('Banque Atlas');
+    expect(code(await creer('Banque  Atlas'))).toEqual([409, 'PARTNER_EXISTS']);
+    expect(code(await creer('Bаnque Atlas'))).toEqual([400, 'VALIDATION_ERROR']); // « а » cyrillique
+    expect((await creer('بنك أطلس Atlas')).status).toBe(201);
+    expect((await creer('\u200b\u200b')).status).toBe(400);
+  });
+});

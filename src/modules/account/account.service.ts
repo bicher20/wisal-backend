@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { revalidateListings } from '../listings/listings.revalidate.js';
 import { notHeld } from '../listings/listings.hold.js';
 import { and, asc, desc, eq, gt, inArray, isNull, ne, or, sql } from 'drizzle-orm';
-import type { Db } from '../../db/client.js';
+import type { Db, DbOrTx } from '../../db/client.js';
 import {
   academyCourses,
   academyRegistrations,
@@ -52,16 +52,30 @@ import { notifText, notify } from '../notifications/notifications.service.js';
 import { setRegistrationStatus } from '../academy/academy.service.js';
 import { myUnlocks } from '../career/career.service.js';
 import { cancelInvitationsBy } from '../organizations/organizations.invitations.js';
+import { reportIdentityChange, verifiedIdentities } from '../organizations/organizations.identity.js';
 import { detachMember } from '../organizations/organizations.members.js';
 import { closeAllAccess } from '../transfer/transfer.access.js';
 import { getMyProject } from '../designbuild/designbuild.service.js';
 import { myQuotes, orderView } from '../supply/supply.service.js';
 import { eraseAccountData, eraseFiles } from './account.erasure.js';
 
+/** Ce que la vérification d'un praticien atteste. */
+const practitionerIdentity = (u: { firstName: string; lastName: string; professionalNumber: string | null }, city: string | null) => ({ firstName: u.firstName, lastName: u.lastName, professionalNumber: u.professionalNumber, city });
+/** Ville d'exercice : celle du premier cabinet dont la personne est propriétaire. */
+const practiceCity = sql<string | null>`(select o.city from memberships m join organizations o on o.id = m.organization_id where m.user_id = "users"."id" and m.role = 'owner' and o.type = 'cabinet' order by m.created_at, o.id limit 1)`;
+const practiceCityOf = async (db: DbOrTx, userId: string) => (await db.select({ city: practiceCity }).from(users).where(eq(users.id, userId)))[0]?.city ?? null;
+
 export async function updateProfile(db: Db, userId: string, data: { firstName?: string; lastName?: string; phone?: string }) {
-  const [u] = await db.update(users).set(data).where(eq(users.id, userId)).returning();
-  await audit(db, { actorId: userId, action: 'account.profile_updated', targetType: 'user', targetId: userId, meta: { fields: Object.keys(data) } });
-  return u!;
+  return db.transaction(async (tx) => {
+    const [before] = await tx.select().from(users).where(eq(users.id, userId)).for('update');
+    if (!before) throw AppError.unauthorized();
+    const renamed = (data.firstName !== undefined && data.firstName !== before.firstName) || (data.lastName !== undefined && data.lastName !== before.lastName);
+    const relaunched = renamed && before.professionalVerification === 'approved';
+    const [u] = await tx.update(users).set({ ...data, ...(relaunched ? { professionalVerification: 'pending' as const } : {}) }).where(eq(users.id, userId)).returning();
+    if (relaunched) await reportIdentityChange(tx, 'userId', userId, practitionerIdentity(before, await practiceCityOf(tx, userId)));
+    await audit(tx, { actorId: userId, action: 'account.profile_updated', targetType: 'user', targetId: userId, meta: { fields: Object.keys(data), ...(relaunched ? { reverification: true } : {}) } });
+    return u!;
+  });
 }
 
 /** Changement de mot de passe : les autres sessions et appareils de confiance sont révoqués. */
@@ -135,9 +149,33 @@ export async function createOrganization(db: Db, userId: string, input: { type: 
 
 export async function updateOrganization(db: Db, userId: string, orgId: string, data: { name?: string; city?: string }) {
   await assertOrgAdmin(db, userId, orgId);
-  const [org] = await db.update(organizations).set(data).where(eq(organizations.id, orgId)).returning();
-  await audit(db, { actorId: userId, action: 'organization.updated', targetType: 'organization', targetId: orgId, meta: data });
-  return org!;
+  const { org, relaunched } = await db.transaction(async (tx) => {
+    const [before] = await tx.select().from(organizations).where(eq(organizations.id, orgId)).for('update');
+    if (!before) throw AppError.notFound('Structure introuvable.');
+    const changed = (data.name !== undefined && data.name !== before.name) || (data.city !== undefined && data.city !== before.city);
+    if (!changed) return { org: before, relaunched: false };
+    // Identité vérifiée puis modifiée : à vérifier de nouveau (H1). `verifiedAt` garde la date de la dernière décision
+    const relaunched = before.verificationStatus === 'approved';
+    // Ville d'exercice d'un praticien vérifié : sa vérification est à refaire aussi
+    const moved = before.type === 'cabinet' && data.city !== undefined && data.city !== before.city;
+    const doctors = moved ? await tx.select({ u: users, city: practiceCity }).from(users).innerJoin(memberships, and(eq(memberships.userId, users.id), eq(memberships.organizationId, orgId), eq(memberships.role, 'owner'))).where(eq(users.professionalVerification, 'approved')) : [];
+    const [org] = await tx.update(organizations).set({ ...data, ...(relaunched ? { verificationStatus: 'pending' as const } : {}) }).where(eq(organizations.id, orgId)).returning();
+    await audit(tx, { actorId: userId, action: 'organization.updated', targetType: 'organization', targetId: orgId, meta: { ...data, ...(relaunched ? { reverification: true } : {}) } });
+    for (const { u, city } of doctors) {
+      // Autre cabinet que le premier : sa ville d'exercice n'a pas changé
+      if ((await practiceCityOf(tx, u.id)) === city) continue;
+      await tx.update(users).set({ professionalVerification: 'pending' }).where(eq(users.id, u.id));
+      await reportIdentityChange(tx, 'userId', u.id, practitionerIdentity(u, city));
+    }
+    if (relaunched) await reportIdentityChange(tx, 'organizationId', orgId, { name: before.name, type: before.type, city: before.city });
+    return { org: org!, relaunched };
+  });
+  // Badge retiré tout de suite du site : annonces, annuaires et formations de la structure
+  if (relaunched) {
+    await revalidateListings(await db.select({ rubric: listings.rubric, slug: listings.slug }).from(listings).where(and(eq(listings.organizationId, orgId), eq(listings.status, 'published'))));
+    await requestSiteRevalidation([...new Set([...RUBRIC_WRITE_TAGS.lab, ...RUBRIC_WRITE_TAGS.designbuild, ...RUBRIC_WRITE_TAGS.academy])]);
+  }
+  return org;
 }
 
 export async function listMembers(db: Db, userId: string, orgId: string) {
@@ -168,24 +206,35 @@ export async function removeMember(db: Db, actorId: string, orgId: string, membe
 // ------------------------------------------------------------------ Vérification praticien (badge)
 
 export async function requestProfessionalVerification(db: Db, userId: string, professionalNumber: string) {
-  const [u] = await db.select().from(users).where(eq(users.id, userId));
-  if (u?.accountType !== 'practitioner') throw AppError.forbidden('Réservé aux praticiens.');
-  if (u.professionalVerification === 'approved') throw AppError.conflict('ALREADY_VERIFIED', 'Votre compte est déjà vérifié.');
-  await db.update(users).set({ professionalVerification: 'pending', professionalNumber }).where(eq(users.id, userId));
-  await audit(db, { actorId: userId, action: 'account.verification_requested', targetType: 'user', targetId: userId });
+  await db.transaction(async (tx) => {
+    const [u] = await tx.select().from(users).where(eq(users.id, userId)).for('update');
+    if (u?.accountType !== 'practitioner') throw AppError.forbidden('Réservé aux praticiens.');
+    // Déjà vérifié : un autre numéro relance la vérification (H1), le même ne change rien
+    const verified = u.professionalVerification === 'approved';
+    if (verified && u.professionalNumber === professionalNumber) throw AppError.conflict('ALREADY_VERIFIED', 'Votre compte est déjà vérifié.');
+    await tx.update(users).set({ professionalVerification: 'pending', professionalNumber }).where(eq(users.id, userId));
+    if (verified) await reportIdentityChange(tx, 'userId', userId, practitionerIdentity(u, await practiceCityOf(tx, userId)));
+    await audit(tx, { actorId: userId, action: 'account.verification_requested', targetType: 'user', targetId: userId, ...(verified ? { meta: { reverification: true } } : {}) });
+  });
 }
 
+/** File de vérification. `updatedAt` : version affichée, à renvoyer avec la décision (une connexion ne la change pas). `previous` : identité vérifiée avant le changement (H1). */
 export async function listVerifications(db: Db, status: 'pending' | 'approved' | 'rejected') {
-  return db
-    .select({ id: users.id, firstName: users.firstName, lastName: users.lastName, email: users.email, phone: users.phone, professionalNumber: users.professionalNumber, createdAt: users.createdAt })
+  const rows = await db
+    .select({ id: users.id, firstName: users.firstName, lastName: users.lastName, email: users.email, phone: users.phone, professionalNumber: users.professionalNumber, city: practiceCity, verifiedAt: users.professionalVerifiedAt, updatedAt: users.updatedAt, createdAt: users.createdAt })
     .from(users)
     .where(eq(users.professionalVerification, status))
     .orderBy(desc(users.updatedAt));
+  const before = status === 'pending' ? await verifiedIdentities(db, 'userId', rows.map((r) => ({ id: r.id, decidedAt: r.verifiedAt }))) : new Map();
+  return rows.map((r) => ({ ...r, previous: before.get(r.id) ?? null }));
 }
 
-export async function decideVerification(db: Db, userId: string, decision: 'approve' | 'reject', actorId: string, reason?: string) {
-  const [u] = await db.select().from(users).where(eq(users.id, userId));
+export const decideVerification = (db: Db, userId: string, decision: 'approve' | 'reject', actorId: string, reason?: string, updatedAt?: Date) => db.transaction((tx) => decideVerificationTx(tx, userId, decision, actorId, reason, updatedAt));
+
+async function decideVerificationTx(db: DbOrTx, userId: string, decision: 'approve' | 'reject', actorId: string, reason?: string, updatedAt?: Date) {
+  const [u] = await db.select().from(users).where(eq(users.id, userId)).for('update');
   if (!u || u.professionalVerification !== 'pending') throw AppError.conflict('NOT_PENDING', 'Aucune demande de vérification en attente.');
+  if (updatedAt && updatedAt.getTime() !== u.updatedAt.getTime()) throw AppError.conflict('VERIFICATION_CHANGED', 'Ce compte a changé depuis l’affichage : relisez sa fiche avant de décider.');
   const approved = decision === 'approve';
   await db.update(users).set({ professionalVerification: approved ? 'approved' : 'rejected', professionalVerifiedAt: approved ? new Date() : null }).where(eq(users.id, userId));
   await notify(db, { userId, type: approved ? 'account.verified' : 'account.verification_rejected', ...(approved ? await notifText(db, 'compte_verifie') : { ...(await notifText(db, 'compte_verification_refusee')), body: reason }) });

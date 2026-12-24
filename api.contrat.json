@@ -291,6 +291,32 @@
     }
    }
   },
+  "/api/academy/courses/{id}/contact-notice": {
+   "get": {
+    "operationId": "get_api_academy_courses_id_contact_notice",
+    "tags": [
+     "academy"
+    ],
+    "security": [],
+    "x-wisal-acces": "public",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
   "/api/academy/courses/{id}/enroll": {
    "post": {
     "operationId": "post_api_academy_courses_id_enroll",
@@ -330,6 +356,10 @@
          "partnerConsent": {
           "default": false,
           "type": "boolean"
+         },
+         "contactNoticeVersion": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
          },
          "source": {
           "default": {},
@@ -1941,6 +1971,10 @@
           "default": false,
           "type": "boolean"
          },
+         "contactNoticeVersion": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+         },
          "source": {
           "default": {},
           "type": "object",
@@ -2963,6 +2997,10 @@
           "type": "string",
           "minLength": 3,
           "maxLength": 500
+         },
+         "updatedAt": {
+          "type": "string",
+          "format": "date-time"
          }
         },
         "required": [
@@ -4466,6 +4504,10 @@
          },
          "active": {
           "type": "boolean"
+         },
+         "updatedAt": {
+          "type": "string",
+          "format": "date-time"
          }
         },
         "additionalProperties": false
@@ -15828,6 +15870,10 @@
          "reason": {
           "type": "string",
           "maxLength": 500
+         },
+         "updatedAt": {
+          "type": "string",
+          "format": "date-time"
          }
         },
         "required": [
@@ -17830,6 +17876,10 @@
            "published",
            "archived"
           ]
+         },
+         "updatedAt": {
+          "type": "string",
+          "format": "date-time"
          }
         },
         "required": [
@@ -21324,6 +21374,10 @@
           "type": "string",
           "minLength": 3,
           "maxLength": 500
+         },
+         "updatedAt": {
+          "type": "string",
+          "format": "date-time"
          }
         },
         "required": [
@@ -21408,8 +21462,7 @@
         "properties": {
          "name": {
           "type": "string",
-          "minLength": 2,
-          "maxLength": 160
+          "maxLength": 400
          },
          "organizationId": {
           "default": null,
@@ -21502,8 +21555,7 @@
         "properties": {
          "name": {
           "type": "string",
-          "minLength": 2,
-          "maxLength": 160
+          "maxLength": 400
          },
          "organizationId": {
           "anyOf": [
@@ -21981,6 +22033,10 @@
            "paused",
            "ended"
           ]
+         },
+         "updatedAt": {
+          "type": "string",
+          "format": "date-time"
          }
         },
         "additionalProperties": false
@@ -22353,6 +22409,29 @@
     }
    }
   },
+  "/api/admin/settings/privacy.retention/dry-run": {
+   "post": {
+    "operationId": "post_api_admin_settings_privacy_retention_dry_run",
+    "tags": [
+     "admin/settings"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "equipe",
+    "x-wisal-droits": [
+     "can_manage_settings"
+    ],
+    "x-wisal-csrf": true,
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
   "/api/admin/settings/schema": {
    "get": {
     "operationId": "get_api_admin_settings_schema",
@@ -22445,6 +22524,7 @@
         "storage.retention",
         "trash.retentionDays",
         "audit.retentionMonths",
+        "privacy.retention",
         "visuels.budget",
         "visuels.termesInterdits",
         "stats.tracking"
@@ -23644,6 +23724,10 @@
            "type": "string",
            "format": "uuid"
           }
+         },
+         "revision": {
+          "type": "integer",
+          "minimum": 1
          }
         },
         "required": [
@@ -24925,6 +25009,10 @@
          },
          "active": {
           "type": "boolean"
+         },
+         "revision": {
+          "type": "integer",
+          "minimum": 1
          }
         },
         "required": [
@@ -27198,6 +27286,34 @@
               "type": "string",
               "format": "date-time"
              },
+             "closedBy": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "prequalifiedAt": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "date-time"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "revokedAt": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "date-time"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
              "buyer": {
               "type": "object",
               "properties": {
@@ -27237,6 +27353,9 @@
              "ndaVersion",
              "ndaAcceptedAt",
              "createdAt",
+             "closedBy",
+             "prequalifiedAt",
+             "revokedAt",
              "buyer"
             ]
            }
@@ -27322,36 +27441,12 @@
           },
           "status": {
            "type": "string"
-          },
-          "prequalifiedAt": {
-           "anyOf": [
-            {
-             "type": "string",
-             "format": "date-time"
-            },
-            {
-             "type": "null"
-            }
-           ]
-          },
-          "revokedAt": {
-           "anyOf": [
-            {
-             "type": "string",
-             "format": "date-time"
-            },
-            {
-             "type": "null"
-            }
-           ]
           }
          },
          "required": [
           "id",
           "listingId",
-          "status",
-          "prequalifiedAt",
-          "revokedAt"
+          "status"
          ]
         }
        }
@@ -27592,6 +27687,10 @@
           "type": "string",
           "minLength": 3,
           "maxLength": 500
+         },
+         "updatedAt": {
+          "type": "string",
+          "format": "date-time"
          }
         },
         "required": [
@@ -31135,14 +31234,28 @@
           "maxLength": 80
          },
          "district": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 80
+          "anyOf": [
+           {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 80
+           },
+           {
+            "type": "null"
+           }
+          ]
          },
          "price": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 10000000
+          "anyOf": [
+           {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000000
+           },
+           {
+            "type": "null"
+           }
+          ]
          },
          "tags": {
           "maxItems": 10,
@@ -31173,9 +31286,16 @@
             ]
            },
            "salaryMax": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 10000000
+            "anyOf": [
+             {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000000
+             },
+             {
+              "type": "null"
+             }
+            ]
            },
            "salaryPeriod": {
             "type": "string",
@@ -31189,17 +31309,38 @@
             "type": "boolean"
            },
            "startDate": {
-            "type": "string",
-            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            "anyOf": [
+             {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+             },
+             {
+              "type": "null"
+             }
+            ]
            },
            "endDate": {
-            "type": "string",
-            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            "anyOf": [
+             {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+             },
+             {
+              "type": "null"
+             }
+            ]
            },
            "daysPerWeek": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 7
+            "anyOf": [
+             {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 7
+             },
+             {
+              "type": "null"
+             }
+            ]
            },
            "specialties": {
             "maxItems": 9,
@@ -39077,6 +39218,17 @@
              ],
              "additionalProperties": false
             }
+           },
+           "organizationId": {
+            "anyOf": [
+             {
+              "type": "string",
+              "format": "uuid"
+             },
+             {
+              "type": "null"
+             }
+            ]
            }
           },
           "required": [
@@ -41266,22 +41418,29 @@
               ]
              },
              "consent": {
-              "type": "object",
-              "properties": {
-               "name": {
-                "type": "string"
+              "anyOf": [
+               {
+                "type": "object",
+                "properties": {
+                 "name": {
+                  "type": "string"
+                 },
+                 "version": {
+                  "type": "string"
+                 },
+                 "text": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "name",
+                 "version",
+                 "text"
+                ]
                },
-               "version": {
-                "type": "string"
-               },
-               "text": {
-                "type": "string"
+               {
+                "type": "null"
                }
-              },
-              "required": [
-               "name",
-               "version",
-               "text"
               ]
              }
             },
@@ -45643,6 +45802,12 @@
           "role": {
            "type": "string"
           },
+          "saleReason": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
           "items": {
            "type": "array",
            "items": {
@@ -45665,6 +45830,7 @@
          },
          "required": [
           "role",
+          "saleReason",
           "items"
          ]
         }
@@ -46106,6 +46272,34 @@
               "type": "string",
               "format": "date-time"
              },
+             "closedBy": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "prequalifiedAt": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "date-time"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "revokedAt": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "date-time"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
              "buyer": {
               "type": "object",
               "properties": {
@@ -46145,6 +46339,9 @@
              "ndaVersion",
              "ndaAcceptedAt",
              "createdAt",
+             "closedBy",
+             "prequalifiedAt",
+             "revokedAt",
              "buyer"
             ]
            }

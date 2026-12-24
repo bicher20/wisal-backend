@@ -10,7 +10,7 @@ import { createProjectSchema, guestCreateProjectSchema, quoteSchema as projectQu
 import { guestQuoteSchema, quoteSchema } from '../../src/modules/equip/equip.schema.js';
 import { contactListingSchema, guestContactListingSchema } from '../../src/modules/immo/immo.schema.js';
 import { applySchema } from '../../src/modules/career/career.schema.js';
-import { createLeadSchema, guestLeadSchema } from '../../src/modules/leads/leads.schema.js';
+import { accountLeadSchema, guestLeadSchema } from '../../src/modules/leads/leads.schema.js';
 
 export type Complement = {
   /** Corps selon la connexion. */
@@ -33,7 +33,7 @@ const legendes = z.object({ captions: z.union([z.string(), z.array(z.string())])
 const panier: Complement = { entetes: z.object({ 'X-Cart-Token': z.string().regex(/^[A-Za-z0-9_-]{32,64}$/).optional() }), cite: ['cartOwner'] };
 
 export const COMPLEMENTS: Record<string, Complement> = {
-  'POST /api/leads': { compte: createLeadSchema, visiteur: guestLeadSchema, cite: ['createLeadSchema', 'guestLeadSchema'] },
+  'POST /api/leads': { compte: accountLeadSchema, visiteur: guestLeadSchema, cite: ['accountLeadSchema', 'guestLeadSchema'] },
   'POST /api/immo/listings/{id}/contact': { compte: contactListingSchema, visiteur: guestContactListingSchema, cite: ['contactListingSchema', 'guestContactListingSchema'] },
   'POST /api/projects': { compte: createProjectSchema, visiteur: guestCreateProjectSchema, cite: ['createProjectSchema', 'guestCreateProjectSchema'] },
   'POST /api/equip/requests': { compte: quoteSchema, visiteur: guestQuoteSchema, cite: ['quoteSchema', 'guestQuoteSchema'] },

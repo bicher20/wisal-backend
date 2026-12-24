@@ -42,7 +42,7 @@ adsRouter.get('/', validate({ query: z.object({ placement, rubric: z.enum(RUBRIC
     res.json({ ad: null });
     return;
   }
-  await db.update(adCampaigns).set({ impressions: sql`${adCampaigns.impressions} + 1` }).where(eq(adCampaigns.id, ad.id));
+  await db.update(adCampaigns).set({ impressions: sql`${adCampaigns.impressions} + 1`, updatedAt: sql`${adCampaigns.updatedAt}` }).where(eq(adCampaigns.id, ad.id));
   // Adresses avec la version du média : une image remplacée dans la médiathèque change aussitôt (cache d'un an)
   const media = ad.imageKey ? (await mediaFor(db, ad.imageKey))[ad.imageKey] : undefined;
   res.json({
@@ -60,7 +60,7 @@ adsRouter.get('/', validate({ query: z.object({ placement, rubric: z.enum(RUBRIC
 
 /** Clic compté puis redirection vers l'annonceur (lien enregistré par l'équipe, jamais fourni par la requête). */
 adsRouter.get('/:id/click', validate({ params: z.object({ id: z.uuid() }) }), async (req, res) => {
-  const [ad] = await db.update(adCampaigns).set({ clicks: sql`${adCampaigns.clicks} + 1` }).where(eq(adCampaigns.id, String(req.params.id))).returning({ href: adCampaigns.href });
+  const [ad] = await db.update(adCampaigns).set({ clicks: sql`${adCampaigns.clicks} + 1`, updatedAt: sql`${adCampaigns.updatedAt}` }).where(eq(adCampaigns.id, String(req.params.id))).returning({ href: adCampaigns.href });
   if (!ad) throw AppError.notFound();
   res.redirect(302, ad.href);
 });
@@ -95,10 +95,18 @@ adminAdsRouter.post('/', validate({ body: createCampaign }), async (req, res) =>
   await audit(db, { actorId: req.auth!.userId, action: 'ads.campaign_created', targetType: 'ad_campaign', targetId: c!.id });
   res.status(201).json(c);
 });
-adminAdsRouter.patch('/:id', validate({ params: z.object({ id: z.uuid() }), body: auMoinsUnChamp(z.strictObject(campaignFields).partial()) }), async (req, res) => {
-  const [c] = await db.update(adCampaigns).set(req.body).where(eq(adCampaigns.id, String(req.params.id))).returning();
-  if (!c) throw AppError.notFound();
-  if (c.endsAt <= c.startsAt) throw AppError.badRequest('INVALID_DATES', 'La fin doit être après le début.');
-  await audit(db, { actorId: req.auth!.userId, action: 'ads.campaign_updated', targetType: 'ad_campaign', targetId: c.id });
-  res.json(c);
+/** `updatedAt` : version affichée ; publicité modifiée depuis : 409 CAMPAIGN_CHANGED (affichages et clics ne comptent pas). */
+const updateCampaign = auMoinsUnChamp(z.strictObject({ ...campaignFields, updatedAt: z.coerce.date() }).partial());
+adminAdsRouter.patch('/:id', validate({ params: z.object({ id: z.uuid() }), body: updateCampaign }), async (req, res) => {
+  const { updatedAt, ...values } = req.body as z.infer<typeof updateCampaign>;
+  const saved = await db.transaction(async (tx) => {
+    const [now] = await tx.select().from(adCampaigns).where(eq(adCampaigns.id, String(req.params.id))).for('update');
+    if (!now) throw AppError.notFound();
+    if (updatedAt && updatedAt.getTime() !== now.updatedAt.getTime()) throw AppError.conflict('CAMPAIGN_CHANGED', 'Une autre personne a modifié cette publicité : relisez-la avant d’enregistrer.');
+    const [c] = await tx.update(adCampaigns).set(values as Partial<typeof adCampaigns.$inferInsert>).where(eq(adCampaigns.id, now.id)).returning();
+    if (c!.endsAt <= c!.startsAt) throw AppError.badRequest('INVALID_DATES', 'La fin doit être après le début.');
+    await audit(tx, { actorId: req.auth!.userId, action: 'ads.campaign_updated', targetType: 'ad_campaign', targetId: now.id });
+    return c!;
+  });
+  res.json(saved);
 });

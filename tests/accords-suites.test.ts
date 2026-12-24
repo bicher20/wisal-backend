@@ -3,6 +3,9 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/db/client.js';
 import { academyCourses, academyRegistrations, academySessions, accessRequests, adCampaigns, auditLogs, consentTexts, crmLabels, documents, equipCategories, labOrders, leads, memberships, organizations, products, savedSearches, supplyFlashSales, supplyProducts, supplyPromoCodes, users } from '../src/db/schema.js';
 import { CONTENT_INDEX } from '../src/modules/content/content.registry.js';
+import { enqueueTuples, orgRef } from '../src/modules/authz/authz.service.js';
+import { runAlerts } from '../src/modules/alerts/alerts.service.js';
+import { devOutbox } from '../src/shared/email/mailer.js';
 import { NDA_VERSION } from '../src/modules/transfer/transfer.nda.js';
 import { account, jpeg, makeListing, reload } from './annonces.helpers.js';
 import { flushOutbox, registeredAgent, resetDb, staffAgent } from './helpers.js';
@@ -22,15 +25,17 @@ describe('formation : preuve que la personne a lu à qui vont ses coordonnées',
     const [org] = await db.select({ id: memberships.organizationId }).from(memberships).where(eq(memberships.userId, u.id));
     const [c] = await db.insert(academyCourses).values({ slug: 'chirurgie-guidee', title: 'Chirurgie guidée', summary: 's', description: 'd', theme: 'implantologie', format: 'in_person', durationHours: 7, organizationId: org!.id, createdById: u.id, status: 'published', publishedAt: new Date() } as typeof academyCourses.$inferInsert).returning();
     const [s] = await db.insert(academySessions).values({ courseId: c!.id, startsAt: new Date(Date.now() + 240 * H), endsAt: new Date(Date.now() + 246 * H), city: 'Rabat', capacity: 3, price: 0 } as typeof academySessions.$inferInsert).returning();
-    return `/api/academy/sessions/${s!.id}/register`;
+    return { url: `/api/academy/sessions/${s!.id}/register`, avis: `/api/academy/courses/${c!.id}/contact-notice`, orgId: org!.id };
   }
-  it('texte, version et date gardés ; texte changé depuis : 409, aucune place prise ; ancien site : inscription acceptée sans preuve', async () => {
-    const url = await formation();
+  it('texte, nom de l’organisme et date gardés ; organisme renommé depuis : 409, aucune place prise ; ancien site : inscription acceptée sans preuve', async () => {
+    const { url, avis, orgId } = await formation();
     const dr = await registeredAgent();
-    const lu = await dr.get('/api/academy/contact-notice');
-    expect(lu.status).toBe(200);
-    expect(lu.body.text).toContain('{organisme}');
-    const vieux = await dr.post(url, { contactNoticeVersion: 'a'.repeat(64) });
+    const avant = await dr.get(avis);
+    expect(avant.body).toMatchObject({ name: 'Implanto Academy', text: expect.stringContaining('transmis à Implanto Academy') });
+    await db.update(organizations).set({ name: 'Groupe Formation' }).where(eq(organizations.id, orgId));
+    const lu = await dr.get(avis);
+    expect(lu.body.name).toBe('Groupe Formation');
+    const vieux = await dr.post(url, { contactNoticeVersion: avant.body.version });
     expect([vieux.status, vieux.body.code]).toEqual([409, 'CONSENT_TEXT_CHANGED']);
     expect((await db.select().from(academySessions))[0]!.seatsTaken).toBe(0);
     expect((await dr.post(url, { contactNoticeVersion: lu.body.version })).status).toBe(201);
@@ -99,6 +104,32 @@ describe('cession : étapes d’une demande d’accès', () => {
   });
 });
 
+it('motif de vente : absent de toute réponse publique, donné avec le dossier ouvert (A20, C5)', async () => {
+  const seller = await account('cedant@example.ma');
+  const sales = await staffAgent('karim@wisal.ma', 'sales');
+  const buyer = await account('repreneur@example.ma', { accountType: 'buyer', organizationName: undefined });
+  const l = await makeListing(seller.id, { rubric: 'transfer', title: 'Cabinet à céder', details: { chairs: 2, reason: 'health', priceVisible: true }, publishedAt: new Date() });
+  await db.insert(savedSearches).values({ userId: buyer.id, name: 'Cessions', rubric: 'transfer', filters: {}, lastRunAt: new Date(Date.now() - 48 * H) } as typeof savedSearches.$inferInsert);
+  await buyer.post(`/api/favorites/${l.id}`);
+  const { body } = await buyer.post(`/api/transfer/listings/${l.id}/access`, { message: 'Chirurgien-dentiste, projet d’installation à Casablanca.', acceptNda: true, ndaVersion: NDA_VERSION });
+  await sales.post(`/api/admin/transfer/access-requests/${body.id}`, { decision: 'prequalify' }).expect(200);
+  devOutbox.length = 0;
+  await runAlerts(db);
+  const fiche = `/api/transfer/listings/${l.slug}`;
+  const vues: [string, unknown][] = [['e-mails', devOutbox]];
+  for (const url of [fiche, '/api/transfer/listings', '/api/search?q=cabinet', '/api/seo/sitemap', '/api/transfer/sitemap', '/api/account/favorites', '/api/favorites', '/api/transfer/my-requests', '/api/notifications', '/api/promotions/featured'])
+    for (const ag of [buyer, await registeredAgent({ email: `v${vues.length}@example.ma` })]) vues.push([url, (await ag.get(url)).body]);
+  expect(vues.filter(([, v]) => /health|"reason"|"saleReason"/.test(JSON.stringify(v))).map(([u]) => u)).toEqual([]);
+  expect(vues.find(([u]) => u === fiche)![1]).toMatchObject({ details: { chairs: 2, priceVisible: true } });
+  // Le cédant et l'équipe le lisent toujours
+  expect((await seller.get(fiche)).body.details.reason).toBe('health');
+  const dossier = () => buyer.get(`/api/transfer/listings/${l.id}/documents`);
+  expect((await dossier()).status).toBe(403);
+  await seller.post(`/api/transfer/my-listings/${l.id}/access-requests/${body.id}`, { decision: 'approve' }).expect(200);
+  await flushOutbox();
+  expect((await dossier()).body).toMatchObject({ role: 'viewer', saleReason: 'health' });
+});
+
 describe('codes promo et ventes flash : deux personnes modifient en même temps', () => {
   const promo = { code: 'RENTREE', kind: 'percent', value: 10 };
   it('code promo : 409 PROMO_CHANGED, rien d’écrasé ; sans revision, comme avant', async () => {
@@ -158,6 +189,8 @@ describe('bon de laboratoire : pièces que je peux retirer', () => {
     await flushOutbox();
     const [org] = await db.select().from(organizations).where(eq(organizations.name, 'Labo Atlas'));
     const [o] = await db.insert(labOrders).values({ reference: 'BT-1', labOrganizationId: org!.id, dentistId: dr.id, patientRef: 'AB-0142', workType: 'couronne' }).returning();
+    await enqueueTuples(db, { writes: [{ user: orgRef(org!.id), relation: 'lab', object: `lab_order:${o!.id}` }] });
+    await flushOutbox();
     const doc = (filename: string, uploadedById: string) => ({ contextType: 'lab_order', contextId: o!.id, storageKey: filename, filename, mime: 'application/pdf', sizeBytes: 1, sha256: filename, uploadedById });
     await db.insert(documents).values([doc('cabinet.pdf', dr.id), doc('labo.pdf', labo.id)]);
     const vu = async (ag: Ag) => Object.fromEntries((await ag.get(`/api/lab/orders/${o!.id}`)).body.files.map((f: { filename: string; removable: boolean }) => [f.filename, f.removable]));
@@ -242,7 +275,7 @@ it('modification sans aucun champ : 400, jamais 500 (six routes)', async () => {
   expect((await send(boss, 'patch', `/api/admin/supply/products/${gants!.id}`, { tags: [] })).status).toBe(200);
 });
 
-it('textes du site (F2, suites) : toutes les clés sont modifiables dans l’admin', () => {
+it('textes du site (F2 et F3, suites) : toutes les clés sont modifiables dans l’admin', () => {
   const cles = [
     'vide.non_actualise',
     ...['au_nom_de_qui', 'en_mon_nom', 'consequence_structure', 'consequence_moi', 'consequence_generale', 'choisissez_au_nom_de_qui'].map((k) => `form.publication.${k}`),
@@ -250,6 +283,7 @@ it('textes du site (F2, suites) : toutes les clés sont modifiables dans l’adm
     ...['retirer', 'retirer_nom', 'retirer_question', 'retirer_texte', 'retiree', 'retrait_indisponible'].map((k) => `espace.pieces.${k}`),
     'espace.projets.photo_fiche_en_verification',
     ...['deconnexion_autres_texte', 'deconnexion_autres_titre', 'deconnexion_brouillon_question', 'deconnexion_brouillon_texte', 'deconnexion_echec_texte', 'deconnexion_echec_titre', 'fermer', 'rester_connecte', 'se_reconnecter'].map((k) => `site.commun.${k}`),
+    ...['envoi_trop_long', 'saisie_autre_champ', 'saisie_incomplete', 'saisie_retrouvee', 'saisie_retrouvee_accords', 'saisie_retrouvee_fichiers', 'session_avait_expire'].map((k) => `site.commun.${k}`),
     ...['afficher_photo', 'agrandir', 'carrousel', 'choisir_une_photo', 'dezoomer', 'diapositive', 'fermer', 'miniatures', 'nombre_photos', 'plein_ecran', 'plus_photos', 'position', 'precedente', 'suivante', 'voir_toutes', 'zoomer'].map((k) => `site.galerie.${k}`),
     'site.cession.photos_du_cabinet', 'site.cession.photo_d_illustration_du_cabinet_v', 'site.immo.photos_length',
   ];

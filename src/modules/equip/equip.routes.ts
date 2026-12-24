@@ -203,10 +203,10 @@ adminEquipRouter.patch('/products/:id', catalog, validate({ params: idParams, bo
   const p = await svc.updateProduct(db, String(req.params.id), req.body, req.auth!.userId);
   res.json({ id: p.id, status: p.status });
 });
-adminEquipRouter.post('/products/:id/status', catalog, validate({ params: idParams, body: z.strictObject({ status: z.enum(['draft', 'published', 'archived']) }) }), async (req, res) => {
+adminEquipRouter.post('/products/:id/status', catalog, validate({ params: idParams, body: z.strictObject({ status: z.enum(['draft', 'published', 'archived']), updatedAt: z.coerce.date().optional() }) }), async (req, res) => {
   const current = await svc.getProductOr404(db, String(req.params.id));
   if (current.sellerType === 'practitioner') throw AppError.badRequest('USE_VERIFICATION', 'Utilisez la vérification pour les produits de praticiens.');
-  const p = await svc.updateProduct(db, current.id, { status: req.body.status }, req.auth!.userId);
+  const p = await svc.updateProduct(db, current.id, { status: req.body.status }, req.auth!.userId, req.body.updatedAt);
   res.json({ id: p.id, status: p.status });
 });
 adminEquipRouter.post('/products/:id/photos', catalog, validate({ params: idParams }), photoUpload.array('photos', 10), async (req, res) => {

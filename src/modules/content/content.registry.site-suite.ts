@@ -35,6 +35,7 @@ export const SITE_SUITE_DEFS: ContentDef[] = [
   // Accords de partage et information des inscrits (A06-1, A03-4). Le texte affiché est gardé comme preuve : le modifier crée une nouvelle version
   text('consentement.partage_partenaire', 'forms', 'Accord de partage, une case par partenaire (preuve gardée : à faire relire avant de le modifier)', 'J’accepte que Wisal transmette ma demande, mes coordonnées et les pièces jointes à {partenaire}, pour y répondre. Je peux retirer cet accord à tout moment.', { max: 600, multiline: true, vars: ['partenaire'] }),
   text('consentement.coordonnees_formation', 'forms', 'Inscription à une formation, à lire avant de valider (preuve gardée : à faire relire avant de le modifier)', 'En vous inscrivant, vos nom, e-mail et téléphone sont transmis à {organisme}, pour gérer votre participation à cette formation. {organisme} voit seulement votre nom tant que votre inscription n’est pas confirmée, et ne peut pas s’en servir pour de la publicité sans votre accord séparé.', { max: 800, multiline: true, vars: ['organisme'] }),
+  text('consentement.partenaire_structure', 'forms', 'Accord de partage : partenaire dont les coordonnées iront à une structure du site au nom différent (preuve gardée)', '{partenaire}, structure {structure}', { max: 120, vars: ['partenaire', 'structure'] }),
   // Lot F2 (23/12/2026)
   text('site.cession.dossier_suspendu', 'fiches', 'Cession (repreneur) : « Dossier suspendu »', 'Dossier suspendu', { max: 120 }),
   text('site.cession.dossier_suspendu_texte', 'fiches', 'Cession (repreneur) : « Cette cession n’est pas en ligne pour le moment. Votre accès rep… »', 'Cette cession n’est pas en ligne pour le moment. Votre accès reprendra tout seul à sa remise en ligne.', { max: 120 }),
@@ -93,4 +94,12 @@ export const SITE_SUITE_DEFS: ContentDef[] = [
   text('site.galerie.zoomer', 'fiches', 'Galerie de photos : « Zoomer »', 'Zoomer', { max: 120 }),
   text('site.immo.photos_length', 'fiches', 'Fiche Immobilier : « Photos ({length}) »', 'Photos ({length})', { max: 120, vars: ['length'] }),
   text('vide.non_actualise', 'empty', 'Liste pas à jour : « La mise à jour a échoué : ces informations peuvent dater un peu. »', 'La mise à jour a échoué : ces informations peuvent dater un peu.', { max: 120 }),
+  // Lot F3 (24/12/2026)
+  text('site.commun.envoi_trop_long', 'fiches', 'Commun au site : « L’envoi prend trop de temps : vérifiez votre réseau, puis ajoutez… »', 'L’envoi prend trop de temps : vérifiez votre réseau, puis ajoutez de nouveau cette photo.', { max: 120 }),
+  text('site.commun.saisie_autre_champ', 'fiches', 'Commun au site : « un autre champ »', 'un autre champ', { max: 120 }),
+  text('site.commun.saisie_incomplete', 'fiches', 'Commun au site : « Votre session avait expiré. Une partie de votre saisie n’a pas pu… »', 'Votre session avait expiré. Une partie de votre saisie n’a pas pu revenir : {champs}. Complétez-la avant d’envoyer.', { max: 240, vars: ['champs'] }),
+  text('site.commun.saisie_retrouvee', 'fiches', 'Commun au site : « Votre session avait expiré : votre saisie est revenue. Vérifiez-l… »', 'Votre session avait expiré : votre saisie est revenue. Vérifiez-la avant d’envoyer.', { max: 120 }),
+  text('site.commun.saisie_retrouvee_accords', 'fiches', 'Commun au site : « Les cases d’accord sont à cocher de nouveau : ce choix vous appar… »', 'Les cases d’accord sont à cocher de nouveau : ce choix vous appartient.', { max: 120 }),
+  text('site.commun.saisie_retrouvee_fichiers', 'fiches', 'Commun au site : « Les fichiers sont à choisir de nouveau. »', 'Les fichiers sont à choisir de nouveau.', { max: 120 }),
+  text('site.commun.session_avait_expire', 'fiches', 'Commun au site : « Votre session avait expiré. »', 'Votre session avait expiré.', { max: 120 }),
 ];

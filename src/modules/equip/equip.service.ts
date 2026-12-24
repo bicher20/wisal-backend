@@ -263,10 +263,14 @@ export async function createProduct(db: Db, data: ProductData & { name: string; 
   return p!;
 }
 
-export async function updateProduct(db: Db, id: string, data: ProductData, actorId: string) {
+export async function updateProduct(db: Db, id: string, data: ProductData, actorId: string, updatedAt?: Date) {
   if (data.categoryId) await assertCategory(db, data.categoryId);
-  const [p] = await db.update(products).set(data).where(eq(products.id, id)).returning();
-  if (!p) throw AppError.notFound('Produit introuvable.');
+  const p = await db.transaction(async (tx) => {
+    const [now] = await tx.select({ updatedAt: products.updatedAt }).from(products).where(eq(products.id, id)).for('update');
+    if (!now) throw AppError.notFound('Produit introuvable.');
+    if (updatedAt && updatedAt.getTime() !== now.updatedAt.getTime()) throw AppError.conflict('PRODUCT_CHANGED', 'Une autre personne a modifié ce produit ou ses photos : relisez-le avant de décider.');
+    return (await tx.update(products).set(data).where(eq(products.id, id)).returning())[0]!;
+  });
   await audit(db, { actorId, action: 'equip.product_updated', targetType: 'product', targetId: id, meta: { fields: Object.keys(data) } });
   return p;
 }

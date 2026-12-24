@@ -88,7 +88,7 @@ adminVerificationsRouter.use(requireAuth, requireRelation('can_moderate', () => 
 adminVerificationsRouter.get('/', validate({ query: z.object({ status: z.enum(['pending', 'approved', 'rejected']).default('pending') }) }), async (req, res) => {
   res.json({ items: await svc.listVerifications(db, (req.validatedQuery as { status: 'pending' }).status) });
 });
-adminVerificationsRouter.post('/:id', validate({ params: idParams, body: z.strictObject({ decision: z.enum(['approve', 'reject']), reason: z.string().trim().min(3).max(500).optional() }) }), async (req, res) => {
-  await svc.decideVerification(db, String(req.params.id), req.body.decision, req.auth!.userId, req.body.reason);
+adminVerificationsRouter.post('/:id', validate({ params: idParams, body: z.strictObject({ decision: z.enum(['approve', 'reject']), reason: z.string().trim().min(3).max(500).optional(), updatedAt: z.coerce.date().optional() }) }), async (req, res) => {
+  await svc.decideVerification(db, String(req.params.id), req.body.decision, req.auth!.userId, req.body.reason, req.body.updatedAt);
   res.status(204).end();
 });

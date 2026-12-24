@@ -44,7 +44,7 @@ const leadChange = z.object({ id, reference: s, stageId: id, assigneeId: nul(id)
 
 // ---------------------------------------------------------------- Cession : dossier
 const acces = z.object({
-  id, listingId: id, listingTitle: s, listingSlug: s, status: s, reopenable: b, message: nul(s), ndaVersion: s, ndaAcceptedAt: date, createdAt: date,
+  id, listingId: id, listingTitle: s, listingSlug: s, status: s, reopenable: b, message: nul(s), ndaVersion: s, ndaAcceptedAt: date, createdAt: date, closedBy: nul(s), prequalifiedAt: nul(date), revokedAt: nul(date),
   buyer: z.object({ id, firstName: s, lastName: s, accountType: nul(s) }),
 });
 
@@ -121,15 +121,15 @@ export const REPONSES: Record<string, Record<number, z.ZodType>> = {
   'GET /api/transfer/listings/{slug}': { 200: cession.extend(fiche) },
   'POST /api/transfer/listings/{id}/access': { 201: z.object({ id, status: s }) },
   'GET /api/admin/transfer/access-requests': { 200: liste(acces) },
-  'POST /api/admin/transfer/access-requests/{id}': { 200: z.object({ id, listingId: id, status: s, prequalifiedAt: nul(date), revokedAt: nul(date) }) },
+  'POST /api/admin/transfer/access-requests/{id}': { 200: z.object({ id, listingId: id, status: s }) },
   'GET /api/transfer/my-access-requests': { 200: liste(acces) },
   'POST /api/transfer/my-listings/{id}/access-requests/{requestId}': { 200: z.object({ id, status: s }) },
   'GET /api/transfer/my-requests': { 200: liste(z.object({ id, listingId: id, listingSlug: s, listingTitle: s, status: s, createdAt: date, suspended: b })) },
-  'GET /api/transfer/listings/{id}/documents': { 200: z.object({ role: s, items: z.array(z.object({ id, filename: s })) }) },
+  'GET /api/transfer/listings/{id}/documents': { 200: z.object({ role: s, saleReason: nul(s), items: z.array(z.object({ id, filename: s })) }) },
 
   'POST /api/projects': { 201: z.object({ id, reference: s }) },
   'GET /api/projects/mine': { 200: liste(projet.extend({ forwardsCount: n, quotesCount: n })) },
-  'GET /api/projects/mine/{id}': { 200: projet.extend({ message: nul(s), timeline: z.array(z.object({ type: s, note: nul(s), createdAt: date })), quotes: z.array(z.unknown()), documents: z.array(z.unknown()), professionals: z.array(z.object({ forwardId: id, name: s, slug: s, consentAt: nul(date), consent: z.object({ name: s, ...texteAccord }) })) }) },
+  'GET /api/projects/mine/{id}': { 200: projet.extend({ message: nul(s), timeline: z.array(z.object({ type: s, note: nul(s), createdAt: date })), quotes: z.array(z.unknown()), documents: z.array(z.unknown()), professionals: z.array(z.object({ forwardId: id, name: s, slug: s, consentAt: nul(date), consent: nul(z.object({ name: s, ...texteAccord })) })) }) },
   'GET /api/pros/me/requests': { 200: liste(projetRecu.extend({ hasQuote: b, profileName: s })) },
   'GET /api/pros/me/requests/{id}': { 200: projetRecu.extend({ message: nul(s), noteFromWisal: nul(s), contact: nul(z.object({ email: s })), documents: z.array(z.unknown()), quote: z.unknown() }) },
 
