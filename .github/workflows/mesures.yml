@@ -2,42 +2,10 @@ name: Mesures
 
 # Mesures de performance (e2e/mesures/README.md), lancées à la main seulement : jamais sur une PR, jamais exigées pour fusionner.
 # Lecture seule, aucun secret, données fictives, toujours une machine GitHub : rien ne touche au serveur partagé.
+# Branche jetable : à ne jamais fusionner
 on:
-  workflow_dispatch:
-    inputs:
-      mesure:
-        description: "Mesure à lancer (« toutes » : sauf la comparaison)"
-        type: choice
-        options: [toutes, api, plans, worker, recherche, site, admin, comparer]
-        default: toutes
-      comparer:
-        description: "Comparer : branche ou commit de l'API à essayer"
-        type: string
-        default: ""
-      avec:
-        description: "Comparer : version de référence"
-        type: string
-        default: main
-      routes:
-        description: "Comparer : motif sur le nom des routes"
-        type: string
-        default: "texte|Suggestions"
-      echelle:
-        description: "Volume des données : 1 = 50 000 annonces, 0.1 = dix fois moins"
-        type: string
-        default: "1"
-      duree:
-        description: "Durée de chaque phase à 20 utilisateurs, en secondes (240 au plus)"
-        type: string
-        default: "150"
-      site:
-        description: "Branche ou commit du site"
-        type: string
-        default: main
-      admin:
-        description: "Branche ou commit de l'admin"
-        type: string
-        default: main
+  push:
+    branches: ["essai/perf-recherche"]
 
 permissions:
   contents: read
@@ -48,7 +16,7 @@ concurrency:
 
 jobs:
   mesurer:
-    if: contains(fromJSON('["toutes","api","plans","worker","recherche"]'), inputs.mesure)
+    if: contains(fromJSON('["toutes","api","plans","worker","recherche"]'), 'recherche')
     name: ${{ matrix.mesure }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -56,7 +24,7 @@ jobs:
       # Chaque mesure a sa machine et sa base : l'une ne ralentit pas l'autre, et un échec n'arrête pas les autres
       fail-fast: false
       matrix:
-        mesure: ${{ fromJSON(inputs.mesure == 'toutes' && '["api","plans","worker","recherche"]' || format('["{0}"]', inputs.mesure)) }}
+        mesure: ${{ fromJSON('recherche' == 'toutes' && '["api","plans","worker","recherche"]' || format('["{0}"]', 'recherche')) }}
     env:
       DATABASE_URL: postgresql://postgres@127.0.0.1:5432/wisal_mesures
       REDIS_URL: redis://127.0.0.1:6379/1
@@ -69,8 +37,8 @@ jobs:
           persist-credentials: false
       - name: Réglages
         env:
-          ECHELLE: ${{ inputs.echelle }}
-          DUREE: ${{ inputs.duree }}
+          ECHELLE: ${{ '1' }}
+          DUREE: ${{ '150' }}
         run: |
           [[ "$ECHELLE" =~ ^(1|0\.[0-9]{1,2})$ ]] || { echo "::error::Volume attendu : 1, ou un nombre entre 0.01 et 0.99"; exit 1; }
           [[ "$DUREE" =~ ^[0-9]{1,3}$ ]] && [ "$DUREE" -ge 10 ] && [ "$DUREE" -le 240 ] || { echo "::error::Durée attendue : de 10 à 240 secondes"; exit 1; }
@@ -114,7 +82,7 @@ jobs:
           retention-days: 30
 
   ecrans:
-    if: contains(fromJSON('["toutes","site","admin"]'), inputs.mesure)
+    if: contains(fromJSON('["toutes","site","admin"]'), 'recherche')
     # Site et admin construits comme en production, dans Chrome avec un téléphone moyen en 4G
     name: ${{ matrix.appli }}
     runs-on: ubuntu-latest
@@ -122,7 +90,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        appli: ${{ fromJSON(inputs.mesure == 'toutes' && '["site","admin"]' || format('["{0}"]', inputs.mesure)) }}
+        appli: ${{ fromJSON('recherche' == 'toutes' && '["site","admin"]' || format('["{0}"]', 'recherche')) }}
     env:
       DATABASE_URL: postgresql://postgres@127.0.0.1:5432/wisal_mesures
       REDIS_URL: redis://127.0.0.1:6379/1
@@ -141,14 +109,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: bicher20/wisal-front
-          ref: ${{ inputs.site }}
+          ref: ${{ 'main' }}
           path: site
           persist-credentials: false
       - if: matrix.appli == 'admin'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: bicher20/wisal-admin
-          ref: ${{ inputs.admin }}
+          ref: ${{ 'main' }}
           path: admin
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -188,7 +156,7 @@ jobs:
 
   comparer:
     # Deux versions de l'API sur la même machine et la même base, en alternant : la vitesse des machines GitHub varie du simple au double
-    if: inputs.mesure == 'comparer'
+    if: 'recherche' == 'comparer'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -208,21 +176,21 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.avec }}
+          ref: ${{ '4bcf3f3507e9da31b1657c1c1da448b30612dace' }}
           path: a
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.comparer }}
+          ref: ${{ 'correctif/performance' }}
           path: b
           persist-credentials: false
       - name: Réglages
         env:
-          COMPARER: ${{ inputs.comparer }}
-          AVEC: ${{ inputs.avec }}
-          ROUTES: ${{ inputs.routes }}
-          ECHELLE: ${{ inputs.echelle }}
-          DUREE: ${{ inputs.duree }}
+          COMPARER: ${{ 'correctif/performance' }}
+          AVEC: ${{ '4bcf3f3507e9da31b1657c1c1da448b30612dace' }}
+          ROUTES: ${{ 'texte|Suggestions' }}
+          ECHELLE: ${{ '1' }}
+          DUREE: ${{ '150' }}
         run: |
           [[ "$ECHELLE" =~ ^(1|0\.[0-9]{1,2})$ ]] || { echo "::error::Volume attendu : 1, ou un nombre entre 0.01 et 0.99"; exit 1; }
           [[ "$DUREE" =~ ^[0-9]{1,3}$ ]] && [ "$DUREE" -ge 10 ] && [ "$DUREE" -le 240 ] || { echo "::error::Durée attendue : de 10 à 240 secondes"; exit 1; }
