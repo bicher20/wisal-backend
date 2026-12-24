@@ -38,18 +38,58 @@ function schemaJson(schema: z.ZodType, io: 'input' | 'output' = 'input'): Json {
       if (j.minimum === Number.MIN_SAFE_INTEGER) delete j.minimum;
       if (j.maximum === Number.MAX_SAFE_INTEGER) delete j.maximum;
       if (j.format) delete j.pattern;
+      // Une réponse peut contenir des champs que le contrat ne garantit pas
+      if (io === 'output' && j.additionalProperties === false) delete j.additionalProperties;
     },
   }) as Json;
   if (JSON.stringify(json).includes('"$ref"')) throw new Error('Schéma récursif : non pris en charge par le contrat');
   return json;
 }
 
-function parametres(ou: 'path' | 'query', schema: z.ZodType | undefined, noms: string[] = []): Json[] {
+function parametres(ou: 'path' | 'query' | 'header', schema: z.ZodType | undefined, noms: string[] = []): Json[] {
   const json = schema ? schemaJson(schema) : {};
   const proprietes = (json.properties ?? {}) as Record<string, Json>;
   const requis = new Set((json.required as string[] | undefined) ?? []);
   const liste = ou === 'path' ? noms : Object.keys(proprietes);
   return liste.map((name) => ({ name, in: ou, required: ou === 'path' || requis.has(name), schema: proprietes[name] ?? { type: 'string' } }));
+}
+
+export type RouteLue = { methode: Methode; chemin: string; communs: Fonction[]; propres: Fonction[] };
+
+/**
+ * Routes dans l'ordre d'Express, avec les middlewares montés avant elles sur leur chemin ou sur un préfixe. `masquees` : routes
+ * qu'une autre, déclarée plus tôt, empêche d'être atteintes.
+ */
+export function releverRoutes(racine: unknown): { routes: RouteLue[]; masquees: string[] } {
+  const routes: RouteLue[] = [];
+  const masquees: string[] = [];
+  const joindre = (a: string, b: string) => `${a}/${b}`.replace(/\/+/g, '/').replace(/(.)\/$/, '$1');
+  const couvre = (large: string, chemin: string) => {
+    const [l, c] = [large.split('/').slice(1), chemin.split('/').slice(1)];
+    return (l.at(-1)?.startsWith('*') ? c.length >= l.length : c.length === l.length) && l.every((x, i) => x.startsWith('*') || (x.startsWith(':') ? !c[i]!.startsWith('*') : x === c[i]));
+  };
+  function parcourir(pile: Couche[], prefixe: string, herites: Fonction[]) {
+    const poses: { sur: string; middleware: Fonction }[] = [];
+    const pour = (p: string) => [...herites, ...poses.filter(({ sur }) => sur === '/' || p === sur || p.startsWith(`${sur}/`)).map((x) => x.middleware)];
+    for (const couche of pile) {
+      const points = [couche.route?.path ?? couche.rawPath ?? '/'].flat();
+      if (points.some((p) => typeof p !== 'string')) throw new Error(`Chemin non textuel sous ${prefixe}`);
+      for (const point of points.map((p) => joindre('', p))) {
+        if (couche.route) {
+          for (const methode of new Set(couche.route.stack.map((c) => c.method))) {
+            const chemin = joindre(prefixe, point);
+            if (!methode || !METHODES.has(methode)) throw new Error(`Méthode non prise en charge : ${methode} ${chemin}`);
+            const avant = routes.find((r) => r.methode === methode && couvre(r.chemin, chemin));
+            if (avant) masquees.push(`${methode.toUpperCase()} ${chemin} : masquée par ${methode.toUpperCase()} ${avant.chemin}`);
+            routes.push({ methode: methode as Methode, chemin, communs: pour(point), propres: couche.route.stack.filter((c) => c.method === methode).map((c) => c.handle) });
+          }
+        } else if (Array.isArray(couche.handle.stack)) parcourir(couche.handle.stack, joindre(prefixe, point), pour(point));
+        else poses.push({ sur: point, middleware: couche.handle });
+      }
+    }
+  }
+  parcourir((racine as { stack: Couche[] }).stack, '', []);
+  return { routes, masquees };
 }
 
 export async function genererContrat(): Promise<Json> {
@@ -71,14 +111,13 @@ export async function genererContrat(): Promise<Json> {
     const chemin = cheminOpenApi(brut);
     const chaine = [...communs, ...propres];
     const cle = `${methode.toUpperCase()} ${chemin}`;
-    if (vus.has(cle)) return; // Express répond avec la première route déclarée
     vus.add(cle);
     const schemas = chaine.reduce<Schemas>((s, h) => ({ ...s, ...schemasDe(h) }), {});
     const extra = COMPLEMENTS[cle];
     const code = propres.filter((h) => !schemasDe(h) && !champsFichier.has(h)).map((h) => Function.prototype.toString.call(h)).join('\n');
     for (const nom of extra?.cite ?? []) if (!new RegExp(`\\b${nom}\\b`).test(code)) erreurs.push(`${cle} : la route ne cite plus ${nom} (complements.ts)`);
-    if (!extra && !schemas.body && /\breq\.body\b/.test(code)) erreurs.push(`${cle} : req.body lu sans schéma ni complément`);
-    if (!extra && !schemas.query && /\breq\.query\b/.test(code)) erreurs.push(`${cle} : req.query lu sans schéma ni complément`);
+    if (!extra && !schemas.body && /\breq\.body\b|\{[^{}]*\bbody\b[^{}]*\}\s*=\s*req\b/.test(code)) erreurs.push(`${cle} : req.body lu sans schéma ni complément`);
+    if (!extra && !schemas.query && /\breq\.query\b|\{[^{}]*\bquery\b[^{}]*\}\s*=\s*req\b/.test(code)) erreurs.push(`${cle} : req.query lu sans schéma ni complément`);
 
     const droits = [...new Set(chaine.map((h) => droitDe(h)).filter((d) => d !== undefined))];
     const compte = chaine.includes(auth.requireAuth as Fonction);
@@ -95,7 +134,7 @@ export async function genererContrat(): Promise<Json> {
 
     const noms = [...chemin.matchAll(/\{(\w+)\}/g)].map((m) => m[1]!);
     const deChemin = parametres('path', schemas.params, noms).map((p) => (brut.includes(`*${p.name as string}`) ? { ...p, 'x-wisal-plusieurs-segments': true } : p));
-    const params = [...deChemin, ...parametres('query', schemas.query ?? extra?.requete)];
+    const params = [...deChemin, ...parametres('query', schemas.query ?? extra?.requete), ...parametres('header', extra?.entetes)];
     if (params.length) op.parameters = params;
 
     let corps = schemas.body ? schemaJson(schemas.body) : extra?.corps ? schemaJson(extra.corps) : undefined;
@@ -115,31 +154,9 @@ export async function genererContrat(): Promise<Json> {
     ((chemins[chemin] ??= {}) as Json)[methode] = op;
   }
 
-  /** Parcours dans l'ordre d'Express : un middleware monté avant une route s'applique à elle. */
-  function parcourir(pile: Couche[], prefixe: string, herites: Fonction[]) {
-    const communs = [...herites];
-    for (const couche of pile) {
-      const points = [couche.route?.path ?? couche.rawPath ?? '/'].flat();
-      if (points.some((p) => typeof p !== 'string')) throw new Error(`Chemin non textuel sous ${prefixe}`);
-      if (couche.route) {
-        for (const p of points) {
-          for (const methode of new Set(couche.route.stack.map((c) => c.method))) {
-            if (!methode || !METHODES.has(methode)) throw new Error(`Méthode non prise en charge : ${methode} ${prefixe}${p}`);
-            ajouter(methode as Methode, `${prefixe}/${p}`, communs, couche.route.stack.filter((c) => c.method === methode).map((c) => c.handle));
-          }
-        }
-      } else if (Array.isArray(couche.handle.stack)) for (const p of points) parcourir(couche.handle.stack, `${prefixe}/${p}`, [...communs, ...locaux(pile, couche, p)]);
-      else if (points.includes('/')) communs.push(couche.handle);
-    }
-  }
-  /** Middlewares montés sur le même chemin, juste avant un sous-routeur : `use('/x', garde, routeur)`. */
-  function locaux(pile: Couche[], cible: Couche, point: string): Fonction[] {
-    if (point === '/') return [];
-    return pile.slice(0, pile.indexOf(cible)).filter((c) => !c.route && !Array.isArray(c.handle.stack) && [c.rawPath].flat().includes(point)).map((c) => c.handle);
-  }
-
-  const app = createApp() as unknown as { router: { stack: Couche[] } };
-  parcourir(app.router.stack, '', []);
+  const { routes, masquees } = releverRoutes((createApp() as unknown as { router: unknown }).router);
+  erreurs.push(...masquees);
+  for (const r of routes) ajouter(r.methode, r.chemin, r.communs, r.propres);
   for (const [nom, table] of [['complements.ts', COMPLEMENTS], ['reponses.ts', REPONSES]] as const) for (const cle of Object.keys(table)) if (!vus.has(cle)) erreurs.push(`${cle} : route inconnue (${nom})`);
   if (erreurs.length) throw new Error(`Contrat d'API incomplet :\n- ${erreurs.join('\n- ')}`);
 

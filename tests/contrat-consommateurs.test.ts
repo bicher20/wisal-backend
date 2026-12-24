@@ -73,5 +73,8 @@ describe('appels d’API relevés dans le site et l’admin', () => {
 
   it('un chemin illisible est compté, jamais donné pour vérifié', () => {
     expect(controler('const f = (o: { path: string }) => api(o.path)').nonLus).toHaveLength(1);
+    // V9 : fetch compris ; une adresse entièrement lue, hors de l'API, n'est pas comptée
+    expect(controler('const f = (u: string) => fetch(u)').nonLus).toHaveLength(1);
+    expect(controler(`const f = () => fetch('https://tiles.example.ma/style.json')`).nonLus).toEqual([]);
   });
 });

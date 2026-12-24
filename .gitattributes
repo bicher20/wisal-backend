@@ -1,0 +1,3 @@
+# Fichiers générés, comparés octet par octet : mêmes fins de ligne sur tous les postes
+api.contrat.json text eol=lf
+env.schema.json text eol=lf
