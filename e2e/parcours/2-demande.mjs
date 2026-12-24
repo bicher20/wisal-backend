@@ -8,17 +8,18 @@ export const nom = 'Demande : annonce, contact avec et sans accord, transmission
 const FORMULAIRE = 'form:has(input[name="website"])';
 const TRANSMISE = 'Transmise au partenaire';
 
-/** Accord : la case du partenaire nommé (A06-1), sinon la case unique d'avant. Rend « nommé », « global » ou « ancien site ». */
-async function donnerAccord(page, nomme) {
+/** Accord : la case du partenaire nommé (A06-1), sinon la case unique d'avant. Rend « nommé », « général » ou « ancien site ». */
+async function donnerAccord(page, nomme, siteAJour) {
   const libelles = await cases(page, FORMULAIRE);
   const i = nomme ? libelles.findIndex((l) => l.includes(nomme.name)) : -1;
   if (i >= 0) {
     await cocher(page, FORMULAIRE, i);
     return 'nommé';
   }
-  if (libelles.length !== 1) throw new Error(`Case d’accord introuvable${nomme ? ` pour « ${nomme.name} »` : ''}. Cases : ${libelles.join(' | ') || 'aucune'}`);
+  // Le site propose les partenaires : l'absence de celui-ci est une panne, même s'il reste une autre case
+  if ((nomme && siteAJour) || libelles.length !== 1) throw new Error(`Case d’accord introuvable${nomme ? ` pour « ${nomme.name} »` : ''}. Cases : ${libelles.join(' | ') || 'aucune'}`);
   await cocher(page, FORMULAIRE, 0);
-  return nomme ? 'ancien site' : 'global';
+  return nomme ? 'ancien site' : 'général';
 }
 
 /** Un visiteur neuf remplit le formulaire de l'annonce ; `accord` : coche-t-il la case ? */
@@ -60,10 +61,10 @@ function verifierRefus(r) {
   if (r.corps.code !== 'NO_PARTNER_CONSENT') throw new Error(`Transmission refusée pour une autre raison que l’accord : ${r.statut} ${r.corps.code}`);
 }
 
-export async function parcours({ navigateur, equipe, etape, avertir }) {
-  const nomme = await partenaire(equipe, 'immo');
+export async function parcours({ navigateur, equipe, accords, etape, tolerer }) {
+  const nomme = accords.partenaires.api ? await partenaire(equipe, 'immo') : null;
   const annonce = await annonceImmo(equipe);
-  etape(`annonce publiée par l'API${nomme ? ', partenaire nommé créé' : ''}`);
+  etape('annonce publiée par l’API', nomme ? 'partenaire nommé créé' : '');
 
   const sans = await demander(navigateur, annonce, null);
   const refus = await transmettre(navigateur, equipe, sans, 'Essai de transmission sans accord.');
@@ -71,14 +72,14 @@ export async function parcours({ navigateur, equipe, etape, avertir }) {
   await attendreTexte(refus.page, refus.corps.message);
   etape('sans accord : demande reçue, transmission refusée et expliquée à l’équipe');
 
-  const avec = await demander(navigateur, annonce, (page) => donnerAccord(page, nomme));
-  etape(`demande envoyée avec accord (${avec.accord})`);
+  const avec = await demander(navigateur, annonce, (page) => donnerAccord(page, nomme, accords.partenaires.site));
+  etape('demande envoyée avec accord', avec.accord);
   const note = 'Dossier fictif transmis pendant le parcours.';
   const r = await transmettre(navigateur, equipe, avec, note);
   if (avec.accord === 'ancien site') {
     // L'API veut un accord par partenaire et le site ne le propose pas encore : rien ne doit être transmis
     verifierRefus(r);
-    avertir('le site ne propose pas encore les partenaires nommés ; l’API refuse bien la transmission. Transmission à vérifier après la mise à jour du site.');
+    tolerer('avec accord : demande transmise au partenaire', 'L’API refuse bien la transmission.');
     return;
   }
   if (r.statut !== 201 || !r.transmise) throw new Error(`Transmission refusée (${r.statut} ${r.corps.code ?? ''}) malgré l'accord du visiteur`);

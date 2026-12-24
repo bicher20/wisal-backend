@@ -1,7 +1,8 @@
-// Parcours 5, Fournitures : panier, commande payée à la livraison, confirmation par l'équipe, annulation par le client.
+// Parcours 5, Fournitures : panier, commande payée à la livraison, confirmation par l'équipe, annulation par le client,
+// stock relu dans l'admin.
 import { ADMIN, SITE } from '../e2e-env.mjs';
 import { compte, produit } from './donnees.mjs';
-import { aller, appuyer, attendreChemin, attendrePage, attendreTexte, cases, choisir, cocher, erreurAttendue, saisir } from './navigateur.mjs';
+import { aller, appuyer, attendreChemin, attendrePage, attendreTexte, cases, choisir, cocher, erreurAttendue, saisir, trouver } from './navigateur.mjs';
 
 export const nom = 'Fournitures : commande à la livraison, confirmation, annulation';
 const FORMULAIRE = 'form:has(input[name="address"])';
@@ -49,7 +50,13 @@ export async function parcours({ navigateur, equipe, etape, avertir }) {
   await appuyer(admin, code);
   await appuyer(admin, 'Confirmer la commande');
   await attendreTexte(admin, 'Commande confirmée');
-  etape('commande confirmée dans l’admin');
+  /** Stock affiché dans la liste des produits de l'admin (50 au départ, donnees.mjs). */
+  const stockAffiche = async (n) => {
+    await aller(admin, `${ADMIN}/supply/produits`);
+    await trouver(admin, 'td', String(n), { dans: ['tr', p.name] });
+  };
+  await stockAffiche(49);
+  etape('commande confirmée dans l’admin, 49 en stock à l’écran');
 
   await aller(page, `${SITE}/espace/commandes`);
   await appuyer(page, code, { debut: true });
@@ -59,5 +66,7 @@ export async function parcours({ navigateur, equipe, etape, avertir }) {
   await attendreTexte(page, 'Commande annulée');
   const { status, stockReleased } = await commande();
   if (status !== 'cancelled' || !stockReleased) throw new Error(`Après annulation : état ${status}, stock rendu : ${stockReleased}`);
-  etape('commande annulée par le client, stock rendu');
+  etape('commande annulée par le client');
+  await stockAffiche(50);
+  etape('stock rendu, 50 à l’écran');
 }

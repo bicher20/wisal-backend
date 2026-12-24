@@ -35,6 +35,8 @@ export async function parcours({ navigateur, equipe, etape }) {
     await appuyer(page, 'Publier');
     await appuyer(page, 'Publier', { dans: ['[role="tooltip"], .ant-popover, .ant-popconfirm', 'Publier ces modifications sur le site ?'] });
   };
+  // Rien de cet article n'était en cache avant ce moment
+  const publie = Date.now();
   await publier();
   await attendreTexte(page, 'Publié : le site est à jour');
   await attendrePage(`${SITE}/media`, titre);
@@ -47,8 +49,9 @@ export async function parcours({ navigateur, equipe, etape }) {
   const corrige = `Choisir son premier local ${cle}`;
   await remplir(page, 'Titre', corrige);
   await publier();
-  await attendrePage(`${SITE}/media/${slug}`, corrige);
+  // Vu moins d'une minute après la première publication : le renouvellement normal du cache n'a pas pu le faire
+  await attendrePage(`${SITE}/media/${slug}`, corrige, { depuis: publie });
   await aller(lecteur, `${SITE}/media/${slug}`);
   await attendreTexte(lecteur, corrige);
-  etape('titre corrigé, visible tout de suite sur le site');
+  etape('titre corrigé, visible sans le renouvellement normal du cache');
 }

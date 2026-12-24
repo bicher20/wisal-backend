@@ -1,24 +1,41 @@
-// Gestes communs des parcours dans Chrome. Un vrai clic sur un élément visible, activé et immobile (« locator » de Puppeteer),
+// Gestes communs des parcours dans Chrome. Un vrai clic sur un élément visible, activé, immobile et non recouvert (`toucher`, gestes.mjs),
 // puis l'attente d'un état : jamais un délai fixe. L'attente s'arrête dès que la page signale un champ en erreur ou que l'API refuse
 // une écriture, en citant le message. Avant chaque clic, les saisies faites sont relues : un site qui en efface une est pris sur le fait.
 import puppeteer from 'puppeteer-core';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { CHROME, hydrated } from '../e2e-env.mjs';
-import { attendre, masquer } from './pile.mjs';
+import { attendrePage, passager, relireSaisies, toucher } from './gestes.mjs';
+import { argumentsReseau, masquer } from './pile.mjs';
+
+export { attendrePage };
 
 const DELAI = 30_000;
 const LARGEUR_TELEPHONE = 390;
 /** Par page : saisies à retrouver intactes, dernière écriture refusée par l'API, refus attendu par le parcours. */
 const suivis = new WeakMap();
 
-export async function ouvrirNavigateur({ captures, noter }) {
-  const chrome = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--lang=fr-FR'] });
+/**
+ * `services` : seules adresses que Chrome peut joindre. `interdite` : page locale qui répond, mais hors de cette liste. Chrome doit échouer
+ * à l'ouvrir, sinon la barrière ne marche pas et rien n'est joué. Aucune adresse extérieure n'est essayée.
+ */
+export async function ouvrirNavigateur({ captures, noter, services, interdite }) {
+  const chrome = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--lang=fr-FR', ...argumentsReseau(services)] });
+  try {
+    if (!(await fetch(interdite)).ok) throw new Error(`${interdite} ne répond pas : barrière de Chrome impossible à vérifier`);
+    const essai = await chrome.newPage();
+    const ouverte = await essai.goto(interdite, { timeout: 15_000 }).then(() => true, () => false);
+    if (ouverte) throw new Error(`Chrome a pu ouvrir ${interdite}, hors des services du parcours`);
+    await essai.close();
+  } catch (e) {
+    await chrome.close().catch(() => undefined);
+    throw e;
+  }
   const ouverts = [];
   return {
     /** Page dans un contexte neuf : cookies à part. Le port ne sépare pas les cookies, site et admin partagent « localhost ». */
-    async page({ cookies = [], telephone = false } = {}) {
-      const contexte = await chrome.createBrowserContext();
+    async page({ cookies = [], telephone = false, telechargements } = {}) {
+      const contexte = await chrome.createBrowserContext(telechargements ? { downloadBehavior: { policy: 'allow', downloadPath: telechargements } } : {});
       if (cookies.length) await contexte.setCookie(...cookies);
       const page = await contexte.newPage();
       page.setDefaultTimeout(DELAI);
@@ -96,7 +113,7 @@ async function jusqua(page, quoi, essai, delai = DELAI) {
   for (;;) {
     // Navigation en cours : la page n'existe plus un court instant, l'essai suivant la retrouve
     const vu = await essai().catch((e) => {
-      if (/context was destroyed|detached|Cannot find context|Target closed/i.test(e.message)) return null;
+      if (passager(e)) return null;
       throw e;
     });
     if (vu) return vu;
@@ -112,99 +129,91 @@ async function jusqua(page, quoi, essai, delai = DELAI) {
 }
 
 /** Relit les saisies encore à l'écran : une valeur changée sans geste de la personne est un défaut du site. */
-export async function verifierSaisies(page) {
-  for (const { champ, valeur, nom } of suivis.get(page).saisies) {
-    const lue = await champ.evaluate((e) => (e.isConnected && e.checkVisibility() ? e.value : null)).catch(() => null);
-    if (lue !== null && lue !== valeur) throw new Error(`Saisie perdue : « ${nom} » contenait ${valeur.length} caractères, le site en garde ${lue.length} (${page.url()})`);
-  }
-}
+export const verifierSaisies = (page) => relireSaisies(page, suivis.get(page).saisies);
 
-/**
- * Vrai clic sur un élément immobile. La page passe d'abord devant les autres : en arrière-plan, Chrome fige ses animations, et une
- * bulle ou une fenêtre qui s'ouvre n'est jamais immobile.
- */
-async function toucher(page, element, nom) {
-  await page.bringToFront();
-  await element.asLocator().setTimeout(DELAI).click().catch((e) => {
-    throw new Error(`« ${nom} » ne se laisse pas cliquer sur ${page.url()} : ${e.message}`);
-  });
-}
-/** Clic d'une personne, après relecture de ses saisies. */
-async function clic(page, element, nom) {
+/** Clic d'une personne, après relecture de ses saisies. `chercher` : retrouve l'élément à chaque essai. */
+async function clic(page, chercher, nom) {
+  await jusqua(page, `« ${nom} »`, chercher);
   await verifierSaisies(page);
   // Nouveau geste : un refus déjà vu ne compte plus
   suivis.get(page).refus = null;
-  await toucher(page, element, nom);
+  await toucher(page, chercher, nom, { delai: DELAI });
 }
 
-/** Premier élément visible et activé du sélecteur, attendu s'il le faut. */
-export const element = (page, selecteur) =>
-  jusqua(page, `Élément « ${selecteur} »`, async () => {
-    for (const e of await page.$$(selecteur)) if (await e.evaluate((x) => x.checkVisibility({ visibilityProperty: true }) && !x.disabled && x.getAttribute('aria-disabled') !== 'true')) return e;
-    return null;
-  });
-export const cliquer = async (page, selecteur) => clic(page, await element(page, selecteur), selecteur);
+/** Premier élément visible et activé du sélecteur, maintenant ; `null` sinon. */
+const premier = (page, selecteur) => async () => {
+  for (const e of await page.$$(selecteur)) if (await e.evaluate((x) => x.checkVisibility({ visibilityProperty: true }) && !x.disabled && x.getAttribute('aria-disabled') !== 'true')) return e;
+  return null;
+};
+/** Le même, attendu s'il le faut. */
+export const element = (page, selecteur) => jusqua(page, `Élément « ${selecteur} »`, premier(page, selecteur));
+export const cliquer = (page, selecteur) => clic(page, premier(page, selecteur), selecteur);
 
 /**
  * Remplace tout le contenu d'un champ par de vraies frappes. Pas `fill()` de Puppeteer : il écrit `value` sans passer par le clavier,
  * React ne le voit pas, et la valeur disparaît au rendu suivant (ou s'ajoute à celle qui était préremplie).
  */
-async function taper(page, champ, valeur, nom) {
-  await toucher(page, champ, nom);
+async function taper(page, chercher, valeur, nom) {
+  await jusqua(page, `Champ « ${nom} »`, chercher);
+  const champ = await toucher(page, chercher, nom, { delai: DELAI });
   await champ.evaluate((e) => e.select());
   if (valeur) await page.keyboard.type(valeur);
   else await page.keyboard.press('Delete');
-  const lue = await champ.evaluate((e) => e.value);
+  const lue = await champ.evaluate((e) => (e.isConnected ? e.value : null));
+  if (lue === null) throw new Error(`Saisie perdue : le site a remplacé le champ « ${nom} » pendant la frappe (${page.url()})`);
   if (lue !== valeur) throw new Error(`Champ « ${nom} » : ${valeur.length} caractères tapés, ${lue.length} affichés`);
   const { saisies } = suivis.get(page);
   const deja = await Promise.all(saisies.map((x) => x.champ.evaluate((a, b) => a === b, champ).catch(() => true)));
-  suivis.get(page).saisies = [...saisies.filter((_, k) => !deja[k]), { champ, valeur, nom }];
+  suivis.get(page).saisies = [...saisies.filter((_, k) => !deja[k]), { champ, chercher, chemin: new URL(page.url()).pathname, valeur, nom }];
 }
-export const saisir = async (page, selecteur, valeur) => taper(page, await element(page, selecteur), valeur, selecteur);
+export const saisir = (page, selecteur, valeur) => taper(page, premier(page, selecteur), valeur, selecteur);
+/** Choisit un fichier : le champ, souvent caché derrière un bouton, est attendu puis rempli. */
+export async function joindre(page, selecteur, chemin) {
+  await (await jusqua(page, `Champ de fichier « ${selecteur} »`, () => page.$(selecteur))).uploadFile(chemin);
+}
 
 /**
  * Élément visible et utilisable de `selecteur` dont le texte vaut `texte` (ou commence par lui : `debut`), attendu s'il le faut.
  * `dans` : [sélecteur, texte contenu] du bloc qui l'entoure (ligne d'un tableau, carte d'une liste).
  */
-export async function trouver(page, selecteur, texte, { debut = false, dans } = {}) {
-  return jusqua(page, `« ${texte} » (${selecteur}${dans ? `, dans « ${dans[1]} »` : ''})`, async () =>
-    (
-      await page.evaluateHandle(
-        (sel, t, d, bloc) => {
-          const net = (e) => (e.innerText ?? '').replace(/\s+/g, ' ').trim();
-          const racines = bloc ? [...document.querySelectorAll(bloc[0])].filter((b) => net(b).includes(bloc[1])) : [document];
-          return racines
-            .flatMap((r) => [...r.querySelectorAll(sel)])
-            .find((e) => e.checkVisibility({ visibilityProperty: true }) && !e.disabled && e.getAttribute('aria-disabled') !== 'true' && (d ? net(e).startsWith(t) : net(e) === t));
-        },
-        selecteur,
-        texte,
-        debut,
-        dans ?? null,
-      )
-    ).asElement(),
-  );
-}
+export const trouver = (page, selecteur, texte, options = {}) =>
+  jusqua(page, `« ${texte} » (${selecteur}${options.dans ? `, dans « ${options.dans[1]} »` : ''})`, parTexte(page, selecteur, texte, options));
+/** Le même, maintenant ; `null` s'il n'y est pas. */
+const parTexte = (page, selecteur, texte, { debut = false, dans } = {}) => async () =>
+  (
+    await page.evaluateHandle(
+      (sel, t, d, bloc) => {
+        const net = (e) => (e.innerText ?? '').replace(/\s+/g, ' ').trim();
+        const racines = bloc ? [...document.querySelectorAll(bloc[0])].filter((b) => net(b).includes(bloc[1])) : [document];
+        return racines
+          .flatMap((r) => [...r.querySelectorAll(sel)])
+          .find((e) => e.checkVisibility({ visibilityProperty: true }) && !e.disabled && e.getAttribute('aria-disabled') !== 'true' && (d ? net(e).startsWith(t) : net(e) === t));
+      },
+      selecteur,
+      texte,
+      debut,
+      dans ?? null,
+    )
+  ).asElement();
 /** Clic sur un bouton, un lien ou une option d'après son texte. */
-export async function appuyer(page, texte, { sur = 'button, a, [role="radio"]', ...options } = {}) {
-  await clic(page, await trouver(page, sur, texte, options), texte);
-}
+export const appuyer = (page, texte, { sur = 'button, a, [role="radio"]', ...options } = {}) => clic(page, parTexte(page, sur, texte, options), texte);
 /** Champ de texte d'après le début de son libellé visible (`dans` : voir `trouver`). */
-export async function remplir(page, libelle, valeur, { dans } = {}) {
-  const label = await trouver(page, 'label', libelle, { debut: true, dans });
-  const champ = (await label.evaluateHandle((l) => l.control ?? l.parentElement.querySelector('input, textarea'))).asElement();
-  if (!champ) throw new Error(`Aucun champ sous le libellé « ${libelle} »`);
-  await taper(page, champ, valeur, libelle);
-}
+export const remplir = (page, libelle, valeur, { dans } = {}) =>
+  taper(
+    page,
+    async () => {
+      const label = await parTexte(page, 'label', libelle, { debut: true, dans })();
+      return label && (await label.evaluateHandle((l) => l.control ?? l.parentElement?.querySelector('input, textarea') ?? null)).asElement();
+    },
+    valeur,
+    libelle,
+  );
 /** Liste déroulante du site : ouvre la liste au libellé donné, choisit l'option qui commence par `option`. */
 export async function choisir(page, libelle, option) {
-  const liste = await trouver(page, '[data-slot="select"]', libelle, { debut: true });
-  await clic(page, await liste.$('button'), libelle);
+  await clic(page, async () => (await parTexte(page, '[data-slot="select"]', libelle, { debut: true })())?.$('button') ?? null, libelle);
   await appuyer(page, option, { sur: '[role="option"]', debut: true });
   await attendreEtat(page, 'liste refermée', () => !document.querySelector('[role="listbox"]'));
 }
-/** Attend que le HTML d'une page du site contienne un motif : son cache est vidé par le worker, juste après une écriture. */
-export const attendrePage = (url, motif) => attendre(`${motif} sur ${url}`, () => fetch(url, { signal: AbortSignal.timeout(20_000) }).then(async (r) => r.ok && (motif instanceof RegExp ? motif.test(await r.text()) : (await r.text()).includes(motif))));
 /** Sur téléphone, rien ne doit dépasser de l'écran : sinon la page glisse de côté et des boutons sortent. */
 export async function verifierLargeur(page) {
   const largeur = await page.evaluate(() => document.documentElement.scrollWidth);
@@ -232,10 +241,14 @@ const CASES = 'label:has(input[type="checkbox"])';
 export const cases = (page, formulaire) => page.$$eval(`${formulaire} ${CASES}`, (ls) => ls.map((l) => l.innerText.trim()));
 /** Coche la case numéro `i` ; elle devait être décochée. */
 export async function cocher(page, formulaire, i) {
-  const libelle = (await page.$$(`${formulaire} ${CASES}`))[i];
-  const cochee = () => libelle.$eval('input', (x) => x.checked);
-  if (await cochee()) throw new Error('Case déjà cochée : l’accord doit être un geste de la personne');
+  const libelle = async () => (await page.$$(`${formulaire} ${CASES}`))[i] ?? null;
+  const trouve = await jusqua(page, `Case ${i + 1} de « ${formulaire} »`, libelle);
+  if (await trouve.$eval('input', (x) => x.checked)) throw new Error('Case déjà cochée : l’accord doit être un geste de la personne');
+  const nom = await trouve.evaluate((l) => l.innerText.trim());
   // La case elle-même : au milieu du libellé, il peut y avoir un lien (conditions générales)
-  await toucher(page, (await libelle.$('[data-slot="checkbox-control"]')) ?? libelle, await libelle.evaluate((l) => l.innerText.trim()));
-  await attendreEtat(page, 'case cochée', (l) => l.querySelector('input').checked, libelle);
+  await toucher(page, async () => {
+    const l = await libelle();
+    return l && ((await l.$('[data-slot="checkbox-control"]')) ?? l);
+  }, nom, { delai: DELAI });
+  await attendreEtat(page, `case « ${nom} » cochée`, (sel, k) => document.querySelectorAll(sel)[k]?.querySelector('input').checked, `${formulaire} ${CASES}`, i);
 }

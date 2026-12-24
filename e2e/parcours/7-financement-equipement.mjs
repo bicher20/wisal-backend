@@ -2,7 +2,7 @@
 // compte et retrouvé dans le CRM.
 import { ADMIN, SITE } from '../e2e-env.mjs';
 import { adresse, compte, fichier, materiel, unique } from './donnees.mjs';
-import { aller, appuyer, attendreChemin, attendrePage, attendreTexte, choisir, saisir, trouver } from './navigateur.mjs';
+import { aller, appuyer, attendreChemin, attendrePage, attendreTexte, choisir, joindre, saisir, trouver } from './navigateur.mjs';
 
 export const nom = 'Financement et Équipement : dossier avec pièce, devis de matériel';
 
@@ -17,7 +17,7 @@ export async function parcours({ navigateur, equipe, etape }) {
   await choisir(page, 'Votre situation', situations.installing);
   await appuyer(page, 'Continuer vers les pièces');
   await attendreTexte(page, 'Ajoutez vos pièces justificatives');
-  await (await page.$('input[type="file"]')).uploadFile(await fichier('previsionnel-fictif.pdf'));
+  await joindre(page, 'input[type="file"]', await fichier('previsionnel-fictif.pdf'));
   await trouver(page, 'li span', 'Envoyé', { dans: ['li', 'previsionnel-fictif.pdf'] });
   await appuyer(page, 'Envoyer mon dossier');
   await attendreTexte(page, 'Dossier transmis');

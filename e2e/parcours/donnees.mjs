@@ -7,13 +7,13 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { apiClient, BACKEND_DIR, logMark, otpFor, STATE } from '../e2e-env.mjs';
 import { totp } from '../totp.mjs';
-import { attendre } from './pile.mjs';
+import { attendre, garderSecret } from './pile.mjs';
 
 let n = 0;
 /** Suffixe propre à chaque appel (lettres et chiffres), pour des comptes et des titres toujours nouveaux. */
 export const unique = () => `${Date.now().toString(36)}x${(n += 1)}`;
 export const adresse = (nom) => `${nom}.${unique()}@parcours.wisal.test`;
-export const motDePasse = () => `Parcours-${randomBytes(9).toString('hex')}7`;
+export const motDePasse = () => garderSecret(`Parcours-${randomBytes(9).toString('hex')}7`);
 
 /** Compte client inscrit et confirmé par le code reçu ; rend sa session d'API. */
 export async function compte(nom, profil = {}) {
@@ -34,6 +34,7 @@ export async function creerEquipe(pile) {
   const etape = await api('/api/auth/login', { body: { email, password } });
   if (etape.step === 'email_otp') await api('/api/auth/login/verify', { body: { code: await otpFor(email, { after: repere }) } });
   const { secret } = await api('/api/auth/mfa/setup', { method: 'POST' });
+  garderSecret(secret);
   let fenetre = 0;
   /** Code de l'application d'authentification. Un code ne sert qu'une fois : attend la fenêtre de 30 secondes suivante s'il le faut. */
   const codeEquipe = async () => {
@@ -165,16 +166,8 @@ export async function professionnel(equipe, rubrique = 'design') {
   return { slug, name, pro };
 }
 
-/**
- * Partenaire nommé (A06-1) : créé si l'API connaît les accords par partenaire, sinon `null` et l'accord reste global.
- * Le parcours 2 suit les deux formes sans être réécrit.
- */
+/** Partenaire nommé (A06-1), actif dans `rubrique`. À n'appeler que si l'API les connaît (accords.mjs) : une erreur est alors une panne. */
 export async function partenaire(equipe, rubrique) {
-  const connu = await equipe.api('/api/admin/partners').then(() => true, (e) => {
-    if (/ → 404 /.test(e.message)) return false;
-    throw e;
-  });
-  if (!connu) return null;
   const name = `Partenaire Exemple ${unique()}`;
   const { id } = await equipe.api('/api/admin/partners', { body: { name, rubrics: [rubrique] } });
   return { id, name };

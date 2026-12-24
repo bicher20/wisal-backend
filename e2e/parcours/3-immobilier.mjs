@@ -1,7 +1,7 @@
 // Parcours 3, Immobilier : un praticien publie une annonce en six étapes, l'équipe l'approuve, elle apparaît sur le site.
 import { ADMIN, SITE } from '../e2e-env.mjs';
 import { compte, fichier, unique } from './donnees.mjs';
-import { aller, appuyer, attendreChemin, attendrePage, attendreTexte, choisir, element, remplir } from './navigateur.mjs';
+import { aller, appuyer, attendreChemin, attendrePage, attendreTexte, choisir, element, joindre, remplir } from './navigateur.mjs';
 
 export const nom = 'Immobilier : publication, modération, mise en ligne';
 
@@ -24,7 +24,7 @@ export async function parcours({ navigateur, equipe, etape }) {
   await attendreTexte(page, 'Glissez vos photos ici');
   etape('brouillon enregistré');
 
-  await (await page.$('input[type="file"]')).uploadFile(await fichier('facade.jpg'));
+  await joindre(page, 'input[type="file"]', await fichier('facade.jpg'));
   // Photo enregistrée, pas son aperçu : pendant l'envoi, « Continuer » répond « Ajoutez au moins une photo », puis efface ce message
   await element(page, 'ul[aria-label="Photos de l’annonce"] img[alt="Photo 1"]');
   await appuyer(page, 'Continuer');

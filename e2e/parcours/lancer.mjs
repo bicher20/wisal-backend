@@ -2,16 +2,21 @@
 //   node parcours/lancer.mjs                 tous les parcours
 //   node parcours/lancer.mjs 1 2             seulement ceux-là
 //   node parcours/lancer.mjs --donnees       API, worker et données, deux fois de suite, sans site, admin ni Chrome
-// Code de sortie : 0 si tout passe. Captures (en échec) et journaux masqués dans E2E_SORTIE.
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync } from 'node:fs';
+// Code de sortie : 0 si les parcours attendus (attendus.mjs) ont tous fait toutes leurs étapes. Captures (en échec) et journaux masqués dans E2E_SORTIE.
+import { appendFileSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { fichiersAttendus, suivreEtapes, ATTENDUS } from './attendus.mjs';
+import { creerPile, masquer, verifierAdresses } from './pile.mjs';
 
 const ICI = path.dirname(fileURLToPath(import.meta.url));
 const options = process.argv.slice(2);
 const donneesSeules = options.includes('--donnees');
 const choisis = options.filter((o) => /^\d+$/.test(o));
+if (process.env.GITHUB_ACTIONS && options.length) throw new Error('En CI, tous les parcours sont joués : aucune option');
+// Avant toute écriture, et avant e2e-env.mjs, qui vide des compteurs de Redis dès son import
+verifierAdresses();
 const sortie = path.resolve(process.env.E2E_SORTIE ?? path.join(ICI, '..', 'captures', 'parcours'));
 const bruts = mkdtempSync(path.join(tmpdir(), 'wisal-parcours-'));
 mkdirSync(sortie, { recursive: true });
@@ -24,7 +29,6 @@ process.env.E2E_STATE = path.join(bruts, 'etat');
 process.env.E2E_SHOTS = sortie;
 process.env.REDIS_DB ??= new URL(process.env.REDIS_URL ?? 'redis://localhost').pathname.slice(1) || '0';
 const { ADMIN, API, SITE, viderLimites } = await import('../e2e-env.mjs');
-const { creerPile, masquer } = await import('./pile.mjs');
 
 const noter = (l) => appendFileSync(path.join(sortie, 'parcours.log'), `${new Date().toISOString()} ${masquer(l)}\n`);
 const dire = (l) => {
@@ -41,7 +45,7 @@ const dossier = (nom) => {
 };
 const pile = creerPile({ api, site: dossier('SITE_DIR'), admin: dossier('ADMIN_DIR'), urls: { api: API, site: SITE, admin: ADMIN }, bruts, journaux: sortie });
 const echecs = [];
-let navigateur;
+let navigateur, joues = 0, prevus = 0;
 try {
   await pile.demarrer();
   const { creerEquipe, ...donnees } = await import('./donnees.mjs');
@@ -60,31 +64,40 @@ try {
       dire(`✔ données créées, passage ${passage}`);
     }
   } else {
-    const fichiers = readdirSync(ICI)
-      .filter((f) => /^\d+-.*\.mjs$/.test(f) && (!choisis.length || choisis.includes(f.split('-')[0])))
-      .sort((a, b) => parseInt(a) - parseInt(b));
+    const fichiers = fichiersAttendus(ICI).filter((f) => !choisis.length || choisis.includes(f.split('-')[0]));
+    prevus = fichiers.length;
     if (!fichiers.length) throw new Error(`Aucun parcours pour : ${choisis.join(' ')}`);
     const { ouvrirNavigateur } = await import('./navigateur.mjs');
+    const { accordsNommes } = await import('./accords.mjs');
+    const accords = accordsNommes({ api, site: dossier('SITE_DIR') });
+    dire(`Accords nommés : ${Object.entries(accords).map(([quoi, a]) => `${quoi}, API ${a.api ? 'oui' : 'non'}, site ${a.site ? 'oui' : 'non'}`).join(' ; ')}`);
     const equipe = await creerEquipe(pile);
     dire('✔ équipe prête');
-    navigateur = await ouvrirNavigateur({ captures: sortie, noter });
+    navigateur = await ouvrirNavigateur({ captures: sortie, noter, services: [SITE, API, ADMIN], interdite: new URL('/healthz', process.env.OPENFGA_API_URL).href });
+    dire('✔ Chrome prêt, limité au site, à l’admin et à l’API de ce passage');
     for (const f of fichiers) {
       const { nom, parcours } = await import(`./${f}`);
       const debut = Date.now();
       dire(`— ${nom}`);
+      const avertir = (l) => {
+        dire(`  ! ${l}`);
+        annoter('warning', `${nom} : ${l}`);
+      };
+      const { etape, tolerer, terminer } = suivreEtapes(ATTENDUS[f], { accords, dire, avertir });
       try {
         // Chaque parcours est un visiteur différent, mais tous viennent de la même adresse
         await viderLimites();
         await parcours({
           navigateur,
           equipe,
-          etape: (l) => dire(`  ✔ ${l}`),
-          avertir: (l) => {
-            dire(`  ! ${l}`);
-            annoter('warning', `${nom} : ${l}`);
-          },
+          accords,
+          etape,
+          tolerer,
+          avertir,
         });
-        dire(`  OK en ${Math.round((Date.now() - debut) / 1000)} s`);
+        const faites = terminer();
+        joues += 1;
+        dire(`  OK, ${faites} étapes en ${Math.round((Date.now() - debut) / 1000)} s`);
       } catch (e) {
         echecs.push(nom);
         dire(`  ÉCHEC : ${e.message}`);
@@ -105,5 +118,6 @@ try {
   await navigateur?.fermer().catch(() => undefined);
   await pile.arreter();
 }
-console.log(echecs.length ? `PARCOURS_ECHEC ${echecs.join(' ; ')}` : 'PARCOURS_OK');
+if (!donneesSeules && !echecs.length && (!prevus || joues !== prevus)) echecs.push(`${joues} parcours réussis sur ${prevus}`);
+console.log(echecs.length ? `PARCOURS_ECHEC ${echecs.join(' ; ')}` : donneesSeules ? 'PARCOURS_OK données' : `PARCOURS_OK ${joues}/${prevus}`);
 process.exit(echecs.length ? 1 : 0);

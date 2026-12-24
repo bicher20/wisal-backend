@@ -1286,6 +1286,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Image de l'API** (A12-10). `/app/VERSION` contient le commit construit ; la CI construit, contrôle, puis seulement publie, comme pour le site et l'admin.
 - **Parcours dans un navigateur** (A14-4, A14-5). Le job « parcours » lance l'API et le worker du commit avec le site et l'admin de `main`, sur une base vide
   remplie par l'API. Obligatoire seulement après trois passages verts de suite. → `e2e/README.md`
+- **Parcours : ce qui compte comme réussi** (A20, N1 à N7). Liste des parcours et des étapes figée dans `e2e/parcours/attendus.mjs`. Une seule
+  tolérance : l'accord nommé que le site ne propose pas encore, lu dans son code. Adresses locales seulement, et Chrome limité aux services du job.
 - **`HOST`** : adresse d'écoute facultative de l'API ; vide, toutes les interfaces comme avant.
 - **`seed:media`** : ses articles portent la marque « exemple », donc retirés par « Supprimer les exemples ».
 
