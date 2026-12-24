@@ -17646,6 +17646,10 @@
           "type": "string",
           "minLength": 3,
           "maxLength": 500
+         },
+         "updatedAt": {
+          "type": "string",
+          "format": "date-time"
          }
         },
         "required": [
@@ -22014,6 +22018,40 @@
       }
      }
     },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/admin/staff/{id}/invite": {
+   "post": {
+    "operationId": "post_api_admin_staff_id_invite",
+    "tags": [
+     "admin/staff"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "equipe",
+    "x-wisal-droits": [
+     "can_manage_users"
+    ],
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
     "responses": {
      "default": {
       "description": "Réponse sans schéma vérifié"

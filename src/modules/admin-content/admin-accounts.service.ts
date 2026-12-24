@@ -20,6 +20,7 @@ import { issueOtp } from '../auth/otp.service.js';
 import { hashPassword } from '../auth/password.js';
 import { revokeAllSessions } from '../auth/session.service.js';
 import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
+import { suivreAdresse } from '../emails/emails.adresse.js';
 import { renderMail } from '../emails/emails.templates.js';
 import { revalidateListings } from '../listings/listings.revalidate.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
@@ -243,11 +244,15 @@ export async function updateUser(db: Db, id: string, data: z.infer<typeof update
   if (before.deletionRequestedAt) throw AppError.conflict('ERASED', 'Ce compte a été anonymisé : il ne se modifie plus.');
   if (data.email && data.email.toLowerCase() !== before.email.toLowerCase() && (await emailTaken(db, data.email, id))) throw AppError.conflict('EMAIL_TAKEN', 'Un compte existe déjà avec cette adresse.');
   const emailChanged = !!data.email && data.email.toLowerCase() !== before.email.toLowerCase();
-  const [after] = await db
-    .update(users)
-    .set({ ...data, ...(emailChanged ? { googleSub: null } : {}) })
-    .where(eq(users.id, id))
-    .returning();
+  const after = await db.transaction(async (tx) => {
+    const [u] = await tx
+      .update(users)
+      .set({ ...data, ...(emailChanged ? { googleSub: null } : {}) })
+      .where(eq(users.id, id))
+      .returning();
+    if (emailChanged) await suivreAdresse(tx, id, before.email, u!.email);
+    return u!;
+  });
   const pick = (u: typeof before) => ({ email: u.email, firstName: u.firstName, lastName: u.lastName, phone: u.phone, accountType: u.accountType });
   await auditChange(db, { actorId, action: 'user.updated_by_staff', targetType: 'user', targetId: id, before: pick(before), after: pick(after!), ip });
   // Changement d'adresse : sessions fermées (la connexion se refait avec la nouvelle adresse), client prévenu dans son espace
