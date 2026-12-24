@@ -31,16 +31,19 @@ export function environnement({ bruts, api, site, admin }) {
   };
 }
 
-export function creerPile({ bruts, journaux, urls }) {
+/** `apiEnLigne: false` : API en développement, qui sert elle-même les photos (mesures du site, sans serveur de médias). `dossier` : autre version de l'API. */
+export function creerPile({ bruts, journaux, urls, apiEnLigne = true, dossier = API_DIR }) {
   mkdirSync(bruts, { recursive: true });
   const env = environnement({ bruts, ...urls });
-  const compilee = existsSync(path.join(API_DIR, 'dist/src/server.js'));
+  // Réglage du poste ou du workflow, transmis tel quel (sans effet si l'API ne le connaît pas encore)
+  if (process.env.EMAIL_RATE_PER_SECOND) env.EMAIL_RATE_PER_SECOND = process.env.EMAIL_RATE_PER_SECOND;
+  const compilee = existsSync(path.join(dossier, 'dist/src/server.js'));
   if (CONTENEUR && !compilee) throw new Error('API non construite : npm run build');
   const programmes = [];
   const journal = (nom) => path.join(bruts, `${nom}.log`);
   // Variables système utiles à Node, sans rien de ce que le poste connaît d'autre
   const systeme = Object.fromEntries(['PATH', 'Path', 'HOME', 'USERPROFILE', 'SystemRoot', 'TEMP', 'TMP', 'TMPDIR'].filter((n) => process.env[n]).map((n) => [n, process.env[n]]));
-  const script = (f, { args = [], input } = {}) => execFileSync(process.execPath, ['--import', 'tsx', f, ...args], { cwd: API_DIR, env: { ...systeme, ...env }, encoding: 'utf8', input });
+  const script = (f, { args = [], input } = {}) => execFileSync(process.execPath, ['--import', 'tsx', f, ...args], { cwd: dossier, env: { ...systeme, ...env }, encoding: 'utf8', input });
 
   function lancer(nom, plus = {}) {
     const fichier = nom === 'api' ? 'server' : 'worker';
@@ -51,9 +54,9 @@ export function creerPile({ bruts, journaux, urls }) {
       const liste = path.join(bruts, `${nom}.env`);
       writeFileSync(liste, Object.entries(vars).filter(([, v]) => v !== '').map(([k, v]) => `${k}=${v}`).join('\n'), { mode: 0o600 });
       p = spawn('docker', ['run', '--rm', '--name', `mesures-${nom}`, '--network', 'host', '--memory', `${LIMITES_MO[nom]}m`, '--user', `${process.getuid()}:${process.getgid()}`,
-        '--env-file', liste, '-v', `${API_DIR}:/app:ro`, '-v', `${bruts}:${bruts}`, '-w', '/app', IMAGE, 'node', `dist/src/${fichier}.js`]);
+        '--env-file', liste, '-v', `${dossier}:/app:ro`, '-v', `${bruts}:${bruts}`, '-w', '/app', IMAGE, 'node', `dist/src/${fichier}.js`]);
     } else {
-      p = spawn(process.execPath, compilee ? [`dist/src/${fichier}.js`] : ['--import', 'tsx', `src/${fichier}.ts`], { cwd: API_DIR, env: { ...systeme, ...vars }, windowsHide: true });
+      p = spawn(process.execPath, compilee ? [`dist/src/${fichier}.js`] : ['--import', 'tsx', `src/${fichier}.ts`], { cwd: dossier, env: { ...systeme, ...vars }, windowsHide: true });
     }
     const flux = createWriteStream(journal(nom), { flags: 'a' });
     p.stdout.pipe(flux, { end: false });
@@ -62,32 +65,49 @@ export function creerPile({ bruts, journaux, urls }) {
     return p;
   }
   function verifier() {
-    for (const { nom, p } of programmes) {
+    for (const { nom, p, tue } of programmes) {
+      if (tue) continue;
       if (p.exitCode === null && p.signalCode === null) continue;
       const fin = masquer(readFileSync(journal(nom), 'utf8')).trim().split('\n').slice(-12).join('\n');
       throw Object.assign(new Error(`${nom} s'est arrêté (code ${p.exitCode ?? p.signalCode})\n${fin}`), { fatal: true });
     }
   }
 
+  const pret = (quoi, fait) => attendre(quoi, () => { verifier(); return fait(); }, { delai: 180_000 });
+  async function demarrerWorker() {
+    lancer('worker');
+    await pret('worker prêt', () => readFileSync(journal('worker'), 'utf8').includes('Worker Wisal démarré'));
+  }
   return {
-    script, verifier, env,
+    script, verifier, env, demarrerWorker,
     journalWorker: journal('worker'),
-    async demarrer() {
-      await verifierPorts({ API: urls.api });
+    /** Modèle des droits publié : à faire avant de lancer un programme. */
+    async preparerDroits() {
       const ids = script('scripts/authz-bootstrap.ts');
       for (const nom of ['OPENFGA_STORE_ID', 'OPENFGA_MODEL_ID']) env[nom] = new RegExp(`${nom}=(\\S+)`).exec(ids)[1];
+    },
+    async demarrer() {
+      await verifierPorts({ API: urls.api });
+      await this.preparerDroits();
       // Clé factice, exigée en production ; l'API ne fait que mettre les e-mails en file, et l'adresse de Resend est fermée
-      lancer('api', { NODE_ENV: 'production', RESEND_API_KEY: 'cle-factice-des-mesures', RESEND_BASE_URL: 'http://127.0.0.1:9', CLAMAV_HOST: '127.0.0.1' });
-      lancer('worker');
-      const pret = (quoi, fait) => attendre(quoi, () => { verifier(); return fait(); }, { delai: 180_000 });
+      lancer('api', apiEnLigne ? { NODE_ENV: 'production', RESEND_API_KEY: 'cle-factice-des-mesures', RESEND_BASE_URL: 'http://127.0.0.1:9', CLAMAV_HOST: '127.0.0.1' } : {});
       await pret('API prête', () => fetch(`${urls.api}/health/live`, { redirect: 'error', signal: AbortSignal.timeout(20_000) }).then((r) => r.ok, () => false));
       await verifierIdentite(urls.api, env.API_INTERNAL_TOKEN);
-      await pret('worker prêt', () => readFileSync(journal('worker'), 'utf8').includes('Worker Wisal démarré'));
+      await demarrerWorker();
+    },
+    /** Arrêt brutal, comme une panne : aucune fermeture propre. Rend la main une fois le programme mort. */
+    async tuer(nom) {
+      const x = programmes.findLast((y) => y.nom === nom);
+      x.tue = true;
+      const mort = new Promise((ok) => x.p.once('exit', ok));
+      if (CONTENEUR) spawnSync('docker', ['kill', `mesures-${nom}`]);
+      else x.p.kill('SIGKILL');
+      await mort;
     },
     /** Mémoire résidente (Mo) d'un programme et son maximum depuis le départ, lus dans /proc ; null hors Linux. */
     memoire(nom) {
       if (process.platform !== 'linux') return null;
-      const pid = CONTENEUR ? spawnSync('docker', ['inspect', '-f', '{{.State.Pid}}', `mesures-${nom}`], { encoding: 'utf8' }).stdout.trim() : programmes.find((x) => x.nom === nom)?.p.pid;
+      const pid = CONTENEUR ? spawnSync('docker', ['inspect', '-f', '{{.State.Pid}}', `mesures-${nom}`], { encoding: 'utf8' }).stdout.trim() : programmes.findLast((x) => x.nom === nom)?.p.pid;
       try {
         const etat = readFileSync(`/proc/${pid}/status`, 'utf8');
         const mo = (cle) => Number(new RegExp(`${cle}:\\s+(\\d+)`).exec(etat)?.[1]) / 1024;
