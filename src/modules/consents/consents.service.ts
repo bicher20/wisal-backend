@@ -220,6 +220,26 @@ async function syncForwards(tx: DbOrTx, leadId: string, organizationIds: string[
 }
 
 /**
+ * Accords retirés sous lesquels quelque chose a été transmis : activité ou étape « Transmis au partenaire » (A22, K3), ou coordonnées d'un
+ * projet ouvertes à ce professionnel. Seulement depuis cet accord : pour un accord précédent, l'équipe a déjà été chargée de prévenir.
+ */
+async function sentUnder(tx: DbOrTx, leadId: string, gone: LeadConsent[]): Promise<LeadConsent[]> {
+  if (!gone.length) return [];
+  const events = await tx
+    .select({ partnerId: sql<string | null>`${leadEvents.meta}->>'partnerId'`, at: leadEvents.createdAt })
+    .from(leadEvents)
+    .where(and(eq(leadEvents.leadId, leadId), or(eq(leadEvents.type, 'transferred_to_partner'), and(eq(leadEvents.type, 'stage_changed'), sql`${leadEvents.meta}->>'stage' = 'transferred'`))));
+  const opened = await tx
+    .select({ partnerId: partners.id })
+    .from(projectForwards)
+    .innerJoin(projectRequests, eq(projectRequests.id, projectForwards.requestId))
+    .innerJoin(proProfiles, eq(proProfiles.id, projectForwards.profileId))
+    .innerJoin(partners, eq(partners.organizationId, proProfiles.organizationId))
+    .where(and(eq(projectRequests.leadId, leadId), eq(projectForwards.contactShared, true)));
+  return gone.filter((c) => opened.some((o) => o.partnerId === c.partnerId) || events.some((e) => e.partnerId === c.partnerId && e.at >= c.grantedAt));
+}
+
+/**
  * Retrait : plus aucune transmission, tout de suite. `partnerIds` absent : tous les accords, ancien accord général compris. Ce qui a
  * déjà été transmis n'est pas repris : l'équipe est chargée de prévenir le partenaire. Sans effet s'il n'y a rien à retirer.
  */
@@ -238,11 +258,10 @@ export async function withdrawConsents(tx: DbOrTx, lead: LeadRef & Pick<Lead, 'p
     await tx.insert(leadEvents).values({ leadId: lead.id, type: 'note', actorId: by.userId, meta: { kind: 'consent_withdrawn', origin: by.origin, ...e } });
     await audit(tx, { actorId: by.userId, action: 'lead.consent_withdrawn', targetType: 'lead', targetId: lead.id, meta: { origin: by.origin, ...e } });
   }
+  const sent = await sentUnder(tx, lead.id, gone);
   const orgs = gone.length ? await tx.select({ id: partners.organizationId }).from(partners).where(inArray(partners.id, gone.map((c) => c.partnerId))) : [];
   await syncForwards(tx, lead.id, orgs.flatMap((o) => o.id ?? []), false);
-  const told = await tx.select({ meta: leadEvents.meta }).from(leadEvents).where(and(eq(leadEvents.leadId, lead.id), eq(leadEvents.type, 'transferred_to_partner')));
-  const sentTo = new Set(told.map((e) => (e.meta as { partnerId?: string } | null)?.partnerId));
-  for (const c of gone.filter((x) => sentTo.has(x.partnerId)))
+  for (const c of sent)
     await recordTeamEvent(tx, 'new_lead', { ...(await teamText(tx, 'equipe.accord_retire', { reference: lead.reference, partenaire: c.partnerName })), link: `/crm/leads/${lead.id}`, payload: { kind: 'consent_withdrawn', leadId: lead.id, partnerId: c.partnerId } });
   if (lead.assigneeId) await notify(tx, { userId: lead.assigneeId, type: 'lead.consent_withdrawn', ...(await notifText(tx, 'lead_accord_retire', { reference: lead.reference })), link: `/crm/leads/${lead.id}` });
   return gone.length;

@@ -204,6 +204,8 @@ describe('professionnel choisi après la demande (Aménagement, Travaux)', () =>
 
     await del(dr, url).expect(204);
     expect(await vu(p, fp)).toEqual([null, null]);
+    // Accepté après la transmission : il a pu lire les coordonnées, l'équipe le prévient aussi (K3)
+    expect(await db.select().from(staffNotifications).where(sql`${staffNotifications.payload}->>'kind' = 'consent_withdrawn'`)).toHaveLength(1);
     // Un professionnel accepté ne devient pas un partenaire proposé dans les formulaires
     expect((await s.offre('design')).partners).toEqual([]);
     expect((await db.select().from(partners).where(eq(partners.name, 'Atelier Concept')))[0]!.rubrics).toEqual([]);
@@ -220,6 +222,26 @@ describe('professionnel choisi après la demande (Aménagement, Travaux)', () =>
     expect((await p.get(`/api/pros/me/requests/${f!.id}`)).body.contact.email).toBe('dr@example.ma');
     expect((await dr.post('/api/projects', brief({ message: 'Autre', professionalConsents: [{ profileId: p.id, consentVersion: version }] }))).status).toBe(400);
   });
+});
+
+it('retrait après une transmission, par l’étape ou par l’activité : l’équipe est chargée une fois de prévenir ce partenaire (A22, K3)', async () => {
+  const s = await scene();
+  const o = await s.offre();
+  const dr = await registeredAgent();
+  const { id } = (await dr.post('/api/leads', demande(o.coche(s.atlas, s.rif))).expect(201)).body;
+  const url = `/api/leads/mine/${id}/consents`;
+  const alertes = async () => (await db.select().from(staffNotifications).where(sql`${staffNotifications.payload}->>'kind' = 'consent_withdrawn'`)).map((n) => (n.payload as { partnerId: string }).partnerId);
+  await s.sales.post(`/api/admin/crm/leads/${id}/stage`, { stage: 'transferred', partnerId: s.atlas }).expect(200);
+  // Jamais transmis à ce partenaire : personne à prévenir
+  await del(dr, `${url}/${s.rif}`).expect(204);
+  expect(await alertes()).toEqual([]);
+  await s.transmettre(id, { partnerId: s.atlas }).expect(201);
+  await del(dr, `${url}/${s.atlas}`).expect(204);
+  expect(await alertes()).toEqual([s.atlas]);
+  // Accord redonné puis retiré sans nouvelle transmission : déjà prévenu
+  await dr.post(url, { partnerId: s.atlas, consentVersion: o.v(s.atlas) }).expect(204);
+  await del(dr, `${url}/${s.atlas}`).expect(204);
+  expect(await alertes()).toEqual([s.atlas]);
 });
 
 it('demander un accord à un client sans adresse utilisable : refus clair, aucune trace', async () => {
