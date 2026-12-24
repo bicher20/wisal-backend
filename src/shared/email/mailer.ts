@@ -199,6 +199,11 @@ export async function deliverMail(input: Mail, attempt = { attempt: 1, maxAttemp
   if (isCodeTag(mail.tag) && creeLe && Date.now() - creeLe > CODE_VALIDITE_MIN * 60_000 - 30_000) {
     if (mail.deliveryId) await recordAttempt(mail.deliveryId, { ok: false, error: 'Code périmé avant l’envoi : non envoyé', final: true });
     logger.warn({ tag: mail.tag, deliveryId: mail.deliveryId }, 'Code périmé : non envoyé');
+    // Une invitation annonce aussi le compte : personne ne la redemandera, l'équipe doit le savoir
+    if (mail.tag === 'staff_invite' || mail.tag === 'account_invite') {
+      const { signalerInvitation } = await import('../../modules/emails/emails.invitations.js');
+      await signalerInvitation(db, mail.to).catch((err: unknown) => logger.error({ err, deliveryId: mail.deliveryId }, 'Invitation périmée non signalée'));
+    }
     return { status: 'failed' };
   }
 
