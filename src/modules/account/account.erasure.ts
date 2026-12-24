@@ -19,16 +19,18 @@ import { notifText, notify } from '../notifications/notifications.service.js';
 const LAB_CLOSED = ['delivered', 'cancelled'];
 
 /**
- * Pièces déposées par un compte dans SES dossiers. Restent : ce qu'il a déposé dans le dossier d'un autre (PDF d'un devis,
- * pièce d'un laboratoire, document d'une cession qui appartient à sa structure ou attend une décision) et les bons de laboratoire en cours.
+ * Compte à qui appartient le dossier d'une pièce, s'il doit partir avec lui. Dossier personnel (demande, projet, cession) : toutes ses
+ * pièces, y compris celles ajoutées par l'équipe (T12). CV : ses propres dépôts. Bon de laboratoire terminé : les pièces du praticien,
+ * celles du laboratoire restent à lui. Vide, donc gardé : cession d'une structure ou en attente, bon en cours, PDF d'un devis.
  */
-const ownPieces = sql`(
-  ${documents.contextType} in ('career_cv', 'career_application')
-  or (${documents.contextType} = 'lead' and exists (select 1 from leads l where l.id = ${documents.contextId} and l.requester_id = ${documents.uploadedById}))
-  or (${documents.contextType} = 'project_request' and exists (select 1 from project_requests p join leads l on l.id = p.lead_id where p.id = ${documents.contextId} and l.requester_id = ${documents.uploadedById}))
-  or (${documents.contextType} = 'data_room' and exists (select 1 from listings o where o.id = ${documents.contextId} and o.owner_id = ${documents.uploadedById} and o.held_at is null))
-  or (${documents.contextType} = 'lab_order' and exists (select 1 from lab_orders b where b.id = ${documents.contextId} and b.dentist_id = ${documents.uploadedById} and b.status::text in (${sql.join(LAB_CLOSED.map((s) => sql`${s}`), sql`, `)})))
-)`;
+const dossierOwner = sql<string | null>`(case ${documents.contextType}
+  when 'career_cv' then ${documents.uploadedById}
+  when 'career_application' then ${documents.uploadedById}
+  when 'lead' then (select l.requester_id from leads l where l.id = ${documents.contextId})
+  when 'project_request' then (select l.requester_id from project_requests p join leads l on l.id = p.lead_id where p.id = ${documents.contextId})
+  when 'data_room' then (select o.owner_id from listings o where o.id = ${documents.contextId} and o.held_at is null)
+  when 'lab_order' then (select b.dentist_id from lab_orders b where b.id = ${documents.contextId} and b.dentist_id = ${documents.uploadedById} and b.status::text in (${sql.join(LAB_CLOSED.map((s) => sql`${s}`), sql`, `)}))
+end)`;
 
 /** Candidatures (lettre, étapes) effacées ; le recruteur d'une candidature ouverte ou retenue l'apprend, sans nom. */
 async function eraseApplications(tx: DbOrTx, userId: string): Promise<number> {
@@ -61,7 +63,7 @@ export async function eraseAccountData(tx: DbOrTx, userId: string, actorId: stri
   await tx.update(leads).set({ ...blank, guestEmail: null }).where(and(eq(leads.requesterId, userId), or(isNotNull(leads.guestName), isNotNull(leads.guestEmail), isNotNull(leads.guestPhone))));
   // Une demande garde toujours un compte ou une adresse (contrainte) : adresse remplacée par celle du compte anonymisé
   if (email && account?.verifiedAt) await tx.update(leads).set({ ...blank, guestEmail: `supprime-${userId}@wisal.invalid` }).where(and(sql`${leads.requesterId} is null`, sql`lower(${leads.guestEmail}) = ${email.toLowerCase()}`));
-  const docs = await supprimerDocuments(tx, and(eq(documents.uploadedById, userId), ownPieces), actorId);
+  const docs = await supprimerDocuments(tx, eq(dossierOwner, userId), actorId);
   if (!docs.length) return null;
   const keys = [...new Set(docs.map((d) => d.storageKey))];
   const [row] = await tx.insert(auditLogs).values({ actorId, action: 'account.files_pending', targetType: 'user', targetId: userId, meta: { keys } }).returning({ id: auditLogs.id });
@@ -107,7 +109,7 @@ export async function resumeErasures(db: Db): Promise<{ files: number; accounts:
         or(
           sql`exists (select 1 from job_applications a where a.candidate_id = ${users.id})`,
           sql`exists (select 1 from leads l where l.requester_id = ${users.id} and num_nonnulls(l.guest_name, l.guest_email, l.guest_phone) > 0)`,
-          inArray(users.id, db.select({ id: documents.uploadedById }).from(documents).where(ownPieces)),
+          sql`exists (select 1 from ${documents} where ${dossierOwner} = "users"."id")`,
         ),
       ),
     );

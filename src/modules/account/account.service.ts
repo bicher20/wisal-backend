@@ -308,12 +308,12 @@ export async function exportData(db: Db, userId: string) {
     // Qui a débloqué mon profil candidat : mêmes données que dans son espace
     profileUnlocks: await myUnlocks(db, userId),
     // Liste des documents déposés (le contenu se télécharge depuis chaque dossier)
-    documents: await db.select({ id: documents.id, contextType: documents.contextType, contextId: documents.contextId, filename: documents.filename, mime: documents.mime, sizeBytes: documents.sizeBytes, createdAt: documents.createdAt }).from(documents).where(eq(documents.uploadedById, userId)).orderBy(desc(documents.createdAt)),
+    documents: await db.select({ id: documents.id, contextType: documents.contextType, contextId: documents.contextId, filename: documents.filename, mime: documents.mime, sizeBytes: documents.sizeBytes, createdAt: documents.createdAt }).from(documents).where(and(eq(documents.uploadedById, userId), sql`not exists (select 1 from listings held where held.id = ${documents.contextId} and held.held_at is not null)`)).orderBy(desc(documents.createdAt)),
     labOrders: await exportLabOrders(db, userId),
     projects: await exportProjects(db, userId),
     conversations: await exportConversations(db, userId),
     supplyOrders: await exportOrders(db, userId),
-    supplyQuotes: await myQuotes(db, userId),
+    supplyQuotes: await myQuotes(db, userId, null),
   };
 }
 

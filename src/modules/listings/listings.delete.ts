@@ -39,7 +39,7 @@ import { imageFileKeys } from '../uploads/images.js';
 import { cancelPendingPayments } from '../payments/payments.service.js';
 import { check, enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
 import { closeAllAccess } from '../transfer/transfer.access.js';
-import { assertNotHeld } from './listings.hold.js';
+import { assertStillThere } from './listings.hold.js';
 import { revalidateListings } from './listings.revalidate.js';
 
 /** Ce qui empêche la suppression définitive (l'annonce peut toujours être retirée). */
@@ -191,7 +191,7 @@ async function deleteListingOnce(db: Db, listingId: string, actorId: string, ip?
     // (clé étrangère), puis échoue ; aucune n'est effacée en cascade à l'insu de son auteur.
     const [l] = await tx.select().from(listings).where(eq(listings.id, listingId)).for('update');
     if (!l) throw AppError.notFound('Annonce introuvable.');
-    assertNotHeld(l);
+    assertStillThere(l);
     // Commande passée entre-temps (l'achat verrouille aussi l'annonce : plus aucune ne peut arriver maintenant). Ses paiements ne
     // sont pas touchés ici, l'annonce étant déjà verrouillée : on relâche tout et on recommence dans le bon ordre.
     const [late] = await tx.select({ id: promotionOrders.id }).from(promotionOrders).where(and(eq(promotionOrders.listingId, l.id), eq(promotionOrders.status, 'pending'))).limit(1);
@@ -277,7 +277,8 @@ export async function deleteCourse(db: Db, courseId: string, actorId: string, ip
 export async function republishListing(db: Db, listing: Listing, actorId: string): Promise<Listing> {
   if (listing.status !== 'archived') throw AppError.conflict('INVALID_STATUS', 'Seule une annonce retirée peut être republiée.');
   const u = await db.transaction(async (tx) => {
-    await tx.select({ id: listings.id }).from(listings).where(eq(listings.id, listing.id)).for('update');
+    const [now] = await tx.select().from(listings).where(eq(listings.id, listing.id)).for('update');
+    assertStillThere(now);
     // Mise à la corbeille par l'équipe : seule l'équipe la restaure (sinon la purge effacerait l'annonce republiée)
     if (await trashOf(tx, 'listing', listing.id)) throw AppError.conflict('IN_TRASH', 'Cette annonce a été retirée par l’équipe Wisal : contactez-nous pour la remettre en ligne.');
     const [row] = await tx.update(listings).set({ status: 'draft' }).where(and(eq(listings.id, listing.id), eq(listings.status, 'archived'))).returning();

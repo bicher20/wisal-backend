@@ -130,12 +130,12 @@ notificationPreferencesRouter.put('/', validate({ body: prefsBody }), async (req
 export const listingRenewRouter = Router();
 listingRenewRouter.use(requireAuth);
 listingRenewRouter.get('/:id', validate({ params: idParams }), async (req, res) => {
-  const l = await listingsSvc.getListingOr404(db, String(req.params.id));
+  const l = await listingsSvc.getListingOr404(db, String(req.params.id), req.auth!.userId);
   await listingsSvc.assertCanEdit(l, req.auth!.userId);
   res.json({ id: l.id, title: l.title, rubric: l.rubric, status: l.status, expiresAt: l.expiresAt, renewable: ['published', 'expired'].includes(l.status) && Boolean(l.publishedAt) });
 });
 listingRenewRouter.post('/:id/renew', validate({ params: idParams }), async (req, res) => {
-  const l = await listingsSvc.getListingOr404(db, String(req.params.id));
+  const l = await listingsSvc.getListingOr404(db, String(req.params.id), req.auth!.userId);
   await listingsSvc.assertCanEdit(l, req.auth!.userId);
   const u = await listingsSvc.renewListing(db, l, req.auth!.userId);
   res.json({ id: u.id, status: u.status, expiresAt: u.expiresAt });

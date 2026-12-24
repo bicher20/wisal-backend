@@ -139,6 +139,8 @@ export async function upsertRole(db: Db, input: { key: string; name: string; des
   if (input.relations.includes('super_admin')) throw AppError.badRequest('FORBIDDEN_RELATION', 'Le rôle super admin ne s’attribue qu’individuellement.');
   return db.transaction(async (tx) => {
     await lockStaffAccess(tx);
+    // Membres verrouillés avant le changement : une attribution en cours l'attend, puis lit les droits d'après (T9)
+    if (id) await tx.select({ id: users.id }).from(users).where(inArray(users.id, tx.select({ id: staffRoleMembers.userId }).from(staffRoleMembers).where(eq(staffRoleMembers.roleId, id)))).orderBy(users.id).for('update');
     let previous: string[] = [];
     let role;
     if (id) {

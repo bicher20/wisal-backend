@@ -1,8 +1,12 @@
 import { pipeline } from 'node:stream/promises';
 import { Router } from 'express';
+import { eq } from 'drizzle-orm';
 import { db } from '../../db/client.js';
+import { listings } from '../../db/schema.js';
 import { requireAuth } from '../../shared/middlewares/auth.js';
+import { AppError } from '../../shared/utils/AppError.js';
 import { logger } from '../../shared/utils/logger.js';
+import { visibleTo } from '../listings/listings.hold.js';
 import { getDocument, logAccess, openDocument, verifyLink } from './documents.service.js';
 
 /** Téléchargement d'un document privé par lien signé (5 min, lié à l'utilisateur connecté). */
@@ -11,6 +15,11 @@ export const filesRouter = Router();
 filesRouter.get('/:token', requireAuth, async (req, res) => {
   const documentId = verifyLink(String(req.params.token), req.auth!.userId);
   const doc = await getDocument(db, documentId);
+  // Lien reçu avant que la cession soit mise en attente : la pièce n'existe plus pour lui (T2)
+  if (doc.contextType === 'data_room') {
+    const [l] = await db.select({ heldAt: listings.heldAt, heldOrganizationId: listings.heldOrganizationId, ownerId: listings.ownerId }).from(listings).where(eq(listings.id, doc.contextId));
+    if (l) await visibleTo(l, req.auth!.userId).catch(() => { throw AppError.notFound('Document introuvable.'); });
+  }
   const flux = await openDocument(doc);
   try {
     // Consultation journalisée seulement si le fichier est lisible, et avant d'envoyer le premier octet

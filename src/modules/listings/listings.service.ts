@@ -19,7 +19,7 @@ import { imageFileKeys, imageOptions, processImage, publicVariants, putImage, ty
 import { closeAllAccess } from '../transfer/transfer.access.js';
 import { revalidateListings } from './listings.revalidate.js';
 import { listingDeletability } from './listings.delete.js';
-import { assertHeldAccess, holdOf, notHeld } from './listings.hold.js';
+import { assertNotHeld, assertStillThere, holdOf, notHeld, visibleTo } from './listings.hold.js';
 import { defaultSeed, pickFeatured, type PromotionKind } from '../promotions/promotions.service.js';
 import { fmt } from '../../shared/utils/message.js';
 import { fusionnerDetails } from '../../shared/validation/effacable.js';
@@ -51,15 +51,15 @@ export function ownerPromotePath(l: { id: string; rubric: string }): string {
 /** Position publique arrondie (~500 m) : l'emplacement exact n'est jamais exposé. */
 const roundCoord = (v: number | null) => (v === null ? null : Math.round(v * 200) / 200);
 
-export async function getListingOr404(db: DbOrTx, id: string): Promise<Listing> {
+/** `viewerId` : la modération lit aussi une annonce en attente ; pour toute autre personne, elle est introuvable (T2). */
+export async function getListingOr404(db: DbOrTx, id: string, viewerId?: string): Promise<Listing> {
   const [l] = await db.select().from(listings).where(eq(listings.id, id));
-  if (!l) throw AppError.notFound('Annonce introuvable.');
-  return l;
+  return visibleTo(l, viewerId);
 }
 
 /** Le propriétaire (source de vérité en base) ou toute personne autorisée par OpenFGA (admin de l'agence, équipe Wisal). */
 export async function assertCanEdit(listing: Listing, userId: string): Promise<void> {
-  if (holdOf(listing)) return assertHeldAccess(userId);
+  if (holdOf(listing)) return void (await visibleTo(listing, userId));
   if (listing.ownerId === userId) return;
   if (await check(userId, 'can_edit', listingRef(listing.id))) return;
   throw AppError.forbidden();
@@ -188,6 +188,7 @@ export async function updateListing(db: Db, listing: Listing, patch: Partial<Lis
     // Relue sous verrou : l'annonce a pu être approuvée, expirer ou être retirée depuis sa lecture
     const [l] = await tx.select().from(listings).where(eq(listings.id, listing.id)).for('update');
     if (!l) throw AppError.notFound('Annonce introuvable.');
+    assertStillThere(l);
     if (l.status === 'archived') throw AppError.conflict('ARCHIVED', 'Annonce archivée.');
     const merged = { ...rest, ...location, ...(patch.details ? { details: fusionnerDetails(l.details, patch.details) } : {}) };
     // Comme à la création : pas de prix sans unité, même quand un seul des deux change (R6)
@@ -217,7 +218,7 @@ export async function submitListing(db: Db, listing: Listing, actorId: string, o
     .update(listings)
     // Plus de date d'expiration jusqu'à l'approbation : l'annonce n'est plus en ligne (le dossier d'une cession reste suspendu)
     .set(trusted ? publishValues() : { status: 'pending_review', expiresAt: null })
-    .where(and(eq(listings.id, listing.id), inArray(listings.status, ['draft', 'rejected'])))
+    .where(and(eq(listings.id, listing.id), inArray(listings.status, ['draft', 'rejected']), notHeld))
     .returning();
   if (!updated) throw AppError.conflict('INVALID_STATUS', 'Cette annonce ne peut pas être soumise.');
   await audit(db, { actorId, action: trusted ? 'listing.auto_published' : 'listing.submitted', targetType: 'listing', targetId: listing.id });
@@ -238,6 +239,7 @@ function moderateListingTx(db: Db, input: Decision) {
   return db.transaction(async (tx) => {
     const [l] = await tx.select().from(listings).where(eq(listings.id, input.listingId)).for('update');
     if (!l) throw AppError.notFound('Annonce introuvable.');
+    assertNotHeld(l);
     if (l.status !== 'pending_review') throw AppError.conflict('ALREADY_DECIDED', 'Cette annonce n’est pas en attente de modération.');
     if (input.updatedAt && input.updatedAt.getTime() !== l.updatedAt.getTime()) throw AppError.conflict('LISTING_CHANGED', 'L’annonceur a modifié cette annonce depuis son ouverture : rechargez-la avant de décider.');
     if (input.decision === 'reject' && !input.reason) throw AppError.badRequest('REASON_REQUIRED', 'Indiquez la raison du refus.');
@@ -264,7 +266,7 @@ export async function renewListing(db: Db, listing: Listing, actorId: string) {
   const [u] = await db
     .update(listings)
     .set({ ...publishValues(), publishedAt: listing.publishedAt })
-    .where(and(eq(listings.id, listing.id), inArray(listings.status, ['published', 'expired'])))
+    .where(and(eq(listings.id, listing.id), inArray(listings.status, ['published', 'expired']), notHeld))
     .returning();
   if (!u) throw AppError.conflict('INVALID_STATUS', 'Seule une annonce publiée ou expirée peut être prolongée.');
   await audit(db, { actorId, action: 'listing.renewed', targetType: 'listing', targetId: listing.id });
@@ -294,6 +296,7 @@ export async function archiveListing(db: Db, listing: Listing, actorId: string) 
 async function ownerChangesPhotos(tx: DbOrTx, listingId: string, actorId: string, added: boolean) {
   const [l] = await tx.select().from(listings).where(eq(listings.id, listingId)).for('update');
   if (!l) throw AppError.notFound('Annonce introuvable.');
+  assertStillThere(l);
   const backToReview = added && (await needsReview(tx, l));
   await tx.update(listings).set({ updatedAt: new Date(), ...(backToReview ? { status: 'pending_review' as const } : {}) }).where(eq(listings.id, l.id));
   await audit(tx, { actorId, action: 'listing.photos_changed', targetType: 'listing', targetId: l.id, meta: { added, backToReview } });
@@ -558,6 +561,7 @@ export async function getListingBySlug(db: Db, rubric: Rubric, slug: string, vie
     .from(listings)
     .leftJoin(organizations, eq(organizations.id, listings.organizationId))
     .where(and(eq(listings.slug, slug), eq(listings.rubric, rubric)));
+  await visibleTo(row?.l, viewerId);
   if (!row) throw AppError.notFound('Annonce introuvable.');
   const l = row.l;
   const live = l.status === 'published' && l.expiresAt && l.expiresAt > new Date();
@@ -666,7 +670,7 @@ export async function listFavorites(db: Db, userId: string) {
     .select({ l: listings })
     .from(favorites)
     .innerJoin(listings, eq(listings.id, favorites.listingId))
-    .where(eq(favorites.userId, userId))
+    .where(and(eq(favorites.userId, userId), notHeld))
     .orderBy(desc(favorites.createdAt));
   const photos = await photosFor(db, rows.map((r) => r.l.id));
   return rows.map((r) => ({ ...publicCard(r.l, photos.get(r.l.id)), available: r.l.status === 'published' }));

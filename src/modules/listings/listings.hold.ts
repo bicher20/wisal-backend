@@ -20,13 +20,28 @@ export const notHeld: SQL = isNull(listings.heldAt);
 /** Colonnes d'une annonce tranchée. */
 export const NOT_HELD = { heldAt: null, heldOrganizationId: null };
 
+/** Côté équipe : geste refusé tant que l'annonce n'est pas attribuée. */
 export function assertNotHeld(l: Held): void {
   if (holdOf(l)) throw AppError.conflict('LISTING_ON_HOLD', 'Cette annonce attend une décision de l’équipe Wisal : attribuez-la d’abord à la structure ou à la personne.');
 }
 
-/** Accès à une annonce en attente : la modération seulement, même si les droits retirés ne le sont pas encore dans OpenFGA. */
-export async function assertHeldAccess(userId: string): Promise<void> {
-  if (!(await check(userId, 'can_manage_content', PLATFORM))) throw AppError.forbidden('Cette annonce est en cours de vérification par l’équipe Wisal.');
+export const listingNotFound = () => AppError.notFound('Annonce introuvable.');
+
+/**
+ * Hors modération, une annonce en attente n'existe pas (T2) : même statut, même texte, et même travail, donc même délai, que pour une
+ * annonce absente. Une réponse différente désignerait à la structure la cession de la personne partie. Lu en base avant OpenFGA, dont
+ * les droits ne sont pas encore retirés.
+ */
+export async function visibleTo<T extends Held>(l: T | undefined, viewerId: string | undefined): Promise<T> {
+  if (l && !holdOf(l)) return l;
+  const moderator = viewerId ? await check(viewerId, 'can_manage_content', PLATFORM) : false;
+  if (!l || !moderator) throw listingNotFound();
+  return l;
+}
+
+/** Sous verrou, côté client : l'annonce a pu être mise en attente depuis sa lecture. */
+export function assertStillThere(l: Held | undefined): void {
+  if (!l || holdOf(l)) throw listingNotFound();
 }
 
 /** Met en attente : hors ligne, repreneurs et dossier fermés, plus aucun droit de la personne ni de la structure. Rien n'est effacé. */

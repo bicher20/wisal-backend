@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, isNotNull, ne, notExists, sql } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
-import { auditLogs, listings, memberships, organizationRecruiters, organizations, users } from '../../db/schema.js';
+import { auditLogs, contentTrash, listings, memberships, organizationRecruiters, organizations, users } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
 import { holdListings, holdOf, NOT_HELD } from '../listings/listings.hold.js';
@@ -129,7 +129,8 @@ export async function detachMember(tx: DbOrTx, orgId: string, userId: string): P
   const all = await listingsOf(tx, orgId, userId);
   const heir = await heirOf(tx, orgId, userId);
   const moved = heir ? all.filter((x) => !x.doubt).map((x) => x.listing.id) : [];
-  const held = all.filter((x) => x.doubt === 'cession').map((x) => x.listing);
+  // Une cession choisie pour la structure, mais que plus personne ne peut y recevoir, attend aussi (T8)
+  const held = all.filter((x) => x.doubt === 'cession' || (x.listing.rubric === 'transfer' && !heir)).map((x) => x.listing);
   const kept = all.map((x) => x.listing).filter((l) => !moved.includes(l.id) && !held.includes(l));
   if (heir) await handOver(tx, moved, userId, heir.id);
   await unlink(tx, kept.map((l) => l.id), orgId);
@@ -177,9 +178,15 @@ export async function attributeListing(db: Db, listingId: string, to: 'organizat
     if (!hold) throw AppError.conflict('NOTHING_TO_ATTRIBUTE', 'Cette annonce n’attend aucune décision.');
     const heir = to === 'organization' && hold.organizationId ? await heirOf(tx, hold.organizationId, hold.memberId) : null;
     if (to === 'organization' && !heir) throw AppError.conflict('NO_ACTIVE_MANAGER', 'Cette structure n’a aucun responsable actif : l’annonce ne peut pas lui être attribuée.');
+    if (to === 'person') {
+      const [member] = await tx.select({ status: users.status }).from(users).where(eq(users.id, hold.memberId)).for('share');
+      if (member?.status !== 'active') throw AppError.conflict('MEMBER_INACTIVE', 'Ce compte n’est plus actif : l’annonce ne peut pas lui être attribuée, son dossier serait effacé.');
+    }
     const ownerId = heir?.id ?? hold.memberId;
     const organizationId = heir ? hold.organizationId : null;
-    const [u] = await tx.update(listings).set({ ownerId, organizationId, ...NOT_HELD, ...KEEP_DATE }).where(eq(listings.id, l.id)).returning();
+    const [u] = await tx.update(listings).set({ status: 'archived', ownerId, organizationId, ...NOT_HELD, ...KEEP_DATE }).where(eq(listings.id, l.id)).returning();
+    // Sortie de la corbeille avec la décision : son destinataire la remet en ligne, ou non (T1)
+    await tx.delete(contentTrash).where(and(eq(contentTrash.targetType, 'listing'), eq(contentTrash.targetId, l.id)));
     await enqueueTuples(tx, {
       writes: [{ user: userRef(ownerId), relation: 'owner', object: `listing:${l.id}` }, ...(organizationId ? [{ user: orgRef(organizationId), relation: 'organization', object: `listing:${l.id}` }] : [])],
     });

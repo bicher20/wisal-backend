@@ -1306,6 +1306,28 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Textes du site** (lot F2). Ses clés sont modifiables dans l'admin. Règles du site ajoutées le 23/12/2026 : voir `docs/decisions-front.md` du site
   (carte hébergée, page déplacée, dossier de cession suspendu ou fermé, remboursement en cours, coordonnées des inscrits, version de l'image).
 
+## Accords par partenaire, invitations et annonces en attente — 24/12/2026 (lot B5, migration 0060)
+
+- **Accord par partenaire nommé** (A06-1). Tables `partners`, `lead_consents`, `consent_texts`. Le formulaire montre les partenaires de la rubrique et le texte
+  (`GET /api/consents/partners`) ; une case par partenaire, décochée. Preuve : partenaire et nom montré, texte exact, date, origine, retrait. Texte changé entre-temps :
+  409 `CONSENT_TEXT_CHANGED`. Un accord général ancien (`partner_consent_at`) reste en historique et ne permet plus aucune transmission.
+- **Transmission**. L'étape et l'activité « Transmis au partenaire » exigent un accord valable : `partnerId`, facultatif s'il n'y en a qu'un (`PARTNER_REQUIRED`
+  sinon). Partenaire ajouté plus tard : l'équipe demande l'accord, une fois par jour et par partenaire.
+- **Professionnel choisi après la demande** (Aménagement, Travaux). Transmis avec la ville et le besoin structuré ; coordonnées, message et pièces s'ouvrent quand le
+  praticien accepte ce professionnel, et se referment à son retrait. Il voit donc les professionnels sollicités, sauf ceux qui ont décliné.
+- **Retrait**. Depuis l'espace client, ou par le lien signé de l'accusé de réception pour un visiteur. Il arrête toute transmission ; ce qui a été transmis n'est pas repris,
+  l'équipe est chargée de prévenir le partenaire. Le lien prouve l'accès à la boîte de la demande : il permet toujours de retirer, et de donner un accord pendant 30 jours.
+- **Invitations dans une structure** (A07-7). 7 jours, usage unique, liées à l'adresse, jeton haché. Réponse, e-mail et écritures identiques, que l'adresse ait un compte ou
+  non ; exception, une personne déjà membre (409). Limites : réglage `organizations.invitationLimits`. L'équipe Wisal invite aussi, sauf le premier propriétaire. Départ ou
+  rétrogradation de l'auteur : ses invitations tombent. Invitation finie : effacée après 30 jours.
+- **Annonce en attente** (R3, T1 à T15). État dans `listings.held_at` et `held_organization_id`. Hors modération, elle répond comme une annonce introuvable, partout, liens
+  signés compris : une réponse différente désignerait la cession de la personne partie. Jamais purgée ni remise en ligne par la corbeille ; attribuée, elle en sort et reste
+  retirée. Attribution refusée à un compte inactif. Une cession choisie pour une structure sans responsable actif attend aussi.
+- **Journal d'audit** (T3). Aucun nom de fichier : il désigne souvent une personne.
+- **Compte supprimé** (T12). Tout le dossier part, y compris les pièces ajoutées par l'équipe dans la demande, le projet ou la cession du client. Celles du laboratoire et le
+  PDF d'un devis restent à leur auteur. [juriste]
+- **Attribution d'une demande** (T9, T10). Seulement à une personne qui a le droit commercial, lu après le verrou.
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.

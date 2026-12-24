@@ -39,7 +39,7 @@ async function nextStart(tx: DbOrTx, listingId: string): Promise<Date> {
 }
 
 export async function buyPromotion(db: Db, userId: string, listingId: string, offerKey: string) {
-  const listing = await getListingOr404(db, listingId);
+  const listing = await getListingOr404(db, listingId, userId);
   await assertCanEdit(listing, userId);
   const offer = (await getSetting(db, 'promotions.offers')).find((o) => o.key === offerKey);
   if (!offer) throw AppError.badRequest('INVALID_OFFER', 'Formule inconnue.');
