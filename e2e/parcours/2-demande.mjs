@@ -3,12 +3,14 @@
 // Accord nommé (API et site à jour) : une case décochée par partenaire, seul le partenaire coché reçoit. L'accord se retire
 // par le lien reçu par e-mail (visiteur) ou dans l'espace (compte). Un texte changé entre la lecture et l'envoi n'est jamais accepté à l'insu de la personne.
 import { ADMIN, logMark, SITE } from '../e2e-env.mjs';
+import { applicable } from './attendus.mjs';
 import { adresse, annonceImmo, compte, lienRecu, partenaire, unique } from './donnees.mjs';
-import { aller, appuyer, attendreCase, attendreChemin, attendreTexte, cases, cliquer, cocher, confirmer, erreurAttendue, estCochee, saisir, trouver } from './navigateur.mjs';
+import { aller, appuyer, attendreCase, attendreChemin, attendreTexte, cases, cliquer, cocher, confirmer, element, erreurAttendue, estCochee, remplir, saisir, trouver } from './navigateur.mjs';
 
 export const nom = 'Demande : annonce, contact avec et sans accord, transmission dans le CRM';
 const FORMULAIRE = 'form:has(input[name="website"])';
-const TRANSMISE = 'Transmise au partenaire';
+const TRANSMISE = 'Transmise au partenaire', AUCUN = 'Ce client n’a accepté aucun partenaire';
+const AJOUTER = 'form:has(#body) button[type="submit"]', ACTIVITE = 'POST /api/admin/crm/leads/*/activities';
 
 /** Texte d'accord de chaque partenaire, rendu par l'API : la preuve gardée est celle de cette phrase, le site doit la montrer telle quelle. */
 async function lireTextes(equipe, ...partenaires) {
@@ -23,7 +25,7 @@ async function cocherPartenaire(page, formulaire, { choisi, autre }) {
   if (await estCochee(page, formulaire, j)) throw new Error(`« ${autre.name} » coché sans geste de la personne`);
 }
 
-/** L'équipe demande à l'API de transmettre à `partenaire` ; rend le code du refus, ou null. L'admin ne permet pas encore de choisir. */
+/** L'équipe demande à l'API, sans passer par l'écran, de transmettre à `partenaire` ; rend le code du refus, ou null. */
 const refusPour = (equipe, id, partenaire) =>
   equipe.api(`/api/admin/crm/leads/${id}/activities`, { body: { type: 'transferred_to_partner', body: 'Essai de transmission fictif.', partnerId: partenaire.id } }).then(
     () => null,
@@ -69,24 +71,64 @@ async function demander(navigateur, annonce, accord) {
   return { email, demandeur, accord: donne, repere };
 }
 
-/** L'équipe ouvre la demande depuis la liste du CRM et note sa transmission. Rend la réponse de l'API et la demande relue. */
-async function transmettre(navigateur, equipe, { demandeur, email }, note) {
+/** L'équipe crée un partenaire proposé en Immobilier, depuis CRM → Partenaires. */
+async function creerDansAdmin(navigateur, equipe) {
+  const name = `Partenaire Exemple ${unique()}`, dans = ['[role="dialog"]', 'Nouveau partenaire'];
   const page = await navigateur.page({ cookies: equipe.api.cookies() });
-  erreurAttendue(page); // un refus est jugé par le parcours, pas une panne
-  await aller(page, `${ADMIN}/crm/liste`);
-  await cliquer(page, `a[href^="/crm/"] ::-p-text(${demandeur})`);
+  await aller(page, `${ADMIN}/crm/partenaires`);
+  await appuyer(page, 'Nouveau partenaire');
+  await remplir(page, 'Nom lu par le client', name, { dans });
+  await cliquer(page, '.ant-form-item:has(label[title="Rubriques où le proposer"]) .ant-select');
+  await cliquer(page, '.ant-select-item-option[title="Immobilier"]');
+  // La liste reste ouverte pour un second choix : un clic sur le titre la referme
+  await cliquer(page, '[role="dialog"] .ant-modal-title');
+  await appuyer(page, 'Enregistrer', { dans, envoie: 'POST /api/admin/partners' });
+  await trouver(page, 'td', name, { debut: true, dans: ['tr', 'Immobilier'] });
+  const { id } = (await equipe.api('/api/admin/partners')).items.find((p) => p.name === name);
+  return { id, name };
+}
+
+/** Ouvre la fiche d'une demande (lien de la liste, ou identifiant) et prépare une transmission. Rend la page et l'identifiant. */
+async function preparer(navigateur, equipe, { demandeur, email, id }) {
+  const page = await navigateur.page({ cookies: equipe.api.cookies() });
+  await aller(page, `${ADMIN}/crm/${id ?? 'liste'}`);
+  if (!id) await cliquer(page, `a[href^="/crm/"] ::-p-text(${demandeur})`);
   await attendreChemin(page, /^\/crm\/[0-9a-f-]{36}$/); // la liste montre déjà le nom et l'e-mail
   await attendreTexte(page, 'Historique');
   await attendreTexte(page, email);
   await cliquer(page, '.ant-select:has(#type)');
   await cliquer(page, '.ant-select-item-option[title="Transmis au partenaire"]');
+  return { page, id: new URL(page.url()).pathname.split('/').pop() };
+}
+/** Personne n'est accepté : l'écran le dit, « Ajouter » reste bloqué même avec un compte rendu, et l'API refuse l'appel direct. */
+async function exigerBlocage(navigateur, equipe, demande, partenaire, quand) {
+  const { page, id } = await preparer(navigateur, equipe, demande);
+  await attendreTexte(page, AUCUN);
+  await saisir(page, '#body', 'Essai de transmission fictif.');
+  if (!(await page.$eval(AJOUTER, (b) => b.disabled))) throw new Error(`${quand} : l'admin laisse ajouter une transmission`);
+  await exigerRefus(equipe, id, partenaire, quand);
+  return id;
+}
+/** Ouvre « Transmettre à » : `refuse` y est visible avec la raison `motif`, et un clic dessus ne le choisit pas. */
+async function exigerNonChoisissable(page, refuse, motif) {
+  const champ = '.ant-select:has(#partnerId)', option = `.ant-select-item-option[title="${refuse.name} (${motif})"]`;
+  await cliquer(page, champ);
+  await element(page, option);
+  if (!(await page.$eval(option, (o) => o.classList.contains('ant-select-item-option-disabled')))) throw new Error(`« ${refuse.name} » (${motif}) n'est pas bloqué dans la liste`);
+  await cliquer(page, option);
+  if (await page.$eval(champ, (c, nom) => c.innerText.includes(nom), refuse.name)) throw new Error(`« ${refuse.name} » (${motif}) a pu être choisi`);
+}
+
+/** Ancien admin : l'équipe note la transmission sans choisir de partenaire. Rend la réponse de l'API et la demande relue. */
+async function transmettre(navigateur, equipe, demande, note) {
+  const { page, id } = await preparer(navigateur, equipe, demande);
+  erreurAttendue(page); // un refus est jugé par le parcours, pas une panne
   await saisir(page, '#body', note);
   const [reponse] = await Promise.all([
     page.waitForResponse((r) => r.request().method() === 'POST' && /\/api\/admin\/crm\/leads\/[^/]+\/activities$/.test(r.url())),
-    cliquer(page, 'form:has(#body) button[type="submit"]', { envoie: 'POST /api/admin/crm/leads/*/activities' }),
+    cliquer(page, AJOUTER, { envoie: ACTIVITE }),
   ]);
   const corps = await reponse.json();
-  const id = new URL(page.url()).pathname.split('/').pop();
   const lead = await equipe.api(`/api/admin/crm/leads/${id}`);
   return { page, id, statut: reponse.status(), corps, transmise: lead.events.some((e) => e.type === 'transferred_to_partner') };
 }
@@ -97,35 +139,54 @@ function verifierRefus(r) {
 }
 
 export async function parcours({ navigateur, equipe, accords, etape, tolerer }) {
+  // Admin à jour : partenaire choisi à l'écran. Celui d'avant n'envoie que la note, et l'API juge
+  const choix = applicable('transmission', accords);
   let nomme = null;
   if (accords.partenaires.api) {
-    const [choisi, autre] = await lireTextes(equipe, await partenaire(equipe, 'immo'), await partenaire(equipe, 'immo'));
+    const [choisi, autre] = await lireTextes(equipe, await (choix ? creerDansAdmin(navigateur, equipe) : partenaire(equipe, 'immo')), await partenaire(equipe, 'immo'));
     nomme = { choisi, autre };
   }
+  if (choix) etape('partenaire créé par l’équipe dans l’admin');
   const annonce = await annonceImmo(equipe);
   etape('annonce publiée par l’API', nomme ? 'deux partenaires créés' : '');
 
   const sans = await demander(navigateur, annonce, null);
-  const refus = await transmettre(navigateur, equipe, sans, 'Essai de transmission sans accord.');
-  verifierRefus(refus);
-  await attendreTexte(refus.page, refus.corps.message);
+  if (choix) await exigerBlocage(navigateur, equipe, sans, nomme.choisi, 'Aucun accord');
+  else {
+    const refus = await transmettre(navigateur, equipe, sans, 'Essai de transmission sans accord.');
+    verifierRefus(refus);
+    await attendreTexte(refus.page, refus.corps.message);
+  }
   etape('sans accord : demande reçue, transmission refusée et expliquée à l’équipe');
 
   const avec = await demander(navigateur, annonce, (page) => donnerAccord(page, nomme, accords.partenaires.site));
   etape('demande envoyée avec accord', avec.accord);
   const note = 'Dossier fictif transmis pendant le parcours.';
-  const r = await transmettre(navigateur, equipe, avec, note);
   if (avec.accord === 'ancien site') {
     // L'API veut un accord par partenaire et le site ne le propose pas encore : rien ne doit être transmis
-    verifierRefus(r);
+    if (choix) await exigerBlocage(navigateur, equipe, avec, nomme.choisi, 'Accord général d’avant');
+    else verifierRefus(await transmettre(navigateur, equipe, avec, note));
     tolerer('avec accord : demande transmise au partenaire', 'L’API refuse bien la transmission.');
     return;
   }
-  if (r.statut !== 201 || !r.transmise) throw new Error(`Transmission refusée (${r.statut} ${r.corps.code ?? ''}) malgré l'accord du visiteur`);
+  let r;
+  if (choix) {
+    r = await preparer(navigateur, equipe, avec);
+    await exigerNonChoisissable(r.page, nomme.autre, 'accord pas encore demandé');
+    await cliquer(r.page, `.ant-select-item-option[title="${nomme.choisi.name}"]`);
+    await saisir(r.page, '#body', note);
+    await cliquer(r.page, AJOUTER, { envoie: ACTIVITE });
+    await attendreTexte(r.page, `${TRANSMISE} : ${nomme.choisi.name}`);
+  } else {
+    r = await transmettre(navigateur, equipe, avec, note);
+    if (r.statut !== 201 || !r.transmise) throw new Error(`Transmission refusée (${r.statut} ${r.corps.code ?? ''}) malgré l'accord du visiteur`);
+  }
   await attendreTexte(r.page, TRANSMISE);
   await attendreTexte(r.page, note);
   etape('avec accord : demande transmise au partenaire');
   if (avec.accord !== 'nommé') return;
+
+  if (choix) etape('dans l’admin, seul le partenaire accepté peut être choisi');
 
   // Un partenaire que le visiteur n'a pas coché : l'API refuse, même quand un autre est accepté
   await exigerRefus(equipe, r.id, nomme.autre, 'Partenaire non coché');
@@ -140,7 +201,8 @@ export async function parcours({ navigateur, equipe, accords, etape, tolerer }) 
   const montre = await chezVisiteur.evaluate(() => document.body.innerText);
   for (const secret of [avec.demandeur, avec.email, '655443322']) if (montre.includes(secret)) throw new Error(`La page du lien montre « ${secret} »`);
   await retirer(chezVisiteur, nomme.choisi, nomme.autre, 'POST /api/consents/link/withdraw');
-  await exigerRefus(equipe, r.id, nomme.choisi, 'Accord retiré par le lien');
+  if (choix) await exigerBlocage(navigateur, equipe, { ...avec, id: r.id }, nomme.choisi, 'Accord retiré par le lien');
+  else await exigerRefus(equipe, r.id, nomme.choisi, 'Accord retiré par le lien');
   etape('accord retiré par le lien reçu par e-mail : transmission refusée ensuite');
 
   // L'équipe renomme un partenaire pendant que la personne lit : la phrase qu'elle a cochée n'est plus celle qui serait gardée
@@ -175,6 +237,7 @@ export async function parcours({ navigateur, equipe, accords, etape, tolerer }) 
   await retirer(page, nomme.choisi, nomme.autre, 'DELETE /api/leads/mine/*/consents/*');
   // Retirer un accord ne touche pas aux autres
   await trouver(page, 'li p', 'Accord donné le', { debut: true, dans: ['li', nouveau.name] });
+  if (choix) await exigerNonChoisissable((await preparer(navigateur, equipe, { email: client.email, id })).page, nomme.choisi, 'accord retiré');
   await exigerRefus(equipe, id, nomme.choisi, 'Accord retiré dans l’espace');
   etape('accord retiré dans l’espace : transmission refusée ensuite');
 }

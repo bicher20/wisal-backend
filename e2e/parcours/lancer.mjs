@@ -66,8 +66,8 @@ try {
   } else {
     const { ouvrirNavigateur } = await import('./navigateur.mjs');
     const { accordsNommes } = await import('./accords.mjs');
-    const accords = accordsNommes({ api, site: dossier('SITE_DIR') });
-    dire(`Accords nommés : ${Object.entries(accords).map(([quoi, a]) => `${quoi}, API ${a.api ? 'oui' : 'non'}, site ${a.site ? 'oui' : 'non'}`).join(' ; ')}`);
+    const accords = accordsNommes({ api, site: dossier('SITE_DIR'), admin: dossier('ADMIN_DIR') });
+    dire(`Fonctions attendues : ${Object.entries(accords).map(([quoi, a]) => `${quoi}, API ${a.api ? 'oui' : 'non'}, écran ${a.site ? 'oui' : 'non'}`).join(' ; ')}`);
     const demandes = fichiersAttendus(ICI).filter((f) => !choisis.length || choisis.includes(f.split('-')[0]));
     const fichiers = demandes.filter((f) => applicable(ATTENDUS[f].si, accords));
     for (const f of demandes.filter((x) => !fichiers.includes(x))) {

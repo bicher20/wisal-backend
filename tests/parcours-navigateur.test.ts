@@ -355,15 +355,15 @@ describe('accords nommés (N2)', () => {
     writeFileSync(path.join(d, 'api.contrat.json'), JSON.stringify({ paths: Object.fromEntries(routes.map((r) => [r, {}])) }));
     writeFileSync(path.join(d, 'src/lib/accords.ts'), code);
     writeFileSync(path.join(d, 'src/lib/accords.test.ts'), essai);
-    return { api: d, site: d };
+    return { api: d, site: d, admin: d };
   };
   const ROUTES = ['/api/consents/partners', '/api/consents/professionals'];
 
   it('lus dans le contrat de l’API et le code du site', async () => {
     const { accordsNommes } = await charger('accords.mjs');
-    expect(accordsNommes!(depots([], 'partnerConsent: true'))).toEqual({ partenaires: { api: false, site: false }, professionnels: { api: false, site: false }, invitations: { api: false, site: false } });
-    expect(accordsNommes!(depots(ROUTES, 'partnerConsent: true', "'/api/consents/partners'"))).toEqual({ partenaires: { api: true, site: false }, professionnels: { api: true, site: false }, invitations: { api: false, site: false } });
-    expect(accordsNommes!(depots(ROUTES, "get('/api/consents/partners')"))).toEqual({ partenaires: { api: true, site: true }, professionnels: { api: true, site: false }, invitations: { api: false, site: false } });
+    expect(accordsNommes!(depots([], 'partnerConsent: true'))).toEqual({ partenaires: { api: false, site: false }, professionnels: { api: false, site: false }, transmission: { api: false, site: false }, invitations: { api: false, site: false } });
+    expect(accordsNommes!(depots(ROUTES, 'partnerConsent: true', "'/api/consents/partners'"))).toEqual({ partenaires: { api: true, site: false }, professionnels: { api: true, site: false }, transmission: { api: false, site: false }, invitations: { api: false, site: false } });
+    expect(accordsNommes!(depots(ROUTES, "get('/api/consents/partners')"))).toEqual({ partenaires: { api: true, site: true }, professionnels: { api: true, site: false }, transmission: { api: false, site: false }, invitations: { api: false, site: false } });
     expect(() => accordsNommes!({ ...depots(ROUTES, ''), site: dossierTemporaire() })).toThrow('Code du site introuvable');
   });
 
@@ -375,6 +375,16 @@ describe('accords nommés (N2)', () => {
     expect(site("const a = 'image/*'; clientFetch('/api/invitations/accept'); /* fin */")).toBe(true);
     expect(site("clientFetch('http://localhost:4000/api/invitations/accept')")).toBe(true);
   });
+  it('choix du partenaire : lu dans le code de l’admin, pas dans celui du site', async () => {
+    const { accordsNommes } = await charger('accords.mjs');
+    const avec = depots(['/api/admin/partners'], "api('/api/admin/partners')"), sans = depots([], '');
+    const lu = (site: string, admin: string) => (accordsNommes!({ api: avec.api, site, admin }) as { transmission: object }).transmission;
+    expect(lu(sans.site, avec.admin)).toEqual({ api: true, site: true });
+    expect(lu(avec.site, sans.admin)).toEqual({ api: true, site: false });
+    const { applicable } = await charger('attendus.mjs');
+    const deux = (partenaires: boolean, transmission: boolean) => applicable!(['partenaires', 'transmission'], { partenaires: { api: true, site: partenaires }, transmission: { api: true, site: transmission } });
+    expect([deux(true, true), deux(true, false), deux(false, true)]).toEqual([true, false, false]);
+  });
   it('une condition devenue vraie est refusée (A1)', async () => {
     const { ATTENDUS, conditionsDevenues } = (await charger('attendus.mjs')) as Record<string, Fonction>;
     const accords = (api: boolean, site: boolean) => ({ partenaires: { api, site }, professionnels: { api, site: false }, invitations: { api, site } });
@@ -385,12 +395,12 @@ describe('accords nommés (N2)', () => {
     // Le programme joué par la CI
     const jouer = (code: string) => {
       const d = depots(ROUTES, code);
-      return new Promise((ok) => execFile(process.execPath, [`${DOSSIER}/conditions.mjs`, d.api, d.site], (e, sortie) => ok([e?.code ?? 0, sortie.trim()])));
+      return new Promise((ok) => execFile(process.execPath, [`${DOSSIER}/conditions.mjs`, d.api, d.site, d.admin], (e, sortie) => ok([e?.code ?? 0, sortie.trim()])));
     };
     expect(await jouer('')).toEqual([0, 'Aucune condition des parcours devenue vraie']);
     expect(await jouer("get('/api/consents/partners')")).toEqual([1, expect.stringMatching(/^::error::.* : partenaires\. /)]);
     const contrat = texte('.github/workflows/ci.yml').split('\n  contrat:')[1]!.split('\n  navigateur:')[0]!;
-    expect(contrat).toContain('run: node e2e/parcours/conditions.mjs . consommateurs/site\n');
+    expect(contrat).toContain('run: node e2e/parcours/conditions.mjs . consommateurs/site consommateurs/admin\n');
   });
 
   it('partie stricte : obligatoire dès que l’API et le site ont l’accord nommé, en attente sinon', async () => {
@@ -435,7 +445,7 @@ describe('accords nommés (N2)', () => {
 });
 
 describe('parcours attendus (N4)', () => {
-  type Attendus = Record<string, { si?: string; etapes: (string | { nom: string; si: string })[]; tolerables?: Record<string, string> }>;
+  type Attendus = Record<string, { si?: string; etapes: (string | { nom: string; si: string | string[] })[]; tolerables?: Record<string, string> }>;
   let ATTENDUS: Attendus, fichiersAttendus: Fonction, suivreEtapes: Fonction;
   beforeAll(async () => {
     const m = await charger('attendus.mjs');
@@ -447,8 +457,8 @@ describe('parcours attendus (N4)', () => {
   it('les douze parcours sont là, avec leurs étapes dans l’ordre', () => {
     expect(fichiersAttendus(DOSSIER)).toHaveLength(12);
     // Un parcours ou une étape sous condition l'est pour une fonction que accords.mjs sait lire
-    const conditions = Object.values(ATTENDUS).flatMap((a) => [a.si, ...a.etapes.map((e) => (typeof e === 'string' ? undefined : e.si))]).filter(Boolean);
-    expect([...new Set(conditions)].sort()).toEqual(['invitations', 'partenaires', 'professionnels']);
+    const conditions = Object.values(ATTENDUS).flatMap((a) => [a.si, ...a.etapes.map((e) => (typeof e === 'string' ? undefined : e.si))]).flat().filter(Boolean);
+    expect([...new Set(conditions)].sort()).toEqual(['invitations', 'partenaires', 'professionnels', 'transmission']);
     for (const [f, { etapes, tolerables = {} }] of Object.entries(ATTENDUS)) {
       const source = texte(`${DOSSIER}/${f}`);
       const constantes = Object.fromEntries([...source.matchAll(/const (\w+) = '([^']+)';/g)].map((m) => [m[1]!, m[2]!]));

@@ -7,7 +7,8 @@ import { readdirSync } from 'node:fs';
 export const ATTENDUS = {
   '1-compte.mjs': { etapes: ['inscription envoyée', 'code accepté, espace ouvert', 'déconnexion', 'connexion par mot de passe', 'seconde déconnexion'] },
   '2-demande.mjs': {
-    etapes: ['annonce publiée par l’API', 'sans accord : demande reçue, transmission refusée et expliquée à l’équipe', 'demande envoyée avec accord', 'avec accord : demande transmise au partenaire',
+    etapes: [{ nom: 'partenaire créé par l’équipe dans l’admin', si: 'transmission' }, 'annonce publiée par l’API', 'sans accord : demande reçue, transmission refusée et expliquée à l’équipe', 'demande envoyée avec accord', 'avec accord : demande transmise au partenaire',
+      { nom: 'dans l’admin, seul le partenaire accepté peut être choisi', si: ['partenaires', 'transmission'] },
       { nom: 'autre partenaire : transmission refusée', si: 'partenaires' },
       { nom: 'accord retiré par le lien reçu par e-mail : transmission refusée ensuite', si: 'partenaires' },
       { nom: 'texte changé pendant la lecture : rien n’est envoyé, la case est à relire et à recocher', si: 'partenaires' },
@@ -48,15 +49,15 @@ export function fichiersAttendus(dossier, attendus = ATTENDUS) {
   return Object.keys(attendus);
 }
 
-/** L'API et le site ont-ils tous les deux `quoi` ? Toujours vrai sans condition. */
-export const applicable = (quoi, accords) => !quoi || !!(accords?.[quoi]?.api && accords[quoi].site);
+/** L'API et l'écran ont-ils tous les deux `quoi`, ou chacune des fonctions d'une liste ? Toujours vrai sans condition. */
+export const applicable = (quoi, accords) => [quoi ?? []].flat().every((q) => accords?.[q]?.api && accords[q].site);
 
 /**
  * Conditions devenues vraies : la fonction est là des deux côtés, son étape doit devenir obligatoire sans condition. Sinon, une réécriture du
  * site qui ne contiendrait plus la trace cherchée la remettrait « en attente » sans bruit (A1).
  */
 export function conditionsDevenues(accords, attendus = ATTENDUS) {
-  const citees = Object.values(attendus).flatMap(({ si, etapes = [], tolerables = {} }) => [si, ...etapes.map((e) => e.si), ...Object.values(tolerables)]);
+  const citees = Object.values(attendus).flatMap(({ si, etapes = [], tolerables = {} }) => [si, ...etapes.map((e) => e.si), ...Object.values(tolerables)]).flat();
   return [...new Set(citees.filter((quoi) => quoi && applicable(quoi, accords)))];
 }
 
