@@ -48,10 +48,19 @@ const handlers: Record<string, (tx: DbOrTx, m: Message) => Promise<void>> = {
     try {
       await writeTuples(octrois, retraits);
     } catch (err) {
-      // Requête refusée en entier : un octroi invalide ne doit pas laisser ouvert un accès à retirer (F3)
-      if (!refuse(err) || !octrois.length || !retraits.length) throw err;
-      await writeTuples([], retraits);
-      await writeTuples(octrois, []);
+      // Requête refusée en entier pour un seul droit : chacun est appliqué à part, les retraits d'abord. Un droit invalide ne
+      // garde donc ni un accès ouvert (F3), ni un accès valide fermé (S4) ; le message reste en échec tant qu'il en contient un
+      if (!refuse(err) || octrois.length + retraits.length < 2) throw err;
+      let refus: unknown;
+      for (const [w, d] of [...retraits.map((t) => [[], [t]] as const), ...octrois.map((t) => [[t], []] as const)]) {
+        try {
+          await writeTuples([...w], [...d]);
+        } catch (e) {
+          if (!refuse(e)) throw e;
+          refus ??= e;
+        }
+      }
+      if (refus) throw refus;
     }
   },
 };

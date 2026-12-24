@@ -280,6 +280,27 @@ describe('échec définitif : visible, signalé, rejouable, acquittable (A09-1)'
     expect(await signalerEchecs(db)).toBe(0);
   });
 
+  it('un octroi refusé ne bloque pas les octrois valides, et reste signalé (S4)', async () => {
+    const [ok1, invalide, ok2] = [droit(), droit('relation_absente_du_modele'), droit()];
+    await enqueueTuples(db, { writes: [ok1, invalide, ok2] });
+    await processOutboxBatch(db);
+    expect([await existe(ok1), await existe(ok2)]).toEqual([true, true]);
+    const [m] = await db.select().from(outbox).orderBy(desc(outbox.id)).limit(1);
+    expect(m).toMatchObject({ status: 'pending', attempts: 1, lastError: expect.stringContaining('relation_absente_du_modele') });
+    for (let i = 0; i < 9; i++) {
+      await echeance();
+      await processOutboxBatch(db);
+    }
+    expect(await lire(m!.id)).toMatchObject({ status: 'failed' });
+    expect(await signalerEchecs(db)).toBe(1);
+    // Sans retrait non plus : un droit retiré depuis ne revient pas pendant les reprises
+    await enqueueTuples(db, { deletes: [ok1] });
+    await flushOutbox();
+    await rejouer(db, m!.id, await membre());
+    await flushOutbox();
+    expect([await existe(ok1), await existe(ok2)]).toEqual([false, true]);
+  });
+
   it('même droit retiré et redonné dans un message : c’est un octroi, donc acquittable (F3)', async () => {
     const actorId = await membre();
     const t = droit();
