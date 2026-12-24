@@ -8,22 +8,58 @@ import path from 'node:path';
 
 const secret = () => randomBytes(32).toString('hex');
 
+const LOCAUX = ['localhost', '127.0.0.1', '[::1]'];
 /** Refuse toute base qui n'est pas locale et réservée aux parcours : elle est migrée et remplie. */
 export function verifierBase(url) {
   const u = new URL(url);
-  if (!['localhost', '127.0.0.1', '[::1]'].includes(u.hostname) || !/e2e|parcours/.test(u.pathname)) throw new Error(`Base refusée : ${u.hostname}${u.pathname} (il faut une base locale dont le nom contient « e2e » ou « parcours »)`);
+  // « ?host= » l'emporte sur l'hôte de l'adresse pour le client PostgreSQL
+  if (!LOCAUX.includes(u.hostname) || u.searchParams.has('host') || !/e2e|parcours/.test(u.pathname)) throw new Error(`Base refusée : ${u.hostname}${u.pathname} (il faut une base locale dont le nom contient « e2e » ou « parcours »)`);
 }
 
-const secrets = [];
-/** Codes, jetons et secrets retirés d'un texte avant de le garder. */
+/**
+ * Refuse toute adresse qui n'est pas sur cette machine : les parcours y créent des comptes et des annonces, et vident des compteurs de
+ * Redis. Regarde toutes les variables lues par e2e-env.mjs, même celles qu'une autre masque. À appeler avant de l'importer.
+ */
+export function verifierAdresses(env = process.env) {
+  for (const nom of ['SITE', 'FRONT_URL', 'BASE', 'WISAL_BASE', 'API', 'API_URL', 'WISAL_API', 'ADMIN_URL', 'REDIS_URL', 'OPENFGA_API_URL', 'DATABASE_URL']) {
+    if (!env[nom]) continue;
+    const hote = URL.canParse(env[nom]) ? new URL(env[nom]).hostname : 'adresse illisible';
+    if (!LOCAUX.includes(hote)) throw new Error(`${nom} refusée : ${hote} (les parcours n'écrivent que sur cette machine : ${LOCAUX.join(', ')})`);
+  }
+  if (env.DATABASE_URL) verifierBase(env.DATABASE_URL);
+}
+
+/**
+ * Barrière réseau de Chrome : tout passe par un relais qui n'existe pas (port 9, fermé), sauf les services nommés, hôte et port. Une
+ * page du site qui appelle l'extérieur, ou une vraie API inscrite à sa construction, n'atteint donc rien.
+ */
+export const argumentsReseau = (services) => ['--proxy-server=http://127.0.0.1:9', `--proxy-bypass-list=${['<-loopback>', ...services.map((s) => new URL(s).host)].join(';')}`];
+
+const secrets = new Set();
+/** Mot de passe ou clé créés par un parcours : à retirer de tout ce qui est gardé. */
+export function garderSecret(valeur) {
+  if (valeur?.length >= 8) secrets.add(valeur);
+  return valeur;
+}
+const NOMS_SECRETS = 'pass(?:word|wd)?|mot[ _-]?de[ _-]?passe|secret|totp|otp|signature|sig|(?:access|refresh|csrf|cart|x-csrf|x-cart)?[_-]?token';
+/** Codes, jetons, cookies, mots de passe et secrets retirés d'un texte avant de le garder. */
 export function masquer(texte) {
   // eslint-disable-next-line no-control-regex
   let t = String(texte).replace(/\x1b\[[0-9;]*m/g, '');
   for (const s of secrets) t = t.replaceAll(s, '[masqué]');
   return t
+    .replace(/otpauth:\/\/[^\s"'<>]+/gi, '[masqué]')
     .replace(/eyJ[\w-]+\.[\w-]+\.[\w-]+/g, '[jeton]')
-    .replace(/([?&](?:t|token|code|email)=)[^&\s"')]+/gi, '$1[masqué]')
-    .replace(/(?<!\d)\d{6}(?!\d)/g, '[code]');
+    .replace(/\b(Bearer\s+)[\w.~+/=-]+/gi, '$1[masqué]')
+    // En-têtes « Cookie: » et « Set-Cookie: » jusqu'au bout de la ligne, puis nos cookies où qu'ils soient
+    .replace(/((?:set-)?cookie["']?\s*[:=]\s*["']?)(?=[^\s"'[])[^\n"']+/gi, '$1[masqué]')
+    .replace(/(\bwisal_\w+["']?\s*[=:]\s*["']?)[^\s;,"'}[]+/g, '$1[masqué]')
+    .replace(/([?&](?:t|token|code|email|sig|signature|secret|password)=)[^&\s"')]+/gi, '$1[masqué]')
+    .replace(new RegExp(`((?<![\\w-])(?:${NOMS_SECRETS})["']?\\s*[=:]\\s*["']?)[^\\s"'&;,<>}[]+`, 'gi'), '$1[masqué]')
+    .replace(/Parcours-[0-9a-f]{18}7/g, '[masqué]')
+    // Clé d'application d'authentification (base 32), d'un bloc ou par groupes de quatre
+    .replace(/\b(?:[A-Z2-7]{16,}|[A-Z2-7]{4}(?: [A-Z2-7]{4}){3,})\b/g, '[masqué]')
+    .replace(/(?<!\d)\d{3}[ \u00a0\u202f-]?\d{3}(?!\d)/g, '[code]');
 }
 
 /** Attend un état. Une erreur marquée `fatal` arrête l'attente tout de suite. */
@@ -46,10 +82,12 @@ export async function attendre(quoi, fait, { delai = 60_000, pas = 250 } = {}) {
 export function creerPile({ api: API_DIR, site: SITE_DIR, admin: ADMIN_DIR, urls, bruts, journaux }) {
   const { DATABASE_URL, REDIS_URL, OPENFGA_API_URL } = process.env;
   if (!DATABASE_URL || !REDIS_URL || !OPENFGA_API_URL) throw new Error('DATABASE_URL, REDIS_URL et OPENFGA_API_URL sont obligatoires');
-  verifierBase(DATABASE_URL);
+  verifierAdresses({ DATABASE_URL, REDIS_URL, OPENFGA_API_URL, SITE: urls.site, API: urls.api, ADMIN_URL: urls.admin });
   const interne = secret(), revalidation = secret();
+  // Rien de ce que le poste connaît des services extérieurs ne passe à l'API
+  const EXTERIEUR = /^(RESEND|GOOGLE|OPENAI|SDCPP|VISUELS|CMI|CLAMAV|PHOTON|GEOCODER|UMAMI|TILES|EMAIL)_/;
   const env = {
-    ...process.env,
+    ...Object.fromEntries(Object.entries(process.env).filter(([nom]) => !EXTERIEUR.test(nom))),
     NODE_ENV: 'development', // e-mails écrits dans le journal, cookies sans https, médias servis par l'API
     HOST: '',
     PORT: new URL(urls.api).port,
@@ -73,10 +111,18 @@ export function creerPile({ api: API_DIR, site: SITE_DIR, admin: ADMIN_DIR, urls
     CMI_STORE_KEY: '',
     CLAMAV_HOST: '',
     PHOTON_URL: '',
+    EMAIL_ASSETS_URL: '',
+    GOOGLE_SEARCH_CONSOLE_CREDENTIALS: '',
+    SDCPP_URL: '',
+    SDCPP_API_KEY: '',
+    TILES_PUBLIC_URL: '',
     UMAMI_URL: '',
+    UMAMI_API_KEY: '',
+    UMAMI_DATABASE_URL: '',
+    VISUELS_FOURNISSEUR: 'factice',
     NEXT_TELEMETRY_DISABLED: '1',
   };
-  secrets.push(env.JWT_SECRET, env.TOKEN_PEPPER, interne, revalidation);
+  [env.JWT_SECRET, env.TOKEN_PEPPER, interne, revalidation].forEach(garderSecret);
 
   const programmes = [];
   const journal = (nom) => path.join(bruts, `${nom}.log`);
