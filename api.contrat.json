@@ -28383,10 +28383,15 @@
          "properties": {
           "csrfToken": {
            "type": "string"
+          },
+          "idempotency": {
+           "type": "boolean",
+           "const": true
           }
          },
          "required": [
-          "csrfToken"
+          "csrfToken",
+          "idempotency"
          ]
         }
        }

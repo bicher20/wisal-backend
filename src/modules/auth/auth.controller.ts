@@ -17,7 +17,8 @@ const ctx = (req: Request) => ({ ip: req.ip, userAgent: req.get('user-agent') })
 export async function csrf(_req: Request, res: Response) {
   const token = generateToken(24);
   setCsrfCookie(res, token);
-  res.json({ csrfToken: token });
+  // `idempotency` : cette API accepte l'en-tête Idempotency-Key. Une version plus ancienne le refuse (CORS) : l'écran ne l'envoie que sur ce signe
+  res.json({ csrfToken: token, idempotency: true });
 }
 
 export async function register(req: Request, res: Response) {

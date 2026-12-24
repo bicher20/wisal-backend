@@ -4,7 +4,7 @@ import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { env } from '../src/config/env.js';
 import { db, pool } from '../src/db/client.js';
-import { adCampaigns, auditLogs, conversations, creditTransactions, emailDeliveries, idempotencyKeys, labOrderMessages, labOrders, labProfiles, leadEvents, leads, listingPromotions, listings, messages, notifications, organizationInvitations, organizations, payments, users } from '../src/db/schema.js';
+import { adCampaigns, auditLogs, conversations, creditTransactions, emailDeliveries, idempotencyKeys, labOrderMessages, labOrders, labProfiles, leadEvents, listingPromotions, listings, messages, notifications, organizationInvitations, organizations, payments, users } from '../src/db/schema.js';
 import { anonymizeAccount } from '../src/modules/account/account.service.js';
 import { createLead } from '../src/modules/leads/leads.service.js';
 import { purgerClesEnvoi } from '../src/shared/envoi-unique.js';
@@ -64,6 +64,7 @@ describe('crédits', () => {
     await envoyer(d.ventes, d.url, AJOUT, cle(1)).expect(201);
     const autre = await envoyer(d.ventes, d.url, { ...AJOUT, amount: 20 }, cle(1));
     expect([autre.status, autre.body.code]).toEqual([422, 'IDEMPOTENCY_KEY_REUSED']);
+    expect(autre.body.message).toBe('Cet envoi a déjà été fait avec un autre contenu. Vérifiez le résultat, puis recommencez.');
     expect((await envoyer(d.ventes, `/api/admin/credits/${d.ventes.id}`, AJOUT, cle(1))).status).toBe(422);
     expect(await d.solde()).toBe(10);
     const nadia = await staffAgent('nadia@wisal.ma', 'sales');
@@ -220,7 +221,9 @@ it('CORS : en-tête accepté pour le site et l’admin, réponse rejouée lisibl
     const r = await demande(origine);
     expect(r.headers['access-control-allow-origin']).toBe(origine);
     expect(r.headers['access-control-allow-headers']).toContain('Idempotency-Key');
-    expect((await request(app).get('/api/auth/csrf').set('Origin', origine)).headers['access-control-expose-headers']).toContain('Idempotent-Replayed');
+    const csrf = await request(app).get('/api/auth/csrf').set('Origin', origine);
+    expect(csrf.headers['access-control-expose-headers']).toContain('Idempotent-Replayed');
+    expect(csrf.body.idempotency).toBe(true); // l'écran n'envoie l'en-tête que sur ce signe
   }
   expect((await demande('https://ailleurs.example')).headers['access-control-allow-origin']).toBeUndefined();
 });

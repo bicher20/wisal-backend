@@ -1385,6 +1385,7 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Clé d'envoi** (J1, pratique de Stripe) : en-tête `Idempotency-Key`, 16 à 128 caractères `A-Z a-z 0-9 - _`, une par geste, gardée pour les nouveaux essais. Même
   compte, route, clé et contenu : la première réponse, avec `Idempotent-Replayed: true`. Autre contenu : 422 `IDEMPOTENCY_KEY_REUSED`. Premier envoi en cours : 409
   `IDEMPOTENCY_IN_PROGRESS`. Mal formée : 400 `IDEMPOTENCY_KEY_INVALID`. Absente : comme avant. Gardée 24 heures, purgée chaque heure, effacée avec le compte.
+  - `GET /api/auth/csrf` rend `idempotency: true` : l'écran n'envoie l'en-tête que sur ce signe, une API plus ancienne le refuserait (CORS).
   - La clé et l'effet sont écrits dans **une seule transaction** (`src/shared/envoi-unique.ts`) ; la clé en cours est un verrou de PostgreSQL, rendu même si l'API
     s'arrête. Un refus (4xx, 5xx) ne garde pas la clé.
   - Après la validation, il ne reste que la mise en file. Arrêt à cet instant : un e-mail dont le contenu est au journal est repris ; un code ou un lien d'invitation,
