@@ -44,7 +44,9 @@ export async function savePartner(db: Db, id: string | null, input: z.infer<type
     if (moved && (await everAccepted(tx, before.id))) throw AppError.conflict('PARTNER_ACCEPTED', 'Un client a déjà accepté ce partenaire : son nom et sa structure ne changent plus. Créez un autre partenaire et désactivez celui-ci.');
     const values = Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)) as Partial<typeof partners.$inferInsert>;
     const saved = await tx.transaction(async (sp) => (id ? sp.update(partners).set(values).where(eq(partners.id, id)).returning() : sp.insert(partners).values(values as typeof partners.$inferInsert).returning())).catch((e: unknown) => {
-      if (((e as { cause?: { code?: string } }).cause?.code ?? (e as { code?: string }).code) === '23505') throw AppError.conflict('PARTNER_EXISTS', 'Ce partenaire existe déjà.');
+      const pg = (e as { cause?: { code?: string; constraint?: string } }).cause ?? (e as { code?: string; constraint?: string });
+      if (pg.code === '23505' && pg.constraint === 'partners_organization_active_uq') throw AppError.conflict('ORGANIZATION_HAS_PARTNER', 'Cette structure a déjà un partenaire actif : désactivez-le d’abord.');
+      if (pg.code === '23505') throw AppError.conflict('PARTNER_EXISTS', 'Ce partenaire existe déjà.');
       throw e;
     });
     await audit(tx, { actorId, action: id ? 'partner.updated' : 'partner.created', targetType: 'partner', targetId: saved[0]!.id, meta: { before: before ?? null, after: input } });

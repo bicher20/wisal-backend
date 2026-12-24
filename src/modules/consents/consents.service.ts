@@ -71,7 +71,8 @@ async function freeName(db: DbOrTx, organizationId: string, partnerId: string | 
  * partenaire proposé dans les formulaires garde le nom choisi par l'équipe.
  */
 async function nameFor(db: DbOrTx, organizationId: string): Promise<{ partner: Partner | undefined; name: string }> {
-  const [partner] = await db.select().from(partners).where(eq(partners.organizationId, organizationId));
+  // L'actif ; à défaut le plus récent (structure renommée puis désactivée par l'équipe)
+  const [partner] = await db.select().from(partners).where(eq(partners.organizationId, organizationId)).orderBy(desc(partners.active), desc(partners.createdAt)).limit(1);
   if (partner && (partner.rubrics.length || (await everAccepted(db, partner.id)))) return { partner, name: partner.name };
   return { partner, name: await freeName(db, organizationId, partner?.id ?? null) };
 }
@@ -99,7 +100,7 @@ export async function ensurePartner(db: Db, organizationId: string): Promise<Par
   for (let i = 0; ; i++) {
     try {
       return await db.transaction(async (tx) => {
-        await tx.select({ id: partners.id }).from(partners).where(eq(partners.organizationId, organizationId)).for('update');
+        await lockPartnersOf(tx, organizationId);
         const { partner, name } = await nameFor(tx, organizationId);
         if (partner?.name === name) return partner;
         const [saved] = partner ? await tx.update(partners).set({ name }).where(eq(partners.id, partner.id)).returning() : await tx.insert(partners).values({ name, organizationId, rubrics: [] }).returning();
@@ -110,6 +111,41 @@ export async function ensurePartner(db: Db, organizationId: string): Promise<Par
       if (i === 3 || ((err as { cause?: { code?: string } }).cause?.code ?? (err as { code?: string }).code) !== '23505') throw err;
     }
   }
+}
+
+/** Partenaires d'une structure, verrouillés. Toujours AVANT la ligne de la structure : un accord prend les verrous dans cet ordre. */
+export const lockPartnersOf = (tx: DbOrTx, organizationId: string) => tx.select().from(partners).where(eq(partners.organizationId, organizationId)).orderBy(asc(partners.id)).for('update');
+
+/** Même nom, ou homonyme départagé par `freeName`. */
+const sameName = (partner: string, structure: string) => `${partner.toLowerCase()} (`.startsWith(`${structure.toLowerCase()} (`);
+
+/**
+ * Structure renommée, nouveau nom vérifié (décision du 24/12/2026). Partenaire déjà accepté : il est désactivé tel quel et un autre s'ouvre au
+ * nom actuel, dans les mêmes rubriques ; les accords donnés gardent l'ancien nom et restent valables pour leur demande, car la structure est la
+ * même. Jamais accepté : il est renommé. Nom commercial choisi par l'équipe : inchangé. Partenaire désactivé : le reste.
+ * À appeler après `lockPartnersOf`, dans la transaction qui valide le nom. `before` : nom précédent, s'il est connu.
+ */
+export async function followRename(tx: DbOrTx, organizationId: string, actorId: string, before?: string): Promise<void> {
+  const all = await lockPartnersOf(tx, organizationId);
+  const current = all.find((p) => p.active);
+  const [org] = await tx.select({ name: organizations.name }).from(organizations).where(eq(organizations.id, organizationId));
+  if (!current || !org || sameName(current.name, org.name)) return;
+  const [last] = await tx.select({ shown: leadConsents.partnerName }).from(leadConsents).where(eq(leadConsents.partnerId, current.id)).orderBy(desc(leadConsents.grantedAt)).limit(1);
+  // Le client a lu ce nom seul : c'était celui de la structure
+  if (current.rubrics.length && last?.shown !== current.name && !(before && sameName(current.name, before))) return;
+  if (!last) {
+    const name = await freeName(tx, organizationId, current.id);
+    await tx.update(partners).set({ name }).where(eq(partners.id, current.id));
+    await audit(tx, { actorId, action: 'partner.updated', targetType: 'partner', targetId: current.id, meta: { before: { name: current.name }, after: { name }, reason: 'organization_renamed' } });
+    return;
+  }
+  await tx.update(partners).set({ active: false }).where(eq(partners.id, current.id));
+  // Nom repris : l'ancien partenaire du même nom est rouvert, un nom n'appartient qu'à un partenaire
+  const former = all.find((p) => !p.active && sameName(p.name, org.name));
+  const [next] = former
+    ? await tx.update(partners).set({ active: true, rubrics: current.rubrics }).where(eq(partners.id, former.id)).returning()
+    : await tx.insert(partners).values({ name: await freeName(tx, organizationId, null), organizationId, rubrics: current.rubrics }).returning();
+  await audit(tx, { actorId, action: 'partner.replaced', targetType: 'partner', targetId: next!.id, meta: { replaces: current.id, name: next!.name, formerName: current.name, reason: 'organization_renamed' } });
 }
 
 /** Partenaire lu pour un accord. Verrou partagé : un changement de nom ou de structure attend, puis voit l'accord et est refusé (U1). */
@@ -125,7 +161,7 @@ export async function resolveShare(tx: DbOrTx, rubric: LeadRubric, input: { part
   if (!input.partnerConsents && !organizationsSeen) return null;
   const seen = new Map((input.partnerConsents ?? []).map((c) => [c.partnerId, c.consentVersion]));
   const orgs = new Map((organizationsSeen ?? []).map((o) => [o.organizationId, o.consentVersion]));
-  const rows = seen.size + orgs.size ? await lockPartners(tx, or(seen.size ? inArray(partners.id, [...seen.keys()]) : undefined, orgs.size ? inArray(partners.organizationId, [...orgs.keys()]) : undefined)) : [];
+  const rows = seen.size + orgs.size ? await lockPartners(tx, or(seen.size ? inArray(partners.id, [...seen.keys()]) : undefined, orgs.size ? and(inArray(partners.organizationId, [...orgs.keys()]), eq(partners.active, true)) : undefined)) : [];
   const accepted: Accepted[] = [];
   for (const p of rows) {
     const byForm = seen.get(p.id);
@@ -212,11 +248,14 @@ export async function withdrawConsents(tx: DbOrTx, lead: LeadRef & Pick<Lead, 'p
     await tx.insert(leadEvents).values({ leadId: lead.id, type: 'note', actorId: by.userId, meta: { kind: 'consent_withdrawn', origin: by.origin, ...e } });
     await audit(tx, { actorId: by.userId, action: 'lead.consent_withdrawn', targetType: 'lead', targetId: lead.id, meta: { origin: by.origin, ...e } });
   }
-  const orgs = gone.length ? await tx.select({ id: partners.organizationId }).from(partners).where(inArray(partners.id, gone.map((c) => c.partnerId))) : [];
+  const orgs = gone.length ? await tx.select({ id: partners.organizationId, partnerId: partners.id }).from(partners).where(inArray(partners.id, gone.map((c) => c.partnerId))) : [];
   await syncForwards(tx, lead.id, orgs.flatMap((o) => o.id ?? []), false);
   const told = await tx.select({ meta: leadEvents.meta }).from(leadEvents).where(and(eq(leadEvents.leadId, lead.id), eq(leadEvents.type, 'transferred_to_partner')));
   const sentTo = new Set(told.map((e) => (e.meta as { partnerId?: string } | null)?.partnerId));
-  for (const c of gone.filter((x) => sentTo.has(x.partnerId)))
+  // Structure renommée entre l'accord et la transmission : même structure, autre partenaire
+  const same = orgs.length ? await tx.select({ id: partners.id, organizationId: partners.organizationId }).from(partners).where(inArray(partners.organizationId, orgs.flatMap((o) => o.id ?? []))) : [];
+  const reached = (partnerId: string) => sentTo.has(partnerId) || same.some((p) => sentTo.has(p.id) && p.organizationId === orgs.find((o) => o.partnerId === partnerId)?.id);
+  for (const c of gone.filter((x) => reached(x.partnerId)))
     await recordTeamEvent(tx, 'new_lead', { ...(await teamText(tx, 'equipe.accord_retire', { reference: lead.reference, partenaire: c.partnerName })), link: `/crm/leads/${lead.id}`, payload: { kind: 'consent_withdrawn', leadId: lead.id, partnerId: c.partnerId } });
   if (lead.assigneeId) await notify(tx, { userId: lead.assigneeId, type: 'lead.consent_withdrawn', ...(await notifText(tx, 'lead_accord_retire', { reference: lead.reference })), link: `/crm/leads/${lead.id}` });
   return gone.length;
@@ -260,7 +299,9 @@ export async function requestConsents(tx: DbOrTx, lead: Lead, wanted: Partner[],
     .from(leadEvents)
     .where(and(eq(leadEvents.leadId, lead.id), sql`${leadEvents.meta}->>'kind' = 'consent_requested'`, gt(leadEvents.createdAt, new Date(Date.now() - DAY))));
   const asked = new Set(recent.map((r) => (r.meta as { partnerId?: string }).partnerId));
-  const todo = wanted.filter((p) => !asked.has(p.id) && !known.some((c) => c.partnerId === p.id));
+  // Structure déjà acceptée sous son ancien nom : rien à redemander pour cette demande
+  const accepted = await acceptedOrganizations(tx, lead.id);
+  const todo = wanted.filter((p) => !asked.has(p.id) && !known.some((c) => c.partnerId === p.id) && !accepted.has(p.organizationId ?? ''));
   if (!todo.length) return null;
   await tx.insert(leadEvents).values(todo.map((p) => ({ leadId: lead.id, type: 'note' as const, actorId, meta: { kind: 'consent_requested', partnerId: p.id, partnerName: p.name } })));
   const names = todo.map((p) => p.name).join(', ');
@@ -348,6 +389,16 @@ async function withdrawLater(db: Db, access: Access, partnerId: string | null): 
 
 export const grantMine = (db: Db, userId: string, leadId: string, partnerId: string, seen: string) => grantLater(db, mine(userId, leadId), partnerId, seen);
 export const withdrawMine = (db: Db, userId: string, leadId: string, partnerId: string | null) => withdrawLater(db, mine(userId, leadId), partnerId);
+
+/** Retrait pour une structure, quel que soit le nom sous lequel elle a été acceptée. */
+export async function withdrawOrganization(db: Db, userId: string, leadId: string, organizationId: string): Promise<void> {
+  const access = mine(userId, leadId);
+  await db.transaction(async (tx) => {
+    const lead = await lockLead(tx, access.where);
+    const ids = await tx.select({ id: partners.id }).from(partners).where(eq(partners.organizationId, organizationId));
+    await withdrawConsents(tx, lead, access.by, ids.map((p) => p.id));
+  });
+}
 
 /**
  * Lien signé d'un visiteur sans compte, envoyé à l'adresse de sa demande : il prouve l'accès à cette boîte. Retirer un accord reste

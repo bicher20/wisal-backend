@@ -29,7 +29,7 @@ import { env } from '../../config/env.js';
 import { audit } from '../audit/audit.service.js';
 import { deleteDocument, getDocument, releaseDocumentFiles, supprimerDocuments } from '../documents/documents.service.js';
 import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
-import { acceptedAtSql, acceptedOrganizations, ensurePartner, grantMine, organizationOffer, requestConsents, withdrawMine } from '../consents/consents.service.js';
+import { acceptedAtSql, acceptedOrganizations, ensurePartner, grantMine, organizationOffer, requestConsents, withdrawOrganization } from '../consents/consents.service.js';
 import { createLead, type GuestContact } from '../leads/leads.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
@@ -483,9 +483,8 @@ export async function setProfessionalConsent(db: Db, userId: string, requestId: 
     .innerJoin(leads, eq(leads.id, projectRequests.leadId))
     .where(and(eq(projectForwards.id, forwardId), eq(projectRequests.id, requestId), eq(leads.requesterId, userId)));
   if (!f) throw AppError.notFound('Demande introuvable.');
-  const partner = await ensurePartner(db, f.organizationId);
-  if (seen === null) await withdrawMine(db, userId, f.leadId, partner.id);
-  else await grantMine(db, userId, f.leadId, partner.id, seen);
+  if (seen === null) await withdrawOrganization(db, userId, f.leadId, f.organizationId);
+  else await grantMine(db, userId, f.leadId, (await ensurePartner(db, f.organizationId)).id, seen);
 }
 
 /** Dépôt de pièces (plans, photos du local) : réservé au demandeur connecté. */

@@ -236,6 +236,7 @@ export const ERROR_MESSAGES: GeneratedError[] = [
   {"key":"erreur.ab46d1f78f","codes":["PARTNER_EXISTS"],"message":"Ce partenaire existe déjà.","vars":[],"modules":["consents"]},
   {"key":"erreur.1594b875be","codes":["PARTNER_UNAVAILABLE"],"message":"Ce partenaire n’est pas proposé pour cette demande.","vars":[],"modules":["consents"]},
   {"key":"erreur.7523cb3f22","codes":["CLOSED","LEAD_CLOSED"],"message":"Cette demande est clôturée.","vars":[],"modules":["consents","designbuild"]},
+  {"key":"erreur.61578f148d","codes":["ORGANIZATION_HAS_PARTNER"],"message":"Cette structure a déjà un partenaire actif : désactivez-le d’abord.","vars":[],"modules":["consents"]},
   {"key":"erreur.dce59597c8","codes":["PARTNER_REQUIRED"],"message":"Le praticien a accepté plusieurs partenaires : indiquez à qui vous transmettez.","vars":[],"modules":["consents"]},
   {"key":"erreur.85fa1fc535","codes":["NO_PARTNER_CONSENT"],"message":"Le praticien n’a pas donné son accord pour ce partenaire : demandez-le-lui avant de transmettre.","vars":[],"modules":["consents"]},
   {"key":"erreur.710328bbfc","codes":["CONSENT_TEXT_CHANGED"],"message":"Le texte de l’accord ou le nom du destinataire a changé : relisez-le avant de l’accepter.","vars":[],"modules":["consents"]},

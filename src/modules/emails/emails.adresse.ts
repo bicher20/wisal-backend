@@ -59,16 +59,19 @@ const pourClient = eq(emailDeliveries.audience, 'user');
  * Adresse d'un client changée par l'équipe : ses e-mails en attente (report, panne) ne partent plus à l'ancienne, qui peut
  * appartenir à quelqu'un d'autre. Le suivi (demandes, inscriptions, commandes) part à la nouvelle ; les codes et les relances
  * sont annulés (code sans valeur, lien de désinscription lié à l'ancienne adresse) et retirés de la file au passage de la
- * reprise. L'envoi lit le destinataire dans le journal (deliverMail).
+ * reprise. L'envoi lit le destinataire dans le journal (deliverMail). Vrai si une invitation est annulée : elle est à renvoyer à la
+ * nouvelle adresse, avec un code neuf (T3).
  */
-export async function suivreAdresse(tx: DbOrTx, userId: string, ancienne: string, nouvelle: string): Promise<void> {
+export async function suivreAdresse(tx: DbOrTx, userId: string, ancienne: string, nouvelle: string): Promise<boolean> {
   const enAttente = and(inArray(emailDeliveries.status, ['queued', 'deferred']), pourClient, ne(emailDeliveries.template, AVIS_CHANGEMENT), aAdresse(ancienne), duCompte(userId));
   const annule = sql`(${inArray(emailDeliveries.template, [...CODE_TAGS])} or ${inArray(emailDeliveries.priority, ['engagement', 'marketing'])})`;
-  await tx
+  const annules = await tx
     .update(emailDeliveries)
     .set({ status: 'suppressed', payload: null, lastError: 'Adresse du compte changée avant l’envoi', deferredUntil: new Date(), userId })
-    .where(and(enAttente, annule));
+    .where(and(enAttente, annule))
+    .returning({ template: emailDeliveries.template });
   await tx.update(emailDeliveries).set({ recipients: [nouvelle], userId }).where(enAttente);
+  return annules.some((a) => a.template === 'account_invite');
 }
 
 const CHANGEMENT = 'user.updated_by_staff';

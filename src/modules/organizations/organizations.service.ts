@@ -3,6 +3,7 @@ import type { Db } from '../../db/client.js';
 import { organizations } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
+import { followRename, lockPartnersOf } from '../consents/consents.service.js';
 
 type Status = 'pending' | 'approved' | 'rejected';
 
@@ -22,6 +23,7 @@ export async function decide(
   input: { organizationId: string; decision: 'approve' | 'reject'; reason?: string | undefined; actorId: string; ip?: string | undefined },
 ) {
   return db.transaction(async (tx) => {
+    await lockPartnersOf(tx, input.organizationId);
     const [org] = await tx.select().from(organizations).where(eq(organizations.id, input.organizationId)).for('update');
     if (!org) throw AppError.notFound('Structure introuvable.');
     if (org.verificationStatus !== 'pending') {
@@ -46,6 +48,7 @@ export async function decide(
       meta: input.reason ? { reason: input.reason } : undefined,
       ip: input.ip,
     });
+    if (approved) await followRename(tx, org.id, input.actorId);
     return updated!;
   });
 }

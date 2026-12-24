@@ -20,7 +20,9 @@ import { issueOtp } from '../auth/otp.service.js';
 import { hashPassword } from '../auth/password.js';
 import { revokeAllSessions } from '../auth/session.service.js';
 import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
+import { followRename, lockPartnersOf } from '../consents/consents.service.js';
 import { suivreAdresse } from '../emails/emails.adresse.js';
+import { signalerInvitation } from '../emails/emails.invitations.js';
 import { renderMail } from '../emails/emails.templates.js';
 import { revalidateListings } from '../listings/listings.revalidate.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
@@ -247,13 +249,14 @@ export async function updateUser(db: Db, id: string, data: z.infer<typeof update
   if (before.deletionRequestedAt) throw AppError.conflict('ERASED', 'Ce compte a été anonymisé : il ne se modifie plus.');
   if (data.email && data.email.toLowerCase() !== before.email.toLowerCase() && (await emailTaken(db, data.email, id))) throw AppError.conflict('EMAIL_TAKEN', 'Un compte existe déjà avec cette adresse.');
   const emailChanged = !!data.email && data.email.toLowerCase() !== before.email.toLowerCase();
+  let invitationAnnulee = false;
   const after = await db.transaction(async (tx) => {
     const [u] = await tx
       .update(users)
       .set({ ...data, ...(emailChanged ? { googleSub: null } : {}) })
       .where(eq(users.id, id))
       .returning();
-    if (emailChanged) await suivreAdresse(tx, id, before.email, u!.email);
+    if (emailChanged) invitationAnnulee = await suivreAdresse(tx, id, before.email, u!.email);
     return u!;
   });
   const pick = (u: typeof before) => ({ email: u.email, firstName: u.firstName, lastName: u.lastName, phone: u.phone, accountType: u.accountType });
@@ -263,6 +266,12 @@ export async function updateUser(db: Db, id: string, data: z.infer<typeof update
     await revokeAllSessions(db, id);
     // L'ancienne adresse est prévenue : seul moyen pour le titulaire de découvrir une prise de contrôle. Le changement est déjà fait : un échec d'envoi ne l'annule pas
     await warnFormerAddress(db, before, after!.email).catch((err: unknown) => logger.error({ err, userId: id }, 'Ancienne adresse non prévenue du changement'));
+    // Adresse mal saisie à la création : l'invitation qui attendait repart à la bonne. Impossible tout de suite : l'équipe est prévenue
+    if (invitationAnnulee)
+      await sendInvite(db, id, actorId, ip).catch(async (err: unknown) => {
+        logger.warn({ err, userId: id }, 'Invitation non renvoyée à la nouvelle adresse');
+        await signalerInvitation(db, after!.email);
+      });
   }
   await notify(db, { userId: id, type: 'account.updated_by_staff', ...(await notifText(db, emailChanged ? 'compte_modifie_email' : 'compte_modifie', { email: after!.email })), link: '/espace/profil' });
   return after!;
@@ -372,10 +381,15 @@ export async function createOrg(db: Db, input: z.infer<typeof createOrgBody>, ac
 }
 
 export async function updateOrg(db: Db, id: string, data: z.infer<typeof updateOrgBody>, actorId: string, ip?: string) {
-  const before = await orgOr404(db, id);
-  const [after] = await db.update(organizations).set(data).where(eq(organizations.id, id)).returning();
-  await auditChange(db, { actorId, action: 'organization.updated_by_staff', targetType: 'organization', targetId: id, before: before as unknown as Record<string, unknown>, after: after as unknown as Record<string, unknown>, ip });
-  return after!;
+  return db.transaction(async (tx) => {
+    await lockPartnersOf(tx, id);
+    const before = await orgOr404(tx, id);
+    const [after] = await tx.update(organizations).set(data).where(eq(organizations.id, id)).returning();
+    await auditChange(tx, { actorId, action: 'organization.updated_by_staff', targetType: 'organization', targetId: id, before: before as unknown as Record<string, unknown>, after: after as unknown as Record<string, unknown>, ip });
+    // Nom corrigé par l'équipe : vérifié. Les prochains clients lisent le nom actuel
+    if (after!.name !== before.name) await followRename(tx, id, actorId, before.name);
+    return after!;
+  });
 }
 
 /**
