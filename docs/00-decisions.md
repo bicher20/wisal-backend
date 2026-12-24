@@ -1407,6 +1407,10 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 
 Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4 cœurs, 20 utilisateurs simultanés.
 
+- **Recherche par pertinence** (Immobilier, Cession). Les index servaient déjà : le temps partait dans `word_similarity`, calculée pour chaque annonce trouvée, parfois deux fois, puis dans une seconde lecture pour
+  le total. Une seule lecture donne maintenant la page et le total, et la proximité n'est calculée que si elle peut changer la page. Mêmes annonces, même ordre, même total : `tests/recherche-equivalence.test.ts` compare
+  avec la requête simple d'avant, gardée dans `tests/recherche.reference.ts`. Toute modification du tri se fait dans les deux.
+- **Suggestions**. Les annonces récentes sont regardées d'abord ; la recherche complète ne part que s'il en faut d'autres. Les villes sont lues dans l'index, puis comptées. Résultats identiques, même test.
 - **Compilation à la volée (JIT) coupée** pour toutes les connexions de l'API, du worker et des scripts (`src/db/client.ts`), pas sur le serveur : rien à régler à la mise en ligne. Tri du CRM par délai de réponse : 769 ms
   avec, 186 ms sans ; aucune des 38 routes n'est nettement plus lente sans.
 - **Demande sans compte** : le compte est cherché sur `lower(email)`, comme à la connexion, donc par l'index unique.
