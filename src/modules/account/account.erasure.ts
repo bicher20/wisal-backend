@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNotNull, isNull, notInArray, or, sql } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
-import { auditLogs, documents, jobApplications, leadConsents, leads, listings, users } from '../../db/schema.js';
+import { auditLogs, documents, jobApplications, leadConsents, leads, listings, notifications, staffNotifications, users } from '../../db/schema.js';
 import { storage } from '../../shared/storage/storage.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
@@ -63,6 +63,12 @@ export async function eraseAccountData(tx: DbOrTx, userId: string, actorId: stri
   await tx.update(leads).set({ ...blank, guestEmail: null }).where(and(eq(leads.requesterId, userId), or(isNotNull(leads.guestName), isNotNull(leads.guestEmail), isNotNull(leads.guestPhone))));
   // Une demande garde toujours un compte ou une adresse (contrainte) : adresse remplacée par celle du compte anonymisé
   if (email && account?.verifiedAt) await tx.update(leads).set({ ...blank, guestEmail: `supprime-${userId}@wisal.invalid` }).where(and(sql`${leads.requesterId} is null`, sql`lower(${leads.guestEmail}) = ${email.toLowerCase()}`));
+  // Avis déjà envoyés à l'équipe sur ses demandes : la ligne où figure son nom, actuel ou ancien, est vidée (U8). Titre et lien restent
+  const mine = tx.select({ id: sql<string>`${leads.id}::text` }).from(leads).where(or(eq(leads.requesterId, userId), eq(leads.guestEmail, `supprime-${userId}@wisal.invalid`)));
+  await tx.update(staffNotifications).set({ summary: null }).where(and(isNotNull(staffNotifications.summary), sql`${staffNotifications.payload} ? 'hasAccount'`, inArray(sql`${staffNotifications.payload}->>'leadId'`, mine)));
+  await tx.update(notifications).set({ body: null }).where(and(eq(notifications.type, 'lead.assigned'), isNotNull(notifications.body), inArray(sql`replace(${notifications.link}, '/crm/leads/', '')`, mine)));
+  // Invitation acceptée : « … a rejoint votre structure », écrite dans la même transaction que l'entrée au journal
+  await tx.update(notifications).set({ body: null }).where(and(eq(notifications.type, 'organization.invitation_accepted'), isNotNull(notifications.body), sql`exists (select 1 from audit_logs a where a.action = 'organization.member_added' and a.meta->>'memberId' = ${userId} and a.created_at = ${notifications.createdAt})`));
   const docs = await supprimerDocuments(tx, eq(dossierOwner, userId), actorId);
   if (!docs.length) return null;
   const keys = [...new Set(docs.map((d) => d.storageKey))];
