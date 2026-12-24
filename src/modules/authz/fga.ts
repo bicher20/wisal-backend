@@ -54,10 +54,24 @@ export function normalizeTuples(writes: Tuple[], deletes: Tuple[]): { writes: Tu
   return { writes: w, deletes: uniq(deletes).filter((t) => !written.has(tupleKey(t))) };
 }
 
+/** Nombre de droits accepté par OpenFGA dans une requête. */
+export const MAX_TUPLES = 100;
+export const lots = <T>(liste: T[]): T[][] => Array.from({ length: Math.ceil(liste.length / MAX_TUPLES) }, (_, i) => liste.slice(i * MAX_TUPLES, (i + 1) * MAX_TUPLES));
+
 /** Écriture idempotente : rejouer un message de l'outbox ne provoque pas d'erreur. */
 export async function writeTuples(rawWrites: Tuple[], rawDeletes: Tuple[]): Promise<void> {
   const { writes, deletes } = normalizeTuples(rawWrites, rawDeletes);
   if (writes.length === 0 && deletes.length === 0) return;
+  // Trop gros pour une seule requête (ancien message d'outbox) : les retraits d'abord, puis les octrois
+  if (writes.length + deletes.length > MAX_TUPLES) {
+    for (const lot of lots(deletes)) await ecrire([], lot);
+    for (const lot of lots(writes)) await ecrire(lot, []);
+    return;
+  }
+  await ecrire(writes, deletes);
+}
+
+async function ecrire(writes: Tuple[], deletes: Tuple[]): Promise<void> {
   await fgaWriter().write(
     { writes, deletes },
     {

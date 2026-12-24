@@ -8,7 +8,7 @@ import { env } from '../src/config/env.js';
 import { db } from '../src/db/client.js';
 import { auditLogs, outbox, staffNotifications, users } from '../src/db/schema.js';
 import { enqueueTuples, PLATFORM } from '../src/modules/authz/authz.service.js';
-import { fga, resetFgaClient, type Tuple } from '../src/modules/authz/fga.js';
+import { fga, resetFgaClient, writeTuples, type Tuple } from '../src/modules/authz/fga.js';
 import { processOutboxBatch } from '../src/modules/outbox/outbox.processor.js';
 import { acquitter, rejouer, signalerEchecs } from '../src/modules/outbox/outbox.service.js';
 import { setSetting } from '../src/modules/settings/settings.service.js';
@@ -260,6 +260,51 @@ describe('échec définitif : visible, signalé, rejouable, acquittable (A09-1)'
     // Coupée exprès pour cette catégorie : respecté
     await setSetting(db, 'notifications.team', { ...base, system_alert: c(false) }, lina.id);
     expect(await recus()).toEqual([]);
+  });
+
+  it('retrait valide et octroi refusé dans le même message : l’accès est retiré tout de suite, l’échec restant s’acquitte (F3)', async () => {
+    const actorId = await membre();
+    const [ferme, invalide] = [droit(), droit('relation_absente_du_modele')];
+    await writeTuples([ferme], []);
+    await enqueueTuples(db, { writes: [invalide], deletes: [ferme] });
+    await processOutboxBatch(db);
+    expect(await existe(ferme)).toBe(false);
+    const [m] = await db.select().from(outbox).orderBy(desc(outbox.id)).limit(1);
+    expect(m).toMatchObject({ status: 'pending', attempts: 1 }); // l'octroi reste signalé
+    for (let i = 0; i < 9; i++) {
+      await echeance();
+      await processOutboxBatch(db);
+    }
+    expect(await lire(m!.id)).toMatchObject({ status: 'failed' });
+    await acquitter(db, m!.id, { actorId, motif: 'relation supprimée du modèle' });
+    expect(await signalerEchecs(db)).toBe(0);
+  });
+
+  it('même droit retiré et redonné dans un message : c’est un octroi, donc acquittable (F3)', async () => {
+    const actorId = await membre();
+    const t = droit();
+    await writeTuples([t], []);
+    const id = await echec({ writes: [t], deletes: [t] });
+    await acquitter(db, id, { actorId, motif: 'droit voulu' });
+    expect((await lire(id)).acknowledgedAt).not.toBeNull();
+  });
+
+  it('plus de 100 droits d’un coup : tous appliqués ; un ancien message trop gros se rejoue (F4)', async () => {
+    const actorId = await membre();
+    const lot = Array.from({ length: 230 }, () => droit());
+    await enqueueTuples(db, { writes: lot });
+    await flushOutbox();
+    expect(await existe(lot[0]!) && (await existe(lot[229]!))).toBe(true);
+    await enqueueTuples(db, { deletes: lot });
+    await flushOutbox();
+    for (const i of [0, 99, 100, 200, 229]) expect(await existe(lot[i]!)).toBe(false);
+    expect(new Set(await statuts())).toEqual(new Set(['done']));
+    // Message écrit avant ce découpage
+    const [m] = await db.insert(outbox).values({ topic: 'authz.tuples', payload: { writes: lot, deletes: [] }, status: 'failed', attempts: 10 }).returning();
+    await rejouer(db, m!.id, actorId);
+    await flushOutbox();
+    expect(await lire(m!.id)).toMatchObject({ status: 'done' });
+    expect(await existe(lot[229]!)).toBe(true);
   });
 
   it('notification impossible : le signalement est retenté', async () => {

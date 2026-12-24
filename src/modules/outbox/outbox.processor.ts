@@ -44,10 +44,15 @@ const handlers: Record<string, (tx: DbOrTx, m: Message) => Promise<void>> = {
     const p = tuplesPayload.parse(m.payload);
     const { writes, deletes } = normalizeTuples(p.writes, p.deletes);
     const depasse = await tuplesDepasses(tx, m.id, [...writes, ...deletes]);
-    await writeTuples(
-      writes.filter((t) => !depasse(t)),
-      deletes.filter((t) => !depasse(t)),
-    );
+    const [octrois, retraits] = [writes.filter((t) => !depasse(t)), deletes.filter((t) => !depasse(t))];
+    try {
+      await writeTuples(octrois, retraits);
+    } catch (err) {
+      // Requête refusée en entier : un octroi invalide ne doit pas laisser ouvert un accès à retirer (F3)
+      if (!refuse(err) || !octrois.length || !retraits.length) throw err;
+      await writeTuples([], retraits);
+      await writeTuples(octrois, []);
+    }
   },
 };
 
