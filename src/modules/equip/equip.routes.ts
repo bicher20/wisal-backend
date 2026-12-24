@@ -47,7 +47,8 @@ equipRouter.get('/products', validate({ query: catalogQuery }), async (req, res)
 });
 
 equipRouter.get('/products/:slug', optionalAuth, validate({ params: z.object({ slug: z.string().regex(/^[a-z0-9-]{2,200}$/) }) }), async (req, res) => {
-  const viewer = req.auth ? { id: req.auth.userId, canManage: await check(req.auth.userId, 'can_manage_catalog', PLATFORM) } : undefined;
+  const [canManage, canReview] = req.auth ? await Promise.all((['can_manage_catalog', 'can_moderate'] as const).map((r) => check(req.auth!.userId, r, PLATFORM))) : [];
+  const viewer = req.auth ? { id: req.auth.userId, canManage: canManage === true, canReview: canReview === true } : undefined;
   res.json(await svc.getProduct(db, String(req.params.slug), viewer));
 });
 
@@ -228,9 +229,10 @@ adminEquipRouter.post('/import', catalog, importUpload.single('file'), async (re
 adminEquipRouter.post(
   '/resales/:id/verify',
   requireRelation('can_moderate', () => PLATFORM),
-  validate({ params: idParams, body: z.strictObject({ decision: z.enum(['approve', 'reject']), reason: z.string().trim().min(3).max(500).optional() }) }),
+  validate({ params: idParams, body: z.strictObject({ decision: z.enum(['approve', 'reject']), reason: z.string().trim().min(3).max(500).optional(), updatedAt: z.coerce.date().optional() }) }),
   async (req, res) => {
-    const p = await svc.verifyResale(db, String(req.params.id), req.body.decision, req.body.reason, req.auth!.userId);
+    // `updatedAt` : version relue par la modération ; si la revente a changé depuis, rien n'est décidé (409 RESALE_CHANGED)
+    const p = await svc.verifyResale(db, String(req.params.id), req.body.decision, req.body.reason, req.auth!.userId, req.body.updatedAt);
     res.json({ id: p.id, status: p.status, verifiedByWisal: p.verifiedByWisal });
   },
 );

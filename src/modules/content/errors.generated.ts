@@ -287,6 +287,7 @@ export const ERROR_MESSAGES: GeneratedError[] = [
   {"key":"erreur.dcaad0e1f1","codes":["TOO_DEEP"],"message":"Deux niveaux maximum : catégorie et sous-catégorie.","vars":[],"modules":["equip"]},
   {"key":"erreur.d88f1eb0c3","codes":["UNSUPPORTED_FILE"],"message":"Fichier CSV ou Excel (.xlsx) attendu.","vars":[],"modules":["equip"]},
   {"key":"erreur.87dae52b43","codes":["REASON_REQUIRED"],"message":"Indiquez la raison du refus.","vars":[],"modules":["equip","listings"]},
+  {"key":"erreur.5183bf3050","codes":["RESALE_CHANGED"],"message":"Le vendeur a modifié cette revente depuis son ouverture : rechargez-la avant de décider.","vars":[],"modules":["equip"]},
   {"key":"erreur.2ce7b1076e","codes":["UNKNOWN_PRODUCT"],"message":"Produit introuvable dans la sélection.","vars":[],"modules":["equip"]},
   {"key":"erreur.7c9dc43131","codes":["ARCHIVED"],"message":"Revente retirée : republiez-la avant de la modifier.","vars":[],"modules":["equip"]},
   {"key":"erreur.87b65962e3","codes":["BAD_PARENT","INVALID_PARENT"],"message":"Une catégorie ne peut pas être sa propre parente.","vars":[],"modules":["equip","taxonomy"]},

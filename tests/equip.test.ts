@@ -6,7 +6,7 @@ import { db } from '../src/db/client.js';
 import { equipCategories, leads, products } from '../src/db/schema.js';
 import { setSetting } from '../src/modules/settings/settings.service.js';
 import { devOutbox } from '../src/shared/email/mailer.js';
-import { agent, registeredAgent, resetDb, staffAgent } from './helpers.js';
+import { agent, registeredAgent, resetDb, staffAgent, verrouTenu } from './helpers.js';
 
 beforeEach(resetDb);
 afterAll(() => rm('./storage-test', { recursive: true, force: true }));
@@ -174,6 +174,89 @@ describe('revente par un praticien', () => {
     expect(list.body.items[0]).toMatchObject({ price: 22_000, verifiedByWisal: true, condition: 'used' });
     const detail = await pub.get(`/api/equip/products/${created.body.slug}`);
     expect(detail.body.specs['Année d’achat']).toBe('2021');
+  });
+});
+
+describe('vérification d’une revente par la modération (E17)', () => {
+  /** Revente soumise, son vendeur et une modératrice sans droit sur le catalogue. */
+  async function soumise() {
+    const dr = await registeredAgent();
+    const mod = await staffAgent('mod@wisal.ma', 'moderator');
+    const r = await dr.post('/api/equip/my-resales', { categoryId: await catId('fauteuils'), name: 'Fauteuil A-dec 500', brand: 'A-dec', description: 'Fauteuil révisé chaque année, visible au cabinet sur rendez-vous.', condition: 'used', basePrice: 45_000 });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    const photos = async (n: number) => {
+      const q = dr.a.post(`/api/equip/my-resales/${r.body.id}/photos`).set('X-CSRF-Token', dr.csrf);
+      for (let i = 0; i < n; i++) q.attach('photos', await jpeg(), `p${i}.jpg`);
+      return (await q.expect(201)).body.items as { id: string }[];
+    };
+    const ids = (await photos(3)).map((x) => x.id);
+    await dr.post(`/api/equip/my-resales/${r.body.id}/submit`).expect(200);
+    const url = `/api/equip/products/${r.body.slug}`;
+    const verifier = (updatedAt?: string) => mod.post(`/api/admin/equip/resales/${r.body.id}/verify`, { decision: 'approve', ...(updatedAt ? { updatedAt } : {}) }).then((x) => x);
+    return { dr, mod, id: r.body.id as string, slug: r.body.slug as string, ids, photos, url, verifier, version: async () => (await mod.get(url)).body.updatedAt as string };
+  }
+
+  it('fiche complète pour la modération, sans donnée du vendeur ; rien pour un produit Wisal ni pour un autre compte', async () => {
+    const { mod, url, dr } = await soumise();
+    const vue = await mod.get(url);
+    expect(vue.status).toBe(200);
+    expect(vue.body).toMatchObject({ name: 'Fauteuil A-dec 500', description: expect.stringContaining('révisé'), status: 'pending_review', updatedAt: expect.stringMatching(/^\d{4}-.*Z$/) });
+    expect(vue.body.photos).toHaveLength(3);
+    const [p] = await db.select().from(products).where(eq(products.slug, url.split('/').at(-1)!));
+    for (const secret of [p!.sellerId!, dr.user.email as string, dr.user.lastName as string]) expect(JSON.stringify(vue.body)).not.toContain(secret);
+    for (const champ of ['basePrice', 'coefficient', 'sku', 'source']) expect(vue.body).not.toHaveProperty(champ);
+
+    const autre = await registeredAgent({ email: 'autre@example.ma', organizationName: 'Cabinet Autre' });
+    expect((await autre.get(url)).status).toBe(404);
+    expect((await (await agent()).get(url)).status).toBe(404);
+    const sales = await staffAgent('karim@wisal.ma', 'sales');
+    const w = await sales.post('/api/admin/equip/products', { categoryId: await catId('fauteuils'), name: 'Produit Wisal en brouillon', priceMode: 'quote' });
+    expect((await mod.get(`/api/equip/products/${w.body.slug}`)).status).toBe(404);
+    await sales.post(`/api/admin/equip/products/${w.body.id}/status`, { status: 'published' }).expect(200);
+    const publie = await mod.get(`/api/equip/products/${w.body.slug}`);
+    expect(publie.body).not.toHaveProperty('updatedAt');
+    expect((await sales.get(url)).body.updatedAt).toBe(vue.body.updatedAt);
+  });
+
+  it('version relue exigée : texte, photo ajoutée, retirée ou déplacée → 409, rien n’est publié', async () => {
+    const s = await soumise();
+    const changements: [string, () => Promise<unknown>][] = [
+      ['texte', () => s.dr.a.patch(`/api/equip/my-resales/${s.id}`).set('X-CSRF-Token', s.dr.csrf).send({ basePrice: 40_000 }).expect(200)],
+      ['photo ajoutée', () => s.photos(1)],
+      ['photo retirée', () => s.dr.a.delete(`/api/equip/my-resales/${s.id}/photos/${s.ids[0]}`).set('X-CSRF-Token', s.dr.csrf).expect(204)],
+      ['ordre', () => s.dr.post(`/api/equip/my-resales/${s.id}/photos/order`, { ids: [s.ids[2], s.ids[1]] }).expect(204)],
+    ];
+    for (const [nom, changer] of changements) {
+      const avant = await s.version();
+      await changer();
+      const res = await s.verifier(avant);
+      expect([nom, res.status, res.body.code]).toEqual([nom, 409, 'RESALE_CHANGED']);
+      expect((await db.select().from(products).where(eq(products.id, s.id)))[0]).toMatchObject({ status: 'pending_review', verifiedByWisal: false });
+    }
+    expect((await s.verifier(await s.version())).body).toMatchObject({ status: 'published', verifiedByWisal: true });
+  });
+
+  it('modification en cours pendant la décision : la décision attend, puis refuse', async () => {
+    const s = await soumise();
+    const avant = await s.version();
+    const res = await verrouTenu(
+      (c) => c.query(`update products set description = 'Autre texte', updated_at = now() where id = $1`, [s.id]),
+      () => s.verifier(avant),
+    );
+    expect([res.status, res.body.code]).toEqual([409, 'RESALE_CHANGED']);
+  });
+
+  it('sans version (admin actuel) : la décision passe ; deux décisions ensemble : une seule', async () => {
+    const s = await soumise();
+    const deux = await Promise.all([s.verifier(), s.verifier()]);
+    expect(deux.map((x) => x.status).sort()).toEqual([200, 409]);
+    expect(deux.find((x) => x.status === 409)!.body.code).toBe('INVALID_STATUS');
+  });
+
+  it('liste de l’admin : première photo de chaque produit', async () => {
+    const s = await soumise();
+    const items = (await s.mod.get('/api/admin/equip/products?status=pending_review')).body.items as { id: string; photo: string | null }[];
+    expect(items.find((x) => x.id === s.id)!.photo).toBe((await s.mod.get(s.url)).body.photos[0].small);
   });
 });
 
