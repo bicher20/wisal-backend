@@ -14,6 +14,7 @@ import {
   type AcademySession,
 } from '../../db/schema.js';
 import { envoyerInscrits, inscrireMail, sendMail, type Mail } from '../../shared/email/mailer.js';
+import { likeEscape } from '../search/search.sql.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { logger } from '../../shared/utils/logger.js';
 import { uniqueSlug } from '../../shared/utils/slug.js';
@@ -365,7 +366,7 @@ export async function searchCourses(db: Db, q: CatalogQuery) {
   if (q.audience) where.push(sql`${q.audience} = any(${academyCourses.audiences})`);
   if (q.tag?.length) where.push(...(await tagFilterConditions(db, 'course', q.tag, sql`${academyCourses.id}`)));
   if (q.q) {
-    const like = `%${q.q.replace(/[%_\\]/g, (m) => `\\${m}`)}%`;
+    const like = `%${likeEscape(q.q)}%`;
     where.push(or(sql`${academyCourses.title} ilike ${like}`, sql`${academyCourses.summary} ilike ${like}`, sql`${academyCourses.trainers} ilike ${like}`, sql`${organizations.name} ilike ${like}`)!);
   }
 
@@ -1011,7 +1012,7 @@ export async function listSessionsForAdmin(db: Db, q: AdminSessionQuery) {
     q.courseId ? eq(academySessions.courseId, q.courseId) : undefined,
   ];
   if (q.q) {
-    const like = `%${q.q.replace(/[%_\\]/g, '')}%`;
+    const like = `%${likeEscape(q.q)}%`;
     conds.push(or(sql`${academyCourses.title} ilike ${like}`, sql`${academySessions.city} ilike ${like}`, sql`${organizations.name} ilike ${like}`));
   }
   const where = and(...conds);

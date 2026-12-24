@@ -811,7 +811,7 @@ registerPayable('supply_order', {
 // ------------------------------------------------------------ Administration des commandes
 
 export async function adminListOrders(db: Db, q: { status?: Order['status']; paiement?: 'cod' | 'cmi'; q?: string; page: number }) {
-  const like = q.q ? `%${q.q.replace(/[%_\\]/g, (m) => `\\${m}`)}%` : null;
+  const like = q.q ? `%${likeEscape(q.q)}%` : null;
   const where = and(
     q.status ? eq(supplyOrders.status, q.status) : undefined,
     q.paiement ? eq(supplyOrders.paymentMethod, q.paiement) : undefined,
@@ -962,7 +962,7 @@ export async function getQuote(db: Db, id: string, userId: string) {
 export async function adminListQuotes(db: Db, q: { q?: string | undefined; status?: 'valid' | 'expired' | undefined; page: number; pageSize: number }) {
   const conds: (SQL | undefined)[] = [q.status === 'valid' ? sql`${supplyQuotes.validUntil} > now()` : q.status === 'expired' ? sql`${supplyQuotes.validUntil} <= now()` : undefined];
   if (q.q) {
-    const like = `%${q.q.replace(/[%_\\]/g, '')}%`;
+    const like = `%${likeEscape(q.q)}%`;
     conds.push(or(ilike(supplyQuotes.number, like), ilike(users.email, like), ilike(users.lastName, like), ilike(users.firstName, like)));
   }
   const where = and(...conds);

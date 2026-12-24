@@ -12,6 +12,7 @@ import { structureName } from '../../shared/validation/noms.js';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { contentTrash, memberships, organizations, proPhotos, proProfiles, projectForwards, users } from '../../db/schema.js';
 import { storage } from '../../shared/storage/storage.js';
+import { likeEscape } from '../search/search.sql.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { fmt } from '../../shared/utils/message.js';
 import { uniqueSlug } from '../../shared/utils/slug.js';
@@ -25,7 +26,7 @@ import { auditChange } from './admin-content.audit.js';
 import { putInTrash, trashDays, trashOf } from './admin-content.trash.js';
 
 type Profile = typeof proProfiles.$inferSelect;
-const like = (q: string) => `%${q.replace(/[%_\\]/g, '')}%`;
+const like = (q: string) => `%${likeEscape(q)}%`;
 const isUuid = (v: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const photoUrls = (key: string) => ({ large: storage.publicUrl(`${key}-lg.webp`), small: storage.publicUrl(`${key}-sm.webp`) });
 

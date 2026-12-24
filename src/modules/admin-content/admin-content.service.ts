@@ -34,13 +34,14 @@ import { releaseDocumentFiles, supprimerDocuments } from '../documents/documents
 import { storage } from '../../shared/storage/storage.js';
 import { cmsTags, requestSiteRevalidation } from '../../shared/revalidate.js';
 import { fusionnerDetails } from '../../shared/validation/effacable.js';
+import { likeEscape } from '../search/search.sql.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { orgRef, PLATFORM, userRef, enqueueTuples } from '../authz/authz.service.js';
 import { revalidateListings } from '../listings/listings.revalidate.js';
 import { assertNotHeld, notHeld } from '../listings/listings.hold.js';
 import { assertPriceUnit, createListing, LISTING_TTL_DAYS, slugAfterEdit } from '../listings/listings.service.js';
 import { purgeEndedInvitations } from '../organizations/organizations.invitations.js';
-import { attributeListing, recordChosenOrganization } from '../organizations/organizations.members.js';
+import { assertManagesForStaff, attributeListing, recordChosenOrganization } from '../organizations/organizations.members.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { uniqueSlug } from '../../shared/utils/slug.js';
 import { resolveUserTags, setContentTags, tagsOfOne } from '../tags/tags.service.js';
@@ -60,7 +61,7 @@ import { LISTING_RUBRICS, type ListingRubric, type ListingQuery, type CourseQuer
 const specialtyKeys = (list: unknown) => (Array.isArray(list) ? list.map((k) => `career.specialty:${String(k)}`) : undefined);
 const themeKeys = (theme: unknown) => (typeof theme === 'string' ? [`academy.theme:${theme}`] : undefined);
 const DAY = 24 * 3600_000;
-const like = (q: string) => `%${q.replace(/[%_\\]/g, '')}%`;
+const like = (q: string) => `%${likeEscape(q)}%`;
 const isUuid = (v: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 
 /** Rubriques sans photo obligatoire à la publication (offres d'emploi). */
@@ -278,11 +279,6 @@ function locationPatch(data: Record<string, unknown>) {
 }
 
 /** Rattachement à une structure : seulement une structure dont le propriétaire est membre. */
-async function checkOrganization(db: DbOrTx, ownerId: string, organizationId: string) {
-  const [m] = await db.select().from(memberships).where(and(eq(memberships.userId, ownerId), eq(memberships.organizationId, organizationId)));
-  if (!m) throw AppError.badRequest('ORGANIZATION_MISMATCH', 'Ce compte n’est pas membre de cette structure.');
-}
-
 export async function createListingForOwner(
   db: Db,
   input: { rubric: ListingRubric; ownerId: string; organizationId?: string | null | undefined; data: Record<string, unknown> },
@@ -297,22 +293,9 @@ export async function createListingForOwner(
   if (input.rubric === 'transfer' && ((data.transaction === 'wanted') !== (owner.accountType === 'buyer'))) {
     throw AppError.badRequest('INVALID_TRANSACTION', 'Un praticien publie une cession, un repreneur publie une recherche.');
   }
-  if (input.organizationId) await checkOrganization(db, owner.id, input.organizationId);
   const extra = input.rubric === 'transfer' ? (id: string) => [{ user: `listing:${id}`, relation: 'deal', object: `data_room:${id}` }] : undefined;
-  // Cession : l'équipe dit au nom de qui, comme le cédant (R3)
-  let l = await createListing(db, input.rubric, owner.id, input.rubric === 'transfer' && input.organizationId !== undefined ? { ...data, organizationId: null } : data, extra);
-  if (input.organizationId !== undefined && input.organizationId !== l.organizationId) {
-    const { organizationId } = input;
-    // Base et droits dans la même transaction (A09-14)
-    l = await db.transaction(async (tx) => {
-      const [u] = await tx.update(listings).set({ organizationId }).where(eq(listings.id, l.id)).returning();
-      if (organizationId) {
-        await enqueueTuples(tx, { writes: [{ user: orgRef(organizationId), relation: 'organization', object: `listing:${l.id}` }] });
-        await recordChosenOrganization(tx, actorId, l.id, organizationId);
-      }
-      return u!;
-    });
-  }
+  // L'équipe dit au nom de qui, comme la personne (R3) ; rôle relu dans la transaction qui crée l'annonce (Q1)
+  const l = await createListing(db, input.rubric, owner.id, input.organizationId !== undefined ? { ...data, organizationId: input.organizationId } : data, extra, actorId);
   if (input.rubric === 'career') {
     const chosen = await resolveUserTags(db, 'listing', tagSlugs ?? []);
     await setContentTags(db, 'listing', l.id, { manual: chosen, derivedKeys: specialtyKeys((data.details as { specialties?: string[] }).specialties) ?? [] });
@@ -332,7 +315,7 @@ export async function updateListingByStaff(db: Db, id: string, raw: Record<strin
     if (!before) throw AppError.notFound('Annonce introuvable.');
     const details = rest.details ? { details: fusionnerDetails(before.details, rest.details as Record<string, unknown>) } : {};
     if (organizationId !== undefined) assertNotHeld(before);
-    if (organizationId) await checkOrganization(tx, before.ownerId, organizationId);
+    if (organizationId && organizationId !== before.organizationId) await assertManagesForStaff(tx, before.ownerId, organizationId);
     assertPriceUnit(before, rest as Partial<Listing>);
     const [row] = await tx
       .update(listings)

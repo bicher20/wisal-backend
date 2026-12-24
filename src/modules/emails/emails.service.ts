@@ -2,6 +2,7 @@ import { and, count, desc, eq, gte, ilike, isNotNull, lt, lte, sql, type SQL } f
 import { env } from '../../config/env.js';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { emailDeliveries, emailSuppressions, emailUsage } from '../../db/schema.js';
+import { likeEscape } from '../search/search.sql.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { logger } from '../../shared/utils/logger.js';
 import { masquerLiens } from '../../shared/email/liens.js';
@@ -176,7 +177,7 @@ export async function suppress(db: DbOrTx, email: string, reason: 'bounce' | 'co
 }
 
 export async function listSuppressions(db: Db, f: { q?: string | undefined; limit: number; offset: number }) {
-  const cond = f.q ? ilike(emailSuppressions.email, `%${f.q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`) : undefined;
+  const cond = f.q ? ilike(emailSuppressions.email, `%${likeEscape(f.q)}%`) : undefined;
   const items = await db.select().from(emailSuppressions).where(cond).orderBy(desc(emailSuppressions.createdAt)).limit(f.limit).offset(f.offset);
   const [{ total }] = (await db.select({ total: count() }).from(emailSuppressions).where(cond)) as [{ total: number }];
   return { items, total };
@@ -208,7 +209,7 @@ export async function listAllDeliveries(
   if (f.priority) where.push(eq(emailDeliveries.priority, f.priority));
   if (f.audience) where.push(eq(emailDeliveries.audience, f.audience));
   if (f.template) where.push(eq(emailDeliveries.template, f.template));
-  if (f.q) where.push(sql`exists (select 1 from unnest(${emailDeliveries.recipients}) r where r ilike ${`%${f.q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`})`);
+  if (f.q) where.push(sql`exists (select 1 from unnest(${emailDeliveries.recipients}) r where r ilike ${`%${likeEscape(f.q)}%`})`);
   if (f.from) where.push(gte(emailDeliveries.createdAt, f.from));
   if (f.to) where.push(lte(emailDeliveries.createdAt, f.to));
   const cond = where.length ? and(...where) : undefined;

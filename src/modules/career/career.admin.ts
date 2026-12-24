@@ -3,12 +3,13 @@
  * et membres « recruteur » nommés par les structures. Lecture directe des tables métier (plus de lecture du journal d'audit).
  * Minimisation : pour le candidat, nom, métier et ville seulement (ni email, ni téléphone, ni CV).
  */
+import { likeEscape } from '../search/search.sql.js';
 import { and, count, desc, eq, ilike, or, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { Db } from '../../db/client.js';
 import { candidateProfiles, cvUnlocks, organizationRecruiters, organizations, users } from '../../db/schema.js';
 
-const likeOf = (q: string) => `%${q.replace(/[%_\\]/g, '')}%`;
+const likeOf = (q: string) => `%${likeEscape(q)}%`;
 
 export type CareerAdminQuery = { q?: string | undefined; organizationId?: string | undefined; page: number; pageSize: number };
 

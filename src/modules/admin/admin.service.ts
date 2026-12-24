@@ -16,6 +16,7 @@ import {
 } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
 import { renderMail } from '../emails/emails.templates.js';
+import { likeEscape } from '../search/search.sql.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { generateReferralCode, generateToken } from '../../shared/utils/crypto.js';
 import { env } from '../../config/env.js';
@@ -194,7 +195,7 @@ export async function listRoles(db: Db) {
 export async function listUsers(db: Db, f: { q?: string | undefined; kind?: 'customer' | 'staff' | undefined; accountType?: string | undefined; status?: string | undefined; limit: number; offset: number }) {
   const where: (SQL | undefined)[] = [];
   if (f.q) {
-    const like = `%${f.q.replace(/[%_\\]/g, '')}%`;
+    const like = `%${likeEscape(f.q)}%`;
     where.push(or(ilike(users.email, like), ilike(users.lastName, like), ilike(users.firstName, like), ilike(users.phone, like)));
   }
   if (f.kind) where.push(eq(users.kind, f.kind));
@@ -233,7 +234,7 @@ export async function resetStaffMfa(db: Db, userId: string, actorId: string) {
 export async function searchAudit(db: Db, f: { actorId?: string | undefined; action?: string | undefined; targetType?: string | undefined; targetId?: string | undefined; from?: Date | undefined; to?: Date | undefined; limit: number; offset: number }) {
   const where: (SQL | undefined)[] = [];
   if (f.actorId) where.push(eq(auditLogs.actorId, f.actorId));
-  if (f.action) where.push(ilike(auditLogs.action, `${f.action.replace(/[%_\\]/g, '')}%`));
+  if (f.action) where.push(ilike(auditLogs.action, `${likeEscape(f.action)}%`));
   if (f.targetType) where.push(eq(auditLogs.targetType, f.targetType));
   if (f.targetId) where.push(eq(auditLogs.targetId, f.targetId));
   if (f.from) where.push(gte(auditLogs.createdAt, f.from));

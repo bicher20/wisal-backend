@@ -4,6 +4,7 @@ import type { Db, DbOrTx } from '../../db/client.js';
 import { adCampaigns, cmsPages, mediaAssets, settings } from '../../db/schema.js';
 import { cmsTags, requestSiteRevalidation } from '../../shared/revalidate.js';
 import { storage } from '../../shared/storage/storage.js';
+import { likeEscape } from '../search/search.sql.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
@@ -153,7 +154,7 @@ export async function listAssets(db: Db, f: { key?: string | undefined; q?: stri
   const where: SQL[] = [];
   if (f.key) where.push(eq(mediaAssets.key, f.key));
   if (f.kind) where.push(eq(mediaAssets.kind, f.kind));
-  if (f.q) where.push(or(ilike(mediaAssets.title, `%${f.q}%`), ilike(mediaAssets.alt, `%${f.q}%`))!);
+  if (f.q) where.push(or(ilike(mediaAssets.title, `%${likeEscape(f.q)}%`), ilike(mediaAssets.alt, `%${likeEscape(f.q)}%`))!);
   const rows = await db.select().from(mediaAssets).where(where.length ? and(...where) : undefined).orderBy(desc(mediaAssets.createdAt)).limit(1000);
   const counts = await usageCounts(db, rows.map((r) => r.key));
   const items = rows.map((r) => ({ id: r.id, title: r.title, bytes: r.bytes, createdAt: r.createdAt, origine: r.origine, usages: counts.get(r.key) ?? 0, ...publicView(r) })).filter((r) => f.unused === undefined || (r.usages === 0) === f.unused);

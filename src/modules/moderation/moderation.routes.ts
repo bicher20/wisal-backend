@@ -5,6 +5,7 @@ import { db } from '../../db/client.js';
 import { listingPrescreens, listings, reports } from '../../db/schema.js';
 import { requireAuth } from '../../shared/middlewares/auth.js';
 import { validate } from '../../shared/middlewares/validate.js';
+import { likeEscape } from '../search/search.sql.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
 import { PLATFORM, requireRelation } from '../authz/authz.service.js';
@@ -30,7 +31,7 @@ moderationRouter.get('/listings', validate({ query: listQuery }), async (req, re
   const q = req.validatedQuery as z.infer<typeof listQuery>;
   let search;
   if (q.q) {
-    const like = `%${q.q.replace(/[%_\\]/g, '')}%`;
+    const like = `%${likeEscape(q.q)}%`;
     const isUuid = z.uuid().safeParse(q.q).success;
     search = or(ilike(listings.title, like), ilike(listings.city, like), ilike(listings.district, like), ilike(listings.slug, like), isUuid ? sql`${listings.id} = ${q.q}::uuid` : undefined);
   }

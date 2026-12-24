@@ -20,6 +20,7 @@ import {
 } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
 import { escape } from '../../shared/email/templates.js';
+import { likeEscape } from '../search/search.sql.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
@@ -385,7 +386,7 @@ export async function searchCandidates(
   if (f.student) where.push(eq(candidateProfiles.isStudent, f.student === 'true'));
   if (f.tag?.length) where.push(...(await tagFilterConditions(db, 'candidate', f.tag, sql`${candidateProfiles.userId}`)));
   if (f.q) {
-    const like = `%${f.q.replace(/[%_\\]/g, '')}%`;
+    const like = `%${likeEscape(f.q)}%`;
     where.push(or(sql`${candidateProfiles.headline} ilike ${like}`, sql`${candidateProfiles.skills}::text ilike ${like}`)!);
   }
   const rows = await db

@@ -46,7 +46,8 @@ leadsRouter.post(
   async (req, res) => {
     if (req.auth) {
       const { organizationId, ...input } = req.body as z.infer<typeof accountLeadSchema>;
-      const lead = await svc.createLead(db, req.auth.userId, input.type === 'cession_cabinet' ? { ...input, data: await svc.saleData(db, req.auth.userId, input.data, organizationId) } : input);
+      const userId = req.auth.userId;
+      const lead = await svc.createLead(db, userId, input.type === 'cession_cabinet' ? { ...input, data: await svc.saleData(db, req.auth.userId, input.data, organizationId) } : input, organizationId ? { within: (tx) => svc.assertSellsFor(tx, userId, organizationId) } : {});
       res.status(201).json({ id: lead.id, reference: lead.reference });
       return;
     }

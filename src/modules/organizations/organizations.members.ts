@@ -49,6 +49,17 @@ export async function publishingOrganization(tx: DbOrTx, userId: string, chosen?
   return mine.find((m) => m.role === 'owner')?.organizationId ?? (mine.length === 1 ? mine[0]!.organizationId : null);
 }
 
+/**
+ * L'équipe publie au nom d'une structure pour un compte : il en est propriétaire ou administrateur, comme s'il publiait lui-même (A22, Q1).
+ * Simple membre, il ne peut pas y rattacher une vente que ses responsables liraient. Rôle lu sous verrou : un changement simultané attend,
+ * ou est déjà visible ici.
+ */
+export async function assertManagesForStaff(tx: DbOrTx, userId: string, organizationId: string): Promise<void> {
+  const [m] = await tx.select({ role: memberships.role }).from(memberships).where(and(eq(memberships.userId, userId), eq(memberships.organizationId, organizationId))).for('share');
+  if (!m) throw AppError.badRequest('ORGANIZATION_MISMATCH', 'Ce compte n’est pas membre de cette structure.');
+  if (m.role === 'member') throw AppError.badRequest('ORGANIZATION_NOT_MANAGED', 'Ce compte est simple membre de cette structure : il ne peut pas publier en son nom. Choisissez un de ses responsables, ou publiez en son nom propre.');
+}
+
 type OrgListing = Pick<typeof listings.$inferSelect, 'id' | 'title' | 'rubric' | 'status' | 'slug'>;
 export type Doubt = 'cession' | 'possede_une_autre_structure' | 'structure_sans_responsable_actif';
 

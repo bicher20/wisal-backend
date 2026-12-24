@@ -7,6 +7,7 @@ import { listLabels } from '../content/content.service.js';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { academyCourses, cmsPages, inspirations, listings, supplyProducts, tagLinks, tags } from '../../db/schema.js';
 import { storage } from '../../shared/storage/storage.js';
+import { likeEscape } from '../search/search.sql.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
 import { normalizeTag, tagSlug } from './tags.normalize.js';
@@ -207,7 +208,7 @@ export async function autocomplete(db: Db, q: { q?: string | undefined; facet?: 
   if (facets?.length) where.push(inArray(tags.facet, facets));
   const norm = q.q ? normalizeTag(q.q) : '';
   if (norm) {
-    const like = `%${norm.replace(/[%_\\]/g, '')}%`;
+    const like = `%${likeEscape(norm)}%`;
     where.push(or(sql`${tags.norm} like ${like}`, sql`exists (select 1 from unnest(${tags.synonyms}) s where s like ${like})`)!);
   }
   const rows = await db
@@ -386,7 +387,7 @@ export async function adminList(db: Db, q: { facet?: TagFacet | undefined; statu
   if (q.facet) where.push(eq(tags.facet, q.facet));
   if (q.status !== 'all') where.push(eq(tags.status, q.status));
   if (q.q) {
-    const like = `%${normalizeTag(q.q).replace(/[%_\\]/g, '')}%`;
+    const like = `%${likeEscape(normalizeTag(q.q))}%`;
     where.push(or(sql`${tags.norm} like ${like}`, sql`${tags.slug} like ${like}`, sql`exists (select 1 from unnest(${tags.synonyms}) s where s like ${like})`)!);
   }
   const cond = where.length ? and(...where) : undefined;

@@ -23,6 +23,7 @@ import {
 import { sendMail } from '../../shared/email/mailer.js';
 import { renderMail } from '../emails/emails.templates.js';
 import { storage } from '../../shared/storage/storage.js';
+import { likeEscape } from '../search/search.sql.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { slugify, uniqueSlug } from '../../shared/utils/slug.js';
 import { env } from '../../config/env.js';
@@ -95,7 +96,7 @@ export async function searchPros(
   if (f.service) where.push(arrayContains(proProfiles.services, [f.service]));
   if (f.verified) where.push(eq(organizations.verificationStatus, 'approved'));
   if (f.q) {
-    const like = `%${f.q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
+    const like = `%${likeEscape(f.q)}%`;
     where.push(or(ilike(organizations.name, like), ilike(proProfiles.headline, like), ilike(proProfiles.description, like))!);
   }
   const cond = and(...where);

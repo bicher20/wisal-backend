@@ -13,6 +13,7 @@ import { textOf } from '../content/content.service.js';
 import { and, count, desc, eq, ilike, inArray, lt, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { paymentEvents, payments } from '../../db/schema.js';
+import { likeEscape } from '../search/search.sql.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
@@ -276,7 +277,7 @@ export type PaymentListQuery = { status?: Payment['status'] | undefined; payable
 export async function listPayments(db: Db, q: PaymentListQuery) {
   const conds: (SQL | undefined)[] = [q.status ? eq(payments.status, q.status) : undefined, q.payableType ? eq(payments.payableType, q.payableType) : undefined];
   if (q.q) {
-    const like = `%${q.q.replace(/[%_\\]/g, '')}%`;
+    const like = `%${likeEscape(q.q)}%`;
     conds.push(or(ilike(payments.reference, like), ilike(payments.payerEmail, like)));
   }
   const where = and(...conds);

@@ -23,13 +23,14 @@ import {
   supplyOrders,
   users,
 } from '../../db/schema.js';
+import { likeEscape } from '../search/search.sql.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { CONTENT_INDEX } from '../content/content.registry.js';
 import { LEAD_RUBRICS } from '../leads/leads.schema.js';
 import { parseIds } from './admin-accounts.service.js';
 import { toCsv } from './admin-content.service.js';
 
-const like = (q: string) => `%${q.replace(/[%_\\]/g, '')}%`;
+const like = (q: string) => `%${likeEscape(q)}%`;
 const MAX_EXPORT = 5000;
 const ids = z.string().trim().max(8000).optional();
 const cents = (v: number | null | undefined) => (v === null || v === undefined ? null : (v / 100).toFixed(2).replace('.', ','));
@@ -356,10 +357,10 @@ export function targetLabel(type: string | null, id: string | null): string | nu
 
 export async function journal(db: Db, q: z.infer<typeof journalQuery>) {
   if (q.action && RESTRICTED_PREFIXES.some((p) => q.action!.startsWith(p))) throw AppError.forbidden('Ces actions sont visibles par le super admin seulement.');
-  const restricted = or(...RESTRICTED_PREFIXES.map((p) => ilike(auditLogs.action, `${p.replace(/[%_\\]/g, (m) => `\\${m}`)}%`)))!;
+  const restricted = or(...RESTRICTED_PREFIXES.map((p) => ilike(auditLogs.action, `${likeEscape(p)}%`)))!;
   const where = and(
     not(restricted),
-    q.action ? ilike(auditLogs.action, `${q.action.replace(/[%_\\]/g, (m) => `\\${m}`)}%`) : undefined,
+    q.action ? ilike(auditLogs.action, `${likeEscape(q.action)}%`) : undefined,
     q.targetType ? eq(auditLogs.targetType, q.targetType) : undefined,
     q.targetId ? eq(auditLogs.targetId, q.targetId) : undefined,
     q.actorId ? eq(auditLogs.actorId, q.actorId) : undefined,

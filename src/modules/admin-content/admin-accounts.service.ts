@@ -13,6 +13,7 @@ import type { Db, DbOrTx } from '../../db/client.js';
 import { auditLogs, listings, memberships, organizations, organizationType, users } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
 import { logger } from '../../shared/utils/logger.js';
+import { likeEscape } from '../search/search.sql.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { generateReferralCode, generateToken } from '../../shared/utils/crypto.js';
 import { anonymizeAccount } from '../account/account.service.js';
@@ -31,7 +32,7 @@ import { cancelAdminInvitationsBy, cancelInvitationsBy, cancelInvitationsFrom, i
 import { detachMember, lockMembers } from '../organizations/organizations.members.js';
 import { auditChange } from './admin-content.audit.js';
 
-const like = (q: string) => `%${q.replace(/[%_\\]/g, '')}%`;
+const like = (q: string) => `%${likeEscape(q)}%`;
 const isUuid = (v: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const page = { limit: z.coerce.number().int().min(1).max(200).default(20), offset: z.coerce.number().int().min(0).max(100_000).default(0) };
 const accountTypeEnum = z.enum(PUBLIC_ACCOUNT_TYPES);
