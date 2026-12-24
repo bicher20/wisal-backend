@@ -6,7 +6,8 @@ import { db, pool } from '../src/db/client.js';
 import { devOutbox } from '../src/shared/email/mailer.js';
 import { processOutboxBatch } from '../src/modules/outbox/outbox.processor.js';
 import { eq } from 'drizzle-orm';
-import { taxonomyTerms, users } from '../src/db/schema.js';
+import { leads, partners, proProfiles, projectForwards, projectRequests, rubric, taxonomyTerms, users } from '../src/db/schema.js';
+import { consentText, grantConsents, keepText, partnerOf } from '../src/modules/consents/consents.service.js';
 import { enqueueTuples, PLATFORM, userRef } from '../src/modules/authz/authz.service.js';
 import { hotp, base32Decode, currentCounter } from '../src/shared/utils/totp.js';
 
@@ -143,4 +144,23 @@ export async function verrouTenu<T>(tenir: (c: PoolClient) => Promise<unknown>, 
     c.release();
   }
   return lancee;
+}
+
+/** Champs d'un formulaire où le partenaire « Partenaire Test » est coché (créé au besoin, toutes rubriques). */
+export async function partnerShare() {
+  await db.insert(partners).values({ name: 'Partenaire Test', rubrics: [...rubric.enumValues] }).onConflictDoNothing();
+  const [p] = await db.select({ id: partners.id }).from(partners).where(eq(partners.name, 'Partenaire Test'));
+  return { partnerIds: [p!.id], consentVersion: (await consentText(db, 'partner_share')).version };
+}
+
+/** Le praticien accepte tous les professionnels déjà sollicités pour ce projet. */
+export async function acceptPros(requestId: string) {
+  const rows = await db
+    .select({ lead: leads, organizationId: proProfiles.organizationId })
+    .from(projectForwards)
+    .innerJoin(projectRequests, eq(projectRequests.id, projectForwards.requestId))
+    .innerJoin(leads, eq(leads.id, projectRequests.leadId))
+    .innerJoin(proProfiles, eq(proProfiles.id, projectForwards.profileId))
+    .where(eq(projectForwards.requestId, requestId));
+  for (const r of rows) await grantConsents(db, r.lead, { partners: [await partnerOf(db, r.organizationId)], version: await keepText(db, 'partner_share', (await consentText(db, 'partner_share')).version) }, { origin: 'form', userId: null });
 }

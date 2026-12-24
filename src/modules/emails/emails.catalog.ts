@@ -199,14 +199,29 @@ const DEFS: EmailDef[] = [
     label: 'Accusé de réception d’une demande (sans compte)',
     when: 'Juste après une demande envoyée sans compte, avec invitation à créer un compte.',
     audience: 'user',
-    vars: [v('name', 'Nom saisi dans la demande', 'Salma Idrissi'), REF, RUBRIC, v('link', 'Lien de création de compte (fixé par le code)', 'https://wisal.ma/inscription')],
+    vars: [v('name', 'Nom saisi dans la demande', 'Salma Idrissi'), REF, RUBRIC, v('link', 'Lien de création de compte (fixé par le code)', 'https://wisal.ma/inscription'), v('consentLink', 'Lien personnel vers les accords de partage (fixé par le code)', 'https://wisal.ma/accords', true)],
     subject: 'Votre demande {{reference}} est bien reçue',
     body: `<p>Bonjour {{name}},</p>
 <p>Votre demande <strong>{{rubric}}</strong> est bien enregistrée sous la référence <strong>{{reference}}</strong>. Un conseiller Wisal vous rappelle rapidement.</p>
 <p>Pour suivre votre demande, échanger avec l'équipe et recevoir des alertes, créez votre compte gratuit avec cette même adresse email : votre demande y apparaîtra automatiquement.</p>
 <p>{{bouton}}</p>
+<p>{{#consentLink}}<a href="{{consentLink}}">Voir ou retirer mes accords de partage</a> avec les partenaires de Wisal.{{/consentLink}}</p>
 <p>Vous n'êtes pas à l'origine de cette demande ? Ignorez cet email.</p>`,
     button: { label: 'Créer mon compte', url: '{{link}}' },
+  },
+  {
+    key: 'consent_request',
+    group: 'leads',
+    label: 'Demande d’accord pour un partenaire nommé',
+    when: 'Quand l’équipe veut transmettre une demande à un partenaire ou à un professionnel que le client n’a pas encore accepté.',
+    audience: 'user',
+    vars: [v('name', 'Prénom, ou nom saisi dans la demande', 'Salma'), v('partners', 'Partenaires concernés', 'Banque Atlas', true), REF, v('link', 'Lien pour répondre (fixé par le code)', 'https://wisal.ma/accords')],
+    subject: 'Votre accord est demandé pour la demande {{reference}}',
+    body: `<p>Bonjour {{name}},</p>
+<p>Pour avancer sur votre demande <strong>{{reference}}</strong>, l’équipe Wisal souhaite la transmettre à : <strong>{{partners}}</strong>.</p>
+<p>Sans votre accord, ni vos coordonnées, ni votre message, ni vos pièces ne sont transmis. Vous pourrez retirer cet accord à tout moment.</p>
+<p>{{bouton}}</p>`,
+    button: { label: 'Répondre', url: '{{link}}' },
   },
   {
     key: 'lead_alert',

@@ -7,7 +7,7 @@ import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../src/db/client.js';
 import { leads } from '../../src/db/schema.js';
-import { agent, registeredAgent, resetDb, staffAgent } from '../helpers.js';
+import { agent, partnerShare, registeredAgent, resetDb, staffAgent } from '../helpers.js';
 import { typesEvenements, visiteurSansCompte } from './fixtures.js';
 
 beforeEach(resetDb);
@@ -23,12 +23,12 @@ const cession = (over: Record<string, unknown> = {}) => ({
 });
 
 describe('parcours : demande générique (cession de cabinet)', () => {
-  it('visiteur avec consentement : horodaté, puis transmis au partenaire par l’équipe', async () => {
+  it('visiteur avec accord pour un partenaire : horodaté, puis transmis au partenaire par l’équipe', async () => {
     const responsable = await staffAgent('responsable.ventes@wisal.ma', 'sales');
     const visiteur = await agent();
 
     const avant = Date.now();
-    const envoi = await visiteur.post('/api/leads', { ...cession({ partnerConsent: true }), ...visiteurSansCompte() });
+    const envoi = await visiteur.post('/api/leads', { ...cession(await partnerShare()), ...visiteurSansCompte() });
     const apres = Date.now();
     expect(envoi.status).toBe(201);
     expect(envoi.body.reference).toMatch(/^WSL-\d{4}-[A-Z2-9]{6}$/);
@@ -42,8 +42,8 @@ describe('parcours : demande générique (cession de cabinet)', () => {
 
     // Consentement horodaté au moment de la demande
     const detail = await responsable.get(`/api/admin/crm/leads/${ligne.id}`);
-    expect(detail.body.partnerConsentAt).not.toBeNull();
-    const horodatage = new Date(detail.body.partnerConsentAt).getTime();
+    expect(detail.body.consents).toMatchObject([{ partnerName: 'Partenaire Test', withdrawnAt: null }]);
+    const horodatage = new Date(detail.body.consents[0].grantedAt).getTime();
     expect(horodatage).toBeGreaterThanOrEqual(avant - 1000);
     expect(horodatage).toBeLessThanOrEqual(apres + 1000);
 
@@ -53,7 +53,7 @@ describe('parcours : demande générique (cession de cabinet)', () => {
     await responsable.post(`/api/admin/crm/leads/${ligne.id}/stage`, { stage: 'transferred' }).expect(200);
     const final = await responsable.get(`/api/admin/crm/leads/${ligne.id}`);
     expect(final.body.stage).toBe('transferred');
-    expect(typesEvenements(final.body.events)).toEqual(['created', 'transferred_to_partner', 'stage_changed']);
+    expect(typesEvenements(final.body.events)).toEqual(['created', 'note', 'transferred_to_partner', 'stage_changed']);
   });
 
   it('sans consentement : pas d’horodatage, transmission refusée, rien d’écrit dans l’historique', async () => {
@@ -87,7 +87,7 @@ describe('parcours : demande générique (cession de cabinet)', () => {
   it('praticien connecté : la demande suit son statut dans l’espace personnel jusqu’à la transmission', async () => {
     const responsable = await staffAgent('responsable.ventes@wisal.ma', 'sales');
     const praticien = await registeredAgent({ email: 'dr.cedant@example.ma' });
-    const envoi = await praticien.post('/api/leads', cession({ partnerConsent: true }));
+    const envoi = await praticien.post('/api/leads', cession(await partnerShare()));
     expect(envoi.status).toBe(201);
 
     const mine = await praticien.get('/api/leads/mine');

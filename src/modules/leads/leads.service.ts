@@ -16,6 +16,7 @@ import { getSetting } from '../settings/settings.service.js';
 import { scheduleSlaCheck } from './leads.jobs.js';
 import { LEAD_TYPE_LABELS, RUBRIC_LABELS, type CreateLeadInput, type LeadRubric as Rubric, type StageInput } from './leads.schema.js';
 import { listDocuments } from '../documents/documents.service.js';
+import { activeConsents, assertConsented, consentLink, consentsOf, grantConsents, resolveShare, withdrawConsents, type Share } from '../consents/consents.service.js';
 import { env } from '../../config/env.js';
 import { businessMinutesSql, firstResponses, RESPONSE_MIN_SAMPLE, summarizeResponses, toDate } from './leads.response.js';
 import { trackServerEventInScope } from '../stats/stats.collect.js';
@@ -114,6 +115,8 @@ type LeadInput = Omit<CreateLeadInput, 'rubric'> & { rubric: Rubric };
 type LeadOptions = {
   ownerId?: string;
   silentAck?: boolean;
+  /** Structures acceptées dès le formulaire (professionnels souhaités) : accord nommé, comme un partenaire coché. */
+  shareWith?: string[] | undefined;
   /**
    * Doublons (A06-6) : `false` pour un parcours qui a sa propre règle d'unicité ; ou une condition sur la demande retrouvée.
    * Sans objet avec `silentAck` (commande, inscription : chacune est un fait distinct).
@@ -135,7 +138,7 @@ type LeadOptions = {
  * ouvertes la dernière est rejointe sans enregistrer l'accord, que le commercial confirme (S4).
  * La demande n'est verrouillée qu'une fois choisie : en créer une verrouille d'abord les commerciaux, comme une désactivation (S8).
  */
-async function joinRepeated(tx: DbOrTx, who: string | GuestContact, input: LeadInput, hours: number, accept?: (tx: DbOrTx, previous: Lead) => Promise<boolean>): Promise<Lead | null> {
+async function joinRepeated(tx: DbOrTx, who: string | GuestContact, input: LeadInput, share: Share, hours: number, accept?: (tx: DbOrTx, previous: Lead) => Promise<boolean>): Promise<Lead | null> {
   // Deux envois simultanés : le second attend la validation du premier, puis le retrouve
   const key = JSON.stringify([who, input.rubric, input.type, input.subjectType, input.subjectId]);
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`wisal.lead:${key}`}, 0))`);
@@ -160,9 +163,17 @@ async function joinRepeated(tx: DbOrTx, who: string | GuestContact, input: LeadI
     .limit(10);
   const open: Lead[] = [];
   for (const l of similar) if (!accept || (await accept(tx, l))) open.push(l);
-  const unverified = typeof who !== 'string' && input.partnerConsent;
-  const chosen = (unverified && open.find((l) => l.partnerConsentAt)) || open[0];
-  const toConfirm = unverified && !chosen?.partnerConsentAt;
+  const wanted = share?.partners ?? [];
+  const unverified = typeof who !== 'string' && (input.partnerConsent || wanted.length > 0);
+  // Accords demandés déjà donnés : rien à ajouter
+  const covered = new Set<string>();
+  if (unverified)
+    for (const l of open) {
+      const given = await activeConsents(tx, l.id);
+      if ((!input.partnerConsent || l.partnerConsentAt) && wanted.every((p) => given.some((c) => c.partnerId === p.id))) covered.add(l.id);
+    }
+  const chosen = (unverified && open.find((l) => covered.has(l.id))) || open[0];
+  const toConfirm = unverified && !!chosen && !covered.has(chosen.id);
   if (!chosen || (toConfirm && open.length < 2)) return null;
   const [previous] = await tx.select().from(leads).where(and(eq(leads.id, chosen.id), isNull(leads.closedAt))).for('update');
   // Relu : `accept` retient aussi le dossier lié à la demande choisie
@@ -170,17 +181,22 @@ async function joinRepeated(tx: DbOrTx, who: string | GuestContact, input: LeadI
   const consentAt = input.partnerConsent && !toConfirm ? (previous.partnerConsentAt ?? new Date()) : null;
   const withdrawn = input.partnerConsent ? null : previous.partnerConsentAt;
   if (consentAt !== previous.partnerConsentAt) await tx.update(leads).set({ partnerConsentAt: consentAt }).where(eq(leads.id, previous.id));
+  const by = { origin: 'form' as const, userId: typeof who === 'string' ? who : null };
+  // Accords nommés : ceux du dernier envoi. Formulaire qui n'en parle pas (ancien site) : inchangés
+  const granted = share && !toConfirm ? await grantConsents(tx, previous, share, by) : [];
+  const dropped = share ? (await activeConsents(tx, previous.id)).filter((c) => !wanted.some((p) => p.id === c.partnerId)).map((c) => c.partnerId) : [];
+  const named = await withdrawConsents(tx, { ...previous, assigneeId: null }, by, dropped);
   await tx.insert(leadEvents).values({ leadId: previous.id, type: 'note', actorId: typeof who === 'string' ? who : null, body: input.message ?? null, meta: { kind: 'repeated_request', partnerConsent: input.partnerConsent, ...(withdrawn ? { consentWithdrawn: withdrawn.toISOString() } : {}), ...(toConfirm ? { consentToConfirm: true } : {}) } });
   const { reference } = previous;
-  const [type, text] = withdrawn
+  const [type, text] = withdrawn || named
     ? (['lead.consent_withdrawn', 'lead_accord_retire'] as const)
     : toConfirm
       ? (['lead.consent_to_confirm', 'lead_accord_a_confirmer'] as const)
-      : consentAt && !previous.partnerConsentAt
+      : granted.length
         ? (['lead.consent_given', 'lead_accord_donne'] as const)
         : (['lead.repeated', 'lead_repete'] as const);
   if (previous.assigneeId) await notify(tx, { userId: previous.assigneeId, type, ...(await notifText(tx, text, { reference })), link: `/crm/leads/${previous.id}` });
-  if (withdrawn && previous.requesterId) await notify(tx, { userId: previous.requesterId, type: 'lead.consent_withdrawn', ...(await notifText(tx, 'demande_accord_retire', { reference })), link: '/espace/demandes' });
+  if ((withdrawn || named) && previous.requesterId) await notify(tx, { userId: previous.requesterId, type: 'lead.consent_withdrawn', ...(await notifText(tx, 'demande_accord_retire', { reference })), link: '/espace/demandes' });
   return { ...previous, partnerConsentAt: consentAt };
 }
 
@@ -216,7 +232,8 @@ export async function createLead(db: Db, who: string | GuestContact, input: Lead
   const repeatHours = opts.silentAck || opts.repeat === false ? 0 : await getSetting(db, 'leads.duplicateWindowHours');
 
   const { lead, repeated } = await db.transaction(async (tx) => {
-    const previous = repeatHours ? await joinRepeated(tx, guest ?? requesterId!, input, repeatHours, opts.repeat || undefined) : null;
+    const share = await resolveShare(tx, input.rubric, input, opts.shareWith);
+    const previous = repeatHours ? await joinRepeated(tx, guest ?? requesterId!, input, share, repeatHours, opts.repeat || undefined) : null;
     if (previous) return { lead: previous, repeated: true };
     const stage = await firstStage(tx);
     const assigneeId = await routeAssignee(tx, input.rubric, input.city);
@@ -268,6 +285,7 @@ export async function createLead(db: Db, who: string | GuestContact, input: Lead
         ...(assigneeId ? [{ user: userRef(assigneeId), relation: 'assignee', object: leadRef(l.id) }] : []),
       ],
     });
+    if (share) await grantConsents(tx, { ...l, assigneeId }, share, { origin: 'form', userId: typeof who === 'string' ? who : null });
     await opts.within?.(tx, l);
     return { lead: l, repeated: false };
   });
@@ -297,7 +315,7 @@ async function acknowledgeLead(db: Db, lead: Lead, requester: { email: string; f
   } else {
     // Visiteur sans compte : accusé de réception + invitation à créer un compte pour suivre la demande
     const link = `${env.WEB_URL}/inscription`;
-    await sendMail({ to: contact.email, ...(await guestLeadAckEmail(db, { name: contact.name, reference: lead.reference, rubric: lead.rubric, link })), tag: 'guest_lead_ack' });
+    await sendMail({ to: contact.email, ...(await guestLeadAckEmail(db, { name: contact.name, reference: lead.reference, rubric: lead.rubric, link, consentLink: consentLink(lead) ?? '' })), tag: 'guest_lead_ack' });
   }
 }
 
@@ -339,11 +357,6 @@ export function recontactDate(from: Date, days: number | null): Date | null {
   return days && days > 0 ? new Date(from.getTime() + days * DAY_MS) : null;
 }
 
-/** Aucune transmission à un partenaire, ni l'étape qui l'annonce au demandeur, sans son consentement (A01-14). */
-function assertPartnerConsent(lead: Lead) {
-  if (!lead.partnerConsentAt) throw AppError.badRequest('NO_PARTNER_CONSENT', 'Le praticien n’a pas consenti au partage avec les partenaires.');
-}
-
 /**
  * Étape du pipeline créée ou modifiée. Une étape dont le code dépend (`is_system`) ou qui contient des demandes ouvertes ne se
  * désactive pas : les demandes seraient refusées ou disparaîtraient du pipeline (A10-1). Le type (ouverte, gagnée, perdue)
@@ -367,7 +380,7 @@ export async function upsertStage(db: Db, input: StageInput, actorId: string) {
 /** Changement d'étape (glisser-déposer du pipeline). « Perdu » exige un motif. */
 export async function changeStage(
   db: Db,
-  input: { leadId: string; stage: string; seenStage?: string | undefined; lostReason?: string | undefined; note?: string | undefined; actorId: string },
+  input: { leadId: string; stage: string; partnerId?: string | undefined; seenStage?: string | undefined; lostReason?: string | undefined; note?: string | undefined; actorId: string },
 ) {
   return db.transaction(async (tx) => {
     const [lead] = await tx.select().from(leads).where(eq(leads.id, input.leadId)).for('update');
@@ -378,7 +391,8 @@ export async function changeStage(
       if (current?.key !== input.seenStage) throw AppError.conflict('STAGE_CHANGED', 'Cette demande a changé d’étape depuis son affichage : rechargez la page.');
     }
     const stage = await stageByKey(tx, input.stage);
-    if (stage.key === 'transferred') assertPartnerConsent(lead);
+    // Aucune transmission, ni l'étape qui l'annonce au demandeur, sans son accord pour ce partenaire (A01-14, A06-1)
+    const partner = stage.key === 'transferred' ? await assertConsented(tx, lead.id, input.partnerId) : null;
     let lostReasonId: string | null = null;
     let recontactAfterDays: number | null = null;
     if (stage.kind === 'lost') {
@@ -407,7 +421,7 @@ export async function changeStage(
       type: 'stage_changed',
       actorId: input.actorId,
       body: input.note ?? null,
-      meta: { from: lead.stageId, to: stage.id, stage: stage.key, lostReason: input.lostReason ?? null, ...(recontactAt ? { recontactAt: recontactAt.toISOString() } : {}) },
+      meta: { from: lead.stageId, to: stage.id, stage: stage.key, lostReason: input.lostReason ?? null, ...(partner ? { partnerId: partner.partnerId, partnerName: partner.partnerName } : {}), ...(recontactAt ? { recontactAt: recontactAt.toISOString() } : {}) },
     });
     return updated!;
   });
@@ -455,12 +469,12 @@ export async function autoAssignLead(db: Db, leadId: string): Promise<string | n
 }
 
 /** Activité (note, appel, email, WhatsApp, transmission). Un échange avec le praticien arrête le chrono SLA. */
-export async function addActivity(db: Db, input: { leadId: string; type: 'note' | 'call' | 'email' | 'whatsapp' | 'transferred_to_partner'; body: string; actorId: string }) {
+export async function addActivity(db: Db, input: { leadId: string; type: 'note' | 'call' | 'email' | 'whatsapp' | 'transferred_to_partner'; body: string; partnerId?: string | undefined; actorId: string }) {
   return db.transaction(async (tx) => {
     const [lead] = await tx.select().from(leads).where(eq(leads.id, input.leadId)).for('update');
     if (!lead) throw AppError.notFound('Lead introuvable.');
-    if (input.type === 'transferred_to_partner') assertPartnerConsent(lead);
-    const [event] = await tx.insert(leadEvents).values({ leadId: lead.id, type: input.type, actorId: input.actorId, body: input.body }).returning();
+    const partner = input.type === 'transferred_to_partner' ? await assertConsented(tx, lead.id, input.partnerId) : null;
+    const [event] = await tx.insert(leadEvents).values({ leadId: lead.id, type: input.type, actorId: input.actorId, body: input.body, ...(partner ? { meta: { partnerId: partner.partnerId, partnerName: partner.partnerName } } : {}) }).returning();
     if (input.type !== 'note' && !lead.firstContactAt) {
       await tx.update(leads).set({ firstContactAt: new Date() }).where(eq(leads.id, lead.id));
     }
@@ -587,7 +601,8 @@ export async function getLead(db: Db, leadId: string) {
     .where(eq(leads.id, leadId));
   if (!row) throw AppError.notFound('Lead introuvable.');
   const events = await db.select().from(leadEvents).where(eq(leadEvents.leadId, leadId)).orderBy(asc(leadEvents.createdAt));
-  return { ...withResponse(row, hours.targetMinutes), events };
+  const { generalConsentAt: _g, ...accords } = await consentsOf(db, row);
+  return { ...withResponse(row, hours.targetMinutes), ...accords, events };
 }
 
 /** Vue praticien : ses demandes avec un statut simple. */
@@ -666,6 +681,7 @@ export async function getMyLead(db: Db, requesterId: string, id: string) {
     documents: await listDocuments(db, 'lead', l.id),
     // Pièces complémentaires : demandes de financement encore ouvertes
     canAddDocuments: l.rubric === 'finance' && status !== 'closed',
+    ...(await consentsOf(db, l)),
   };
 }
 

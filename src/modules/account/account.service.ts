@@ -16,6 +16,7 @@ import {
   labOrderMessages,
   labOrders,
   labProfiles,
+  leadConsents,
   newsletterSubscribers,
   savedSearches,
   favorites,
@@ -247,7 +248,8 @@ async function exportRequests(db: Db, userId: string) {
     })
     .from(leads)
     .where(eq(leads.requesterId, userId));
-  return rows.map((r) => ({ ...r, data: publicLeadData(r.data) }));
+  const given = rows.length ? await db.select().from(leadConsents).where(inArray(leadConsents.leadId, rows.map((r) => r.id))).orderBy(asc(leadConsents.grantedAt)) : [];
+  return rows.map((r) => ({ ...r, data: publicLeadData(r.data), consents: given.filter((c) => c.leadId === r.id).map(({ partnerName, origin, grantedAt, withdrawnAt, textVersion }) => ({ partnerName, origin, grantedAt, withdrawnAt, textVersion })) }));
 }
 
 /** Bons envoyés à un laboratoire, avec leurs échanges. Lecture seule : l'export ne marque aucun message comme lu. */

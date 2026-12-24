@@ -57,6 +57,8 @@ financeRouter.post('/requests', requireAuth, validate({ body: financeRequestSche
     data: { object: b.object, financingType: b.type, amount: b.amount, durationMonths: b.durationMonths ?? null, personalContribution: b.personalContribution ?? null, situation: b.situation },
     source: b.source,
     partnerConsent: b.partnerConsent,
+    partnerIds: b.partnerIds,
+    consentVersion: b.consentVersion,
   });
   res.status(201).json({ id: lead.id, reference: lead.reference });
 });

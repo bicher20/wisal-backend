@@ -7,7 +7,7 @@ import { cancelMyProject, setProjectStatus, submitQuote } from '../src/modules/d
 import { storeDocument } from '../src/modules/documents/documents.service.js';
 import { createLead } from '../src/modules/leads/leads.service.js';
 import { storage } from '../src/shared/storage/storage.js';
-import { agent, flushOutbox, registeredAgent, resetDb, staffAgent } from './helpers.js';
+import { acceptPros, agent, flushOutbox, registeredAgent, resetDb, staffAgent } from './helpers.js';
 import { during } from './simultane.js';
 
 /** Projets, consentement et départs : suites de la contre-expertise de l'étape 2 (R1 à R9). */
@@ -27,7 +27,7 @@ async function pro() {
   await flushOutbox();
   return { ...p, id: r.body.id as string, uid: await userId('archi@example.ma') };
 }
-async function transmis(over = {}) {
+async function transmis(over = {}, accepte = true) {
   const p = await pro();
   const sales = await staffAgent('karim@wisal.ma', 'sales');
   const d = await registeredAgent({ email: 'dr@example.ma' });
@@ -35,6 +35,7 @@ async function transmis(over = {}) {
   const doc = await d.a.post(`/api/projects/mine/${projectId}/documents`).set('X-CSRF-Token', d.csrf).attach('file', pdf, 'plan.pdf');
   expect(doc.status).toBe(201);
   await sales.post(`/api/admin/designbuild/projects/${projectId}/forward`, { profileIds: [p.id] }).expect(201);
+  if (accepte) await acceptPros(projectId);
   const [f] = await db.select().from(projectForwards);
   const vu = async () => {
     const r = await p.get(`/api/pros/me/requests/${f!.id}`);
@@ -82,7 +83,7 @@ describe('devis et clôture (R1, R7)', () => {
 
 describe('ce que le professionnel reçoit (R2, R4)', () => {
   it('sans consentement : ville et besoin seulement ; le CRM ne dit pas « transmis au partenaire »', async () => {
-    const c = await transmis({ partnerConsent: false });
+    const c = await transmis({ partnerConsent: false }, false);
     expect(await c.vu()).toEqual(RIEN);
     const events = await db.select().from(leadEvents);
     expect(events.map((e) => e.type)).not.toContain('transferred_to_partner');
@@ -106,6 +107,7 @@ describe('ce que le professionnel reçoit (R2, R4)', () => {
     const [l] = await db.select().from(leads);
     expect(l).toMatchObject({ requesterId: amalId, guestName: 'Amal Bennani' });
     await sales.post(`/api/admin/designbuild/projects/${l!.subjectId}/forward`, { profileIds: [p.id] }).expect(201);
+    await acceptPros(l!.subjectId!);
     // Même adresse, jamais rattachée au compte
     await (await agent()).post('/api/leads', { rubric: 'transfer', type: 'cession_cabinet', city: 'Rabat', message: 'Je cède.', partnerConsent: false, ...invite }).expect(201);
     await db.update(leads).set({ requesterId: null }).where(eq(leads.rubric, 'transfer'));

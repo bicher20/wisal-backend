@@ -1,6 +1,6 @@
-import { and, eq, inArray, isNotNull, notInArray, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, notInArray, or, sql } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
-import { auditLogs, documents, jobApplications, leads, listings, users } from '../../db/schema.js';
+import { auditLogs, documents, jobApplications, leadConsents, leads, listings, users } from '../../db/schema.js';
 import { storage } from '../../shared/storage/storage.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
@@ -50,6 +50,8 @@ export type FilesToErase = { id: string; userId: string; keys: string[] };
  */
 export async function eraseAccountData(tx: DbOrTx, userId: string, actorId: string | null, email?: string): Promise<FilesToErase | null> {
   await eraseApplications(tx, userId);
+  // Accords encore valables : retirés avec le compte, la preuve reste avec la demande
+  await tx.update(leadConsents).set({ withdrawnAt: sql`greatest(now(), ${leadConsents.grantedAt})` }).where(and(isNull(leadConsents.withdrawnAt), inArray(leadConsents.leadId, tx.select({ id: leads.id }).from(leads).where(eq(leads.requesterId, userId)))));
   const [account] = await tx.select({ verifiedAt: users.emailVerifiedAt }).from(users).where(eq(users.id, userId));
   if (!account?.verifiedAt) {
     const detached = await tx.update(leads).set({ requesterId: null }).where(and(eq(leads.requesterId, userId), isNotNull(leads.guestEmail))).returning({ id: leads.id });
