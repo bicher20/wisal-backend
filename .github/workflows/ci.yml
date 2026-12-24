@@ -189,7 +189,8 @@ jobs:
       - name: Appels de l'admin
         if: success() || failure()
         run: node scripts/contrat-consommateurs.mjs api.contrat.json consommateurs/admin
-      # Une fonction que l'API et le site (ou l'admin) ont tous les deux doit être exigée, plus « en attente ». PR seulement : l'image n'attend pas.
+      # Une fonction que l'API et le site (ou l'admin) ont tous les deux doit être exigée, plus « en attente » : avertissement
+      # pendant la transition, échec ensuite (e2e/parcours/attendus.mjs, ECHEANCE). PR seulement : l'image n'attend pas.
       - name: Aucune condition des parcours devenue vraie
         if: github.event_name == 'pull_request' && (success() || failure())
         run: node e2e/parcours/conditions.mjs . consommateurs/site consommateurs/admin

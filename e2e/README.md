@@ -17,7 +17,7 @@ autres scripts de ce dossier restent lancés à la main.
 | `attendus.mjs` | liste des parcours et de leurs étapes ; un parcours absent, en trop, vide ou arrêté trop tôt est un échec |
 | `navigateur.mjs` | gestes communs : attendre un état, jamais un délai fixe |
 | `gestes.mjs` | clic, relecture des saisies, attente d'une page : sans Chrome, essayés dans `tests/parcours-navigateur.test.ts` |
-| `conditions.mjs` | refuse, dans les PR de l'API, une partie encore facultative alors que l'API et le site ont la fonction |
+| `conditions.mjs` | signale, dans les PR de l'API, une partie encore facultative alors que l'API et le site ont la fonction |
 | `accords.mjs` | l'API et le site (ou l'admin) ont-ils l'accord nommé, les invitations, le choix du partenaire ? Lu dans le contrat et dans le code, jamais déduit d'une erreur |
 | `1-compte.mjs`, `2-demande.mjs`… | un parcours par fichier, joué dans l'ordre des numéros : exporter `nom` et `parcours()` |
 
@@ -42,8 +42,9 @@ autres scripts de ce dossier restent lancés à la main.
 | Aménagement | 11 | lien de la fiche vers le projet, accord général, transmission par l'équipe, coordonnées lues par le professionnel, devis lu par le praticien, présence de son PDF | ouverture du PDF, plans joints, clôture |
 | Travaux | 11 | lien de la fiche vers la demande, sans compte et sans accord : le professionnel voit la ville, ni coordonnées ni message (écran et API) | détail du besoin affiché, devis de travaux, retrait de l'accord |
 
-**Écrit d'avance, pas encore joué.** Ces parties sont jouées dès que l'API et le site (ou l'admin) ont la fonction ; d'ici là, le journal les dit « en attente ». Une fois
-la fonction dans leur `main`, leur condition doit disparaître d'`attendus.mjs` et des parcours : les PR de l'API le refusent sinon (job « contrat »).
+**Joué selon les versions.** Ces parties sont jouées dès que l'API et le site (ou l'admin) ont la fonction ; d'ici là, le journal les dit « en attente ». Une fois
+la fonction dans leur `main`, la mettre à `exige: true` dans `accords.mjs`, une application à la fois : elle est alors obligatoire, quoi que contienne le
+code. Oubli : le job « contrat » des PR de l'API avertit, puis échoue quand plus aucune fonction n'est attendue et que `ECHEANCE` (`attendus.mjs`) est passée.
 
 | Fonction attendue | Parcours | Ce qui sera vérifié |
 |---|---|---|

@@ -196,6 +196,10 @@ const premier = (page, selecteur) => {
 };
 /** Le même, attendu s'il le faut. */
 export const element = (page, selecteur) => jusqua(page, `Élément « ${selecteur} »`, premier(page, selecteur));
+/** Élément affiché, même désactivé. */
+export const visible = (page, selecteur) => jusqua(page, `Élément affiché « ${selecteur} »`, premier(page, selecteur).present);
+/** Vrai clic sur un élément désactivé, pour prouver qu'il l'est : au parcours de vérifier ensuite que rien n'a changé. */
+export const forcer = (page, selecteur) => toucher(page, premier(page, selecteur).present, selecteur, { delai: DELAI, memeBloque: true });
 export const cliquer = (page, selecteur, { envoie } = {}) => clic(page, premier(page, selecteur), selecteur, envoie);
 
 /**

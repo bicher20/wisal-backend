@@ -7,9 +7,9 @@ export const passager = (e) => /context was destroyed|detached|Cannot find conte
 
 /**
  * Exécutée dans la page : où cliquer sur `e`, ou pourquoi c'est impossible maintenant. Mêmes règles que Puppeteer 26 (immobile entre
- * deux images, au-dessus au point cliqué), mais avec la raison. Se suffit à elle-même : son texte est envoyé à Chrome.
+ * deux images, au-dessus au point cliqué), mais avec la raison. `memeBloque` : accepte un élément désactivé, pour essayer de le forcer. Se suffit à elle-même : son texte est envoyé à Chrome.
  */
-export async function pretPourClic(e) {
+export async function pretPourClic(e, memeBloque = false) {
   const image = () => new Promise((ok) => requestAnimationFrame(ok));
   const cadre = () => {
     const r = [...e.getClientRects()].find((x) => x.width >= 1 && x.height >= 1);
@@ -34,7 +34,7 @@ export async function pretPourClic(e) {
   const etat = async () => {
     if (!e.isConnected) return { raison: 'retiré de la page' };
     if (!e.checkVisibility({ visibilityProperty: true })) return { raison: 'caché' };
-    if (e.disabled || e.getAttribute('aria-disabled') === 'true') return { raison: 'désactivé' };
+    if (!memeBloque && (e.disabled || e.getAttribute('aria-disabled') === 'true')) return { raison: 'désactivé' };
     if (e.closest('[inert]')) return { raison: 'inerte : une fenêtre est ouverte par-dessus' };
     await image();
     const a = cadre();
@@ -68,7 +68,7 @@ export async function pretPourClic(e) {
  * Pas le « locator » de Puppeteer 26 : créé depuis un élément, il jette sa seule référence au premier clic refusé (« Node is covered
  * by… »), puis réessaie sur cette référence morte jusqu'à la fin du délai, sans dire pourquoi (N1, panneau du panier en train de sortir).
  */
-export async function toucher(page, chercher, nom, { delai = 30_000, pas = 100, gel = 5_000 } = {}) {
+export async function toucher(page, chercher, nom, { delai = 30_000, pas = 100, gel = 5_000, memeBloque = false } = {}) {
   const fin = Date.now() + delai;
   let element, raison;
   for (;;) {
@@ -81,7 +81,7 @@ export async function toucher(page, chercher, nom, { delai = 30_000, pas = 100, 
       element = trouve ?? element;
       if (!element) raison = 'introuvable, caché ou désactivé';
       else {
-        const lecture = element.evaluate(pretPourClic);
+        const lecture = element.evaluate(pretPourClic, memeBloque);
         lecture.catch(() => undefined);
         let minuterie;
         const fige = new Promise((ok) => (minuterie = setTimeout(ok, gel, { raison: 'page figée : Chrome n’affiche plus d’image' })));
@@ -101,6 +101,21 @@ export async function toucher(page, chercher, nom, { delai = 30_000, pas = 100, 
     if (Date.now() > fin) throw new Error(`« ${nom} » ne se laisse pas cliquer sur ${page.url()} : ${raison}, encore après ${Math.round(delai / 1000)} s`);
     await pause(pas);
   }
+}
+
+/**
+ * Ce qu'un texte montre d'une personne : prénom, e-mail, numéro de téléphone quelle que soit son écriture (« 06 55 44 33 22 », « +212 6-55… »).
+ * Rend la liste de ce qui est trouvé.
+ */
+export function traces(texte, { prenom, email, telephone }) {
+  const chiffres = (t) => t.replace(/\D/g, '');
+  const bas = texte.toLowerCase();
+  return [
+    ...(prenom && new RegExp(`(?<!\\p{L})${prenom}(?!\\p{L})`, 'iu').test(texte) ? [prenom] : []),
+    ...(email && bas.includes(email.toLowerCase()) ? [email] : []),
+    // Neuf derniers chiffres : les mêmes avec 0, +212 ou 00212 devant
+    ...(telephone && chiffres(texte).includes(chiffres(telephone).slice(-9)) ? [telephone] : []),
+  ];
 }
 
 const enMotif = (envoie) => new RegExp(`^${envoie.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replaceAll('*', '[^/ ]+')}$`);

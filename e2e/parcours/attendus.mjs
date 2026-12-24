@@ -52,13 +52,18 @@ export function fichiersAttendus(dossier, attendus = ATTENDUS) {
 /** L'API et l'écran ont-ils tous les deux `quoi`, ou chacune des fonctions d'une liste ? Toujours vrai sans condition. */
 export const applicable = (quoi, accords) => [quoi ?? []].flat().every((q) => accords?.[q]?.api && accords[q].site);
 
+/** À partir de ce jour, une fonction présente partout mais pas encore exigée fait échouer « contrat ». Avant : avertissement. */
+export const ECHEANCE = '2027-01-04';
 /**
- * Conditions devenues vraies : la fonction est là des deux côtés, son étape doit devenir obligatoire sans condition. Sinon, une réécriture du
- * site qui ne contiendrait plus la trace cherchée la remettrait « en attente » sans bruit (A1).
+ * Conditions des parcours devenues vraies (A1) : la fonction est là des deux côtés, elle doit être exigée (`exige`, accords.mjs). Sinon, une
+ * réécriture du site qui ne contiendrait plus la trace cherchée la remettrait « en attente » sans bruit.
+ * `bloquant` : seulement quand plus aucune fonction n'est attendue et que l'échéance est passée. Entre la fusion du site et celle de
+ * l'admin, ou le temps de poser le retrait, les PR de l'API restent possibles.
  */
-export function conditionsDevenues(accords, attendus = ATTENDUS) {
-  const citees = Object.values(attendus).flatMap(({ si, etapes = [], tolerables = {} }) => [si, ...etapes.map((e) => e.si), ...Object.values(tolerables)]).flat();
-  return [...new Set(citees.filter((quoi) => quoi && applicable(quoi, accords)))];
+export function conditionsDevenues(accords, { attendus = ATTENDUS, jour = new Date().toISOString().slice(0, 10), echeance = ECHEANCE } = {}) {
+  const citees = [...new Set(Object.values(attendus).flatMap(({ si, etapes = [], tolerables = {} }) => [si, ...etapes.map((e) => e.si), ...Object.values(tolerables)]).flat())].filter((q) => q && !accords[q]?.exige);
+  const vraies = citees.filter((q) => applicable(q, accords));
+  return { vraies, attendues: citees.filter((q) => !vraies.includes(q)), bloquant: vraies.length > 0 && vraies.length === citees.length && jour >= echeance };
 }
 
 /** Suit les étapes d'un parcours : chacune à sa place, et toutes faites à la fin. */

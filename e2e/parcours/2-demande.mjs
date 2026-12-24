@@ -2,10 +2,11 @@
 // le CRM et la note « transmise au partenaire ». Sans accord, la même demande arrive, mais la transmission est refusée.
 // Accord nommé (API et site à jour) : une case décochée par partenaire, seul le partenaire coché reçoit. L'accord se retire
 // par le lien reçu par e-mail (visiteur) ou dans l'espace (compte). Un texte changé entre la lecture et l'envoi n'est jamais accepté à l'insu de la personne.
-import { ADMIN, logMark, SITE } from '../e2e-env.mjs';
+import { ADMIN, apiClient, logMark, SITE } from '../e2e-env.mjs';
 import { applicable } from './attendus.mjs';
+import { traces } from './gestes.mjs';
 import { adresse, annonceImmo, compte, lienRecu, partenaire, unique } from './donnees.mjs';
-import { aller, appuyer, attendreCase, attendreChemin, attendreTexte, cases, cliquer, cocher, confirmer, element, erreurAttendue, estCochee, remplir, saisir, trouver } from './navigateur.mjs';
+import { aller, appuyer, attendreCase, attendreChemin, attendreTexte, cases, cliquer, cocher, confirmer, erreurAttendue, estCochee, forcer, remplir, saisir, trouver, visible } from './navigateur.mjs';
 
 export const nom = 'Demande : annonce, contact avec et sans accord, transmission dans le CRM';
 const FORMULAIRE = 'form:has(input[name="website"])';
@@ -113,9 +114,9 @@ async function exigerBlocage(navigateur, equipe, demande, partenaire, quand) {
 async function exigerNonChoisissable(page, refuse, motif) {
   const champ = '.ant-select:has(#partnerId)', option = `.ant-select-item-option[title="${refuse.name} (${motif})"]`;
   await cliquer(page, champ);
-  await element(page, option);
-  if (!(await page.$eval(option, (o) => o.classList.contains('ant-select-item-option-disabled')))) throw new Error(`« ${refuse.name} » (${motif}) n'est pas bloqué dans la liste`);
-  await cliquer(page, option);
+  const bloque = await (await visible(page, option)).evaluate((o) => o.getAttribute('aria-disabled') === 'true');
+  if (!bloque) throw new Error(`« ${refuse.name} » (${motif}) n'est pas bloqué dans la liste`);
+  await forcer(page, option);
   if (await page.$eval(champ, (c, nom) => c.innerText.includes(nom), refuse.name)) throw new Error(`« ${refuse.name} » (${motif}) a pu être choisi`);
 }
 
@@ -198,8 +199,11 @@ export async function parcours({ navigateur, equipe, accords, etape, tolerer }) 
   await trouver(chezVisiteur, 'li p', 'Accord donné le', { debut: true, dans: ['li', nomme.choisi.name] });
   if (new URL(chezVisiteur.url()).hash) throw new Error('Le jeton du lien reçu par e-mail reste dans l’adresse');
   // Le lien peut être transféré : il montre les accords, jamais la personne
-  const montre = await chezVisiteur.evaluate(() => document.body.innerText);
-  for (const secret of [avec.demandeur, avec.email, '655443322']) if (montre.includes(secret)) throw new Error(`La page du lien montre « ${secret} »`);
+  const vue = await apiClient()('/api/consents/link/view', { body: { token: new URL(lien).hash.slice(1) } });
+  for (const [quoi, texte] of [['La page du lien', await chezVisiteur.evaluate(() => document.body.innerText)], ['L’API du lien', JSON.stringify(vue)]]) {
+    const trouve = traces(texte, { prenom: 'Nadia', email: avec.email, telephone: '0655443322' });
+    if (trouve.length) throw new Error(`${quoi} montre « ${trouve.join(' », « ')} »`);
+  }
   await retirer(chezVisiteur, nomme.choisi, nomme.autre, 'POST /api/consents/link/withdraw');
   if (choix) await exigerBlocage(navigateur, equipe, { ...avec, id: r.id }, nomme.choisi, 'Accord retiré par le lien');
   else await exigerRefus(equipe, r.id, nomme.choisi, 'Accord retiré par le lien');
