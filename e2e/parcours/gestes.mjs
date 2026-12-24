@@ -103,28 +103,108 @@ export async function toucher(page, chercher, nom, { delai = 30_000, pas = 100, 
   }
 }
 
+const enMotif = (envoie) => new RegExp(`^${envoie.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replaceAll('*', '[^/ ]+')}$`);
+/** Jeton de session ou CSRF périmé : le site renouvelle et renvoie la même requête, ce n'est ni un refus ni un double envoi. */
+const PERIME = [401, 403];
+
 /**
- * Vérifie l'effet d'un clic : la requête `envoie` (« POST /api/…/publish », `*` pour un identifiant) est partie après lui. Sinon, dit ce qui
- * est parti à la place et tous les messages vus pendant l'attente : ceux de l'admin s'effacent en trois secondes. Jamais de second clic.
- * `requetes` : liste tenue par la page ; `depuis` : sa longueur avant le clic ; `lireEcran` : messages et fenêtres affichés.
+ * Requêtes d'une page vers l'API et leurs réponses. Une écriture refusée le reste jusqu'à la fin : ni un autre clic, ni un texte de réussite ne
+ * l'effacent. `attendu` : refus provoqué par le parcours, noté au départ de la requête.
  */
-export async function attendreEnvoi({ nom, envoie, requetes, depuis, lireEcran, delai = 10_000, pas = 100 }) {
-  const motif = new RegExp(`^${envoie.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replaceAll('*', '[^/ ]+')}$`);
-  const fin = Date.now() + delai;
+export function suivreRequetes({ maintenant = Date.now } = {}) {
+  const liste = [], clics = [];
+  const suivi = {
+    liste,
+    attendu: false,
+    partie: (id, methode, chemin) => liste.push({ id, cle: `${methode} ${chemin}`, ecrit: !['GET', 'HEAD'].includes(methode), attendu: suivi.attendu, statut: null, message: '', le: 0 }),
+    /** `statut` 0 : aucune réponse ; -1 : page quittée avant la réponse. Seule la première nouvelle compte. */
+    repondue(id, statut, message = '') {
+      const r = liste.find((x) => x.id === id && x.statut === null);
+      if (r) Object.assign(r, { statut, message, le: maintenant() });
+    },
+    /** Écritures refusées que le parcours n'a pas annoncées. `fin` : plus rien n'est à attendre, un jeton périmé sans renvoi est un refus. */
+    refusees: ({ fin = false } = {}) =>
+      liste
+        .filter((r, i) => {
+          if (!r.ecrit || r.attendu || r.statut === null || (r.statut !== 0 && r.statut < 400)) return false;
+          // Renouvellement de session d'un visiteur sans compte : 401 normal
+          if (r.cle === 'POST /api/auth/refresh') return false;
+          if (!PERIME.includes(r.statut)) return true;
+          return !liste.slice(i + 1).some((x) => x.cle === r.cle) && (fin || maintenant() - r.le > 3_000);
+        })
+        .map((r) => (r.statut ? `${r.statut} ${r.message} (${r.cle})` : `aucune réponse ${r.message} (${r.cle})`)),
+    /** Un clic qui doit envoyer `envoie` commence : le précédent de même requête s'arrête là. */
+    clic(nom, envoie) {
+      const motif = enMotif(envoie);
+      for (const c of clics) if (c.envoie === envoie) c.fin ??= liste.length;
+      const c = { nom, envoie, depuis: liste.length };
+      clics.push(c);
+      return { ...c, parties: () => liste.slice(c.depuis).filter((r) => motif.test(r.cle)) };
+    },
+    /** Clics partis plus d'une fois vers l'API. */
+    doubles: () =>
+      clics.flatMap(({ nom, envoie, depuis, fin }) => {
+        const n = liste.slice(depuis, fin).filter((r) => enMotif(envoie).test(r.cle) && !PERIME.includes(r.statut)).length;
+        return n > 1 ? [`Clic sur « ${nom} » envoyé ${n} fois : « ${envoie} »`] : [];
+      }),
+    enAttente: () => liste.filter((r) => r.ecrit && r.statut === null).map((r) => r.cle),
+    /** Arrête le parcours sur une écriture refusée ou envoyée deux fois. */
+    verifier(options) {
+      const [refus] = suivi.refusees(options), [double] = suivi.doubles();
+      if (refus) throw new Error(`L'API a refusé une écriture : ${refus}`);
+      if (double) throw new Error(double);
+    },
+  };
+  return suivi;
+}
+
+/**
+ * Vérifie l'effet d'un clic (`clic` : voir `suivreRequetes`) : sa requête est partie, une seule fois, et l'API l'a acceptée. Sinon, dit ce qui est
+ * parti à la place et tous les messages vus pendant l'attente : ceux de l'admin s'effacent en trois secondes. Jamais de second clic.
+ * `lireEcran` : messages et fenêtres affichés.
+ */
+export async function attendreEnvoi({ clic, suivi, lireEcran, delai = 10_000, reponse = 30_000, pas = 100 }) {
+  const { nom, envoie } = clic;
+  let fin = Date.now() + delai, partie = false;
   const messages = new Set();
   for (;;) {
-    const parties = requetes.slice(depuis);
-    if (parties.some((r) => motif.test(r))) return;
+    const parties = clic.parties();
+    suivi.verifier();
+    if (parties.some((r) => r.statut === -1)) throw new Error(`Clic sur « ${nom} » : page quittée avant la réponse à « ${envoie} »`);
+    // Refus annoncé par le parcours compris : l'API a répondu
+    if (parties.some((r) => r.statut !== null && (!PERIME.includes(r.statut) || r.attendu))) return;
+    if (parties.length && !partie) {
+      partie = true;
+      fin = Date.now() + reponse;
+    }
     const ecran = await lireEcran().catch((e) => {
       if (passager(e)) return { messages: [], fenetres: [] };
       throw e;
     });
     ecran.messages.forEach((m) => messages.add(m));
     if (Date.now() > fin) {
-      const liste = (l) => l.map((x) => `« ${x} »`).join(', ') || 'aucun';
-      const ecrites = parties.filter((r) => !r.startsWith('GET '));
-      throw new Error(`Clic sur « ${nom} » sans effet : « ${envoie} » n'est pas partie en ${Math.round(delai / 1000)} s. Autres écritures : ${liste(ecrites)}. Messages vus : ${liste([...messages])}. Fenêtre ouverte : ${liste(ecran.fenetres)}`);
+      suivi.verifier({ fin: true });
+      if (partie) throw new Error(`Clic sur « ${nom} » : « ${envoie} » est partie, sans réponse de l'API en ${Math.round(reponse / 1000)} s`);
+      const quoi = (l) => l.map((x) => `« ${x} »`).join(', ') || 'aucun';
+      const ecrites = suivi.liste.slice(clic.depuis).filter((r) => r.ecrit).map((r) => r.cle);
+      throw new Error(`Clic sur « ${nom} » sans effet : « ${envoie} » n'est pas partie en ${Math.round(delai / 1000)} s. Autres écritures : ${quoi(ecrites)}. Messages vus : ${quoi([...messages])}. Fenêtre ouverte : ${quoi(ecran.fenetres)}`);
     }
+    await pause(pas);
+  }
+}
+
+/** Bouton encore occupé (attente d'Ant Design ou de HeroUI) `delai` ms après la réponse de l'API : la personne ne peut plus rien faire. */
+export async function resteOccupe(element, { delai = 3_000, pas = 100 } = {}) {
+  const fin = Date.now() + delai;
+  for (;;) {
+    const occupe = await element
+      .evaluate((e) => {
+        const b = e.closest('button') ?? e;
+        return b.isConnected && b.checkVisibility() && b.matches('.ant-btn-loading, [data-pending="true"], [aria-busy="true"]');
+      })
+      .catch(() => false);
+    if (!occupe) return false;
+    if (Date.now() > fin) return true;
     await pause(pas);
   }
 }
@@ -161,6 +241,7 @@ export async function attendrePage(url, motif, { depuis, delai = 15_000, renouve
     try {
       const r = await fetch(url, { signal: AbortSignal.timeout(Math.max(1, fin - Date.now())) });
       const texte = await r.text();
+      if (r.redirected && new URL(r.url).origin !== new URL(url).origin) throw new Error(`renvoi vers ${new URL(r.url).origin}`);
       if (r.ok && (motif instanceof RegExp ? motif.test(texte) : texte.includes(motif)) && Date.now() <= fin) return;
       raison = r.ok ? 'contenu absent' : `réponse ${r.status}`;
     } catch (e) {

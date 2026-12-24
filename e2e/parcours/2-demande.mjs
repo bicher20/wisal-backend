@@ -1,23 +1,41 @@
 // Parcours 2 : un visiteur sans compte lit une annonce et demande un contact. Avec son accord, l'équipe retrouve la demande dans
 // le CRM et la note « transmise au partenaire ». Sans accord, la même demande arrive, mais la transmission est refusée.
+// Accord nommé (API et site à jour) : une case décochée par partenaire, seul le partenaire coché reçoit, et l'accord se retire dans l'espace.
 import { ADMIN, SITE } from '../e2e-env.mjs';
-import { adresse, annonceImmo, partenaire, unique } from './donnees.mjs';
-import { aller, attendreChemin, attendreTexte, cases, cliquer, cocher, erreurAttendue, saisir } from './navigateur.mjs';
+import { adresse, annonceImmo, compte, partenaire, unique } from './donnees.mjs';
+import { aller, appuyer, attendreCase, attendreChemin, attendreTexte, cases, cliquer, cocher, confirmer, erreurAttendue, estCochee, saisir, trouver } from './navigateur.mjs';
 
 export const nom = 'Demande : annonce, contact avec et sans accord, transmission dans le CRM';
 const FORMULAIRE = 'form:has(input[name="website"])';
 const TRANSMISE = 'Transmise au partenaire';
 
+/** Coche la case de `choisi`, et vérifie que celle de `autre` est proposée, puis reste décochée. */
+async function cocherPartenaire(page, formulaire, { choisi, autre }) {
+  const i = await attendreCase(page, formulaire, choisi.name), j = await attendreCase(page, formulaire, autre.name);
+  if (i === j) throw new Error(`Une seule case pour « ${choisi.name} » et « ${autre.name} » : l'accord doit être donné partenaire par partenaire`);
+  await cocher(page, formulaire, i);
+  if (await estCochee(page, formulaire, j)) throw new Error(`« ${autre.name} » coché sans geste de la personne`);
+}
+
+/** L'équipe demande à l'API de transmettre à `partenaire` ; rend le code du refus, ou null. L'admin ne permet pas encore de choisir. */
+const refusPour = (equipe, id, partenaire) =>
+  equipe.api(`/api/admin/crm/leads/${id}/activities`, { body: { type: 'transferred_to_partner', body: 'Essai de transmission fictif.', partnerId: partenaire.id } }).then(
+    () => null,
+    (e) => / → 400 .*"code":"(\w+)"/s.exec(e.message)?.[1] ?? e.message,
+  );
+async function exigerRefus(equipe, id, partenaire, quand) {
+  const code = await refusPour(equipe, id, partenaire);
+  if (code !== 'NO_PARTNER_CONSENT') throw new Error(`${quand} : transmission à « ${partenaire.name} » ${code ? `refusée pour une autre raison (${code})` : 'acceptée'}`);
+}
+
 /** Accord : la case du partenaire nommé (A06-1), sinon la case unique d'avant. Rend « nommé », « général » ou « ancien site ». */
 async function donnerAccord(page, nomme, siteAJour) {
-  const libelles = await cases(page, FORMULAIRE);
-  const i = nomme ? libelles.findIndex((l) => l.includes(nomme.name)) : -1;
-  if (i >= 0) {
-    await cocher(page, FORMULAIRE, i);
+  if (nomme && siteAJour) {
+    await cocherPartenaire(page, FORMULAIRE, nomme);
     return 'nommé';
   }
-  // Le site propose les partenaires : l'absence de celui-ci est une panne, même s'il reste une autre case
-  if ((nomme && siteAJour) || libelles.length !== 1) throw new Error(`Case d’accord introuvable${nomme ? ` pour « ${nomme.name} »` : ''}. Cases : ${libelles.join(' | ') || 'aucune'}`);
+  const libelles = await cases(page, FORMULAIRE);
+  if (libelles.length !== 1) throw new Error(`Case d’accord introuvable. Cases : ${libelles.join(' | ') || 'aucune'}`);
   await cocher(page, FORMULAIRE, 0);
   return nomme ? 'ancien site' : 'général';
 }
@@ -52,8 +70,9 @@ async function transmettre(navigateur, equipe, { demandeur, email }, note) {
     cliquer(page, 'form:has(#body) button[type="submit"]', { envoie: 'POST /api/admin/crm/leads/*/activities' }),
   ]);
   const corps = await reponse.json();
-  const lead = await equipe.api(`/api/admin/crm/leads/${new URL(page.url()).pathname.split('/').pop()}`);
-  return { page, statut: reponse.status(), corps, transmise: lead.events.some((e) => e.type === 'transferred_to_partner') };
+  const id = new URL(page.url()).pathname.split('/').pop();
+  const lead = await equipe.api(`/api/admin/crm/leads/${id}`);
+  return { page, id, statut: reponse.status(), corps, transmise: lead.events.some((e) => e.type === 'transferred_to_partner') };
 }
 
 function verifierRefus(r) {
@@ -62,9 +81,9 @@ function verifierRefus(r) {
 }
 
 export async function parcours({ navigateur, equipe, accords, etape, tolerer }) {
-  const nomme = accords.partenaires.api ? await partenaire(equipe, 'immo') : null;
+  const nomme = accords.partenaires.api ? { choisi: await partenaire(equipe, 'immo'), autre: await partenaire(equipe, 'immo') } : null;
   const annonce = await annonceImmo(equipe);
-  etape('annonce publiée par l’API', nomme ? 'partenaire nommé créé' : '');
+  etape('annonce publiée par l’API', nomme ? 'deux partenaires créés' : '');
 
   const sans = await demander(navigateur, annonce, null);
   const refus = await transmettre(navigateur, equipe, sans, 'Essai de transmission sans accord.');
@@ -86,4 +105,26 @@ export async function parcours({ navigateur, equipe, accords, etape, tolerer }) 
   await attendreTexte(r.page, TRANSMISE);
   await attendreTexte(r.page, note);
   etape('avec accord : demande transmise au partenaire');
+  if (avec.accord !== 'nommé') return;
+
+  // Un partenaire que le visiteur n'a pas coché : l'API refuse, même quand un autre est accepté
+  await exigerRefus(equipe, r.id, nomme.autre, 'Partenaire non coché');
+  etape('autre partenaire : transmission refusée');
+
+  const client = await compte('demandeur');
+  const page = await navigateur.page({ cookies: client.api.cookies() });
+  await aller(page, `${SITE}/immo/annonce/${annonce.slug}`);
+  await cocherPartenaire(page, 'main', nomme);
+  await appuyer(page, 'Envoyer ma demande', { envoie: 'POST /api/immo/listings/*/contact' });
+  await attendreTexte(page, 'Demande envoyée');
+  const { id } = (await client.api('/api/leads/mine')).items[0];
+  await aller(page, `${SITE}/espace/demandes/${id}`);
+  const ligne = { dans: ['li', nomme.choisi.name] };
+  await trouver(page, 'button', 'Retirer mon accord', ligne);
+  if (await page.evaluate((t) => document.querySelector('main').innerText.includes(t), nomme.autre.name)) throw new Error(`L'espace montre un accord pour « ${nomme.autre.name} », jamais coché`);
+  await appuyer(page, 'Retirer mon accord', ligne);
+  await confirmer(page, 'Retirer votre accord ?', 'Retirer mon accord', 'DELETE /api/leads/mine/*/consents/*');
+  await attendreTexte(page, 'Accord retiré le');
+  await exigerRefus(equipe, id, nomme.choisi, 'Accord retiré');
+  etape('accord retiré dans l’espace : transmission refusée ensuite');
 }

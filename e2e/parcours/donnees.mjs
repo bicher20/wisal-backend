@@ -2,10 +2,10 @@
 // Seule exception : le premier membre de l'équipe, que l'API ne peut pas créer (script admin:create, comme en production).
 // Chaque lancement crée ses propres comptes et annonces : relançable sur la même base.
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { apiClient, BACKEND_DIR, logMark, otpFor, STATE } from '../e2e-env.mjs';
+import { apiClient, BACKEND_DIR, logMark, otpFor, STATE, WORKER_LOG } from '../e2e-env.mjs';
 import { totp } from '../totp.mjs';
 import { attendre, garderSecret } from './pile.mjs';
 
@@ -23,6 +23,16 @@ export async function compte(nom, profil = {}) {
   await api('/api/auth/register', { body: { email, password, firstName: 'Samir', lastName: 'Exemple', phone: '0612345678', accountType: 'practitioner', organizationName: 'Cabinet Exemple', city: 'Casablanca', ...profil } });
   await api('/api/auth/verify-email', { body: { email, code: await otpFor(email, { after: repere }) } });
   return { api, email, password };
+}
+
+/** Lien d'une page du site (`/invitation`, `/accords`) reçu par e-mail à `email`, lu dans le journal du worker après `after`. */
+export async function lienRecu(email, chemin, { after }) {
+  const lien = await attendre(`lien ${chemin} reçu`, () => {
+    const suite = readFileSync(WORKER_LOG, 'utf8').slice(after);
+    return new RegExp(`https?://[^\\s"']+${chemin}#[\\w.-]+`).exec(suite.slice(Math.max(0, suite.indexOf(email))))?.[0];
+  });
+  garderSecret(new URL(lien).hash.slice(1));
+  return lien;
 }
 
 /** Membre de l'équipe (tous les droits), double authentification active ; attend que le worker ait appliqué ses droits. */

@@ -1,19 +1,22 @@
 // Gestes communs des parcours dans Chrome. Un vrai clic sur un élément visible, activé, immobile et non recouvert (`toucher`, gestes.mjs),
-// puis l'attente d'un état : jamais un délai fixe. L'attente s'arrête dès que la page signale un champ en erreur ou que l'API refuse
-// une écriture, en citant le message. Avant chaque clic, les saisies faites sont relues : un site qui en efface une est pris sur le fait.
+// puis l'attente d'un état : jamais un délai fixe. L'attente s'arrête dès que la page signale un champ en erreur. Une écriture refusée
+// par l'API fait toujours échouer, même si l'écran annonce une réussite. Avant chaque clic, les saisies faites sont relues : un site qui en efface une est pris sur le fait.
 import puppeteer from 'puppeteer-core';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { CHROME, hydrated } from '../e2e-env.mjs';
-import { attendreEnvoi, attendrePage, passager, relireSaisies, toucher } from './gestes.mjs';
+import { CHROME, hydrated, logMark, otpFor } from '../e2e-env.mjs';
+import { attendreEnvoi, attendrePage, passager, relireSaisies, resteOccupe, suivreRequetes, toucher } from './gestes.mjs';
 import { argumentsReseau, masquer } from './pile.mjs';
 
 export { attendrePage };
 
 const DELAI = 30_000;
 const LARGEUR_TELEPHONE = 390;
-/** Par page : saisies à retrouver intactes, requêtes parties vers l'API, dernière écriture refusée par l'API, refus attendu par le parcours. */
+/** Par page : saisies à retrouver intactes, et requêtes vers l'API (`suivreRequetes`). */
 const suivis = new WeakMap();
+/** Au-delà, un bouton désactivé, recouvert ou occupé est signalé, même s'il finit par se laisser cliquer. */
+const LENT = 3_000;
+let signaler = () => undefined;
 
 /**
  * `services` : seules adresses que Chrome peut joindre. `interdite` : page locale qui répond, mais hors de cette liste. Chrome doit échouer
@@ -22,7 +25,7 @@ const suivis = new WeakMap();
 export async function ouvrirNavigateur({ captures, noter, services, interdite }) {
   const chrome = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--lang=fr-FR', ...argumentsReseau(services)] });
   try {
-    if (!(await fetch(interdite)).ok) throw new Error(`${interdite} ne répond pas : barrière de Chrome impossible à vérifier`);
+    if (!(await fetch(interdite, { redirect: 'error' })).ok) throw new Error(`${interdite} ne répond pas : barrière de Chrome impossible à vérifier`);
     const essai = await chrome.newPage();
     const ouverte = await essai.goto(interdite, { timeout: 15_000 }).then(() => true, () => false);
     if (ouverte) throw new Error(`Chrome a pu ouvrir ${interdite}, hors des services du parcours`);
@@ -33,6 +36,21 @@ export async function ouvrirNavigateur({ captures, noter, services, interdite })
   }
   const ouverts = [];
   return {
+    /** Où dire ce qui ne fait pas échouer (bouton resté bloqué) : change à chaque parcours. */
+    signalerA: (f) => {
+      signaler = f;
+    },
+    /** Aucune page n'a d'écriture refusée ou envoyée deux fois. Attend d'abord les réponses qui manquent. */
+    async verifier() {
+      const attente = Date.now() + 10_000;
+      for (const { page } of ouverts) {
+        const { requetes } = suivis.get(page);
+        while (requetes.enAttente().length && Date.now() < attente) await new Promise((ok) => setTimeout(ok, 100));
+        requetes.verifier({ fin: true });
+        if (requetes.enAttente().length) signaler(`écriture encore sans réponse à la fin du parcours : ${requetes.enAttente().join(', ')}`);
+      }
+    },
+    verifierMaintenant: () => ouverts.forEach(({ page }) => suivis.get(page).requetes.verifier()),
     /** Page dans un contexte neuf : cookies à part. Le port ne sépare pas les cookies, site et admin partagent « localhost ». */
     async page({ cookies = [], telephone = false, telechargements } = {}) {
       const contexte = await chrome.createBrowserContext(telechargements ? { downloadBehavior: { policy: 'allow', downloadPath: telechargements } } : {});
@@ -43,14 +61,13 @@ export async function ouvrirNavigateur({ captures, noter, services, interdite })
       page.on('pageerror', (e) => noter(`[erreur de page] ${page.url()} ${e.message}`));
       page.on('console', (m) => m.type() === 'error' && noter(`[console] ${page.url()} ${m.text()}`));
       page.on('response', (r) => r.status() >= 400 && r.url().includes('/api/') && noter(`[${r.status()}] ${r.request().method()} ${r.url()}`));
-      const suivi = { saisies: [], requetes: [], refus: null, refusAttendu: false };
-      suivis.set(page, suivi);
-      page.on('request', (r) => r.url().includes('/api/') && r.method() !== 'OPTIONS' && suivi.requetes.push(`${r.method()} ${new URL(r.url()).pathname}`));
+      const requetes = suivreRequetes();
+      suivis.set(page, { saisies: [], requetes });
+      page.on('request', (r) => r.url().includes('/api/') && r.method() !== 'OPTIONS' && requetes.partie(r, r.method(), new URL(r.url()).pathname));
+      page.on('requestfailed', (r) => requetes.repondue(r, r.failure()?.errorText === 'net::ERR_ABORTED' ? -1 : 0, r.failure()?.errorText));
       page.on('response', async (rep) => {
-        // GET : un 401 ou un 403 est une réponse normale. Renouvellement de session d'un visiteur : 401 normal aussi
-        if (rep.status() < 400 || !rep.url().includes('/api/') || ['GET', 'OPTIONS'].includes(rep.request().method()) || rep.url().endsWith('/api/auth/refresh')) return;
-        const corps = await rep.json().catch(() => null);
-        suivi.refus = `${rep.status()} ${corps?.code ?? ''} ${corps?.message ?? ''} (${rep.request().method()} ${new URL(rep.url()).pathname})`;
+        const corps = rep.status() >= 400 ? await rep.json().catch(() => null) : null;
+        requetes.repondue(rep.request(), rep.status(), `${corps?.code ?? ''} ${corps?.message ?? ''}`.trim());
       });
       ouverts.push({ contexte, page });
       return page;
@@ -84,15 +101,16 @@ export async function ouvrirNavigateur({ captures, noter, services, interdite })
 }
 
 export async function aller(page, url) {
-  const suivi = suivis.get(page);
-  Object.assign(suivi, { saisies: [], refus: null });
+  suivis.get(page).saisies = [];
   await page.bringToFront();
   await page.goto(url, { waitUntil: 'load', timeout: 60_000 });
   await hydrated(page, { timeout: 60_000 });
 }
 
-/** Le parcours provoque lui-même une erreur (refus de l'API, champ invalide) : elle ne l'arrête pas. */
-export const erreurAttendue = (page, attendue = true) => Object.assign(suivis.get(page), { refusAttendu: attendue, refus: null });
+/** Le parcours provoque lui-même une erreur (refus de l'API, champ invalide) : elle ne l'arrête pas. Vaut pour les requêtes parties ensuite. */
+export const erreurAttendue = (page, attendue = true) => {
+  suivis.get(page).requetes.attendu = attendue;
+};
 
 /** Messages affichés sous les champs en erreur (site et admin). */
 export const champsEnErreur = (page) =>
@@ -104,11 +122,11 @@ export const champsEnErreur = (page) =>
   });
 
 /**
- * Attend que `essai` rende quelque chose. S'arrête tout de suite si l'API a refusé une écriture ou si un champ reste en erreur
- * (deux lectures de suite), sauf quand le parcours l'a annoncé (`erreurAttendue`).
+ * Attend que `essai` rende quelque chose. S'arrête si un champ reste en erreur (deux lectures de suite), sauf quand le parcours l'a annoncé
+ * (`erreurAttendue`), et si l'API a refusé une écriture : même quand `essai` a réussi, le texte attendu pouvait déjà être affiché.
  */
 async function jusqua(page, quoi, essai, delai = DELAI) {
-  const suivi = suivis.get(page);
+  const { requetes } = suivis.get(page);
   const fin = Date.now() + delai;
   let avant = '';
   for (;;) {
@@ -117,11 +135,11 @@ async function jusqua(page, quoi, essai, delai = DELAI) {
       if (passager(e)) return null;
       throw e;
     });
+    requetes.verifier();
     if (vu) return vu;
-    if (!suivi.refusAttendu) {
-      const erreurs = suivi.refus ? [`l'API a refusé : ${suivi.refus}`] : await champsEnErreur(page).catch(() => []);
-      const maintenant = erreurs.join(' | ');
-      if (maintenant && (suivi.refus || maintenant === avant)) throw new Error(`${quoi} : impossible, ${maintenant}`);
+    if (!requetes.attendu) {
+      const maintenant = (await champsEnErreur(page).catch(() => [])).join(' | ');
+      if (maintenant && maintenant === avant) throw new Error(`${quoi} : impossible, ${maintenant}`);
       avant = maintenant;
     }
     if (Date.now() > fin) throw new Error(`${quoi} : toujours pas après ${Math.round(delai / 1000)} s sur ${page.url()}`);
@@ -141,24 +159,36 @@ const lireEcran = (page) =>
   });
 
 /**
- * Clic d'une personne, après relecture de ses saisies. `chercher` : retrouve l'élément à chaque essai. `envoie` : requête que ce clic doit
- * faire partir (`attendreEnvoi`), à donner pour tout clic qui écrit.
+ * Clic d'une personne, après relecture de ses saisies. `chercher` : retrouve l'élément à chaque essai ; `chercher.present` : le même, même
+ * désactivé. `envoie` : requête que ce clic doit faire partir, une fois, et que l'API doit accepter ; à donner pour tout clic qui écrit.
  */
 async function clic(page, chercher, nom, envoie) {
-  await jusqua(page, `« ${nom} »`, chercher);
+  let vu;
+  await jusqua(page, `« ${nom} »`, async () => {
+    const e = await chercher();
+    if (e || (await chercher.present())) vu ??= Date.now();
+    return e;
+  }).catch((e) => {
+    throw vu && /toujours pas/.test(e.message) ? new Error(`${e.message} (affiché, mais désactivé depuis ${Math.round((Date.now() - vu) / 1000)} s)`) : e;
+  });
   await verifierSaisies(page);
-  // Nouveau geste : un refus déjà vu ne compte plus
-  const suivi = suivis.get(page);
-  suivi.refus = null;
-  const depuis = suivi.requetes.length;
-  await toucher(page, chercher, nom, { delai: DELAI });
-  if (envoie) await attendreEnvoi({ nom, envoie, requetes: suivi.requetes, depuis, lireEcran: () => lireEcran(page) });
+  const { requetes } = suivis.get(page);
+  const parti = envoie && requetes.clic(nom, envoie);
+  const e = await toucher(page, chercher, nom, { delai: DELAI });
+  const attente = Date.now() - vu;
+  if (attente > LENT) signaler(`« ${nom} » est resté désactivé, recouvert ou en mouvement pendant ${Math.round(attente / 1000)} s avant de se laisser cliquer (${page.url()})`);
+  if (!parti) return;
+  await attendreEnvoi({ clic: parti, suivi: requetes, lireEcran: () => lireEcran(page) });
+  if (await resteOccupe(e)) signaler(`« ${nom} » reste occupé après la réponse de l'API (${page.url()})`);
 }
 
 /** Premier élément visible et activé du sélecteur, maintenant ; `null` sinon. */
-const premier = (page, selecteur) => async () => {
-  for (const e of await page.$$(selecteur)) if (await e.evaluate((x) => x.checkVisibility({ visibilityProperty: true }) && !x.disabled && x.getAttribute('aria-disabled') !== 'true')) return e;
-  return null;
+const premier = (page, selecteur) => {
+  const parmi = (utilisable) => async () => {
+    for (const e of await page.$$(selecteur)) if (await e.evaluate((x, u) => x.checkVisibility({ visibilityProperty: true }) && (!u || (!x.disabled && x.getAttribute('aria-disabled') !== 'true')), utilisable)) return e;
+    return null;
+  };
+  return Object.assign(parmi(true), { present: parmi(false) });
 };
 /** Le même, attendu s'il le faut. */
 export const element = (page, selecteur) => jusqua(page, `Élément « ${selecteur} »`, premier(page, selecteur));
@@ -194,22 +224,26 @@ export async function joindre(page, selecteur, chemin) {
 export const trouver = (page, selecteur, texte, options = {}) =>
   jusqua(page, `« ${texte} » (${selecteur}${options.dans ? `, dans « ${options.dans[1]} »` : ''})`, parTexte(page, selecteur, texte, options));
 /** Le même, maintenant ; `null` s'il n'y est pas. */
-const parTexte = (page, selecteur, texte, { debut = false, dans } = {}) => async () =>
-  (
-    await page.evaluateHandle(
-      (sel, t, d, bloc) => {
-        const net = (e) => (e.innerText ?? '').replace(/\s+/g, ' ').trim();
-        const racines = bloc ? [...document.querySelectorAll(bloc[0])].filter((b) => net(b).includes(bloc[1])) : [document];
-        return racines
-          .flatMap((r) => [...r.querySelectorAll(sel)])
-          .find((e) => e.checkVisibility({ visibilityProperty: true }) && !e.disabled && e.getAttribute('aria-disabled') !== 'true' && (d ? net(e).startsWith(t) : net(e) === t));
-      },
-      selecteur,
-      texte,
-      debut,
-      dans ?? null,
-    )
-  ).asElement();
+const parTexte = (page, selecteur, texte, { debut = false, dans } = {}) => {
+  const parmi = (utilisable) => async () =>
+    (
+      await page.evaluateHandle(
+        (sel, t, d, bloc, u) => {
+          const net = (e) => (e.innerText ?? '').replace(/\s+/g, ' ').trim();
+          const racines = bloc ? [...document.querySelectorAll(bloc[0])].filter((b) => net(b).includes(bloc[1])) : [document];
+          return racines
+            .flatMap((r) => [...r.querySelectorAll(sel)])
+            .find((e) => e.checkVisibility({ visibilityProperty: true }) && (!u || (!e.disabled && e.getAttribute('aria-disabled') !== 'true')) && (d ? net(e).startsWith(t) : net(e) === t));
+        },
+        selecteur,
+        texte,
+        debut,
+        dans ?? null,
+        utilisable,
+      )
+    ).asElement();
+  return Object.assign(parmi(true), { present: parmi(false) });
+};
 /** Clic sur un bouton, un lien ou une option d'après son texte. */
 export const appuyer = (page, texte, { sur = 'button, a, [role="radio"]', envoie, ...options } = {}) => clic(page, parTexte(page, sur, texte, options), texte, envoie);
 /**
@@ -233,7 +267,8 @@ export const remplir = (page, libelle, valeur, { dans } = {}) =>
   );
 /** Liste déroulante du site : ouvre la liste au libellé donné, choisit l'option qui commence par `option`. */
 export async function choisir(page, libelle, option) {
-  await clic(page, async () => (await parTexte(page, '[data-slot="select"]', libelle, { debut: true })())?.$('button') ?? null, libelle);
+  const bouton = async () => (await parTexte(page, '[data-slot="select"]', libelle, { debut: true })())?.$('button') ?? null;
+  await clic(page, Object.assign(bouton, { present: bouton }), libelle);
   await appuyer(page, option, { sur: '[role="option"]', debut: true });
   await attendreEtat(page, 'liste refermée', () => !document.querySelector('[role="listbox"]'));
 }
@@ -262,6 +297,16 @@ export async function saisirCode(page, code) {
 const CASES = 'label:has(input[type="checkbox"])';
 /** Libellés des cases à cocher d'un formulaire. */
 export const cases = (page, formulaire) => page.$$eval(`${formulaire} ${CASES}`, (ls) => ls.map((l) => l.innerText.trim()));
+/** Numéro de la case dont le libellé contient `texte`, attendue : les accords nommés arrivent après le formulaire. */
+export const attendreCase = async (page, formulaire, texte) =>
+  (
+    await jusqua(page, `Case « ${texte} » de « ${formulaire} »`, async () => {
+      const i = (await cases(page, formulaire)).findIndex((l) => l.includes(texte));
+      return i < 0 ? null : { i };
+    })
+  ).i;
+/** La case numéro `i` est-elle cochée ? */
+export const estCochee = (page, formulaire, i) => page.evaluate((sel, k) => document.querySelectorAll(sel)[k].querySelector('input').checked, `${formulaire} ${CASES}`, i);
 /** Coche la case numéro `i` ; elle devait être décochée. */
 export async function cocher(page, formulaire, i) {
   const libelle = async () => (await page.$$(`${formulaire} ${CASES}`))[i] ?? null;
@@ -274,4 +319,15 @@ export async function cocher(page, formulaire, i) {
     return l && ((await l.$('[data-slot="checkbox-control"]')) ?? l);
   }, nom, { delai: DELAI });
   await attendreEtat(page, `case « ${nom} » cochée`, (sel, k) => document.querySelectorAll(sel)[k]?.querySelector('input').checked, `${formulaire} ${CASES}`, i);
+}
+
+/** Connexion par mot de passe, avec le code reçu si l'appareil n'est pas reconnu ; `arrivee` : page ouverte ensuite. */
+export async function seConnecter(page, { email, password }, arrivee) {
+  await saisir(page, 'input[name="email"]', email);
+  await saisir(page, 'input[autocomplete="current-password"]', password);
+  const repere = logMark();
+  await cliquer(page, 'form:has(input[name="email"]) button[type="submit"]', { envoie: 'POST /api/auth/login' });
+  await attendreEtat(page, `${arrivee} ou demande de code`, (a) => location.pathname === a || !!document.querySelector('input[autocomplete="one-time-code"]'), arrivee);
+  if (new URL(page.url()).pathname !== arrivee) await saisirCode(page, await otpFor(email, { after: repere }));
+  await attendreChemin(page, arrivee);
 }
