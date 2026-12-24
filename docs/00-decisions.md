@@ -1403,6 +1403,13 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   motifs de perte ; les modifier reste réservé au droit commercial.
 - **Champs vidés** : `null` vide un champ facultatif d'une offre d'emploi. Une modification sans aucun champ répond 400.
 
+## Mesures de performance — 24/12/2026 (lot PERF)
+
+- **Mesurer avant de corriger.** Un index ou une réécriture n'est proposé qu'avec une mesure avant et après, sur des volumes réalistes (50 000 annonces, 20 000 produits, 30 000 demandes, 20 000 comptes).
+- **Où.** Workflow « Mesures », lancé à la main sur une machine GitHub, services aux limites de mémoire de la production. Jamais sur une PR, jamais exigé pour fusionner. Mode d'emploi : `e2e/mesures/README.md`.
+- **Données.** Synthétiques et reproductibles, refusées hors d'une base locale dont le nom contient « mesures ». Aucune donnée réelle.
+- **Objectifs** (`e2e/mesures/objectifs.mjs`) : proposés, à valider par le client. Un objectif sans mesure est dit « non mesuré ».
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.
