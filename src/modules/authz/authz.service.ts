@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm';
 import type { RequestHandler } from 'express';
 import type { DbOrTx } from '../../db/client.js';
 import { outbox } from '../../db/schema.js';
-import { AppError } from '../../shared/utils/AppError.js';
+import { AppError, indisponible } from '../../shared/utils/AppError.js';
 import { db } from '../../db/client.js';
 import { getSetting } from '../settings/settings.service.js';
 import { logger } from '../../shared/utils/logger.js';
@@ -15,7 +15,8 @@ export const orgRef = (id: string) => `organization:${id}`;
 
 /**
  * Point d'entrée unique des contrôles de droits.
- * Refus par défaut : si OpenFGA ne répond pas, l'accès est refusé (et l'incident est journalisé).
+ * Refus par défaut : si OpenFGA ne répond pas, 503 (et l'incident est journalisé). Jamais 403 ni 404 : la personne croirait avoir perdu ses
+ * droits. Page publique qui montre seulement plus à l'équipe : `peut`.
  */
 export async function check(userId: string, relation: string, object: string): Promise<boolean> {
   if (await staffWithoutMfa(userId)) return false;
@@ -24,15 +25,22 @@ export async function check(userId: string, relation: string, object: string): P
     return res.allowed === true;
   } catch (err) {
     logger.error({ err, relation, object }, 'OpenFGA indisponible : accès refusé par défaut');
-    return false;
+    throw indisponible();
   }
 }
+
+/** Même contrôle pour une page lisible par tous : droits non vérifiables, elle est servie comme à un visiteur. */
+export const peut = (userId: string, relation: string, object: string): Promise<boolean> => check(userId, relation, object).catch(() => false);
 
 /** Liste les objets d'un type sur lesquels l'utilisateur a une relation (filtrer une liste). */
 export async function listObjects(userId: string, relation: string, type: string): Promise<string[]> {
   if (await staffWithoutMfa(userId)) return [];
-  const res = await fga().listObjects({ user: userRef(userId), relation, type });
-  return res.objects ?? [];
+  try {
+    return (await fga().listObjects({ user: userRef(userId), relation, type })).objects ?? [];
+  } catch (err) {
+    logger.error({ err, relation, type }, 'OpenFGA indisponible : liste refusée');
+    throw indisponible();
+  }
 }
 
 /**

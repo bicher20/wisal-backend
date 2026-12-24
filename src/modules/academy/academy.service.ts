@@ -422,7 +422,7 @@ export async function getCourse(db: Db, slug: string, viewerId?: string) {
     .where(eq(academyCourses.slug, slug));
   if (!row) throw AppError.notFound('Formation introuvable.');
   const c = row.c;
-  const manager = viewerId ? await canManageCourse(viewerId, c) : false;
+  const manager = viewerId ? await canManageCourse(viewerId, c).catch(() => false) : false;
   if (c.status !== 'published' && !manager) throw AppError.notFound('Formation introuvable.');
 
   const sessions = await db

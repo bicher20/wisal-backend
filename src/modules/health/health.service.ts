@@ -5,6 +5,7 @@ import { outbox } from '../../db/schema.js';
 import { redis } from '../../shared/jobs/redis.js';
 import { logger } from '../../shared/utils/logger.js';
 import { compterEchecs } from '../outbox/outbox.service.js';
+import { magasinLisible } from '../authz/fga.js';
 import { workerSain } from './worker.temoin.js';
 
 /**
@@ -13,7 +14,7 @@ import { workerSain } from './worker.temoin.js';
  * - `/health`       : base et Redis (doctor, contrôle manuel) ;
  * - `/health/ready` : base, Redis et retard de l'outbox OpenFGA (supervision Gatus). Deux états d'information, sans effet sur
  *   `status` ni sur le code HTTP (décision du 23/12/2026) : `outbox_echecs` (`a_traiter` : échecs définitifs non acquittés) et
- *   `worker` (`ko` : le worker ne s'est pas déclaré sain depuis trois minutes) ;
+ *   `worker` (`ko` : le worker ne s'est pas déclaré sain depuis trois minutes). Et `openfga` (`ko` : arrêté, clé refusée ou magasin absent) ;
  * Chaque vérification est bornée par HEALTH_CHECK_TIMEOUT_MS. La réponse ne contient que des états (ok / ko / en_retard) :
  * ni version, ni hôte, ni message d'erreur (journalisés côté serveur uniquement).
  */
@@ -32,6 +33,8 @@ export type HealthProbes = {
   outboxEchecs?: () => Promise<number>;
   /** Information : le worker s'est déclaré sain récemment. */
   worker?: () => Promise<boolean>;
+  /** Information : OpenFGA répond et le magasin est lisible avec la clé de l'API. */
+  openfga?: () => Promise<boolean>;
 };
 
 export const defaultProbes: HealthProbes = {
@@ -51,6 +54,7 @@ export const defaultProbes: HealthProbes = {
   },
   outboxEchecs: () => compterEchecs(db),
   worker: workerSain,
+  openfga: () => magasinLisible(env.HEALTH_CHECK_TIMEOUT_MS),
 };
 
 export type HealthOptions = { probes?: HealthProbes; timeoutMs?: number; outboxMaxLagS?: number };
@@ -103,18 +107,20 @@ async function informer(name: string, probe: () => Promise<CheckState>, ms: numb
 export async function checkHealth(withOutbox: boolean, opts: HealthOptions = {}): Promise<HealthReport> {
   const probes = opts.probes ?? defaultProbes;
   const ms = opts.timeoutMs ?? env.HEALTH_CHECK_TIMEOUT_MS;
-  const { outboxEchecs, worker } = probes;
-  const [database, redisState, outboxState, echecs, workerState] = await Promise.all([
+  const { outboxEchecs, worker, openfga } = probes;
+  const [database, redisState, outboxState, echecs, workerState, openfgaState] = await Promise.all([
     run('database', probes.database, ms),
     run('redis', probes.redis, ms),
     withOutbox ? runOutbox(probes.outboxOldestPendingAgeS, ms, opts.outboxMaxLagS ?? env.HEALTH_OUTBOX_MAX_LAG_S) : Promise.resolve(undefined),
     withOutbox && outboxEchecs ? informer('outbox_echecs', async () => ((await outboxEchecs()) > 0 ? 'a_traiter' : 'ok'), ms) : Promise.resolve(undefined),
     withOutbox && worker ? informer('worker', async () => ((await worker()) ? 'ok' : 'ko'), ms) : Promise.resolve(undefined),
+    withOutbox && openfga ? informer('openfga', async () => ((await openfga()) ? 'ok' : 'ko'), ms) : Promise.resolve(undefined),
   ]);
   const checks: Record<string, CheckState> = { database, redis: redisState };
   if (outboxState) checks.outbox = outboxState;
   const ok = Object.values(checks).every((v) => v === 'ok');
   if (echecs) checks.outbox_echecs = echecs;
   if (workerState) checks.worker = workerState;
+  if (openfgaState) checks.openfga = openfgaState;
   return { ok, checks };
 }

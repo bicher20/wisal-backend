@@ -83,6 +83,20 @@ async function ecrire(writes: Tuple[], deletes: Tuple[]): Promise<void> {
   );
 }
 
+/**
+ * Santé : le magasin de Wisal est lisible avec la clé de l'API. Contrairement à `/healthz`, voit aussi une clé refusée ou un magasin
+ * absent. Lecture directe : le client du SDK réessaierait au-delà du délai.
+ */
+export async function magasinLisible(ms: number): Promise<boolean> {
+  if (!env.OPENFGA_STORE_ID) return false;
+  const res = await fetch(`${env.OPENFGA_API_URL.replace(/\/+$/, '')}/stores/${encodeURIComponent(env.OPENFGA_STORE_ID)}`, {
+    headers: env.OPENFGA_API_TOKEN ? { Authorization: `Bearer ${env.OPENFGA_API_TOKEN}` } : {},
+    signal: AbortSignal.timeout(ms),
+  });
+  await res.body?.cancel();
+  return res.ok;
+}
+
 /** Réinitialise le client (tests). */
 export function resetFgaClient(): void {
   client = undefined;
