@@ -250,7 +250,7 @@ export async function updateUser(db: Db, id: string, data: z.infer<typeof update
       .set({ ...data, ...(emailChanged ? { googleSub: null } : {}) })
       .where(eq(users.id, id))
       .returning();
-    if (emailChanged) await suivreAdresse(tx, before.email, u!.email);
+    if (emailChanged) await suivreAdresse(tx, id, before.email, u!.email);
     return u!;
   });
   const pick = (u: typeof before) => ({ email: u.email, firstName: u.firstName, lastName: u.lastName, phone: u.phone, accountType: u.accountType });
