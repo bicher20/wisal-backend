@@ -44,13 +44,16 @@ const echecs = [];
 let navigateur;
 try {
   await pile.demarrer();
-  const { annonceImmo, creerEquipe } = await import('./donnees.mjs');
+  const { annonceImmo, cession, creerEquipe, produit } = await import('./donnees.mjs');
   if (donneesSeules) {
     for (const passage of [1, 2]) {
       await viderLimites();
-      const { slug } = await annonceImmo(await creerEquipe(pile));
-      const r = await fetch(`${API}/api/immo/listings/${slug}`);
-      if (!r.ok) throw new Error(`Annonce ${slug} invisible (${r.status})`);
+      const equipe = await creerEquipe(pile);
+      const publics = { annonce: `immo/listings/${(await annonceImmo(equipe)).slug}`, cession: `transfer/listings/${(await cession(equipe)).slug}`, produit: `supply/products/${(await produit(equipe)).slug}` };
+      for (const [quoi, chemin] of Object.entries(publics)) {
+        const r = await fetch(`${API}/api/${chemin}`);
+        if (!r.ok) throw new Error(`${quoi} : ${chemin} invisible (${r.status})`);
+      }
       dire(`✔ données créées, passage ${passage}`);
     }
   } else {

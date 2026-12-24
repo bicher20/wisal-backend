@@ -1,11 +1,12 @@
-// Parcours 2 : un visiteur sans compte lit une annonce et demande un contact en donnant son accord ; l'équipe retrouve la
-// demande dans le CRM et la note « transmise au partenaire », ce que l'API refuse sans accord.
+// Parcours 2 : un visiteur sans compte lit une annonce et demande un contact. Avec son accord, l'équipe retrouve la demande dans
+// le CRM et la note « transmise au partenaire ». Sans accord, la même demande arrive, mais la transmission est refusée.
 import { ADMIN, SITE } from '../e2e-env.mjs';
 import { adresse, annonceImmo, partenaire, unique } from './donnees.mjs';
 import { aller, attendreTexte, cases, cliquer, cocher, saisir } from './navigateur.mjs';
 
-export const nom = 'Demande : annonce, contact avec accord, transmission dans le CRM';
+export const nom = 'Demande : annonce, contact avec et sans accord, transmission dans le CRM';
 const FORMULAIRE = 'form:has(input[name="website"])';
+const TRANSMISE = 'Transmise au partenaire';
 
 /** Accord : la case du partenaire nommé (A06-1), sinon la case unique d'avant. Rend « nommé », « global » ou « ancien site ». */
 async function donnerAccord(page, nomme) {
@@ -20,46 +21,67 @@ async function donnerAccord(page, nomme) {
   return nomme ? 'ancien site' : 'global';
 }
 
+/** Un visiteur neuf remplit le formulaire de l'annonce ; `accord` : coche-t-il la case ? */
+async function demander(navigateur, annonce, accord) {
+  const page = await navigateur.page();
+  await aller(page, `${SITE}/immo/annonce/${annonce.slug}`);
+  await attendreTexte(page, annonce.title);
+  const email = adresse('visiteur'), demandeur = `Nadia Exemple ${unique()}`;
+  for (const [champ, valeur] of Object.entries({ name: demandeur, phone: '0655443322', email })) await saisir(page, `${FORMULAIRE} input[name="${champ}"]`, valeur);
+  const donne = accord ? await accord(page) : 'aucun';
+  await cliquer(page, `${FORMULAIRE} button[type="submit"]`);
+  await attendreTexte(page, 'Demande envoyée');
+  return { email, demandeur, accord: donne };
+}
+
+/** L'équipe ouvre la demande depuis la liste du CRM et note sa transmission. Rend la réponse de l'API et la demande relue. */
+async function transmettre(navigateur, equipe, { demandeur, email }, note) {
+  const page = await navigateur.page({ cookies: equipe.api.cookies() });
+  await aller(page, `${ADMIN}/crm/liste`);
+  await cliquer(page, `a[href^="/crm/"] ::-p-text(${demandeur})`);
+  await page.waitForFunction(() => /^\/crm\/[0-9a-f-]{36}$/.test(location.pathname)); // la liste montre déjà le nom et l'e-mail
+  await attendreTexte(page, 'Historique');
+  await attendreTexte(page, email);
+  await cliquer(page, '.ant-select:has(#type)');
+  await cliquer(page, '.ant-select-item-option[title="Transmis au partenaire"]');
+  await saisir(page, '#body', note);
+  const [reponse] = await Promise.all([
+    page.waitForResponse((r) => r.request().method() === 'POST' && /\/api\/admin\/crm\/leads\/[^/]+\/activities$/.test(r.url())),
+    cliquer(page, 'form:has(#body) button[type="submit"]'),
+  ]);
+  const corps = await reponse.json();
+  const lead = await equipe.api(`/api/admin/crm/leads/${new URL(page.url()).pathname.split('/').pop()}`);
+  return { page, statut: reponse.status(), corps, transmise: lead.events.some((e) => e.type === 'transferred_to_partner') };
+}
+
+function verifierRefus(r) {
+  if (r.transmise || r.statut < 400) throw new Error('Demande transmise à un partenaire sans l’accord du visiteur');
+  if (r.corps.code !== 'NO_PARTNER_CONSENT') throw new Error(`Transmission refusée pour une autre raison que l’accord : ${r.statut} ${r.corps.code}`);
+}
+
 export async function parcours({ navigateur, equipe, etape, avertir }) {
   const nomme = await partenaire(equipe, 'immo');
   const annonce = await annonceImmo(equipe);
   etape(`annonce publiée par l'API${nomme ? ', partenaire nommé créé' : ''}`);
 
-  const visiteur = await navigateur.page();
-  await aller(visiteur, `${SITE}/immo/annonce/${annonce.slug}`);
-  await attendreTexte(visiteur, annonce.title);
-  const email = adresse('visiteur'), demandeur = `Nadia Exemple ${unique()}`;
-  for (const [champ, valeur] of Object.entries({ name: demandeur, phone: '0655443322', email })) await saisir(visiteur, `${FORMULAIRE} input[name="${champ}"]`, valeur);
-  const accord = await donnerAccord(visiteur, nomme);
-  await cliquer(visiteur, `${FORMULAIRE} button[type="submit"]`);
-  await attendreTexte(visiteur, 'Demande envoyée');
-  etape(`demande envoyée (accord : ${accord})`);
+  const sans = await demander(navigateur, annonce, null);
+  const refus = await transmettre(navigateur, equipe, sans, 'Essai de transmission sans accord.');
+  verifierRefus(refus);
+  await attendreTexte(refus.page, refus.corps.message);
+  etape('sans accord : demande reçue, transmission refusée et expliquée à l’équipe');
 
-  const crm = await navigateur.page({ cookies: equipe.api.cookies() });
-  await aller(crm, `${ADMIN}/crm/liste`);
-  await cliquer(crm, `a[href^="/crm/"] ::-p-text(${demandeur})`);
-  await crm.waitForFunction(() => /^\/crm\/[0-9a-f-]{36}$/.test(location.pathname)); // la liste montre déjà le nom et l'e-mail
-  await attendreTexte(crm, 'Historique');
-  await attendreTexte(crm, email);
-  etape('demande trouvée dans le CRM');
-
+  const avec = await demander(navigateur, annonce, (page) => donnerAccord(page, nomme));
+  etape(`demande envoyée avec accord (${avec.accord})`);
   const note = 'Dossier fictif transmis pendant le parcours.';
-  await cliquer(crm, '.ant-select:has(#type)');
-  await cliquer(crm, '.ant-select-item-option[title="Transmis au partenaire"]');
-  await saisir(crm, '#body', note);
-  const [reponse] = await Promise.all([
-    crm.waitForResponse((r) => r.request().method() === 'POST' && /\/api\/admin\/crm\/leads\/[^/]+\/activities$/.test(r.url())),
-    cliquer(crm, 'form:has(#body) button[type="submit"]'),
-  ]);
-
-  if (accord === 'ancien site') {
+  const r = await transmettre(navigateur, equipe, avec, note);
+  if (avec.accord === 'ancien site') {
     // L'API veut un accord par partenaire et le site ne le propose pas encore : rien ne doit être transmis
-    if (reponse.ok()) throw new Error('Transmission acceptée alors que le visiteur n’a accepté aucun partenaire nommé');
+    verifierRefus(r);
     avertir('le site ne propose pas encore les partenaires nommés ; l’API refuse bien la transmission. Transmission à vérifier après la mise à jour du site.');
     return;
   }
-  if (!reponse.ok()) throw new Error(`Transmission refusée (${reponse.status()}) malgré l'accord du visiteur`);
-  await attendreTexte(crm, 'Transmise au partenaire');
-  await attendreTexte(crm, note);
-  etape('demande transmise au partenaire');
+  if (r.statut !== 201 || !r.transmise) throw new Error(`Transmission refusée (${r.statut} ${r.corps.code ?? ''}) malgré l'accord du visiteur`);
+  await attendreTexte(r.page, TRANSMISE);
+  await attendreTexte(r.page, note);
+  etape('avec accord : demande transmise au partenaire');
 }

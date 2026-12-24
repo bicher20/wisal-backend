@@ -1,0 +1,54 @@
+// Parcours 3, Immobilier : un praticien publie une annonce en six étapes, l'équipe l'approuve, elle apparaît sur le site.
+import { ADMIN, SITE } from '../e2e-env.mjs';
+import { compte, fichier, unique } from './donnees.mjs';
+import { aller, appuyer, attendrePage, attendreTexte, choisir, remplir } from './navigateur.mjs';
+
+export const nom = 'Immobilier : publication, modération, mise en ligne';
+
+export async function parcours({ navigateur, equipe, etape }) {
+  const { api } = await compte('annonceur', { firstName: 'Leila' });
+  const titre = `Plateau médical lumineux ${unique()}`;
+  const page = await navigateur.page({ cookies: api.cookies() });
+  await aller(page, `${SITE}/immo/publier`);
+
+  await appuyer(page, 'Location', { sur: '[role="radio"]', debut: true });
+  await choisir(page, 'Type de bien', 'Plateau médical');
+  await appuyer(page, 'Continuer');
+  await choisir(page, 'Ville', 'Rabat');
+  await remplir(page, 'Quartier', 'Agdal');
+  await appuyer(page, 'Continuer');
+  await remplir(page, 'Titre de l’annonce', titre);
+  await remplir(page, 'Description', 'Plateau au deuxième étage avec ascenseur, quatre pièces et arrivées d’eau, pour un cabinet de deux fauteuils. Annonce fictive.');
+  await remplir(page, 'Surface', '110');
+  await appuyer(page, 'Enregistrer et continuer');
+  await attendreTexte(page, 'Glissez vos photos ici');
+  etape('brouillon enregistré');
+
+  await (await page.$('input[type="file"]')).uploadFile(await fichier('facade.jpg'));
+  await page.waitForSelector('ul[aria-label="Photos de l’annonce"] li img');
+  await appuyer(page, 'Continuer');
+  await remplir(page, 'Prix', '15000');
+  await appuyer(page, 'Continuer');
+  await attendreTexte(page, '1 photo(s)');
+  await appuyer(page, 'Envoyer en vérification');
+  await attendreTexte(page, 'Annonce envoyée en vérification');
+  etape('annonce envoyée avec sa photo');
+
+  const admin = await navigateur.page({ cookies: equipe.api.cookies() });
+  await aller(admin, `${ADMIN}/moderation/annonces`);
+  await appuyer(admin, titre);
+  await appuyer(admin, 'Approuver et publier');
+  await attendreTexte(admin, 'Annonce publiée');
+  etape('annonce approuvée dans l’admin');
+
+  await aller(page, `${SITE}/espace/annonces`);
+  await page.waitForSelector('li[data-ad][data-status="published"]');
+  await attendreTexte(page, titre);
+  await attendrePage(`${SITE}/immo?city=Rabat`, titre);
+  const visiteur = await navigateur.page();
+  await aller(visiteur, `${SITE}/immo?city=Rabat`);
+  await appuyer(visiteur, titre);
+  await visiteur.waitForFunction(() => location.pathname.startsWith('/immo/annonce/'));
+  await attendreTexte(visiteur, 'Être rappelé par Wisal');
+  etape('annonce en ligne : espace, recherche et fiche');
+}

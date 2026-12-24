@@ -2,9 +2,10 @@
 // Seule exception : le premier membre de l'équipe, que l'API ne peut pas créer (script admin:create, comme en production).
 // Chaque lancement crée ses propres comptes et annonces : relançable sur la même base.
 import { randomBytes } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { apiClient, BACKEND_DIR, logMark, otpFor } from '../e2e-env.mjs';
+import { apiClient, BACKEND_DIR, logMark, otpFor, STATE } from '../e2e-env.mjs';
 import { totp } from '../totp.mjs';
 import { attendre } from './pile.mjs';
 
@@ -38,11 +39,19 @@ export async function creerEquipe(pile) {
   return { api, email, password, secret };
 }
 
+const image = () => createRequire(path.join(BACKEND_DIR, 'package.json'))('sharp')({ create: { width: 1200, height: 800, channels: 3, background: '#E6EAEE' } }).jpeg().toBuffer();
+const PDF = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF');
+/** Fichier à choisir dans une page (photo ou PDF fictif), dans le dossier effacé en fin de passage. */
+export async function fichier(nom) {
+  mkdirSync(STATE, { recursive: true });
+  const chemin = path.join(STATE, nom);
+  writeFileSync(chemin, nom.endsWith('.pdf') ? PDF : await image());
+  return chemin;
+}
+
 export async function photo(api, chemin) {
-  const sharp = createRequire(path.join(BACKEND_DIR, 'package.json'))('sharp');
-  const image = await sharp({ create: { width: 1200, height: 800, channels: 3, background: '#E6EAEE' } }).jpeg().toBuffer();
   const form = new FormData();
-  form.append('photos', new Blob([image], { type: 'image/jpeg' }), 'local.jpg');
+  form.append('photos', new Blob([await image()], { type: 'image/jpeg' }), 'local.jpg');
   await api(chemin, { method: 'POST', form });
 }
 
@@ -57,6 +66,30 @@ export async function annonceImmo(equipe) {
   await api(`/api/immo/my-listings/${id}/submit`, { method: 'POST' });
   await equipe.api(`/api/admin/moderation/listings/${id}/decision`, { body: { decision: 'approve' } });
   return { id, slug, title };
+}
+
+/** Cession en ligne, avec une pièce dans son dossier, et la session du cédant. */
+export async function cession(equipe) {
+  const cedant = await compte('cedant', { firstName: 'Leila' });
+  const title = `Cabinet de deux fauteuils à céder ${unique()}`, piece = 'bilan-fictif.pdf';
+  const { id, slug } = await cedant.api('/api/transfer/my-listings', { body: { transaction: 'full_sale', category: 'general', title, description: 'Cabinet d’omnipratique installé depuis quinze ans, deux fauteuils, bail récent. Annonce fictive.', city: 'Rabat', price: 900000 } });
+  await photo(cedant.api, `/api/transfer/my-listings/${id}/photos`);
+  const form = new FormData();
+  form.append('file', new Blob([PDF], { type: 'application/pdf' }), piece);
+  await cedant.api(`/api/transfer/my-listings/${id}/documents`, { method: 'POST', form });
+  await cedant.api(`/api/transfer/my-listings/${id}/submit`, { method: 'POST' });
+  await equipe.api(`/api/admin/moderation/listings/${id}/decision`, { body: { decision: 'approve' } });
+  return { id, slug, title, piece, cedant };
+}
+
+/** Produit de fournitures en vente, 50 en stock, et la livraison à Casablanca. */
+export async function produit(equipe) {
+  const { id: categoryId } = await equipe.api('/api/admin/supply/categories', { body: { name: `Gants ${unique()}` } });
+  const name = `Gants nitrile ${unique()}`;
+  const { slug } = await equipe.api('/api/admin/supply/products', { body: { name, description: '<p>Boîte de 100 gants. Produit fictif.</p>', categoryId, status: 'active', variants: [{ sku: `P-${unique()}`.toUpperCase(), label: 'Taille M', priceCents: 8000, stock: 50 }] } });
+  const { cities } = (await equipe.api('/api/supply/meta')).shipping;
+  if (!cities.some((c) => c.city === 'Casablanca')) await equipe.api('/api/admin/supply/shipping-cities', { body: { city: 'Casablanca', feeCents: 3000 } });
+  return { name, slug };
 }
 
 /**

@@ -3,7 +3,7 @@
 import puppeteer from 'puppeteer-core';
 import path from 'node:path';
 import { CHROME, hydrated } from '../e2e-env.mjs';
-import { masquer } from './pile.mjs';
+import { attendre } from './pile.mjs';
 
 const DELAI = 30_000;
 
@@ -51,6 +51,53 @@ const agir = (page, selecteur, geste) =>
 export const cliquer = (page, selecteur) => agir(page, selecteur, (l) => l.click());
 export const saisir = (page, selecteur, valeur) => agir(page, selecteur, (l) => l.fill(valeur));
 
+/**
+ * Élément visible et utilisable de `selecteur` dont le texte vaut `texte` (ou commence par lui : `debut`), attendu s'il le faut.
+ * `dans` : [sélecteur, texte contenu] du bloc qui l'entoure (ligne d'un tableau, carte d'une liste).
+ */
+export async function trouver(page, selecteur, texte, { debut = false, dans } = {}) {
+  const h = await page
+    .waitForFunction(
+      (sel, t, d, bloc) => {
+        const net = (e) => (e.innerText ?? '').replace(/\s+/g, ' ').trim();
+        const racines = bloc ? [...document.querySelectorAll(bloc[0])].filter((b) => net(b).includes(bloc[1])) : [document];
+        return racines
+          .flatMap((r) => [...r.querySelectorAll(sel)])
+          .find((e) => e.checkVisibility({ visibilityProperty: true }) && !e.disabled && e.getAttribute('aria-disabled') !== 'true' && (d ? net(e).startsWith(t) : net(e) === t));
+      },
+      { timeout: DELAI },
+      selecteur,
+      texte,
+      debut,
+      dans ?? null,
+    )
+    .catch(() => {
+      throw new Error(`« ${texte} » (${selecteur}${dans ? `, dans « ${dans[1]} »` : ''}) introuvable ou inactif sur ${page.url()}`);
+    });
+  return h.asElement();
+}
+/** Clic sur un bouton, un lien ou une option d'après son texte. */
+export async function appuyer(page, texte, { sur = 'button, a, [role="radio"]', ...options } = {}) {
+  const e = await trouver(page, sur, texte, options);
+  await e.asLocator().setTimeout(DELAI).click();
+}
+/** Champ de texte d'après le début de son libellé. */
+export async function remplir(page, libelle, valeur) {
+  const label = await trouver(page, 'label', libelle, { debut: true });
+  const champ = (await label.evaluateHandle((l) => l.control ?? l.parentElement.querySelector('input, textarea'))).asElement();
+  if (!champ) throw new Error(`Aucun champ sous le libellé « ${libelle} »`);
+  await champ.asLocator().setTimeout(DELAI).fill(valeur);
+}
+/** Liste déroulante du site : ouvre la liste au libellé donné, choisit l'option qui commence par `option`. */
+export async function choisir(page, libelle, option) {
+  const liste = await trouver(page, '[data-slot="select"]', libelle, { debut: true });
+  await (await liste.$('button')).asLocator().setTimeout(DELAI).click();
+  await appuyer(page, option, { sur: '[role="option"]', debut: true });
+  await page.waitForFunction(() => !document.querySelector('[role="listbox"]'));
+}
+/** Attend que le HTML d'une page du site contienne un motif : son cache est vidé par le worker, juste après une écriture. */
+export const attendrePage = (url, motif) => attendre(`${motif} sur ${url}`, () => fetch(url, { signal: AbortSignal.timeout(20_000) }).then(async (r) => r.ok && (await r.text()).search(motif) >= 0));
+
 /** Texte réellement affiché dans la page. */
 export const attendreTexte = (page, texte, delai = DELAI) =>
   page.waitForFunction((t) => document.body.innerText.includes(t), { timeout: delai }, texte).catch(() => {
@@ -76,6 +123,7 @@ export async function cocher(page, formulaire, i) {
   const libelle = (await page.$$(`${formulaire} ${CASES}`))[i];
   const cochee = () => libelle.$eval('input', (x) => x.checked);
   if (await cochee()) throw new Error('Case déjà cochée : l’accord doit être un geste de la personne');
-  await libelle.click();
+  // La case elle-même : au milieu du libellé, il peut y avoir un lien (conditions générales)
+  await ((await libelle.$('[data-slot="checkbox-control"]')) ?? libelle).click();
   await page.waitForFunction((l) => l.querySelector('input').checked, {}, libelle);
 }

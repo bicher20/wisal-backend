@@ -17,6 +17,19 @@ autres scripts de ce dossier restent lancés à la main.
 | `navigateur.mjs` | gestes communs : attendre un état, jamais un délai fixe |
 | `1-compte.mjs`, `2-demande.mjs`… | un parcours par fichier, joué dans l'ordre des numéros : exporter `nom` et `parcours()` |
 
+### Ce que les parcours prouvent, rubrique par rubrique
+
+| Rubrique | Parcours | Prouvé dans Chrome | Pas prouvé |
+|---|---|---|---|
+| Comptes | 1 | inscription par code, connexion, déconnexion, espace fermé ensuite | envoi réel de l'e-mail, connexion Google, mot de passe oublié |
+| Demandes et CRM | 2 | demande sans compte, avec et sans accord ; transmission notée avec accord, refusée sans | envoi réel au partenaire, retrait de l'accord, relances |
+| Immobilier | 2, 3 | formulaire en six étapes, photo, modération, espace, recherche, fiche, contact | position sur la carte, refus motivé, « À la une » payante |
+| Cession | 4 | demande avec confidentialité, pré-qualification, accord, pièce visible, accès fermé | création de la cession à l'écran (faite par l'API), contenu de la pièce, refus |
+| Fournitures | 5 | panier, commande à la livraison, confirmation par l'équipe, annulation, stock rendu | paiement réel par carte, expédition, remboursement |
+| Financement, Équipement, Emploi, Formation, Campus, Aménagement, Travaux, Laboratoire, Actualités | à écrire | — | tout |
+
+Jamais prouvé ici, par choix : un vrai paiement, un vrai e-mail, l'antivirus, les cartes Google, l'affichage sur téléphone.
+
 En échec : page de l'exécution GitHub, pièce jointe « parcours » (une capture par page ouverte, journaux de l'API, du worker, du site
 et de l'admin). Codes et jetons en sont retirés ; les données sont fictives.
 
