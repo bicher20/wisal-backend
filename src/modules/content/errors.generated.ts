@@ -332,7 +332,7 @@ export const ERROR_MESSAGES: GeneratedError[] = [
   {"key":"erreur.7b84b35d12","codes":["STAGE_IN_USE"],"message":"Des demandes ouvertes sont à cette étape : déplacez-les avant de la désactiver.","vars":[],"modules":["leads"]},
   {"key":"erreur.76ce1c31e2","codes":["UNKNOWN_STAGE"],"message":"Étape inconnue.","vars":[],"modules":["leads"]},
   {"key":"erreur.ae6c48b1a6","codes":["LOST_REASON_REQUIRED"],"message":"Indiquez le motif de perte.","vars":[],"modules":["leads"]},
-  {"key":"erreur.54faea3ccc","codes":["INVALID_ASSIGNEE"],"message":"Le lead doit être attribué à un membre actif de l’équipe Wisal qui a le droit commercial.","vars":[],"modules":["leads"]},
+  {"key":"erreur.905d293571","codes":["INVALID_ASSIGNEE"],"message":"Le lead doit être attribué à un membre de l’équipe Wisal.","vars":[],"modules":["leads"]},
   {"key":"erreur.a8fde12c1d","codes":["ALREADY_INVOICED"],"message":"Lead introuvable ou déjà facturé.","vars":[],"modules":["leads"]},
   {"key":"erreur.15b762fb6d","codes":["NOT_FOUND"],"message":"Lead introuvable.","vars":[],"modules":["leads"]},
   {"key":"erreur.e9c5c60370","codes":["UNKNOWN_LOST_REASON"],"message":"Motif de perte inconnu.","vars":[],"modules":["leads"]},

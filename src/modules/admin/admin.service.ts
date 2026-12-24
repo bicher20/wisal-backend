@@ -25,7 +25,7 @@ import { enqueueTuples, PLATFORM, userRef } from '../authz/authz.service.js';
 import { hashPassword } from '../auth/password.js';
 import { issueOtp } from '../auth/otp.service.js';
 import { revokeAllSessions } from '../auth/session.service.js';
-import { releaseLeads, releaseLostSales } from '../leads/leads.service.js';
+import { activeSales, releaseLeads, releaseLostSales } from '../leads/leads.service.js';
 import { resetTotp } from '../mfa/mfa.service.js';
 
 /** Relations de la plateforme attribuables (voir authz/model.fga). */
@@ -101,6 +101,7 @@ export async function updateStaffAccess(db: Db, userId: string, input: { relatio
     await lockStaffAccess(tx);
     // Verrou sur la personne : ses rôles et accès sont lus puis remplacés sans qu'une autre modification s'intercale
     await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for('update');
+    const sellers = await activeSales(tx, [userId]);
     const t = tx as unknown as Db;
     await setGrants(t, userId, input.relations, actorId);
     const current = (await tx.select({ roleId: staffRoleMembers.roleId }).from(staffRoleMembers).where(eq(staffRoleMembers.userId, userId))).map((r) => r.roleId);
@@ -116,7 +117,7 @@ export async function updateStaffAccess(db: Db, userId: string, input: { relatio
       writes: toAdd.map((id) => ({ user: userRef(userId), relation: 'assignee', object: roleRef(id) })),
       deletes: toRemove.map((id) => ({ user: userRef(userId), relation: 'assignee', object: roleRef(id) })),
     });
-    await releaseLostSales(tx, [userId], actorId);
+    await releaseLostSales(tx, sellers, actorId);
   });
 }
 
@@ -140,7 +141,8 @@ export async function upsertRole(db: Db, input: { key: string; name: string; des
   return db.transaction(async (tx) => {
     await lockStaffAccess(tx);
     // Membres verrouillés avant le changement : une attribution en cours l'attend, puis lit les droits d'après (T9)
-    if (id) await tx.select({ id: users.id }).from(users).where(inArray(users.id, tx.select({ id: staffRoleMembers.userId }).from(staffRoleMembers).where(eq(staffRoleMembers.roleId, id)))).orderBy(users.id).for('update');
+    const members = id ? await tx.select({ id: users.id }).from(users).where(inArray(users.id, tx.select({ id: staffRoleMembers.userId }).from(staffRoleMembers).where(eq(staffRoleMembers.roleId, id)))).orderBy(users.id).for('update') : [];
+    const sellers = await activeSales(tx, members.map((m) => m.id));
     let previous: string[] = [];
     let role;
     if (id) {
@@ -160,10 +162,7 @@ export async function upsertRole(db: Db, input: { key: string; name: string; des
       writes: add.map((relation) => ({ user: `${roleRef(r.id)}#assignee`, relation, object: PLATFORM })),
       deletes: remove.map((relation) => ({ user: `${roleRef(r.id)}#assignee`, relation, object: PLATFORM })),
     });
-    if (remove.length) {
-      const members = await tx.select({ id: staffRoleMembers.userId }).from(staffRoleMembers).where(eq(staffRoleMembers.roleId, r.id));
-      await releaseLostSales(tx, members.map((m) => m.id), actorId);
-    }
+    if (remove.length) await releaseLostSales(tx, sellers, actorId);
     await audit(tx, { actorId, action: id ? 'staff.role_updated' : 'staff.role_created', targetType: 'staff_role', targetId: r.id, meta: { relations: input.relations } });
     return r;
   });

@@ -179,7 +179,7 @@ describe('décision et départ (T7, T8, T11)', () => {
 describe('droits commerciaux (T9, T10)', () => {
   const visiteur = { name: 'V', email: 'v@example.ma', phone: '+212611111111' };
   const demande = () => ({ rubric: 'finance' as const, type: 'demande_financement', message: `x ${Math.random()}`, data: {}, source: {}, partnerConsent: false });
-  it('rôle retiré pendant la création d’une demande : la personne ne la reçoit pas ; à la main non plus', async () => {
+  it('rôle retiré pendant la création d’une demande : la personne ne la reçoit pas ; confiée à la main ensuite, elle la garde quand un autre accès change', async () => {
     const admin = await staffAgent('sara@wisal.ma', 'super_admin');
     const a = await staffAgent('a@wisal.ma', 'staff');
     const role = await upsertRole(db, { key: 'com', name: 'Com', relations: ['sales'] }, admin.id);
@@ -187,9 +187,10 @@ describe('droits commerciaux (T9, T10)', () => {
     await db.insert(leadRoutingRules).values({ rubric: 'finance', assigneeIds: [a.id] });
     const l = await during((tx) => upsertRole(tx as never, { key: 'com', name: 'Com', relations: ['editor'] }, admin.id, role.id), () => createLead(db, visiteur, demande()));
     expect(l.assigneeId).toBeNull();
-    const r = await admin.post(`/api/admin/crm/leads/${l.id}/assign`, { assigneeId: a.id });
-    expect([r.status, r.body.code]).toEqual([400, 'INVALID_ASSIGNEE']);
-    expect((await db.select().from(leads))[0]!.assigneeId).toBeNull();
+    // Décision du 17/12/2026 : un membre sans droit commercial traite les demandes qu'on lui confie, et ne voit qu'elles
+    await admin.post(`/api/admin/crm/leads/${l.id}/assign`, { assigneeId: a.id }).expect(200);
+    await updateStaffAccess(db, a.id, { relations: ['staff', 'moderator'], roleIds: [] }, admin.id);
+    expect((await db.select().from(leads))[0]!.assigneeId).toBe(a.id);
   });
 });
 

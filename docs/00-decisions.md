@@ -1326,7 +1326,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Journal d'audit** (T3). Aucun nom de fichier : il désigne souvent une personne.
 - **Compte supprimé** (T12). Tout le dossier part, y compris les pièces ajoutées par l'équipe dans la demande, le projet ou la cession du client. Celles du laboratoire et le
   PDF d'un devis restent à leur auteur. [juriste]
-- **Attribution d'une demande** (T9, T10). Seulement à une personne qui a le droit commercial, lu après le verrou.
+- **Attribution d'une demande** (T9). Droit commercial lu après le verrou. À la main, la demande peut toujours être confiée à tout membre actif, qui ne voit qu'elle
+  (décision du 17/12/2026) ; elle lui reste quand ses autres accès changent.
 
 ## Liens et ressources du projet
 

@@ -56,7 +56,7 @@ export async function partnerOf(tx: DbOrTx, organizationId: string): Promise<Par
   if (known) return known;
   const [org] = await tx.select({ name: organizations.name, city: organizations.city }).from(organizations).where(eq(organizations.id, organizationId));
   // Homonymes : la ville, puis un numéro, départagent
-  for (const name of [org!.name, `${org!.name} (${org!.city ?? 'Maroc'})`, `${org!.name} (${organizationId.slice(0, 8)})`]) {
+  for (const name of [org!.name, ...(org!.city ? [`${org!.name} (${org!.city})`] : []), `${org!.name} (${organizationId.slice(0, 8)})`]) {
     const [created] = await tx.insert(partners).values({ name, organizationId, rubrics: [] }).onConflictDoNothing().returning();
     const row = created ?? (await find());
     if (row) return row;

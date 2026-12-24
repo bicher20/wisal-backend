@@ -52,7 +52,7 @@ const SALES_RELATIONS = ['sales', 'super_admin'];
  * Comptes verrouillés en partage : une désactivation ou un changement de rôle simultané attend l'attribution, puis libère la demande
  * (R8, T9). Droits lus après le verrou : ce sont ceux d'après le changement attendu.
  */
-async function activeSales(tx: DbOrTx, ids: string[]): Promise<Set<string>> {
+export async function activeSales(tx: DbOrTx, ids: string[]): Promise<Set<string>> {
   if (!ids.length) return new Set();
   await tx.select({ id: users.id }).from(users).where(inArray(users.id, ids)).orderBy(asc(users.id)).for('share');
   const direct = tx.select({ x: sql`1` }).from(staffGrants).where(and(eq(staffGrants.userId, users.id), inArray(staffGrants.relation, SALES_RELATIONS)));
@@ -104,8 +104,12 @@ export async function releaseLeads(tx: DbOrTx, userId: string, actorId: string, 
   return released.length;
 }
 
-/** Accès modifiés : ceux de `ids` qui ne peuvent plus recevoir de demande (ni accès direct, ni rôle) rendent leurs demandes ouvertes. */
-export async function releaseLostSales(tx: DbOrTx, ids: string[], actorId: string): Promise<void> {
+/**
+ * Accès modifiés : ceux de `before` (droit commercial avant le changement) qui ne l'ont plus rendent leurs demandes ouvertes. Une demande
+ * confiée à la main à quelqu'un qui n'a jamais eu ce droit lui reste.
+ */
+export async function releaseLostSales(tx: DbOrTx, before: Set<string>, actorId: string): Promise<void> {
+  const ids = [...before].sort();
   const valid = await activeSales(tx, ids);
   for (const id of ids) if (!valid.has(id)) await releaseLeads(tx, id, actorId, 'access_removed');
 }
@@ -432,10 +436,11 @@ export async function changeStage(
 export async function assignLead(db: Db, input: { leadId: string; assigneeId: string | null; actorId: string }) {
   return db.transaction(async (tx) => {
     // Compte verrouillé avant la demande, dans l'ordre de la désactivation : elle attend, puis libère la demande (S2)
-    const allowed = !input.assigneeId || (await activeSales(tx, [input.assigneeId])).has(input.assigneeId);
+    // Tout membre actif de l'équipe : sans droit commercial, il ne voit que cette demande (décision du 17/12/2026)
+    const [assignee] = input.assigneeId ? await tx.select({ kind: users.kind, status: users.status }).from(users).where(eq(users.id, input.assigneeId)).for('share') : [];
     const [lead] = await tx.select().from(leads).where(eq(leads.id, input.leadId)).for('update');
     if (!lead) throw AppError.notFound('Lead introuvable.');
-    if (!allowed) throw AppError.badRequest('INVALID_ASSIGNEE', 'Le lead doit être attribué à un membre actif de l’équipe Wisal qui a le droit commercial.');
+    if (input.assigneeId && (assignee?.kind !== 'staff' || assignee.status !== 'active')) throw AppError.badRequest('INVALID_ASSIGNEE', 'Le lead doit être attribué à un membre de l’équipe Wisal.');
     const [updated] = await tx.update(leads).set({ assigneeId: input.assigneeId }).where(eq(leads.id, lead.id)).returning();
     await tx.insert(leadEvents).values({ leadId: lead.id, type: 'assigned', actorId: input.actorId, meta: { from: lead.assigneeId, to: input.assigneeId } });
     // Même responsable : aucun changement de droits (évite un retrait + ajout du même tuple dans une requête OpenFGA)
