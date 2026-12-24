@@ -10,7 +10,8 @@ import { logger } from './utils/logger.js';
  */
 export const SITE_QUEUE = 'site';
 
-const file = new FileProductrice(SITE_QUEUE, { attempts: 6, backoff: { type: 'exponential', delay: 5_000 }, removeOnComplete: 500, removeOnFail: 2000 });
+/** Reprises à 5, 10, 20 s… : un site injoignable reçoit encore l'ordre après une vingtaine de minutes. */
+const file = new FileProductrice(SITE_QUEUE, { attempts: 9, backoff: { type: 'exponential', delay: 5_000 }, removeOnComplete: 500, removeOnFail: 2000 });
 export const siteQueue = () => file.get();
 
 /** Étiquettes non mises en file (Redis indisponible) : gardées en mémoire et redemandées toutes les 30 secondes. */
@@ -18,19 +19,11 @@ const enAttente = new Set<string>();
 const REPRISE_MS = 30_000;
 let reprise: NodeJS.Timeout | undefined;
 
-/**
- * Chaque ordre est répété une fois, cinq secondes après. Next.js date une page en cache de la fin de sa fabrication : si un visiteur la
- * demande juste avant l'ordre, elle est gardée avec l'ancien contenu, l'ordre semble déjà pris en compte, et rien ne change avant une minute
- * (un contenu retiré reste donc en ligne). Le second ordre trouve cette page terminée et la fait refaire.
- */
-export const CONFIRMATION_MS = 5_000;
-export const delaisDesOrdres = (delaiMs: number): number[] => [delaiMs, delaiMs + CONFIRMATION_MS];
-
 /** La route du site accepte 50 étiquettes au plus par appel. En échec, les étiquettes restantes sont gardées pour la reprise. */
 async function mettreEnFile(tags: string[], delaiMs = 0): Promise<void> {
   for (let i = 0; i < tags.length; i += 50) {
     try {
-      for (const delay of delaisDesOrdres(delaiMs)) await file.ajouter('revalidate', { tags: tags.slice(i, i + 50) }, delay ? { delay } : {});
+      await file.ajouter('revalidate', { tags: tags.slice(i, i + 50) }, delaiMs ? { delay: delaiMs } : {});
     } catch (err) {
       for (const t of tags.slice(i)) enAttente.add(t);
       logger.warn({ err, tags: tags.slice(i) }, 'Revalidation du site non planifiée : nouvel essai prévu');
@@ -126,6 +119,55 @@ export async function callSiteRevalidate(tags: string[], fetchImpl: typeof fetch
   // Sans cette ligne, rien ne dit si une page restée ancienne n'a pas reçu l'ordre ou l'a perdu
   logger.info({ tags }, 'Cache du site vidé');
 }
+
+/**
+ * Un ordre reçu par le site est confirmé deux fois. Next.js (16.5) date une page en cache de la fin de sa fabrication : demandée par un visiteur
+ * juste avant l'ordre, elle est gardée avec l'ancien contenu et paraît plus récente que lui. Elle n'est alors refaite qu'à la première visite
+ * après une minute, et ce visiteur reçoit encore l'ancienne : jusqu'à une heure sans visite, ou pour une page du CMS. La confirmation trouve la
+ * page terminée et la fait refaire. Cinq secondes : cas courant ; une minute : page longue à fabriquer.
+ */
+export const CONFIRMATIONS_MS = [5_000, 60_000];
+const CONFIRMATION = 'confirmation';
+/** Au plus un appel au site par seconde : les ordres d'une rafale partent ensemble. */
+export const FENETRE_MS = 1_000;
+
+type Lot = { tags: Set<string>; aConfirmer: Set<string>; fini: Promise<void> };
+/**
+ * Traitement des ordres par le worker. Le premier part tout de suite ; ceux qui arrivent dans la seconde attendent la suivante et sont réunis en
+ * un appel. Chaque tâche ne finit qu'une fois son appel réussi et ses confirmations en file : worker arrêté ou site en panne, rien n'est perdu,
+ * et la confirmation part toujours après un ordre reçu, jamais en même temps.
+ */
+export function creerTraitement({ appeler, confirmer, fenetreMs = FENETRE_MS }: { appeler: (tags: string[]) => Promise<void>; confirmer: (tags: string[], delaiMs: number) => Promise<void>; fenetreMs?: number }) {
+  let lot: Lot | undefined;
+  let dernier = -Infinity;
+  const parPaquets = async (tags: Iterable<string>, faire: (paquet: string[]) => Promise<void>) => {
+    const liste = [...tags];
+    for (let i = 0; i < liste.length; i += 50) await faire(liste.slice(i, i + 50));
+  };
+  return (tache: string, tags: string[]): Promise<void> => {
+    if (!lot) {
+      const nouveau: Lot = { tags: new Set(), aConfirmer: new Set(), fini: Promise.resolve() };
+      nouveau.fini = new Promise((fini, echec) => {
+        setTimeout(() => {
+          lot = undefined;
+          dernier = Date.now();
+          parPaquets(nouveau.tags, appeler)
+            .then(async () => {
+              for (const delai of CONFIRMATIONS_MS) await parPaquets(nouveau.aConfirmer, (paquet) => confirmer(paquet, delai));
+            })
+            .then(fini, echec);
+        }, Math.max(0, dernier + fenetreMs - Date.now()));
+      });
+      lot = nouveau;
+    }
+    for (const t of tags) {
+      lot.tags.add(t);
+      if (tache !== CONFIRMATION) lot.aConfirmer.add(t);
+    }
+    return lot.fini;
+  };
+}
+export const traiterOrdre = creerTraitement({ appeler: (tags) => callSiteRevalidate(tags), confirmer: (tags, delay) => file.ajouter(CONFIRMATION, { tags }, { delay }) });
 
 export async function closeSiteQueue(): Promise<void> {
   clearTimeout(reprise);
