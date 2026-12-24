@@ -6,7 +6,7 @@ import { aller, attendreChemin, attendreEtat, attendreTexte, cliquer, saisir, sa
 export const nom = 'Compte : inscription par code, déconnexion, connexion';
 
 async function deconnecter(page) {
-  await cliquer(page, 'nav[aria-label="Mon espace"] ::-p-text(Se déconnecter)');
+  await cliquer(page, 'nav[aria-label="Mon espace"] ::-p-text(Se déconnecter)', { envoie: 'POST /api/auth/logout' });
   await attendreChemin(page, '/');
   // L'espace est vraiment fermé : il renvoie à la connexion
   await aller(page, `${SITE}/espace`);
@@ -20,7 +20,7 @@ export async function parcours({ navigateur, etape }) {
   await aller(page, `${SITE}/inscription`);
   for (const [champ, valeur] of Object.entries({ firstName: 'Yasmine', lastName: 'Exemple', organizationName: 'Cabinet Exemple', email, phone: '0612345678', password })) await saisir(page, `input[name="${champ}"]`, valeur);
   let repere = logMark();
-  await cliquer(page, 'form:has(input[name="firstName"]) button[type="submit"]');
+  await cliquer(page, 'form:has(input[name="firstName"]) button[type="submit"]', { envoie: 'POST /api/auth/register' });
   await attendreTexte(page, 'Dernière étape');
   etape('inscription envoyée');
   await saisirCode(page, await otpFor(email, { after: repere }));
@@ -35,7 +35,7 @@ export async function parcours({ navigateur, etape }) {
   await saisir(page, 'input[name="email"]', email);
   await saisir(page, 'input[autocomplete="current-password"]', password);
   repere = logMark();
-  await cliquer(page, 'form:has(input[name="email"]) button[type="submit"]');
+  await cliquer(page, 'form:has(input[name="email"]) button[type="submit"]', { envoie: 'POST /api/auth/login' });
   // Appareil déjà reconnu : l'espace s'ouvre ; sinon un second code est demandé
   await attendreEtat(page, 'espace ou demande de code', () => location.pathname === '/espace' || !!document.querySelector('input[autocomplete="one-time-code"]'));
   if (new URL(page.url()).pathname !== '/espace') await saisirCode(page, await otpFor(email, { after: repere }));

@@ -15,7 +15,7 @@ export async function parcours({ navigateur, equipe, etape }) {
   await attendreChemin(page, '/finance/demande');
   await choisir(page, 'Que voulez-vous financer', Object.values(objects)[0]);
   await choisir(page, 'Votre situation', situations.installing);
-  await appuyer(page, 'Continuer vers les pièces');
+  await appuyer(page, 'Continuer vers les pièces', { envoie: 'POST /api/finance/requests' });
   await attendreTexte(page, 'Ajoutez vos pièces justificatives');
   await joindre(page, 'input[type="file"]', await fichier('previsionnel-fictif.pdf'));
   await trouver(page, 'li span', 'Envoyé', { dans: ['li', 'previsionnel-fictif.pdf'] });
@@ -40,7 +40,7 @@ export async function parcours({ navigateur, equipe, etape }) {
   await attendreTexte(visiteur, m.name);
   const demandeur = `Nadia Exemple ${unique()}`, email = adresse('materiel');
   for (const [champ, valeur] of Object.entries({ name: demandeur, phone: '0655443322', email })) await saisir(visiteur, `#devis form input[name="${champ}"]`, valeur);
-  await appuyer(visiteur, 'Recevoir mon devis');
+  await appuyer(visiteur, 'Recevoir mon devis', { envoie: 'POST /api/equip/requests' });
   await attendreTexte(visiteur, 'Demande envoyée');
   etape('matériel au catalogue, devis demandé sans compte');
 

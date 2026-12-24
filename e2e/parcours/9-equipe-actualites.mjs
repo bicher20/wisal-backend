@@ -2,7 +2,7 @@
 // le site, puis correction de son titre, visible sans attendre la fin du cache.
 import { ADMIN, API, SITE } from '../e2e-env.mjs';
 import { unique } from './donnees.mjs';
-import { aller, appuyer, attendreChemin, attendrePage, attendreTexte, remplir } from './navigateur.mjs';
+import { aller, appuyer, attendreChemin, attendrePage, attendreTexte, confirmer, remplir } from './navigateur.mjs';
 
 export const nom = 'Équipe et Actualités : double authentification, article publié puis corrigé';
 
@@ -13,13 +13,13 @@ export async function parcours({ navigateur, equipe, etape }) {
   await aller(page, page.url());
   await remplir(page, 'Email', equipe.email);
   await remplir(page, 'Mot de passe', equipe.password);
-  await appuyer(page, 'Se connecter');
+  await appuyer(page, 'Se connecter', { envoie: 'POST /api/auth/login' });
   await attendreTexte(page, 'Code de l’application');
   // Le mot de passe seul n'ouvre rien
   const sans = await page.evaluate((u) => fetch(u, { credentials: 'include' }).then((r) => r.status), `${API}/api/auth/me`);
   if (sans !== 401) throw new Error(`Session ouverte avant le code de l’application (${sans})`);
   await remplir(page, 'Code', await equipe.codeEquipe());
-  await appuyer(page, 'Valider');
+  await appuyer(page, 'Valider', { envoie: 'POST /api/auth/login/verify' });
   await attendreChemin(page, '/cms/pages');
   etape('équipe connectée avec le code de l’application, pas avant');
 
@@ -28,12 +28,12 @@ export async function parcours({ navigateur, equipe, etape }) {
   const fenetre = { dans: ['[role="dialog"]', 'Nouvelle page'] };
   await remplir(page, 'Titre', titre, fenetre);
   await remplir(page, 'Adresse', slug, fenetre);
-  await appuyer(page, 'Enregistrer', fenetre);
+  await appuyer(page, 'Enregistrer', { ...fenetre, envoie: 'POST /api/admin/cms/pages' });
   await attendreChemin(page, /^\/cms\/pages\/[0-9a-f-]{36}$/);
   await remplir(page, 'Résumé', resume);
   const publier = async () => {
     await appuyer(page, 'Publier');
-    await appuyer(page, 'Publier', { dans: ['[role="tooltip"], .ant-popover, .ant-popconfirm', 'Publier ces modifications sur le site ?'] });
+    await confirmer(page, 'Publier ces modifications sur le site ?', 'Publier', 'POST /api/admin/cms/pages/*/draft/publish');
   };
   // Rien de cet article n'était en cache avant ce moment
   const publie = Date.now();

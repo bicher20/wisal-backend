@@ -30,7 +30,7 @@ async function demander(navigateur, annonce, accord) {
   const email = adresse('visiteur'), demandeur = `Nadia Exemple ${unique()}`;
   for (const [champ, valeur] of Object.entries({ name: demandeur, phone: '0655443322', email })) await saisir(page, `${FORMULAIRE} input[name="${champ}"]`, valeur);
   const donne = accord ? await accord(page) : 'aucun';
-  await cliquer(page, `${FORMULAIRE} button[type="submit"]`);
+  await cliquer(page, `${FORMULAIRE} button[type="submit"]`, { envoie: 'POST /api/immo/listings/*/contact' });
   await attendreTexte(page, 'Demande envoyée');
   return { email, demandeur, accord: donne };
 }
@@ -49,7 +49,7 @@ async function transmettre(navigateur, equipe, { demandeur, email }, note) {
   await saisir(page, '#body', note);
   const [reponse] = await Promise.all([
     page.waitForResponse((r) => r.request().method() === 'POST' && /\/api\/admin\/crm\/leads\/[^/]+\/activities$/.test(r.url())),
-    cliquer(page, 'form:has(#body) button[type="submit"]'),
+    cliquer(page, 'form:has(#body) button[type="submit"]', { envoie: 'POST /api/admin/crm/leads/*/activities' }),
   ]);
   const corps = await reponse.json();
   const lead = await equipe.api(`/api/admin/crm/leads/${new URL(page.url()).pathname.split('/').pop()}`);

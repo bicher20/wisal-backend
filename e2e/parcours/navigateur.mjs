@@ -5,14 +5,14 @@ import puppeteer from 'puppeteer-core';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { CHROME, hydrated } from '../e2e-env.mjs';
-import { attendrePage, passager, relireSaisies, toucher } from './gestes.mjs';
+import { attendreEnvoi, attendrePage, passager, relireSaisies, toucher } from './gestes.mjs';
 import { argumentsReseau, masquer } from './pile.mjs';
 
 export { attendrePage };
 
 const DELAI = 30_000;
 const LARGEUR_TELEPHONE = 390;
-/** Par page : saisies à retrouver intactes, dernière écriture refusée par l'API, refus attendu par le parcours. */
+/** Par page : saisies à retrouver intactes, requêtes parties vers l'API, dernière écriture refusée par l'API, refus attendu par le parcours. */
 const suivis = new WeakMap();
 
 /**
@@ -43,8 +43,9 @@ export async function ouvrirNavigateur({ captures, noter, services, interdite })
       page.on('pageerror', (e) => noter(`[erreur de page] ${page.url()} ${e.message}`));
       page.on('console', (m) => m.type() === 'error' && noter(`[console] ${page.url()} ${m.text()}`));
       page.on('response', (r) => r.status() >= 400 && r.url().includes('/api/') && noter(`[${r.status()}] ${r.request().method()} ${r.url()}`));
-      const suivi = { saisies: [], refus: null, refusAttendu: false };
+      const suivi = { saisies: [], requetes: [], refus: null, refusAttendu: false };
       suivis.set(page, suivi);
+      page.on('request', (r) => r.url().includes('/api/') && r.method() !== 'OPTIONS' && suivi.requetes.push(`${r.method()} ${new URL(r.url()).pathname}`));
       page.on('response', async (rep) => {
         // GET : un 401 ou un 403 est une réponse normale. Renouvellement de session d'un visiteur : 401 normal aussi
         if (rep.status() < 400 || !rep.url().includes('/api/') || ['GET', 'OPTIONS'].includes(rep.request().method()) || rep.url().endsWith('/api/auth/refresh')) return;
@@ -131,13 +132,27 @@ async function jusqua(page, quoi, essai, delai = DELAI) {
 /** Relit les saisies encore à l'écran : une valeur changée sans geste de la personne est un défaut du site. */
 export const verifierSaisies = (page) => relireSaisies(page, suivis.get(page).saisies);
 
-/** Clic d'une personne, après relecture de ses saisies. `chercher` : retrouve l'élément à chaque essai. */
-async function clic(page, chercher, nom) {
+/** Messages et fenêtres affichés, pour expliquer un clic sans effet. */
+const lireEcran = (page) =>
+  page.evaluate(() => {
+    const textes = (selecteur) =>
+      [...document.querySelectorAll(selecteur)].filter((e) => e.checkVisibility({ visibilityProperty: true, opacityProperty: true })).map((e) => e.innerText.replace(/\s+/g, ' ').trim().slice(0, 200)).filter(Boolean);
+    return { messages: textes('.ant-message-notice, .ant-notification-notice, .ant-form-item-explain-error, [role="alert"], [data-slot="toast"]'), fenetres: textes('.ant-popover, [role="dialog"], [role="alertdialog"]') };
+  });
+
+/**
+ * Clic d'une personne, après relecture de ses saisies. `chercher` : retrouve l'élément à chaque essai. `envoie` : requête que ce clic doit
+ * faire partir (`attendreEnvoi`), à donner pour tout clic qui écrit.
+ */
+async function clic(page, chercher, nom, envoie) {
   await jusqua(page, `« ${nom} »`, chercher);
   await verifierSaisies(page);
   // Nouveau geste : un refus déjà vu ne compte plus
-  suivis.get(page).refus = null;
+  const suivi = suivis.get(page);
+  suivi.refus = null;
+  const depuis = suivi.requetes.length;
   await toucher(page, chercher, nom, { delai: DELAI });
+  if (envoie) await attendreEnvoi({ nom, envoie, requetes: suivi.requetes, depuis, lireEcran: () => lireEcran(page) });
 }
 
 /** Premier élément visible et activé du sélecteur, maintenant ; `null` sinon. */
@@ -147,7 +162,7 @@ const premier = (page, selecteur) => async () => {
 };
 /** Le même, attendu s'il le faut. */
 export const element = (page, selecteur) => jusqua(page, `Élément « ${selecteur} »`, premier(page, selecteur));
-export const cliquer = (page, selecteur) => clic(page, premier(page, selecteur), selecteur);
+export const cliquer = (page, selecteur, { envoie } = {}) => clic(page, premier(page, selecteur), selecteur, envoie);
 
 /**
  * Remplace tout le contenu d'un champ par de vraies frappes. Pas `fill()` de Puppeteer : il écrit `value` sans passer par le clavier,
@@ -196,7 +211,15 @@ const parTexte = (page, selecteur, texte, { debut = false, dans } = {}) => async
     )
   ).asElement();
 /** Clic sur un bouton, un lien ou une option d'après son texte. */
-export const appuyer = (page, texte, { sur = 'button, a, [role="radio"]', ...options } = {}) => clic(page, parTexte(page, sur, texte, options), texte);
+export const appuyer = (page, texte, { sur = 'button, a, [role="radio"]', envoie, ...options } = {}) => clic(page, parTexte(page, sur, texte, options), texte, envoie);
+/**
+ * Bouton d'une bulle ou fenêtre de confirmation, reconnue à sa question. `envoie` est obligatoire : une bulle refermée sans rien confirmer
+ * ressemble à une réussite.
+ */
+export const confirmer = (page, question, bouton, envoie) => {
+  if (!envoie) throw new Error(`« ${bouton} » : dire quelle requête la confirmation doit envoyer`);
+  return appuyer(page, bouton, { dans: ['.ant-popover, [role="dialog"], [role="alertdialog"]', question], envoie });
+};
 /** Champ de texte d'après le début de son libellé visible (`dans` : voir `trouver`). */
 export const remplir = (page, libelle, valeur, { dans } = {}) =>
   taper(

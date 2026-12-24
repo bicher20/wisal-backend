@@ -31,12 +31,14 @@ describe('clic sur un élément (N1)', () => {
   /** Petite page : un champ au milieu, et ce qui se trouve par-dessus au point cliqué. */
   function fausseEcran() {
     const etat = { dessus: null as unknown, defilements: 0, dernier: { x: 0, y: 0 } };
-    vi.stubGlobal('document', { documentElement: { clientWidth: 1360, clientHeight: 900 }, elementFromPoint: () => etat.dessus });
+    vi.stubGlobal('document', { timeline: 'page', documentElement: { clientWidth: 1360, clientHeight: 900 }, elementFromPoint: () => etat.dessus });
     vi.stubGlobal('requestAnimationFrame', (f: () => void) => setTimeout(f, 1));
     const champ = (y = 556) => {
       const e = {
         isConnected: true, visible: true, disabled: false, y, vitesse: 0, labels: [],
-        checkVisibility: () => e.visible,
+        opacite: 1, animations: [] as unknown[], parentElement: null as unknown,
+        checkVisibility: (o: { opacityProperty?: boolean } = {}) => e.visible && !(o.opacityProperty && e.opacite === 0),
+        getAnimations: () => e.animations,
         getAttribute: () => null,
         closest: () => null,
         contains: () => false,
@@ -72,6 +74,26 @@ describe('clic sur un élément (N1)', () => {
     etat.dessus = voile;
     setTimeout(() => { etat.dessus = null; }, 60);
     await toucher(page, async () => c, 'Prénom', { delai: 1000, pas: 10 });
+    expect(clics).toHaveLength(1);
+  });
+  it('bulle qui s’ouvre, déjà à sa place mais transparente, puis animée : pas de clic avant la fin (parcours 9)', async () => {
+    const { champ, clics, page } = fausseEcran();
+    const c = champ();
+    // Ant Design : deux images transparentes à la place définitive, puis agrandissement depuis zéro
+    c.e.opacite = 0;
+    const bulle = { parentElement: null, getAnimations: () => [{ playState: finie ? 'finished' : 'running', timeline: 'page', effect: { getComputedTiming: () => ({ endTime: 200 }) } }] };
+    let finie = false, avant = -1;
+    setTimeout(() => { c.e.opacite = 1; c.e.parentElement = bulle; }, 40);
+    setTimeout(() => { avant = clics.length; finie = true; }, 120);
+    await toucher(page, async () => c, 'Publier', { delai: 1000, pas: 5 });
+    expect(avant).toBe(0);
+    expect(clics).toHaveLength(1);
+  });
+  it('une animation sans fin (attente, pulsation) n’empêche pas le clic', async () => {
+    const { champ, clics, page } = fausseEcran();
+    const c = champ();
+    c.e.animations = [{ playState: 'running', timeline: 'page', effect: { getComputedTiming: () => ({ endTime: Infinity }) } }];
+    await toucher(page, async () => c, 'Publier', { delai: 200, pas: 5 });
     expect(clics).toHaveLength(1);
   });
   it('élément remplacé par le site entre la recherche et le clic : le nouveau est cliqué, une fois', async () => {
@@ -123,6 +145,39 @@ describe('clic sur un élément (N1)', () => {
     await expect(relireSaisies(page('/supply/panier'), [saisie])).rejects.toThrow(/Saisie perdue : « Prénom » contenait 5 caractères, le site en garde 0, champ recréé/);
     await expect(relireSaisies(page('/supply/commande/S-1'), [saisie])).resolves.toBeUndefined();
     await expect(relireSaisies(page('/supply/panier'), [{ ...saisie, champ: champ('Samir') }])).resolves.toBeUndefined();
+  });
+});
+
+describe('effet d’un clic qui écrit', () => {
+  let attendreEnvoi: Fonction;
+  beforeAll(async () => {
+    attendreEnvoi = (await charger('gestes.mjs')).attendreEnvoi!;
+  });
+  const ID = '40e3fdc1-f41f-4518-828e-acb04626a72d';
+  const envoie = 'POST /api/admin/cms/pages/*/draft/publish';
+  const essai = (requetes: string[], messages: string[][] = [], depuis = 0) =>
+    attendreEnvoi({ nom: 'Publier', envoie, requetes, depuis, delai: 60, pas: 5, lireEcran: async () => ({ messages: messages.shift() ?? [], fenetres: [] }) });
+
+  it('réussit dès que la requête attendue est partie', async () => {
+    const requetes = [`PUT /api/admin/cms/pages/${ID}/draft`];
+    setTimeout(() => requetes.push(`POST /api/admin/cms/pages/${ID}/draft/publish`), 20);
+    await expect(essai(requetes)).resolves.toBeUndefined();
+  });
+  it('échoue sinon, avec les autres écritures et un message déjà effacé', async () => {
+    await expect(essai([`PUT /api/admin/cms/pages/${ID}/draft`, 'GET /api/auth/me'], [['Corrigez les champs signalés.']])).rejects.toThrow(
+      `Clic sur « Publier » sans effet : « ${envoie} » n'est pas partie en 0 s. Autres écritures : « PUT /api/admin/cms/pages/${ID}/draft ». Messages vus : « Corrigez les champs signalés. ». Fenêtre ouverte : aucun`,
+    );
+  });
+  it('une requête d’avant le clic, ou d’une route voisine, ne compte pas', async () => {
+    await expect(essai([`POST /api/admin/cms/pages/${ID}/draft/publish`], [], 1)).rejects.toThrow('sans effet');
+    await expect(essai([`POST /api/admin/cms/pages/${ID}/draft/publish/autre`, `POST /api/admin/cms/pages/a/b/draft/publish`])).rejects.toThrow('sans effet');
+  });
+  it('chaque requête attendue existe dans le contrat de l’API', () => {
+    const { paths } = JSON.parse(texte('api.contrat.json')) as { paths: Record<string, Record<string, unknown>> };
+    const routes = new Set(Object.entries(paths).flatMap(([p, ops]) => Object.keys(ops).map((m) => `${m.toUpperCase()} ${p.replace(/\{[^}]+\}/g, '*')}`)));
+    const attendues = readdirSync(DOSSIER).filter((f) => /^\d/.test(f)).flatMap((f) => [...texte(`${DOSSIER}/${f}`).matchAll(/'((?:GET|POST|PUT|PATCH|DELETE) \/api\/[^']+)'/g)].map((m) => m[1]!));
+    expect(attendues.length).toBeGreaterThan(25);
+    expect(attendues.filter((a) => !routes.has(a))).toEqual([]);
   });
 });
 

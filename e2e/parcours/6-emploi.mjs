@@ -23,7 +23,7 @@ export async function parcours({ navigateur, equipe, etape }) {
   const cv = await fichier('cv-fictif.pdf');
   await joindre(tel, '#cv-file', cv);
   await verifierLargeur(tel);
-  await appuyer(tel, 'Envoyer ma candidature');
+  await appuyer(tel, 'Envoyer ma candidature', { envoie: 'POST /api/career/jobs/*/apply' });
   await attendreTexte(tel, 'Candidature envoyée');
   etape('sur téléphone : offre trouvée, candidature envoyée avec son CV');
 
@@ -35,12 +35,12 @@ export async function parcours({ navigateur, equipe, etape }) {
   await attendreChemin(recruteur, /^\/espace\/career\/candidatures-recues\//);
   await attendreTexte(recruteur, lettre);
   // L'API envoie le CV en pièce jointe : le bouton le télécharge, comme pour une personne
-  await appuyer(recruteur, 'CV (cv-fictif.pdf)');
+  await appuyer(recruteur, 'CV (cv-fictif.pdf)', { envoie: 'GET /api/career/received/*/cv-link' });
   const recu = path.join(recus, 'cv-fictif.pdf');
   await attendre('CV téléchargé par le recruteur', () => existsSync(recu) && readFileSync(recu).equals(readFileSync(cv)), { delai: 30_000 });
   etape('candidature lue et CV téléchargé par le recruteur');
 
-  await appuyer(recruteur, 'Présélectionnée');
+  await appuyer(recruteur, 'Présélectionnée', { envoie: 'POST /api/career/received/*/status' });
   await attendreTexte(recruteur, 'Candidature mise à jour');
   await aller(tel, `${SITE}/espace/career/candidatures`);
   await attendreTexte(tel, o.title);

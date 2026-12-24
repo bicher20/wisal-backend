@@ -48,8 +48,12 @@ Un parcours s'arrête aussitôt, en citant le message, si un champ est signalé 
 il relit ce qui a été saisi : un site qui efface une saisie, même en recréant son formulaire, fait échouer le parcours (« Saisie perdue »).
 Une erreur JavaScript de la page est notée dans le journal, mais n'arrête aucun parcours.
 
-**Clic.** L'élément est cherché de nouveau à chaque essai, puis cliqué une seule fois, quand il est visible, immobile et que rien ne le
-recouvre. En échec, le message dit pourquoi : caché, désactivé, instable, retiré de la page, recouvert par tel élément, page figée.
+**Clic.** L'élément est cherché de nouveau à chaque essai, puis cliqué une seule fois, quand il est visible, immobile, que son
+ouverture est finie et que rien ne le recouvre. En échec, le message dit pourquoi : caché, désactivé, instable, retiré de la page, recouvert par tel élément, page figée.
+
+**Effet d'un clic.** Tout clic qui écrit donne la requête qu'il doit faire partir (`envoie`). Sinon le parcours échoue en dix secondes, avec les
+autres écritures parties et les messages vus, même effacés depuis. Un clic n'est jamais rejoué. Pour une bulle ou fenêtre de confirmation :
+`confirmer(page, question, bouton, requête)`.
 
 **Accord nommé.** Seule étape qui peut être remplacée par un avertissement : l'API exige un accord par partenaire (parcours 2) ou par
 professionnel (parcours 11) et le code du site n'en contient aucune trace. Dès que le site le propose, une panne est un échec.

@@ -25,7 +25,7 @@ export async function parcours({ navigateur, equipe, etape }) {
   await saisir(page, 'textarea[name="notes"]', 'Contacts légers en occlusion. Bon fictif.');
   await joindre(page, 'input[type="file"]', await fichier('prescription-fictive.pdf'));
   await attendreTexte(page, 'prescription-fictive.pdf');
-  await appuyer(page, 'Envoyer le bon de travail');
+  await appuyer(page, 'Envoyer le bon de travail', { envoie: 'POST /api/lab/orders' });
   await attendreChemin(page, /^\/espace\/lab\/commandes\/[0-9a-f-]{36}$/);
   await attendreTexte(page, PATIENT);
   await attendreTexte(page, 'prescription-fictive.pdf');
@@ -38,7 +38,7 @@ export async function parcours({ navigateur, equipe, etape }) {
   await aller(labo, `${SITE}${bon}`);
   await attendreTexte(labo, PATIENT);
   await attendreTexte(labo, 'prescription-fictive.pdf');
-  await appuyer(labo, 'Accuser réception');
+  await appuyer(labo, 'Accuser réception', { envoie: 'POST /api/lab/orders/*/status' });
   await attendreTexte(labo, 'Étape mise à jour');
   etape('bon lu et reçu par le laboratoire');
 

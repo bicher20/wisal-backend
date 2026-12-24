@@ -23,7 +23,7 @@ async function demander(page, { rubrique, pro, meta, champs = {}, coche, message
   const i = (await cases(page, FORMULAIRE)).findIndex((l) => (coche === pro.name ? l.includes(coche) : l.startsWith(coche)));
   if (i < 0) throw new Error(`Case « ${coche} » absente du formulaire`);
   await cocher(page, FORMULAIRE, i);
-  await cliquer(page, `${FORMULAIRE} button[type="submit"]`);
+  await cliquer(page, `${FORMULAIRE} button[type="submit"]`, { envoie: 'POST /api/projects' });
   await attendreTexte(page, 'L’équipe Wisal étudie votre projet');
   return /WSL-\d{4}-[A-Z0-9]{6}/.exec(await page.evaluate(() => document.body.innerText))[0];
 }
@@ -33,7 +33,7 @@ async function transmettre(admin, reference, pro) {
   await aller(admin, `${ADMIN}/design-build`);
   await appuyer(admin, reference);
   await attendreTexte(admin, pro.name);
-  await appuyer(admin, 'Transmettre à 1 professionnel(s)');
+  await appuyer(admin, 'Transmettre à 1 professionnel(s)', { envoie: 'POST /api/admin/designbuild/projects/*/forward' });
   await attendreTexte(admin, 'Demande transmise à 1 professionnel(s)');
 }
 
@@ -73,7 +73,7 @@ export async function parcours({ navigateur, equipe, accords, etape, tolerer }) 
   await saisir(chezPro, 'input[name="amountMad"]', '85000');
   await saisir(chezPro, 'textarea[name="message"]', devis);
   await joindre(chezPro, '#quote-file', await fichier('devis-fictif.pdf'));
-  await appuyer(chezPro, 'Envoyer le devis');
+  await appuyer(chezPro, 'Envoyer le devis', { envoie: 'POST /api/pros/me/requests/*/quote' });
   await attendreTexte(chezPro, 'Votre devis');
   const { id } = (await dentiste.api('/api/projects/mine')).items.find((p) => p.reference === reference);
   await aller(page, `${SITE}/espace/projets/${id}`);

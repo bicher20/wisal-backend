@@ -25,6 +25,12 @@ export async function pretPourClic(e) {
     const texte = (haut.innerText ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
     return `<${haut.localName}${haut.id ? `#${haut.id}` : ''}${classe ? `.${classe}` : ''}>${texte ? ` « ${texte} »` : ''}`;
   };
+  /** Bulle ou fenêtre qui s'ouvre ou se ferme : animation finie en cours sur l'élément ou ce qui le contient. */
+  const anime = () => {
+    for (let n = e; n; n = n.parentElement)
+      for (const a of n.getAnimations()) if (a.playState === 'running' && a.timeline === document.timeline && Number.isFinite(a.effect?.getComputedTiming().endTime)) return true;
+    return false;
+  };
   const etat = async () => {
     if (!e.isConnected) return { raison: 'retiré de la page' };
     if (!e.checkVisibility({ visibilityProperty: true })) return { raison: 'caché' };
@@ -35,7 +41,11 @@ export async function pretPourClic(e) {
     await image();
     const b = cadre();
     if (!a || !b) return { raison: 'sans surface à l’écran' };
+    // Ant Design pose d'abord sa bulle à sa place, transparente et immobile pendant deux images, puis l'agrandit depuis zéro : un clic
+    // parti à ce moment tombe sur la page derrière, et ferme la bulle sans rien confirmer (parcours 9, run 51536960570)
+    if (!e.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return { raison: 'transparent : pas encore affiché' };
     if (a.x !== b.x || a.y !== b.y || a.l !== b.l || a.h !== b.h) return { raison: 'instable : il bouge encore' };
+    if (anime()) return { raison: 'instable : son ouverture ou sa fermeture est en cours' };
     const [x1, y1, x2, y2] = [Math.max(b.x, 0), Math.max(b.y, 0), Math.min(b.x + b.l, L), Math.min(b.y + b.h, H)];
     if (x2 - x1 < 1 || y2 - y1 < 1) return { raison: 'hors de l’écran' };
     const point = { x: (x1 + x2) / 2, y: (y1 + y2) / 2 };
@@ -89,6 +99,32 @@ export async function toucher(page, chercher, nom, { delai = 30_000, pas = 100, 
       return element;
     }
     if (Date.now() > fin) throw new Error(`« ${nom} » ne se laisse pas cliquer sur ${page.url()} : ${raison}, encore après ${Math.round(delai / 1000)} s`);
+    await pause(pas);
+  }
+}
+
+/**
+ * Vérifie l'effet d'un clic : la requête `envoie` (« POST /api/…/publish », `*` pour un identifiant) est partie après lui. Sinon, dit ce qui
+ * est parti à la place et tous les messages vus pendant l'attente : ceux de l'admin s'effacent en trois secondes. Jamais de second clic.
+ * `requetes` : liste tenue par la page ; `depuis` : sa longueur avant le clic ; `lireEcran` : messages et fenêtres affichés.
+ */
+export async function attendreEnvoi({ nom, envoie, requetes, depuis, lireEcran, delai = 10_000, pas = 100 }) {
+  const motif = new RegExp(`^${envoie.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replaceAll('*', '[^/ ]+')}$`);
+  const fin = Date.now() + delai;
+  const messages = new Set();
+  for (;;) {
+    const parties = requetes.slice(depuis);
+    if (parties.some((r) => motif.test(r))) return;
+    const ecran = await lireEcran().catch((e) => {
+      if (passager(e)) return { messages: [], fenetres: [] };
+      throw e;
+    });
+    ecran.messages.forEach((m) => messages.add(m));
+    if (Date.now() > fin) {
+      const liste = (l) => l.map((x) => `« ${x} »`).join(', ') || 'aucun';
+      const ecrites = parties.filter((r) => !r.startsWith('GET '));
+      throw new Error(`Clic sur « ${nom} » sans effet : « ${envoie} » n'est pas partie en ${Math.round(delai / 1000)} s. Autres écritures : ${liste(ecrites)}. Messages vus : ${liste([...messages])}. Fenêtre ouverte : ${liste(ecran.fenetres)}`);
+    }
     await pause(pas);
   }
 }

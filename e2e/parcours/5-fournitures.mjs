@@ -14,7 +14,7 @@ export async function parcours({ navigateur, equipe, etape, avertir }) {
   await attendrePage(`${SITE}/supply/panier`, /city\\?":\\?"Casablanca/); // villes livrées, lues par la page
   await aller(page, `${SITE}/supply/${p.slug}`);
   await attendreTexte(page, p.name);
-  await appuyer(page, 'Ajouter au panier');
+  await appuyer(page, 'Ajouter au panier', { envoie: 'POST /api/supply/cart/items' });
   await appuyer(page, 'Commander');
   await attendreChemin(page, '/supply/panier');
   etape('produit ajouté au panier');
@@ -29,14 +29,14 @@ export async function parcours({ navigateur, equipe, etape, avertir }) {
   // Numéro refusé par l'API : l'erreur est loin du bouton, le site doit y amener la personne
   erreurAttendue(page);
   await saisir(page, `${FORMULAIRE} input[name="phone"]`, '0512');
-  await appuyer(page, 'Valider la commande');
+  await appuyer(page, 'Valider la commande', { envoie: 'POST /api/supply/checkout' });
   await attendreTexte(page, 'Numéro de téléphone marocain invalide');
   if (!(await page.evaluate(() => document.activeElement?.getAttribute('name') === 'phone'))) avertir('après « Valider la commande », le site montre l’erreur du téléphone mais n’y amène pas la personne (le champ n’a pas le focus). Défaut du site à corriger ; cet avertissement deviendra alors un échec.');
   await saisir(page, `${FORMULAIRE} input[name="phone"]`, '0612345678');
   erreurAttendue(page, false);
   etape('numéro invalide refusé, erreur affichée sous le champ');
 
-  await appuyer(page, 'Valider la commande');
+  await appuyer(page, 'Valider la commande', { envoie: 'POST /api/supply/checkout' });
   await attendreChemin(page, /^\/supply\/commande\/S-/);
   const code = new URL(page.url()).pathname.split('/').pop();
   await attendreTexte(page, `Commande ${code} enregistrée`);
@@ -48,7 +48,7 @@ export async function parcours({ navigateur, equipe, etape, avertir }) {
   const admin = await navigateur.page({ cookies: equipe.api.cookies() });
   await aller(admin, `${ADMIN}/supply/commandes`);
   await appuyer(admin, code);
-  await appuyer(admin, 'Confirmer la commande');
+  await appuyer(admin, 'Confirmer la commande', { envoie: 'POST /api/admin/supply/orders/*/status' });
   await attendreTexte(admin, 'Commande confirmée');
   /** Stock affiché dans la liste des produits de l'admin (50 au départ, donnees.mjs). */
   const stockAffiche = async (n) => {
@@ -62,7 +62,7 @@ export async function parcours({ navigateur, equipe, etape, avertir }) {
   await appuyer(page, code, { debut: true });
   await attendreChemin(page, `/supply/commande/${code}`);
   await appuyer(page, 'Annuler la commande');
-  await appuyer(page, 'Oui, annuler');
+  await appuyer(page, 'Oui, annuler', { envoie: 'POST /api/supply/orders/*/cancel' });
   await attendreTexte(page, 'Commande annulée');
   const { status, stockReleased } = await commande();
   if (status !== 'cancelled' || !stockReleased) throw new Error(`Après annulation : état ${status}, stock rendu : ${stockReleased}`);

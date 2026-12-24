@@ -2,7 +2,7 @@
 // dossier ouvert, puis fermeture par le cédant : le repreneur ne voit plus aucune pièce.
 import { ADMIN, SITE } from '../e2e-env.mjs';
 import { cession, compte } from './donnees.mjs';
-import { aller, appuyer, attendreTexte, cliquer, cocher, element, saisir } from './navigateur.mjs';
+import { aller, appuyer, attendreTexte, cliquer, cocher, confirmer, element, saisir } from './navigateur.mjs';
 import { attendre } from './pile.mjs';
 
 export const nom = 'Cession : demande d’accès, pré-qualification, dossier ouvert puis fermé';
@@ -18,21 +18,21 @@ export async function parcours({ navigateur, equipe, etape }) {
   await cliquer(page, '#dossier form button[type="submit"]');
   await attendreTexte(page, 'Engagement de confidentialité');
   await cocher(page, '#dossier', 0);
-  await appuyer(page, 'Accepter et envoyer');
+  await appuyer(page, 'Accepter et envoyer', { envoie: 'POST /api/transfer/listings/*/access' });
   await attendreTexte(page, 'Demande envoyée');
   etape('demande envoyée, confidentialité acceptée');
 
   const admin = await navigateur.page({ cookies: equipe.api.cookies() });
   await aller(admin, `${ADMIN}/transfer`);
   await appuyer(admin, 'Demandes d’accès aux dossiers', { sur: '[role="tab"]' });
-  await appuyer(admin, 'Pré-qualifier', { dans: ['tr', c.title] });
+  await appuyer(admin, 'Pré-qualifier', { dans: ['tr', c.title], envoie: 'POST /api/admin/transfer/access-requests/*' });
   await attendreTexte(admin, 'Pré-qualifiée : le cédant est prévenu');
   etape('repreneur pré-qualifié dans l’admin');
 
   const cedant = await navigateur.page({ cookies: c.cedant.api.cookies() });
   await aller(cedant, `${SITE}/espace/cessions/demandes`);
   const carte = ['li[data-request]', c.title];
-  await appuyer(cedant, 'Ouvrir le dossier', { dans: carte });
+  await appuyer(cedant, 'Ouvrir le dossier', { dans: carte, envoie: 'POST /api/transfer/my-listings/*/access-requests/*' });
   await element(cedant, 'li[data-request][data-status="approved"]');
   const pieces = () => repreneur.api(`/api/transfer/listings/${c.id}/documents`);
   await attendre('droit de lecture du repreneur appliqué par le worker', pieces);
@@ -42,7 +42,7 @@ export async function parcours({ navigateur, equipe, etape }) {
 
   await appuyer(cedant, 'Fermer l’accès', { dans: carte });
   await attendreTexte(cedant, 'Fermer l’accès au dossier ?');
-  await appuyer(cedant, 'Fermer l’accès', { dans: ['[role="dialog"], [role="alertdialog"]', 'Fermer l’accès au dossier ?'] });
+  await confirmer(cedant, 'Fermer l’accès au dossier ?', 'Fermer l’accès', 'POST /api/transfer/my-listings/*/access-requests/*');
   await element(cedant, 'li[data-request][data-status="declined"]');
   await aller(page, `${SITE}/transfer/dossier/${c.id}`);
   await attendreTexte(page, 'Accès au dossier fermé');

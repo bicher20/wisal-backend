@@ -16,7 +16,7 @@ export async function parcours({ navigateur, equipe, etape }) {
   await attendreChemin(page, `/academy/${f.slug}`);
   // Avant de s'inscrire, la personne lit à qui vont ses coordonnées (A03-4)
   await attendreTexte(page, 'En vous inscrivant, vos nom, e-mail et téléphone sont transmis');
-  await appuyer(page, 'S’inscrire', { sur: 'li button' });
+  await appuyer(page, 'S’inscrire', { sur: 'li button', envoie: 'POST /api/academy/sessions/*/register' });
   await trouver(page, 'button', 'Annuler mon inscription');
   etape('inscription, après information sur les coordonnées');
 
@@ -30,7 +30,7 @@ export async function parcours({ navigateur, equipe, etape }) {
   etape('inscrit et coordonnées vus par l’organisme');
 
   await aller(page, `${SITE}/espace/academy`);
-  await appuyer(page, 'Annuler', { dans: ['li', f.title] });
+  await appuyer(page, 'Annuler', { dans: ['li', f.title], envoie: 'POST /api/academy/registrations/*/cancel' });
   await attendreTexte(page, 'Passées et annulées');
   await inscrits();
   await attendreTexte(organisme, 'Aucun inscrit pour l’instant');

@@ -20,7 +20,7 @@ export async function parcours({ navigateur, equipe, etape }) {
   await remplir(page, 'Titre de l’annonce', titre);
   await remplir(page, 'Description', 'Plateau au deuxième étage avec ascenseur, quatre pièces et arrivées d’eau, pour un cabinet de deux fauteuils. Annonce fictive.');
   await remplir(page, 'Surface', '110');
-  await appuyer(page, 'Enregistrer et continuer');
+  await appuyer(page, 'Enregistrer et continuer', { envoie: 'POST /api/immo/my-listings' });
   await attendreTexte(page, 'Glissez vos photos ici');
   etape('brouillon enregistré');
 
@@ -31,14 +31,14 @@ export async function parcours({ navigateur, equipe, etape }) {
   await remplir(page, 'Prix', '15000');
   await appuyer(page, 'Continuer');
   await attendreTexte(page, '1 photo(s)');
-  await appuyer(page, 'Envoyer en vérification');
+  await appuyer(page, 'Envoyer en vérification', { envoie: 'POST /api/immo/my-listings/*/submit' });
   await attendreTexte(page, 'Annonce envoyée en vérification');
   etape('annonce envoyée avec sa photo');
 
   const admin = await navigateur.page({ cookies: equipe.api.cookies() });
   await aller(admin, `${ADMIN}/moderation/annonces`);
   await appuyer(admin, titre);
-  await appuyer(admin, 'Approuver et publier');
+  await appuyer(admin, 'Approuver et publier', { envoie: 'POST /api/admin/moderation/listings/*/decision' });
   await attendreTexte(admin, 'Annonce publiée');
   etape('annonce approuvée dans l’admin');
 
