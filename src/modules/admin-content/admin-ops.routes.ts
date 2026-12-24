@@ -154,6 +154,7 @@ adminOpsRouter.get('/leads/export.csv', leadsRight, validate({ query: ops.leadsE
 adminOpsRouter.post('/leads/bulk', leadsRight, validate({ body: ops.leadsBulkBody }), async (req, res) => {
   const b = req.body as z.infer<typeof ops.leadsBulkBody>;
   const actorId = req.auth!.userId;
+  if (b.action === 'stage' && b.stage === 'transferred') throw AppError.badRequest('TRANSFER_ONE_BY_ONE', 'Une transmission se fait demande par demande : ouvrez chacune et choisissez le partenaire que le client a accepté.');
   res.json(
     await runBulk(b.ids, (id) =>
       b.action === 'assign' ? assignLead(db, { leadId: id, assigneeId: b.assigneeId ?? null, actorId }) : changeStage(db, { leadId: id, stage: b.stage!, lostReason: b.lostReason, note: b.note, actorId }),

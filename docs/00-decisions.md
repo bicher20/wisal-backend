@@ -1373,6 +1373,31 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Compte supprimé** (U8). Les notifications de l'équipe sur ses demandes, et celle de la personne qui l'avait invité, perdent la ligne où figurait son nom.
 - **Ancienne marque d'attente** (U9). `scripts/structures-reprise.ts` passe `details.decisionEnAttente` dans les colonnes de la migration 0060 (`enAttente` au rapport).
 
+## Suites des accords, vérifications et conservation — 24/12/2026 (lot B5, seconde remise, sans migration)
+
+- **Partenaire lié à une structure du site** (W1). Le client lit le nom de la structure qui recevra ses coordonnées ; si le nom choisi par l'équipe diffère, les deux
+  (« Banque Atlas, structure Studio B »). Partenaire désactivé : ni proposé, ni accepté (W3). Noms normalisés : espaces, caractères invisibles ; alphabets mêlés refusés (W7).
+- **E-mails** (W2, W4, W5). Pas de lien dans l'objet d'un modèle. Une invitation de structure n'est plus envoyée après 7 jours. Compte supprimé : ses e-mails en attente
+  quittent la file tout de suite ; demandes d'accord et avis de changement partis à une ancienne adresse sont anonymisés aussi.
+- **Formation** (A03-4). Avant l'inscription, le site montre à qui vont les coordonnées ; texte, nom de l'organisme et date sont gardés. Facultatif tant que l'ancien site est en service.
+- **Cession**. Motif de vente (dont « santé ») retiré de toute réponse publique : donné avec le dossier, une fois le dossier ouvert (A20, C5). `prequalified_at` et `revoked_at` distinguent
+  un accès fermé (`closedBy` : cédant ou équipe) d'un refus, même quand le journal est purgé. Adresse IP et navigateur du repreneur ne sortent plus de l'API.
+- **Demande « céder mon cabinet »** : au nom de qui, vérifié par l'API. Le nom envoyé par le navigateur n'est jamais repris.
+- **Identité vérifiée puis modifiée** (H1). Structure : nom, ville. Praticien : prénom, nom, numéro, ville d'exercice (celle du premier cabinet dont il est propriétaire). Changée par la
+  personne : à vérifier de nouveau, badge et publication directe retirés, annonces en ligne gardées. Un laboratoire ne reçoit plus de nouveau bon jusqu'à la décision, comme avant sa
+  première vérification. Correction par l'équipe : rien n'est relancé. L'identité d'avant est gardée dans l'avis à l'équipe, donc effaçable avec le compte, et non au journal d'audit.
+- **Précisions sur l'identité vérifiée** (A21, X1 à X5). Casse, accents seuls et espaces en trop : même identité, la nouvelle écriture est gardée. La ville compte pour un praticien, un
+  cabinet et un laboratoire ; pour une autre structure, le badge reste et l'équipe est avisée. Première ville connue (premier cabinet d'un praticien vérifié) : badge gardé, équipe
+  avisée. Un champ venu d'une autre table (ville du cabinet, nom de la structure, nom du vendeur) change aussi la version de la fiche en attente. Noms de structure mêlant deux
+  alphabets refusés partout, équipe comprise.
+- **Version lue** (409). `updatedAt` facultatif : structure, praticien, laboratoire, fiche professionnelle, formation, produit d'équipement, publicité, « À la une ». `revision` : codes promo et
+  ventes flash. Une connexion, un affichage ou un clic ne changent plus la date de modification.
+- **Conservation à 3 ans** : purge écrite et DÉSACTIVÉE (`privacy.retention`). L'activer demande la référence d'un avis juridique et un essai à blanc de moins de 7 jours. [juriste] : point
+  de départ, bons de laboratoire, preuve d'accord effacée avec la demande.
+- **CRM**. L'étape « Transmise » est refusée en lot (400 `TRANSFER_ONE_BY_ONE`) : une transmission nomme son partenaire. Un membre à qui une demande est confiée lit les étapes et les
+  motifs de perte ; les modifier reste réservé au droit commercial.
+- **Champs vidés** : `null` vide un champ facultatif d'une offre d'emploi. Une modification sans aucun champ répond 400.
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.

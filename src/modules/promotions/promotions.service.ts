@@ -98,7 +98,7 @@ export async function getPromotionOr404(db: Db, id: string) {
 export async function updatePromotion(
   db: Db,
   id: string,
-  patch: { kind?: PromotionKind | undefined; priority?: number | undefined; startsAt?: Date | undefined; endsAt?: Date | undefined; note?: string | null | undefined; status?: 'active' | 'paused' | 'ended' | undefined },
+  patch: { kind?: PromotionKind | undefined; priority?: number | undefined; startsAt?: Date | undefined; endsAt?: Date | undefined; note?: string | null | undefined; status?: 'active' | 'paused' | 'ended' | undefined; updatedAt?: Date | undefined },
   actorId: string,
   ip?: string,
 ) {
@@ -116,7 +116,12 @@ export async function updatePromotion(
     ...(patch.note !== undefined ? { note: patch.note } : {}),
     ...(patch.status ? { status: patch.status, endedReason: patch.status === 'ended' ? 'manuel' : null } : {}),
   };
-  const [u] = await db.update(listingPromotions).set(values).where(eq(listingPromotions.id, id)).returning();
+  const u = await db.transaction(async (tx) => {
+    const [now] = await tx.select({ updatedAt: listingPromotions.updatedAt }).from(listingPromotions).where(eq(listingPromotions.id, id)).for('update');
+    if (!now) throw AppError.notFound('Mise en avant introuvable.');
+    if (patch.updatedAt && patch.updatedAt.getTime() !== now.updatedAt.getTime()) throw AppError.conflict('PROMOTION_CHANGED', 'Une autre personne a modifié cette mise en avant : relisez-la avant d’enregistrer.');
+    return (await tx.update(listingPromotions).set({ ...values, updatedAt: new Date() }).where(eq(listingPromotions.id, id)).returning())[0];
+  });
   await audit(db, { actorId, action: 'promotion.updated', targetType: 'listing_promotion', targetId: id, meta: { before: { kind: p.kind, priority: p.priority, startsAt: p.startsAt, endsAt: p.endsAt, status: p.status }, patch }, ip });
   // Pause, arrêt ou modification : l'encart « À la une » du site se met à jour tout de suite
   await revalidateListingIds(db, [p.listingId]);

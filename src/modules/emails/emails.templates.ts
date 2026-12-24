@@ -58,6 +58,9 @@ export function templateErrors(key: string, parts: TemplateParts): string[] {
   const used = new Set(all.flatMap((s) => [...usedVars(s)]));
   for (const u of used) if (!known.has(u)) errors.push(`Variable inconnue : « {{${u}}} ». Variables disponibles : ${d.vars.map((x) => `{{${x.name}}}`).join(', ') || 'aucune'}.`);
   for (const r of d.vars.filter((x) => x.required)) if (!used.has(r.name)) errors.push(`La variable « {{${r.name}}} » est obligatoire dans ce modèle.`);
+  // L'objet se lit dans le journal des envois : un lien personnel y serait visible (W2)
+  const links = d.vars.filter((x) => /^https?:/.test(x.sample) && usedVars(parts.subject).has(x.name));
+  for (const l of links) errors.push(`Un lien ne va pas dans l’objet : retirez « {{${l.name}}} ».`);
   if (/\{\{\s*bouton\s*\}\}/.test(parts.body) && !d.button) errors.push('Ce modèle n’a pas de bouton : retirez « {{bouton}} ».');
   return errors;
 }

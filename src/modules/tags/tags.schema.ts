@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { auMoinsUnChamp } from '../../shared/validation/au-moins-un-champ.js';
 import { tagSlug } from './tags.normalize.js';
 import { TAG_FACETS } from './tags.constants.js';
 // Constantes sans import (lues aussi par le dictionnaire : évite l'import circulaire content.registry ↔ schémas).
@@ -130,5 +131,5 @@ export const reorderInput = z.strictObject({ ids: z.array(z.uuid()).min(1).max(2
 // ------------------------------------------------------------ Étiquettes CRM
 export const CRM_COLORS = ['blue', 'green', 'orange', 'red', 'purple', 'gray'] as const;
 export const crmLabelInput = z.strictObject({ name: z.string().trim().min(2).max(40), color: z.enum(CRM_COLORS).default('blue') });
-export const crmLabelUpdate = z.strictObject({ name: z.string().trim().min(2).max(40), color: z.enum(CRM_COLORS), archived: z.boolean(), sortOrder: z.number().int().min(0).max(1000) }).partial();
+export const crmLabelUpdate = auMoinsUnChamp(z.strictObject({ name: z.string().trim().min(2).max(40), color: z.enum(CRM_COLORS), archived: z.boolean(), sortOrder: z.number().int().min(0).max(1000) }).partial());
 export const crmAssignInput = z.strictObject({ labelIds: z.array(z.uuid()).max(10).transform((t) => [...new Set(t)]) });

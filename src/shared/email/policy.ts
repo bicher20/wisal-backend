@@ -12,6 +12,8 @@
  * engagement et marketing vers un utilisateur sont non transactionnels : lien et en-têtes de désinscription en un clic.
  * En « mode Pro » (réglage emails.quota.proMode), seul le plafond mensuel s'applique.
  */
+import { masquerObjet } from './liens.js';
+
 export const EMAIL_PRIORITIES = ['critical', 'business', 'engagement', 'marketing'] as const;
 export type EmailPriority = (typeof EMAIL_PRIORITIES)[number];
 export type EmailAudience = 'user' | 'team';
@@ -43,6 +45,11 @@ const TEAM_TAGS = new Set(['lead_alert', 'lead_sla', 'lead_recontact', 'chat_tea
 /** Validité d'un code (minutes) : un code reçu après ne marche plus, il n'est donc jamais envoyé. */
 export const CODE_VALIDITE_MIN = 10;
 
+/** Validité d'une invitation dans une structure (jours) : son lien ne marche plus ensuite. */
+export const INVITATION_JOURS = 7;
+/** Durée (minutes) au-delà de laquelle un e-mail resté en attente ne part plus : son code ou son lien ne vaut plus rien (W4). */
+export const validiteMin = (tag: string | undefined): number | null => (isCodeTag(tag) ? CODE_VALIDITE_MIN : tag === 'organization_invite' ? INVITATION_JOURS * 1440 : null);
+
 export const isCodeTag = (tag: string | undefined) => !!tag && CODE_TAGS.has(tag);
 /** Contenu recopié dans le journal, donc lisible et renvoyable depuis l'admin. */
 export const contenuGarde = (tag: string | undefined) => !isCodeTag(tag) && !LIENS_PERSONNELS.has(tag ?? '');
@@ -64,5 +71,5 @@ export const isBulk = (priority: EmailPriority, audience: EmailAudience) => (pri
 
 /** Objet affiché dans le journal : chiffres des codes masqués (le journal ne doit jamais révéler un code). */
 export function journalSubject(subject: string, tag: string | undefined): string {
-  return isCodeTag(tag) ? subject.replace(/\d{4,8}/g, '••••••') : subject;
+  return isCodeTag(tag) ? subject.replace(/\d{4,8}/g, '••••••') : masquerObjet(subject);
 }

@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { revalidateListings } from '../listings/listings.revalidate.js';
 import { notHeld } from '../listings/listings.hold.js';
-import { and, asc, desc, eq, gt, inArray, isNull, ne, or, sql } from 'drizzle-orm';
-import type { Db } from '../../db/client.js';
+import { and, asc, desc, eq, gt, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
+import type { Db, DbOrTx } from '../../db/client.js';
 import {
   academyCourses,
   academyRegistrations,
@@ -36,6 +36,7 @@ import {
 } from '../../db/schema.js';
 import { requestSiteRevalidation, RUBRIC_WRITE_TAGS } from '../../shared/revalidate.js';
 import { AppError } from '../../shared/utils/AppError.js';
+import { sameName, sameNumber } from '../../shared/validation/noms.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
 import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
@@ -44,21 +45,59 @@ import { revokeAllSessions, revokeFamily } from '../auth/session.service.js';
 import { forgetDevices } from '../auth/devices.service.js';
 import { getBalance } from '../credits/credits.service.js';
 import { publicLeadData } from '../leads/leads.service.js';
+import { getEmailQueue } from '../../shared/jobs/queues.js';
+import { borner } from '../../shared/jobs/producteur.js';
+import { retirerAnnules } from '../emails/emails.reprise.js';
 import { effacerAnciennesAdresses } from '../emails/emails.adresse.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { setRegistrationStatus } from '../academy/academy.service.js';
 import { myUnlocks } from '../career/career.service.js';
 import { cancelInvitationsBy } from '../organizations/organizations.invitations.js';
+import { noticeIdentity, reportIdentityChange, touchPending, verifiedIdentities } from '../organizations/organizations.identity.js';
 import { detachMember } from '../organizations/organizations.members.js';
 import { closeAllAccess } from '../transfer/transfer.access.js';
 import { getMyProject } from '../designbuild/designbuild.service.js';
 import { myQuotes, orderView } from '../supply/supply.service.js';
 import { eraseAccountData, eraseFiles } from './account.erasure.js';
 
+/** Ce que la vérification d'un praticien atteste. */
+const practitionerIdentity = (u: { firstName: string; lastName: string; professionalNumber: string | null }, city: string | null) => ({ firstName: u.firstName, lastName: u.lastName, professionalNumber: u.professionalNumber, city });
+/** Ville d'exercice : celle du premier cabinet dont la personne est propriétaire. */
+const practiceCity = sql<string | null>`(select o.city from memberships m join organizations o on o.id = m.organization_id where m.user_id = "users"."id" and m.role = 'owner' and o.type = 'cabinet' order by m.created_at, o.id limit 1)`;
+const practiceCityOf = async (db: DbOrTx, userId: string) => (await db.select({ city: practiceCity }).from(users).where(eq(users.id, userId)))[0]?.city ?? null;
+
+type Practice = { u: typeof users.$inferSelect; city: string | null };
+/** Praticiens vérifiés, ou en cours de vérification, et leur ville d'exercice avant un changement de cabinet. Verrouillés : une décision attend. */
+const practiceCities = (tx: DbOrTx, who: SQL): Promise<Practice[]> => tx.select({ u: users, city: practiceCity }).from(users).where(and(who, inArray(users.professionalVerification, ['approved', 'pending']))).orderBy(users.id).for('update');
+
+/** Ville d'exercice changée avec le cabinet : vérification à refaire, ou nouvelle version si elle est en cours (X1). Première ville connue : rien de vérifié n'a changé, l'équipe est avisée (X4). */
+async function followPracticeCity(tx: DbOrTx, before: Practice[]): Promise<void> {
+  for (const { u, city } of before) {
+    // Autre cabinet que le premier, ou simple réécriture
+    const now = await practiceCityOf(tx, u.id);
+    if (now === city) continue;
+    if (u.professionalVerification === 'pending') await tx.update(users).set({ updatedAt: new Date() }).where(eq(users.id, u.id));
+    else if (city === null) await noticeIdentity(tx, 'userId', u.id);
+    else if (!sameName(now, city)) {
+      await tx.update(users).set({ professionalVerification: 'pending' }).where(eq(users.id, u.id));
+      await reportIdentityChange(tx, 'userId', u.id, practitionerIdentity(u, city));
+    }
+  }
+}
+
 export async function updateProfile(db: Db, userId: string, data: { firstName?: string; lastName?: string; phone?: string }) {
-  const [u] = await db.update(users).set(data).where(eq(users.id, userId)).returning();
-  await audit(db, { actorId: userId, action: 'account.profile_updated', targetType: 'user', targetId: userId, meta: { fields: Object.keys(data) } });
-  return u!;
+  return db.transaction(async (tx) => {
+    const [before] = await tx.select().from(users).where(eq(users.id, userId)).for('update');
+    if (!before) throw AppError.unauthorized();
+    // Casse, accents seuls ou espaces : même identité, la nouvelle écriture est gardée (X2)
+    const renamed = (data.firstName !== undefined && !sameName(data.firstName, before.firstName)) || (data.lastName !== undefined && !sameName(data.lastName, before.lastName));
+    const relaunched = renamed && before.professionalVerification === 'approved';
+    const [u] = await tx.update(users).set({ ...data, ...(relaunched ? { professionalVerification: 'pending' as const } : {}) }).where(eq(users.id, userId)).returning();
+    if (relaunched) await reportIdentityChange(tx, 'userId', userId, practitionerIdentity(before, await practiceCityOf(tx, userId)));
+    if (u!.firstName !== before.firstName || u!.lastName !== before.lastName) await touchPending(tx, 'userId', userId);
+    await audit(tx, { actorId: userId, action: 'account.profile_updated', targetType: 'user', targetId: userId, meta: { fields: Object.keys(data), ...(relaunched ? { reverification: true } : {}) } });
+    return u!;
+  });
 }
 
 /** Changement de mot de passe : les autres sessions et appareils de confiance sont révoqués. */
@@ -117,8 +156,10 @@ export async function createOrganization(db: Db, userId: string, input: { type: 
   const [u] = await db.select({ accountType: users.accountType }).from(users).where(eq(users.id, userId));
   if (!u || !(ORG_TYPES_BY_ACCOUNT[u.accountType] ?? []).includes(input.type)) throw AppError.forbidden('Type de structure non autorisé pour votre compte.');
   return db.transaction(async (tx) => {
+    const doctors = input.type === 'cabinet' ? await practiceCities(tx, eq(users.id, userId)) : [];
     const [org] = await tx.insert(organizations).values({ type: input.type as 'cabinet', name: input.name, city: input.city ?? null }).returning();
     await tx.insert(memberships).values({ userId, organizationId: org!.id, role: 'owner' });
+    await followPracticeCity(tx, doctors);
     await enqueueTuples(tx, {
       writes: [
         { user: PLATFORM, relation: 'platform', object: orgRef(org!.id) },
@@ -132,9 +173,31 @@ export async function createOrganization(db: Db, userId: string, input: { type: 
 
 export async function updateOrganization(db: Db, userId: string, orgId: string, data: { name?: string; city?: string }) {
   await assertOrgAdmin(db, userId, orgId);
-  const [org] = await db.update(organizations).set(data).where(eq(organizations.id, orgId)).returning();
-  await audit(db, { actorId: userId, action: 'organization.updated', targetType: 'organization', targetId: orgId, meta: data });
-  return org!;
+  const { org, relaunched } = await db.transaction(async (tx) => {
+    const [before] = await tx.select().from(organizations).where(eq(organizations.id, orgId)).for('update');
+    if (!before) throw AppError.notFound('Structure introuvable.');
+    const rewritten = (data.name !== undefined && data.name !== before.name) || (data.city !== undefined && data.city !== before.city);
+    if (!rewritten) return { org: before, relaunched: false };
+    // Identité vérifiée puis modifiée : à vérifier de nouveau (H1). `verifiedAt` garde la date de la dernière décision
+    // Casse, accents seuls ou espaces : même identité (X2). La ville compte là où l'on exerce et où partent les bons, si elle était connue (X3)
+    const verified = before.verificationStatus === 'approved';
+    const moved = data.city !== undefined && !sameName(data.city, before.city);
+    const relaunched = verified && ((data.name !== undefined && !sameName(data.name, before.name)) || (moved && before.city !== null && ['cabinet', 'lab'].includes(before.type)));
+    const doctors = moved && before.type === 'cabinet' ? await practiceCities(tx, sql`exists (select 1 from memberships o where o.user_id = ${users.id} and o.organization_id = ${orgId} and o.role = 'owner')`) : [];
+    const [org] = await tx.update(organizations).set({ ...data, ...(relaunched ? { verificationStatus: 'pending' as const } : {}) }).where(eq(organizations.id, orgId)).returning();
+    await audit(tx, { actorId: userId, action: 'organization.updated', targetType: 'organization', targetId: orgId, meta: { ...data, ...(relaunched ? { reverification: true } : {}) } });
+    await followPracticeCity(tx, doctors);
+    if (relaunched) await reportIdentityChange(tx, 'organizationId', orgId, { name: before.name, type: before.type, city: before.city });
+    else if (verified && moved) await noticeIdentity(tx, 'organizationId', orgId);
+    if (relaunched || org!.name !== before.name) await touchPending(tx, 'organizationId', orgId);
+    return { org: org!, relaunched };
+  });
+  // Badge retiré tout de suite du site : annonces, annuaires et formations de la structure
+  if (relaunched) {
+    await revalidateListings(await db.select({ rubric: listings.rubric, slug: listings.slug }).from(listings).where(and(eq(listings.organizationId, orgId), eq(listings.status, 'published'))));
+    await requestSiteRevalidation([...new Set([...RUBRIC_WRITE_TAGS.lab, ...RUBRIC_WRITE_TAGS.designbuild, ...RUBRIC_WRITE_TAGS.academy])]);
+  }
+  return org;
 }
 
 export async function listMembers(db: Db, userId: string, orgId: string) {
@@ -165,24 +228,35 @@ export async function removeMember(db: Db, actorId: string, orgId: string, membe
 // ------------------------------------------------------------------ Vérification praticien (badge)
 
 export async function requestProfessionalVerification(db: Db, userId: string, professionalNumber: string) {
-  const [u] = await db.select().from(users).where(eq(users.id, userId));
-  if (u?.accountType !== 'practitioner') throw AppError.forbidden('Réservé aux praticiens.');
-  if (u.professionalVerification === 'approved') throw AppError.conflict('ALREADY_VERIFIED', 'Votre compte est déjà vérifié.');
-  await db.update(users).set({ professionalVerification: 'pending', professionalNumber }).where(eq(users.id, userId));
-  await audit(db, { actorId: userId, action: 'account.verification_requested', targetType: 'user', targetId: userId });
+  await db.transaction(async (tx) => {
+    const [u] = await tx.select().from(users).where(eq(users.id, userId)).for('update');
+    if (u?.accountType !== 'practitioner') throw AppError.forbidden('Réservé aux praticiens.');
+    // Déjà vérifié : un autre numéro relance la vérification (H1), le même ne change rien
+    const verified = u.professionalVerification === 'approved';
+    if (verified && sameNumber(u.professionalNumber, professionalNumber)) throw AppError.conflict('ALREADY_VERIFIED', 'Votre compte est déjà vérifié.');
+    await tx.update(users).set({ professionalVerification: 'pending', professionalNumber }).where(eq(users.id, userId));
+    if (verified) await reportIdentityChange(tx, 'userId', userId, practitionerIdentity(u, await practiceCityOf(tx, userId)));
+    await audit(tx, { actorId: userId, action: 'account.verification_requested', targetType: 'user', targetId: userId, ...(verified ? { meta: { reverification: true } } : {}) });
+  });
 }
 
+/** File de vérification. `updatedAt` : version affichée, à renvoyer avec la décision (une connexion ne la change pas). `previous` : identité vérifiée avant le changement (H1). */
 export async function listVerifications(db: Db, status: 'pending' | 'approved' | 'rejected') {
-  return db
-    .select({ id: users.id, firstName: users.firstName, lastName: users.lastName, email: users.email, phone: users.phone, professionalNumber: users.professionalNumber, createdAt: users.createdAt })
+  const rows = await db
+    .select({ id: users.id, firstName: users.firstName, lastName: users.lastName, email: users.email, phone: users.phone, professionalNumber: users.professionalNumber, city: practiceCity, verifiedAt: users.professionalVerifiedAt, updatedAt: users.updatedAt, createdAt: users.createdAt })
     .from(users)
     .where(eq(users.professionalVerification, status))
     .orderBy(desc(users.updatedAt));
+  const before = status === 'pending' ? await verifiedIdentities(db, 'userId', rows.map((r) => ({ id: r.id, decidedAt: r.verifiedAt }))) : new Map();
+  return rows.map((r) => ({ ...r, previous: before.get(r.id) ?? null }));
 }
 
-export async function decideVerification(db: Db, userId: string, decision: 'approve' | 'reject', actorId: string, reason?: string) {
-  const [u] = await db.select().from(users).where(eq(users.id, userId));
+export const decideVerification = (db: Db, userId: string, decision: 'approve' | 'reject', actorId: string, reason?: string, updatedAt?: Date) => db.transaction((tx) => decideVerificationTx(tx, userId, decision, actorId, reason, updatedAt));
+
+async function decideVerificationTx(db: DbOrTx, userId: string, decision: 'approve' | 'reject', actorId: string, reason?: string, updatedAt?: Date) {
+  const [u] = await db.select().from(users).where(eq(users.id, userId)).for('update');
   if (!u || u.professionalVerification !== 'pending') throw AppError.conflict('NOT_PENDING', 'Aucune demande de vérification en attente.');
+  if (updatedAt && updatedAt.getTime() !== u.updatedAt.getTime()) throw AppError.conflict('VERIFICATION_CHANGED', 'Ce compte a changé depuis l’affichage : relisez sa fiche avant de décider.');
   const approved = decision === 'approve';
   await db.update(users).set({ professionalVerification: approved ? 'approved' : 'rejected', professionalVerifiedAt: approved ? new Date() : null }).where(eq(users.id, userId));
   await notify(db, { userId, type: approved ? 'account.verified' : 'account.verification_rejected', ...(approved ? await notifText(db, 'compte_verifie') : { ...(await notifText(db, 'compte_verification_refusee')), body: reason }) });
@@ -202,6 +276,8 @@ const exportRegistrations = (db: Db, userId: string) =>
       status: academyRegistrations.status,
       message: academyRegistrations.message,
       partnerConsent: academyRegistrations.partnerConsent,
+      contactNoticeAt: academyRegistrations.contactNoticeAt,
+      contactNoticeVersion: academyRegistrations.contactNoticeVersion,
       paidOnline: academyRegistrations.paidOnline,
       cancelledAt: academyRegistrations.cancelledAt,
       createdAt: academyRegistrations.createdAt,
@@ -440,6 +516,8 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
   // Fichiers effacés seulement une fois la suppression validée (R9). Un échec ne l'annule pas : reprise la nuit
   if (removed.files) await eraseFiles(db, removed.files).catch((err: unknown) => logger.error({ err, userId }, 'Compte supprimé : fichiers à reprendre'));
   await cancelCommitments(db, userId, actorId);
+  // Ses e-mails en attente quittent la file tout de suite, avec leur contenu ; sinon au passage de la reprise (15 minutes au plus)
+  await borner(() => retirerAnnules(db, getEmailQueue())).catch((err: unknown) => logger.warn({ err, userId }, 'Compte supprimé : e-mails en attente à retirer par la reprise'));
   // Annonces retirées avec le compte : le site les retire tout de suite
   await revalidateListings(removed.live);
   if (removed.tags.length) await requestSiteRevalidation([...new Set(removed.tags)]);

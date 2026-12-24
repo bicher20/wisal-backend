@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { structureName } from '../../shared/validation/noms.js';
 import { partnerShareFields, professionalConsentSchema } from '../consents/consents.schema.js';
 import { isActiveCode, termCode } from '../taxonomy/taxonomy.cache.js';
 import { staffTagsInput, tagQueryParam } from '../tags/tags.schema.js';
@@ -141,7 +142,7 @@ function priceRefine(v: { priceMinMad?: number | undefined; priceMaxMad?: number
 export const createProfileSchema = z
   .strictObject({
     organizationId: z.uuid().optional(),
-    organizationName: z.string().trim().min(2).max(160).optional(),
+    organizationName: structureName.optional(),
     ...profileFields,
   })
   .superRefine((v, ctx) => {
@@ -197,7 +198,8 @@ export const projectStatusSchema = z.strictObject({
   note: z.string().trim().max(1000).optional(),
 });
 export const moderateProfileSchema = z
-  .strictObject({ decision: z.enum(['approve', 'reject', 'suspend']), reason: z.string().trim().max(500).optional() })
+  /** `updatedAt` : version de la fiche affichée au modérateur ; fiche ou photos changées depuis : 409 PROFILE_CHANGED. Absente : ancien admin. */
+  .strictObject({ decision: z.enum(['approve', 'reject', 'suspend']), reason: z.string().trim().max(500).optional(), updatedAt: z.coerce.date().optional() })
   .refine((v) => v.decision === 'approve' || !!v.reason, { path: ['reason'], message: 'Motif obligatoire.' });
 
 export const inspirationSchema = z.strictObject({

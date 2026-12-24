@@ -73,11 +73,11 @@ const jobCore = {
   tags: tagSlugsInput.optional(),
 };
 
-function checkJob(v: { price?: number | undefined; details?: { salaryMax?: number | undefined; startDate?: string | undefined; endDate?: string | undefined; salaryPeriod?: string | undefined } | undefined }, ctx: z.RefinementCtx) {
+function checkJob(v: { price?: number | null | undefined; details?: { salaryMax?: number | null | undefined; startDate?: string | null | undefined; endDate?: string | null | undefined; salaryPeriod?: string | undefined } | undefined }, ctx: z.RefinementCtx) {
   const d = v.details;
-  if (d?.salaryMax !== undefined && v.price !== undefined && d.salaryMax < v.price) ctx.addIssue({ code: 'custom', path: ['details', 'salaryMax'], message: 'Le salaire maximum doit être supérieur au minimum.' });
+  if (typeof d?.salaryMax === 'number' && typeof v.price === 'number' && d.salaryMax < v.price) ctx.addIssue({ code: 'custom', path: ['details', 'salaryMax'], message: 'Le salaire maximum doit être supérieur au minimum.' });
   if (d?.startDate && d.endDate && d.endDate < d.startDate) ctx.addIssue({ code: 'custom', path: ['details', 'endDate'], message: 'La date de fin doit suivre la date de début.' });
-  if (d?.salaryPeriod === 'percent' && v.price !== undefined && v.price > 100) ctx.addIssue({ code: 'custom', path: ['price'], message: 'Un pourcentage ne dépasse pas 100.' });
+  if (d?.salaryPeriod === 'percent' && typeof v.price === 'number' && v.price > 100) ctx.addIssue({ code: 'custom', path: ['price'], message: 'Un pourcentage ne dépasse pas 100.' });
 }
 
 export const createJobSchema = z
@@ -90,16 +90,19 @@ export const createJobSchema = z
   .superRefine(checkJob)
   .transform((v) => ({ ...v, priceUnit: v.details.salaryPeriod }));
 
-/** Champs de détails sans valeur par défaut : une mise à jour partielle ne réécrit pas les champs absents. */
+/**
+ * Champs de détails sans valeur par défaut : une mise à jour partielle ne réécrit pas les champs absents. `null` vide un champ
+ * facultatif (S-3) ; ceux qui ont toujours une valeur le refusent.
+ */
 const jobDetailsPatch = z.strictObject({
   experienceLevel: z.enum(keys(EXPERIENCE_LEVELS)).optional(),
   schedule: z.enum(keys(SCHEDULES)).optional(),
-  salaryMax: z.number().int().min(0).max(10_000_000).optional(),
+  salaryMax: z.number().int().min(0).max(10_000_000).nullable().optional(),
   salaryPeriod: z.enum(keys(SALARY_PERIODS)).optional(),
   salaryVisible: z.boolean().optional(),
-  startDate: day.optional(),
-  endDate: day.optional(),
-  daysPerWeek: z.number().int().min(1).max(7).optional(),
+  startDate: day.nullable().optional(),
+  endDate: day.nullable().optional(),
+  daysPerWeek: z.number().int().min(1).max(7).nullable().optional(),
   specialties: z.array(z.enum(keys(SPECIALTIES))).max(9).optional(),
   languages: z.array(z.enum(keys(LANGUAGES))).max(5).optional(),
   benefits: z.array(z.enum(keys(BENEFITS))).max(6).optional(),
@@ -108,7 +111,7 @@ const jobDetailsPatch = z.strictObject({
 });
 
 export const updateJobSchema = z
-  .strictObject({ ...jobCore, details: jobDetailsPatch })
+  .strictObject({ ...effacable(jobCore), tags: jobCore.tags, details: jobDetailsPatch })
   .partial()
   .superRefine(checkJob)
   .transform((v) => ({ ...v, ...(v.details?.salaryPeriod ? { priceUnit: v.details.salaryPeriod } : {}) }));

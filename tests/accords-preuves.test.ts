@@ -135,7 +135,8 @@ describe('la preuve est ce que le client a lu : texte et nom (U2)', () => {
     await dr.post(url, { consentVersion: relu.consent.version }).expect(204);
     expect((await db.select().from(leadConsents))[0]).toMatchObject({ partnerName: 'Groupe Tout Nouveau', textVersion: relu.consent.version });
     await renommer('Encore Autre');
-    expect((await vu()).consent.name).toBe('Groupe Tout Nouveau');
+    // Nom gardé, et nom actuel de la structure qui lira les coordonnées (W1)
+    expect((await vu()).consent.name).toBe('Groupe Tout Nouveau, structure Encore Autre');
     expect((await db.select().from(partners))[0]!.name).toBe('Groupe Tout Nouveau');
   });
 

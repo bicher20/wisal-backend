@@ -1,0 +1,4 @@
+{
+ "GET /api/admin/crm/config/lost-reasons : garde affaiblie (droit can_manage_leads retiré)": "24/12/2026 : le membre à qui une demande est confiée en change l'étape, il lit donc étapes et motifs ; contrôlé dans la route (au moins une demande confiée), modification toujours réservée (admin #45)",
+ "GET /api/admin/crm/config/stages : garde affaiblie (droit can_manage_leads retiré)": "24/12/2026 : le membre à qui une demande est confiée en change l'étape, il lit donc étapes et motifs ; contrôlé dans la route (au moins une demande confiée), modification toujours réservée (admin #45)"
+}

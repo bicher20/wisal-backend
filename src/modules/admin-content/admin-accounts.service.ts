@@ -7,6 +7,7 @@
  */
 import { and, asc, count, desc, eq, ilike, inArray, ne, or, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
+import { structureName } from '../../shared/validation/noms.js';
 import { env } from '../../config/env.js';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { auditLogs, listings, memberships, organizations, organizationType, users } from '../../db/schema.js';
@@ -53,7 +54,7 @@ export const createUserBody = z.strictObject({
   phone: moroccanPhone,
   accountType: accountTypeEnum,
   /** Structure à créer pour le compte (cabinet, agence…) ; nom obligatoire pour les comptes à structure. */
-  organizationName: z.string().trim().min(2).max(160).optional(),
+  organizationName: structureName.optional(),
   city: z.string().trim().min(2).max(80).optional(),
   /** Envoyer tout de suite l'invitation (par défaut oui). */
   sendInvite: z.boolean().default(true),
@@ -83,11 +84,11 @@ export type OrgsQuery = z.infer<typeof orgsQuery>;
 export const createOrgBody = z.strictObject({
   ownerId: z.uuid(),
   type: z.enum(organizationType.enumValues),
-  name: z.string().trim().min(2).max(160),
+  name: structureName,
   city: z.string().trim().min(2).max(80).optional(),
 });
 export const updateOrgBody = z
-  .strictObject({ name: z.string().trim().min(2).max(160), city: z.string().trim().min(2).max(80).nullable(), type: z.enum(organizationType.enumValues) })
+  .strictObject({ name: structureName, city: z.string().trim().min(2).max(80).nullable(), type: z.enum(organizationType.enumValues) })
   .partial()
   .refine((v) => Object.keys(v).length > 0, { message: 'Aucune modification.' });
 export const memberBody = z.strictObject({ userId: z.uuid(), role: z.enum(['owner', 'admin', 'member']) });

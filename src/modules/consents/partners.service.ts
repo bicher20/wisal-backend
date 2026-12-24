@@ -1,15 +1,16 @@
-import { asc, eq, sql } from 'drizzle-orm';
+import { asc, eq, ilike, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '../../db/client.js';
 import { leadConsents, organizations, partners } from '../../db/schema.js';
+import { structureName } from '../../shared/validation/noms.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
 import { LEAD_RUBRICS } from '../leads/leads.schema.js';
-import { everAccepted } from './consents.service.js';
+import { everAccepted, shownName } from './consents.service.js';
 
 /** Partenaires proposés dans les formulaires (A06-1). Jamais supprimés : les accords les citent ; `active: false` les retire. */
 const fields = {
-  name: z.string().trim().min(2).max(160),
+  name: structureName,
   organizationId: z.uuid().nullable(),
   rubrics: z.array(z.enum(LEAD_RUBRICS)).max(13),
   active: z.boolean(),
@@ -21,10 +22,20 @@ export async function listPartners(db: Db) {
   const rows = await db.select({ p: partners, organizationName: organizations.name }).from(partners).leftJoin(organizations, eq(organizations.id, partners.organizationId)).orderBy(asc(partners.name));
   const n = await db.select({ id: leadConsents.partnerId, active: sql<number>`count(*) filter (where ${leadConsents.withdrawnAt} is null)::int` }).from(leadConsents).groupBy(leadConsents.partnerId);
   // `accepted` : au moins un accord, même retiré ; nom et structure ne se modifient plus
-  return rows.map(({ p, organizationName }) => {
+  const out = [];
+  for (const { p, organizationName } of rows) {
     const c = n.find((x) => x.id === p.id);
-    return { ...p, organizationName, activeConsents: c?.active ?? 0, accepted: Boolean(c) };
-  });
+    // `shownName` : nom que le client lit, structure comprise (W1)
+    out.push({ ...p, organizationName, shownName: await shownName(db, p), activeConsents: c?.active ?? 0, accepted: Boolean(c) });
+  }
+  return out;
+}
+
+/** Structure à lier à un partenaire : nom et ville seulement, le droit commercial n'ouvre pas la fiche des structures. */
+export const partnerOrganizationsQuery = z.object({ q: z.string().trim().min(2).max(100) });
+export async function searchPartnerOrganizations(db: Db, q: string) {
+  const like = `%${q.replace(/[%_\\]/g, '')}%`;
+  return db.select({ id: organizations.id, name: organizations.name, city: organizations.city }).from(organizations).where(or(ilike(organizations.name, like), ilike(organizations.city, like))).orderBy(asc(organizations.name), asc(organizations.id)).limit(20);
 }
 
 /**

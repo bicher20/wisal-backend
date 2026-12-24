@@ -481,6 +481,21 @@ export const SETTINGS = {
    */
   'audit.retentionMonths': { schema: z.number().int().min(12).max(120), default: 60 },
   /**
+   * Conservation limitée des dossiers clos (loi 09-08), livrée désactivée. `approvalRef` : référence de l'avis juridique, exigée pour
+   * activer, comme un essai à blanc récent (contrôlé par la route). `excludedReferences` : dossiers à garder (litige).
+   */
+  'privacy.retention': {
+    schema: z
+      .strictObject({
+        enabled: z.boolean(),
+        months: z.number().int().min(36).max(120),
+        approvalRef: z.string().trim().min(3).max(200).nullable(),
+        excludedReferences: z.array(z.string().trim().min(3).max(200)).max(1000),
+      })
+      .refine((v) => !v.enabled || v.approvalRef !== null, { path: ['approvalRef'], message: 'Indiquez la référence de l’avis juridique avant d’activer la purge.' }),
+    default: { enabled: false, months: 36, approvalRef: null as string | null, excludedReferences: [] as string[] },
+  },
+  /**
    * Studio visuel (lot L-MEDIA) : budget mensuel de génération d'images et coût estimé d'une image par fournisseur, dans la
    * devise du fournisseur. Aucun prix supposé : le coût OpenAI est vide tant que l'équipe ne l'a pas saisi d'après la grille
    * du jour, et toute génération OpenAI est alors refusée. Au-delà du plafond du mois, refus net.

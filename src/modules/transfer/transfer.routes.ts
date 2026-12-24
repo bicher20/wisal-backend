@@ -92,7 +92,8 @@ transferRouter.get('/listings/:id/documents', requireAuth, validate({ params: id
   if (l.rubric !== 'transfer') throw AppError.notFound();
   const role = await svc.assertRoomAccess(db, l, req.auth!.userId);
   const items = await listDocuments(db, 'data_room', l.id);
-  res.json({ role, items, ...(role === 'editor' ? { accessLog: await accessLog(db, items.map((i) => i.id)) } : {}) });
+  // Motif de vente : ici seulement, une fois le dossier ouvert (confidentialité acceptée, accord du cédant)
+  res.json({ role, items, saleReason: (l.details as { reason?: string } | null)?.reason ?? null, ...(role === 'editor' ? { accessLog: await accessLog(db, items.map((i) => i.id)) } : {}) });
 });
 
 transferRouter.get('/documents/:id/link', requireAuth, validate({ params: idParams }), async (req, res) => {

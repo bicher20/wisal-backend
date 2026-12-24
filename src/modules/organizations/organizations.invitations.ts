@@ -3,6 +3,7 @@ import { env } from '../../config/env.js';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { auditLogs, memberships, organizationInvitations, organizations, users, type OrganizationInvitation } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
+import { INVITATION_JOURS } from '../../shared/email/policy.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { generateToken, hashToken } from '../../shared/utils/crypto.js';
 import { logger } from '../../shared/utils/logger.js';
@@ -19,7 +20,7 @@ import { lockMembers } from './organizations.members.js';
  * l'administrateur voit dans sa liste. Le jeton n'existe que dans l'e-mail ; la base n'en garde que l'empreinte.
  */
 const DAY = 24 * 3600_000;
-export const INVITATION_DAYS = 7;
+export const INVITATION_DAYS = INVITATION_JOURS;
 /** Une invitation finie (acceptée, annulée, expirée) est effacée après ce délai : adresse d'une personne parfois sans compte. */
 const KEEP_DAYS = 30;
 

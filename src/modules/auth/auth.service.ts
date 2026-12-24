@@ -224,7 +224,8 @@ export async function login(db: Db, email: string, password: string, ctx: Ctx & 
 
 async function openSession(db: Db, user: User, ctx: Ctx, mfaVerifiedAt: Date | null) {
   return db.transaction(async (tx) => {
-    await tx.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, user.id));
+    // Date de modification gardée : une connexion ne change pas la fiche qu'un modérateur a lue
+    await tx.update(users).set({ lastLoginAt: new Date(), updatedAt: sql`${users.updatedAt}` }).where(eq(users.id, user.id));
     await audit(tx, { actorId: user.id, action: 'auth.login', targetType: 'user', targetId: user.id, ip: ctx.ip, meta: { mfa: Boolean(mfaVerifiedAt) } });
     return { user, tokens: await createSession(tx, user, ctx, undefined, mfaVerifiedAt) };
   });
@@ -316,7 +317,8 @@ export async function verifyLoginCode(db: Db, email: string, code: string, ctx: 
     throw new AppError(403, 'MFA_SETUP_REQUIRED', 'L’équipe Wisal se connecte avec son mot de passe pour activer la double authentification.');
   }
   return db.transaction(async (tx) => {
-    await tx.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, user.id));
+    // Date de modification gardée : une connexion ne change pas la fiche qu'un modérateur a lue
+    await tx.update(users).set({ lastLoginAt: new Date(), updatedAt: sql`${users.updatedAt}` }).where(eq(users.id, user.id));
     await audit(tx, { actorId: user.id, action: 'auth.login', targetType: 'user', targetId: user.id, ip: ctx.ip, meta: { method: 'email_code', mfa: false } });
     const tokens = await createSession(tx, user, ctx);
     return { kind: 'session' as const, user, tokens, deviceToken: await trustDevice(tx, user.id, ctx.userAgent) };
@@ -452,6 +454,8 @@ export async function loginWithGoogle(db: Db, profile: GoogleProfile, ctx: Ctx):
       .update(users)
       .set({
         googleSub: profile.sub,
+        // Une connexion ne change pas la fiche qu'un modérateur a lue
+        updatedAt: sql`${users.updatedAt}`,
         lastLoginAt: new Date(),
         ...(wasPending ? { status: 'active' as const, emailVerifiedAt: new Date(), passwordHash: await hashPassword(generateToken(32)) } : {}),
       })

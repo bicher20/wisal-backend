@@ -67,6 +67,8 @@ const patchBody = z
     endsAt: z.coerce.date(),
     note: z.string().trim().max(500).nullable(),
     status: z.enum(['active', 'paused', 'ended']),
+    /** Version affichée ; mise en avant modifiée depuis : 409 PROMOTION_CHANGED. */
+    updatedAt: z.coerce.date(),
   })
   .partial();
 adminPromotionsRouter.patch('/:id', validate({ params: idParams, body: patchBody }), async (req, res) => {
