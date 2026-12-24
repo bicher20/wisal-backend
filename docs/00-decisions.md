@@ -1285,6 +1285,15 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Attribution** (R8, S2, S8), automatique ou à la main. Les comptes candidats sont verrouillés en partage, avant la demande : une désactivation simultanée attend, puis libère la demande.
 - **Lien signé** (R9). Il reste valable 5 minutes après une suspension, une annulation ou un retrait d'accès : risque accepté, le lien est lié au compte qui l'a demandé.
 
+### Contrat d'API et image contrôlée (lot B6) — 24/12/2026
+
+- **Contrat d'API** (A06, point F). `api.contrat.json` (OpenAPI 3.1) est généré depuis les routes et les schémas Zod, sans dépendance ajoutée et sans
+  réécrire de route. La CI refuse un contrat périmé, une rupture non déclarée (`api.ruptures.json`) et un appel du site ou de l'admin sans
+  route. Réponses : schémas pour les parcours essentiels seulement, vérifiés sur les vraies réponses. → `contrat-api.md`
+- **Image de l'API** (A12-10). `/app/VERSION` contient le commit construit ; la CI construit, contrôle, puis seulement publie, comme pour le site et l'admin.
+- **`HOST`** : adresse d'écoute facultative de l'API ; vide, toutes les interfaces comme avant.
+- **`seed:media`** : ses articles portent la marque « exemple », donc retirés par « Supprimer les exemples ».
+
 ## Comptes, demandes et textes : suites sans migration — 23/12/2026 (lot B5, étape 3)
 
 - **Droit commercial retiré**. Une personne qui perd son dernier accès commercial (direct ou par un rôle) rend ses demandes ouvertes, comme à la

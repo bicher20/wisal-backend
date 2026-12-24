@@ -68,12 +68,16 @@ export async function enqueueTuples(
     select 'authz.tuples', ${JSON.stringify(payload)}::jsonb from (select count(*) from verrous) v`);
 }
 
+/** Droit exigé par un middleware `requireRelation`, lu par le générateur du contrat d'API (scripts/api-contrat.ts). */
+const droits = new WeakMap<object, string>();
+export const droitDe = (middleware: object): string | undefined => droits.get(middleware);
+
 /** Middleware : exige une relation sur un objet (ex. requireRelation('can_moderate', () => PLATFORM)). */
 export function requireRelation(
   relation: string,
   object: (req: Parameters<RequestHandler>[0]) => string,
 ): RequestHandler {
-  return async (req, _res, next) => {
+  const middleware: RequestHandler = async (req, _res, next) => {
     if (!req.auth) return next(AppError.unauthorized());
     const target = object(req);
     // Espace équipe Wisal : double authentification obligatoire
@@ -84,4 +88,6 @@ export function requireRelation(
     if (!allowed) return next(AppError.forbidden());
     next();
   };
+  droits.set(middleware, relation);
+  return middleware;
 }

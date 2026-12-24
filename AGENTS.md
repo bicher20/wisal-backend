@@ -37,6 +37,8 @@ Responsable projet : Marouane. Langue du projet, du code commenté et des conten
 - Déploiement : **Dokploy** sur un VPS netcup, configuré dans le dépôt séparé **`bicher20/wisal-deploy`** (compose, Traefik, sauvegardes, guide, versions déployées `versions.env`). L'image de l'API se construit depuis ce dépôt (`Dockerfile`), branche d'environnement `production`/`recette` placée par `wisal-deploy/scripts/versions.sh` : ne jamais committer sur ces branches.
 - Variables d'environnement : schéma Zod dans `src/config/env.schema.ts` ; après tout ajout ou changement, `npx tsx scripts/env-schema.ts --write` (contrat `env.schema.json` lu par la CI de wisal-deploy), puis ajouter la variable au compose de wisal-deploy.
 
+- Contrat d'API : `api.contrat.json` (OpenAPI 3.1) est généré depuis les routes et les schémas Zod ; après tout ajout ou changement de route ou de schéma, `npm run api:contrat`. Une rupture (route, champ ou valeur retirés, champ devenu obligatoire) fait échouer la CI : voir `docs/contrat-api.md`.
+
 ## Structure
 ```
 src/
@@ -55,6 +57,7 @@ src/
 authz/                   model.fga · model.fga.yaml (tests) · model.json (généré)
 drizzle/                 migrations SQL versionnées
 env.schema.json          contrat des variables d'environnement (généré, lu par wisal-deploy)
+api.contrat.json         contrat de l'API (généré, comparé aux appels du site et de l'admin)
 tests/                   tests d'API sur base réelle + OpenFGA réel
 ```
 Chaîne obligatoire : **route → validation Zod → contrôleur → service → Drizzle**. Un contrôleur n'appelle jamais la base directement. Une rubrique = un module + sa configuration (voir le cahier technique) ; toute demande passe par le service de leads.

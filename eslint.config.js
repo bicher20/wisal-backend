@@ -12,8 +12,8 @@ export default tseslint.config(
     },
   },
   {
-    // Outils de test lancés par Node (contrôle de l'ordre des imports) : sorties console voulues
-    files: ['tests/tools/**/*.mjs'],
+    // Outils de test lancés par Node (contrôle de l'ordre des imports, version de l'image) : sorties console voulues
+    files: ['tests/tools/**/*.mjs', 'scripts/version-image.mjs'],
     languageOptions: { globals: { process: 'readonly', console: 'readonly', setTimeout: 'readonly', clearTimeout: 'readonly' } },
     rules: { 'no-console': 'off' },
   },
