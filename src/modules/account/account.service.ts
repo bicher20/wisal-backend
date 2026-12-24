@@ -44,6 +44,9 @@ import { revokeAllSessions, revokeFamily } from '../auth/session.service.js';
 import { forgetDevices } from '../auth/devices.service.js';
 import { getBalance } from '../credits/credits.service.js';
 import { publicLeadData } from '../leads/leads.service.js';
+import { getEmailQueue } from '../../shared/jobs/queues.js';
+import { borner } from '../../shared/jobs/producteur.js';
+import { retirerAnnules } from '../emails/emails.reprise.js';
 import { effacerAnciennesAdresses } from '../emails/emails.adresse.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { setRegistrationStatus } from '../academy/academy.service.js';
@@ -442,6 +445,8 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
   // Fichiers effacés seulement une fois la suppression validée (R9). Un échec ne l'annule pas : reprise la nuit
   if (removed.files) await eraseFiles(db, removed.files).catch((err: unknown) => logger.error({ err, userId }, 'Compte supprimé : fichiers à reprendre'));
   await cancelCommitments(db, userId, actorId);
+  // Ses e-mails en attente quittent la file tout de suite, avec leur contenu ; sinon au passage de la reprise (15 minutes au plus)
+  await borner(() => retirerAnnules(db, getEmailQueue())).catch((err: unknown) => logger.warn({ err, userId }, 'Compte supprimé : e-mails en attente à retirer par la reprise'));
   // Annonces retirées avec le compte : le site les retire tout de suite
   await revalidateListings(removed.live);
   if (removed.tags.length) await requestSiteRevalidation([...new Set(removed.tags)]);
