@@ -1407,6 +1407,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 
 Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4 cœurs, 20 utilisateurs simultanés.
 
+- **Compilation à la volée (JIT) coupée** pour toutes les connexions de l'API, du worker et des scripts (`src/db/client.ts`), pas sur le serveur : rien à régler à la mise en ligne. Tri du CRM par délai de réponse : 769 ms
+  avec, 186 ms sans ; aucune des 38 routes n'est nettement plus lente sans.
 - **Demande sans compte** : le compte est cherché sur `lower(email)`, comme à la connexion, donc par l'index unique.
 
 ## Liens et ressources du projet
