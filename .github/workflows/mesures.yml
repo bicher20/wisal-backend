@@ -5,7 +5,7 @@ name: Mesures
 # Branche jetable : à ne jamais fusionner
 on:
   push:
-    branches: ["essai/perf-recherche"]
+    branches: ["essai/perf-toutes"]
 
 permissions:
   contents: read
@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   mesurer:
-    if: contains(fromJSON('["toutes","api","plans","worker","recherche"]'), 'recherche')
+    if: contains(fromJSON('["toutes","api","plans","worker","recherche"]'), 'toutes')
     name: ${{ matrix.mesure }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -24,7 +24,7 @@ jobs:
       # Chaque mesure a sa machine et sa base : l'une ne ralentit pas l'autre, et un échec n'arrête pas les autres
       fail-fast: false
       matrix:
-        mesure: ${{ fromJSON('recherche' == 'toutes' && '["api","plans","worker","recherche"]' || format('["{0}"]', 'recherche')) }}
+        mesure: ${{ fromJSON('toutes' == 'toutes' && '["api","plans","worker","recherche"]' || format('["{0}"]', 'toutes')) }}
     env:
       DATABASE_URL: postgresql://postgres@127.0.0.1:5432/wisal_mesures
       REDIS_URL: redis://127.0.0.1:6379/1
@@ -82,7 +82,7 @@ jobs:
           retention-days: 30
 
   ecrans:
-    if: contains(fromJSON('["toutes","site","admin"]'), 'recherche')
+    if: contains(fromJSON('["toutes","site","admin"]'), 'toutes')
     # Site et admin construits comme en production, dans Chrome avec un téléphone moyen en 4G
     name: ${{ matrix.appli }}
     runs-on: ubuntu-latest
@@ -90,7 +90,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        appli: ${{ fromJSON('recherche' == 'toutes' && '["site","admin"]' || format('["{0}"]', 'recherche')) }}
+        appli: ${{ fromJSON('toutes' == 'toutes' && '["site","admin"]' || format('["{0}"]', 'toutes')) }}
     env:
       DATABASE_URL: postgresql://postgres@127.0.0.1:5432/wisal_mesures
       REDIS_URL: redis://127.0.0.1:6379/1
@@ -156,7 +156,7 @@ jobs:
 
   comparer:
     # Deux versions de l'API sur la même machine et la même base, en alternant : la vitesse des machines GitHub varie du simple au double
-    if: ${{ 'recherche' == 'comparer' }}
+    if: ${{ 'toutes' == 'comparer' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
