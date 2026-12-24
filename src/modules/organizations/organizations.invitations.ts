@@ -25,6 +25,8 @@ export const INVITATION_DAYS = INVITATION_JOURS;
 const KEEP_DAYS = 30;
 
 type InviteRole = 'admin' | 'member';
+/** Geste de l'équipe Wisal : sans contrôle de rôle dans la structure, journalisé avec son adresse IP comme ses autres gestes. */
+type StaffAction = { byStaff?: boolean; ip?: string | undefined };
 const open = and(isNull(organizationInvitations.acceptedAt), isNull(organizationInvitations.cancelledAt));
 /** Destinataire dans le journal d'audit : compté, jamais lisible. */
 const mark = (email: string) => hashToken(`invitation:${email}`).slice(0, 32);
@@ -57,7 +59,7 @@ async function mayMail(tx: DbOrTx, orgId: string, email: string, limits: Limits)
 type Outgoing = { email: string; token: string; organization: string } | null;
 
 /** Écrit (ou renouvelle) l'invitation et son envoi. Le jeton précédent ne vaut plus rien. */
-async function issue(tx: DbOrTx, orgId: string, email: string, role: InviteRole, actorId: string): Promise<Outgoing> {
+async function issue(tx: DbOrTx, orgId: string, email: string, role: InviteRole, actorId: string, ip?: string): Promise<Outgoing> {
   await lockMembers(tx, orgId);
   // Deux structures qui écrivent au même destinataire comptent ses envois l'une après l'autre
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`wisal.invitation:${mark(email)}`}, 0))`);
@@ -79,7 +81,7 @@ async function issue(tx: DbOrTx, orgId: string, email: string, role: InviteRole,
   const [row] = current
     ? await tx.update(organizationInvitations).set({ ...fields, sendCount: sql`${organizationInvitations.sendCount} + 1` }).where(eq(organizationInvitations.id, current.id)).returning()
     : await tx.insert(organizationInvitations).values({ organizationId: orgId, email, ...fields, tokenHash: hashToken(token) }).returning();
-  await audit(tx, { actorId, action: mail ? SENT : 'organization.invitation_withheld', targetType: 'organization', targetId: orgId, meta: { invitationId: row!.id, role, to: mark(email) } });
+  await audit(tx, { actorId, action: mail ? SENT : 'organization.invitation_withheld', targetType: 'organization', targetId: orgId, meta: { invitationId: row!.id, role, to: mark(email) }, ip });
   return mail ? { email, token, organization: org.name } : null;
 }
 
@@ -91,10 +93,10 @@ async function deliver(db: Db, m: Outgoing): Promise<void> {
 }
 
 /** Invitation par un responsable de la structure, ou par l'équipe Wisal (`byStaff`). */
-export async function invite(db: Db, actorId: string, orgId: string, rawEmail: string, role: InviteRole, opts: { byStaff?: boolean } = {}): Promise<void> {
+export async function invite(db: Db, actorId: string, orgId: string, rawEmail: string, role: InviteRole, opts: StaffAction = {}): Promise<void> {
   const email = rawEmail.trim().toLowerCase();
   if (!opts.byStaff) await assertMayInvite(db, orgId, actorId, role);
-  await deliver(db, await db.transaction((tx) => issue(tx, orgId, email, role, actorId)));
+  await deliver(db, await db.transaction((tx) => issue(tx, orgId, email, role, actorId, opts.ip)));
 }
 
 async function ofOrg(db: DbOrTx, orgId: string, id: string): Promise<OrganizationInvitation> {
@@ -104,19 +106,19 @@ async function ofOrg(db: DbOrTx, orgId: string, id: string): Promise<Organizatio
 }
 
 /** Renvoi par un responsable, ou par l'équipe Wisal (`byStaff`) : mêmes limites, même réponse. L'invitation vaut alors au nom de qui la renvoie. */
-export async function resendInvitation(db: Db, actorId: string, orgId: string, id: string, opts: { byStaff?: boolean } = {}): Promise<void> {
+export async function resendInvitation(db: Db, actorId: string, orgId: string, id: string, opts: StaffAction = {}): Promise<void> {
   if (!opts.byStaff) await assertMayInvite(db, orgId, actorId, 'member');
   const i = await ofOrg(db, orgId, id);
   await invite(db, actorId, orgId, i.email, i.role as InviteRole, opts);
 }
 
-export async function cancelInvitation(db: Db, actorId: string, orgId: string, id: string, opts: { byStaff?: boolean } = {}): Promise<void> {
+export async function cancelInvitation(db: Db, actorId: string, orgId: string, id: string, opts: StaffAction = {}): Promise<void> {
   if (!opts.byStaff) await assertMayInvite(db, orgId, actorId, 'member');
   await db.transaction(async (tx) => {
     const i = await ofOrg(tx, orgId, id);
     const gone = await tx.update(organizationInvitations).set({ cancelledAt: new Date() }).where(and(eq(organizationInvitations.id, i.id), open)).returning({ id: organizationInvitations.id });
     if (!gone.length) throw AppError.notFound('Invitation introuvable.');
-    await audit(tx, { actorId, action: 'organization.invitation_cancelled', targetType: 'organization', targetId: orgId, meta: { invitationId: i.id } });
+    await audit(tx, { actorId, action: 'organization.invitation_cancelled', targetType: 'organization', targetId: orgId, meta: { invitationId: i.id }, ip: opts.ip });
   });
 }
 

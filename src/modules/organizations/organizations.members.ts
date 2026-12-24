@@ -176,8 +176,13 @@ async function reportDoubt(tx: DbOrTx, orgId: string, userId: string, heirId: st
  */
 export async function attributeListing(db: Db, listingId: string, to: 'organization' | 'person', actorId: string, ip?: string) {
   const { after, wasLive } = await db.transaction(async (tx) => {
+    // Personne avant annonce, comme la suppression d'un compte : l'ordre inverse les ferait s'attendre sans fin (Z1)
+    const [seen] = await tx.select({ ownerId: listings.ownerId }).from(listings).where(eq(listings.id, listingId));
+    if (!seen) throw AppError.notFound('Annonce introuvable.');
+    const [author] = await tx.select({ status: users.status }).from(users).where(eq(users.id, seen.ownerId)).for('share');
     const [l] = await tx.select().from(listings).where(eq(listings.id, listingId)).for('update');
     if (!l) throw AppError.notFound('Annonce introuvable.');
+    if (l.ownerId !== seen.ownerId) throw AppError.conflict('LISTING_CHANGED', 'Cette annonce vient de changer de responsable : rechargez-la avant de décider.');
     let hold = holdOf(l);
     if (!hold && l.organizationId) {
       const [member] = await tx.select({ id: memberships.userId }).from(memberships).where(and(eq(memberships.organizationId, l.organizationId), eq(memberships.userId, l.ownerId)));
@@ -190,10 +195,7 @@ export async function attributeListing(db: Db, listingId: string, to: 'organizat
     if (!hold) throw AppError.conflict('NOTHING_TO_ATTRIBUTE', 'Cette annonce n’attend aucune décision.');
     const heir = to === 'organization' && hold.organizationId ? await heirOf(tx, hold.organizationId, hold.memberId) : null;
     if (to === 'organization' && !heir) throw AppError.conflict('NO_ACTIVE_MANAGER', 'Cette structure n’a aucun responsable actif : l’annonce ne peut pas lui être attribuée.');
-    if (to === 'person') {
-      const [member] = await tx.select({ status: users.status }).from(users).where(eq(users.id, hold.memberId)).for('share');
-      if (member?.status !== 'active') throw AppError.conflict('MEMBER_INACTIVE', 'Ce compte n’est plus actif : l’annonce ne peut pas lui être attribuée, son dossier serait effacé.');
-    }
+    if (to === 'person' && author?.status !== 'active') throw AppError.conflict('MEMBER_INACTIVE', 'Ce compte n’est plus actif : l’annonce ne peut pas lui être attribuée, son dossier serait effacé.');
     const ownerId = heir?.id ?? hold.memberId;
     const organizationId = heir ? hold.organizationId : null;
     const [u] = await tx.update(listings).set({ status: 'archived', ownerId, organizationId, ...NOT_HELD, ...KEEP_DATE }).where(eq(listings.id, l.id)).returning();

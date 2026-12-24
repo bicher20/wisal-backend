@@ -5,6 +5,7 @@ import type { Db, DbOrTx } from '../../db/client.js';
 import { memberships, organizations, users, type User } from '../../db/schema.js';
 import { env } from '../../config/env.js';
 import { sendMail } from '../../shared/email/mailer.js';
+import { personName } from '../../shared/validation/noms.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { generateReferralCode, generateToken } from '../../shared/utils/crypto.js';
 import type { GoogleProfile } from './google.js';
@@ -16,6 +17,7 @@ import { getSetting } from '../settings/settings.service.js';
 import { renderMail } from '../emails/emails.templates.js';
 import { ORG_FOR_ACCOUNT, type RegisterInput } from './auth.schema.js';
 import { consumeOtp, issueOtp, otpBlocked, type Purpose } from './otp.service.js';
+import { assertNotImitating } from '../organizations/organizations.imitation.js';
 import { KEEP_VERSION } from '../organizations/organizations.practice.js';
 import { hashPassword, verifyPassword } from './password.js';
 import { createSession, revokeAllSessions, type LoginStep, type Tokens } from './session.service.js';
@@ -99,6 +101,7 @@ async function insertUserWithOrg(tx: DbOrTx, input: NewAccount, ctx: Ctx): Promi
   const u = user!;
   const orgType = ORG_FOR_ACCOUNT[input.accountType as keyof typeof ORG_FOR_ACCOUNT];
   if (orgType && input.organizationName) {
+    await assertNotImitating(tx, input.organizationName);
     const [org] = await tx.insert(organizations).values({ type: orgType, name: input.organizationName, city: input.city ?? null }).returning({ id: organizations.id });
     await tx.insert(memberships).values({ userId: u.id, organizationId: org!.id, role: 'owner' });
     await enqueueTuples(tx, {
@@ -472,6 +475,9 @@ export async function loginWithGoogle(db: Db, profile: GoogleProfile, ctx: Ctx):
   });
 }
 
+/** Prénom ou nom donné par Google, s'il suit la règle de l'inscription. */
+export const nameFromGoogle = (value: string | undefined): string | null => personName.safeParse(value).data ?? null;
+
 /** Première connexion Google : le praticien complète son type de compte, téléphone et structure. */
 export async function completeGoogleSignup(
   db: Db,
@@ -479,13 +485,15 @@ export async function completeGoogleSignup(
   input: Omit<RegisterInput, 'email' | 'password' | 'firstName' | 'lastName'> & { firstName?: string | undefined; lastName?: string | undefined },
   ctx: Ctx,
 ) {
+  // Nom donné par Google : même règle que l'inscription. Absent ou refusé, la personne le saisit, avec le même jeton (Z5)
+  const [firstName, lastName] = [input.firstName ?? nameFromGoogle(profile.givenName), input.lastName ?? nameFromGoogle(profile.familyName)];
+  if (!firstName || !lastName) throw AppError.badRequest('NAME_REQUIRED', 'Saisissez votre prénom et votre nom.');
   if (await findByEmail(db, profile.email)) throw AppError.conflict('ACCOUNT_EXISTS', 'Un compte existe déjà : reconnectez-vous avec Google.');
   const passwordHash = await hashPassword(generateToken(32));
   return db.transaction(async (tx) => {
     const u = await insertUserWithOrg(
       tx,
-      { ...input, email: profile.email, // rien-en-dur: prénom enregistré par défaut (donnée du compte, modifiable par l'utilisateur)
-      firstName: input.firstName ?? profile.givenName ?? 'Praticien', lastName: input.lastName ?? profile.familyName ?? '', passwordHash, status: 'active', googleSub: profile.sub },
+      { ...input, email: profile.email, firstName, lastName, passwordHash, status: 'active', googleSub: profile.sub },
       ctx,
     );
     await rewardNewAccount(tx, u);

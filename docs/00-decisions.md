@@ -1408,6 +1408,12 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **CRM**. L'étape « Transmise » est refusée en lot (400 `TRANSFER_ONE_BY_ONE`) : une transmission nomme son partenaire. Un membre à qui une demande est confiée lit les étapes et les
   motifs de perte ; les modifier reste réservé au droit commercial.
 - **Champs vidés** : `null` vide un champ facultatif d'une offre d'emploi. Une modification sans aucun champ répond 400.
+- **Annonce créée par l'équipe au nom d'une structure** : le compte choisi en est propriétaire ou administrateur au moment de l'écriture, comme
+  s'il publiait lui-même. Une annonce déjà rattachée reste modifiable. Même contrôle, dans la transaction, pour une demande de cession.
+- **Noms** : les lettres des vraies langues sont acceptées (vietnamien, turc, azéri, amazighe, langues d'Afrique de l'Ouest) ; ε et γ grecs
+  dans un nom latin deviennent ɛ et ɣ. Dans une structure, un symbole grec isolé est accepté (« α-Dent »), sauf si le nom se lit alors comme
+  celui d'une structure vérifiée. Restent refusés : lettres décoratives, alphabets mêlés. Un nom inchangé n'est jamais recontrôlé.
+- **Nom donné par Google** : même règle que l'inscription ; absent ou refusé, la personne le saisit, sans compte bloqué.
 
 ## Liens et ressources du projet
 

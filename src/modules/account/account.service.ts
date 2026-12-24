@@ -36,7 +36,7 @@ import {
 } from '../../db/schema.js';
 import { requestSiteRevalidation, RUBRIC_WRITE_TAGS } from '../../shared/revalidate.js';
 import { AppError } from '../../shared/utils/AppError.js';
-import { accentOnly, sameName, sameNumber } from '../../shared/validation/noms.js';
+import { accentOnly, checkedPerson, checkedStructure, sameName, sameNumber } from '../../shared/validation/noms.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
 import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
@@ -54,6 +54,7 @@ import { setRegistrationStatus } from '../academy/academy.service.js';
 import { myUnlocks } from '../career/career.service.js';
 import { cancelInvitationsBy } from '../organizations/organizations.invitations.js';
 import { noticeIdentity, reportIdentityChange, touchPending, verifiedIdentities } from '../organizations/organizations.identity.js';
+import { assertNotImitating } from '../organizations/organizations.imitation.js';
 import { followPracticeCity, KEEP_VERSION, LOCK_PERSON, lockPractitioners, ownersOf, practiceCity, practiceCityOf, practicesOf, practitionerIdentity } from '../organizations/organizations.practice.js';
 import { detachMember } from '../organizations/organizations.members.js';
 import { closeAllAccess } from '../transfer/transfer.access.js';
@@ -61,10 +62,11 @@ import { getMyProject } from '../designbuild/designbuild.service.js';
 import { myQuotes, orderView } from '../supply/supply.service.js';
 import { eraseAccountData, eraseFiles } from './account.erasure.js';
 
-export async function updateProfile(db: Db, userId: string, data: { firstName?: string; lastName?: string; phone?: string }) {
+export async function updateProfile(db: Db, userId: string, sent: { firstName?: string; lastName?: string; phone?: string }) {
   return db.transaction(async (tx) => {
     const [before] = await tx.select().from(users).where(eq(users.id, userId)).for(LOCK_PERSON);
     if (!before) throw AppError.unauthorized();
+    const data = checkedPerson(sent, before);
     // Rien de changé : ni écriture, ni nouvelle version (Y2)
     if ((['firstName', 'lastName', 'phone'] as const).every((k) => data[k] === undefined || data[k] === before[k])) return before;
     // Casse, accents seuls ou espaces : même identité, la nouvelle écriture est gardée (X2)
@@ -134,6 +136,7 @@ export async function assertOrgAdmin(db: Db, userId: string, orgId: string) {
 export async function createOrganization(db: Db, userId: string, input: { type: string; name: string; city?: string | undefined }) {
   const [u] = await db.select({ accountType: users.accountType }).from(users).where(eq(users.id, userId));
   if (!u || !(ORG_TYPES_BY_ACCOUNT[u.accountType] ?? []).includes(input.type)) throw AppError.forbidden('Type de structure non autorisé pour votre compte.');
+  await assertNotImitating(db, input.name);
   return db.transaction(async (tx) => {
     const doctors = input.type === 'cabinet' ? await practicesOf(tx, await lockPractitioners(tx, eq(users.id, userId))) : [];
     const [org] = await tx.insert(organizations).values({ type: input.type as 'cabinet', name: input.name, city: input.city ?? null }).returning();
@@ -150,12 +153,14 @@ export async function createOrganization(db: Db, userId: string, input: { type: 
   });
 }
 
-export async function updateOrganization(db: Db, userId: string, orgId: string, data: { name?: string; city?: string }) {
+export async function updateOrganization(db: Db, userId: string, orgId: string, sent: { name?: string; city?: string }) {
   await assertOrgAdmin(db, userId, orgId);
   const { org, relaunched } = await db.transaction(async (tx) => {
-    const people = data.city !== undefined ? await lockPractitioners(tx, ownersOf(orgId)) : [];
+    const people = sent.city !== undefined ? await lockPractitioners(tx, ownersOf(orgId)) : [];
     const [before] = await tx.select().from(organizations).where(eq(organizations.id, orgId)).for('update');
     if (!before) throw AppError.notFound('Structure introuvable.');
+    const data = checkedStructure(sent, before);
+    if (data.name !== undefined && data.name !== before.name) await assertNotImitating(tx, data.name, orgId);
     const rewritten = (data.name !== undefined && data.name !== before.name) || (data.city !== undefined && data.city !== before.city);
     if (!rewritten) return { org: before, relaunched: false };
     // Identité vérifiée puis modifiée : à vérifier de nouveau (H1). `verifiedAt` garde la date de la dernière décision

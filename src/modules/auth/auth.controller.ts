@@ -156,7 +156,7 @@ export async function google(req: Request, res: Response) {
   const profile = await verifyGoogleCredential(req.body.credential);
   const result = await service.loginWithGoogle(db, profile, ctx(req));
   if (result.kind === 'complete_profile') {
-    res.status(202).json({ step: 'complete_profile', token: await signGoogleSignup(profile), profile: { email: profile.email, firstName: profile.givenName ?? null, lastName: profile.familyName ?? null } });
+    res.status(202).json({ step: 'complete_profile', token: await signGoogleSignup(profile), profile: { email: profile.email, firstName: service.nameFromGoogle(profile.givenName), lastName: service.nameFromGoogle(profile.familyName) } });
     return;
   }
   setAuthCookies(res, result.tokens.accessToken, result.tokens.refreshToken);

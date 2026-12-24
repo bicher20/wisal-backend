@@ -95,6 +95,21 @@ describe('connexion Google', () => {
     expect(again.status).toBe(200);
   });
 
+  it('nom reçu de Google : même règle que l’inscription ; décoré ou absent, la personne le saisit elle-même (Z5)', async () => {
+    const ag = await agent();
+    const suite = (token: string, over: object = {}) => ag.post('/api/auth/google/complete', { token, phone: '0611223344', accountType: 'practitioner', organizationName: 'Cabinet Nora', acceptTerms: true, ...over });
+    const premiere = async (sub: string, noms: object) => (await ag.post('/api/auth/google', { credential: await googleToken({ sub, email: `${sub}@gmail.com`, ...noms }) }).expect(202)).body as { token: string; profile: object };
+    const decore = await premiere('g-deco', { given_name: 'ɴora', family_name: 'I\u0336drissi' });
+    expect(decore.profile).toMatchObject({ firstName: null, lastName: 'Idrissi' });
+    const refus = await suite(decore.token);
+    expect([refus.status, refus.body.code]).toEqual([400, 'NAME_REQUIRED']);
+    // Le même jeton sert encore : aucun compte bloqué
+    const cree = await suite(decore.token, { firstName: 'Nora' });
+    expect([cree.status, cree.body.user.firstName, cree.body.user.lastName]).toEqual([201, 'Nora', 'Idrissi']);
+    const sans = await premiere('g-sans', { given_name: 'Madonna' });
+    expect((await suite(sans.token)).body.code).toBe('NAME_REQUIRED');
+  });
+
   it('rattache un compte existant par email et active un compte en attente', async () => {
     const ag = await agent();
     await ag.post('/api/auth/register', validUser()).expect(202);

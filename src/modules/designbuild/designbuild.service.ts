@@ -26,6 +26,7 @@ import { storage } from '../../shared/storage/storage.js';
 import { likeEscape } from '../search/search.sql.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { slugify, uniqueSlug } from '../../shared/utils/slug.js';
+import { assertNotImitating } from '../organizations/organizations.imitation.js';
 import { env } from '../../config/env.js';
 import { audit } from '../audit/audit.service.js';
 import { deleteDocument, getDocument, releaseDocumentFiles, supprimerDocuments } from '../documents/documents.service.js';
@@ -211,6 +212,7 @@ export async function createProfile(db: Db, userId: string, input: ProfileInput)
       if (!(PRO_ORG_TYPES as readonly string[]).includes(m.type)) throw AppError.badRequest('ORG_TYPE', 'Cette structure n’est pas un cabinet de conception ni une entreprise de travaux.');
     } else {
       const type = input.rubrics.includes('design') ? 'design_firm' : 'contractor';
+      await assertNotImitating(tx, organizationName!);
       const [org] = await tx.insert(organizations).values({ type, name: organizationName!, city: input.cities[0] ?? null }).returning();
       orgId = org!.id;
       await tx.insert(memberships).values({ userId, organizationId: orgId, role: 'owner' });
