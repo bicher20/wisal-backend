@@ -1,6 +1,7 @@
 import './shared/validation/zod-fr.js'; // messages de validation en français (parcours-09, admin-07)
-import { DelayedError, Worker, type Job } from 'bullmq';
+import { Worker, type Job } from 'bullmq';
 import { db, pool } from './db/client.js';
+import { apresEchecEmail, traiterEmail } from './modules/emails/emails.worker.js';
 import { checkHealth } from './modules/health/health.service.js';
 import { SuiviWorker, TemoinWorker } from './modules/health/worker.temoin.js';
 import { closeLeadsQueue, LEADS_QUEUE, leadsQueue } from './modules/leads/leads.jobs.js';
@@ -12,7 +13,7 @@ import './modules/promotions/promotions.payments.js';
 import { refreshCache, startCacheRefresh } from './modules/taxonomy/taxonomy.service.js';
 import { closeVisuelsQueue, VISUELS_QUEUE, visuelsQueue } from './modules/visuels/visuels.jobs.js';
 import { executerGeneration } from './modules/visuels/visuels.service.js';
-import { deliverMail, type Mail } from './shared/email/mailer.js';
+import type { Mail } from './shared/email/mailer.js';
 import { borner } from './shared/jobs/producteur.js';
 import { closeQueues, getEmailQueue, QUEUES } from './shared/jobs/queues.js';
 import { bullConnection } from './shared/jobs/redis.js';
@@ -37,19 +38,14 @@ const nomTache = (job: Job) => job.name;
 
 const emailWorker = new Worker<Mail>(
   QUEUES.emails,
-  suivi.suivre(QUEUES.emails, nomTache, async (job: Job<Mail>, token?: string) => {
-    const r = await deliverMail(job.data, { attempt: job.attemptsMade + 1, maxAttempts: job.opts.attempts ?? 1 });
-    // Report (plafond, priorité, 429) : le travail attend la date prévue sans consommer de tentative
-    if (r.status === 'deferred' && r.deferredUntil) {
-      await job.moveToDelayed(r.deferredUntil.getTime(), token);
-      throw new DelayedError();
-    }
-    return r;
-  }),
+  suivi.suivre(QUEUES.emails, nomTache, traiterEmail),
   // Cadence Resend (2 requêtes/s sur l'offre gratuite) : au plus 2 envois par seconde
   { connection: bullConnection, concurrency: 2, limiter: { max: 2, duration: 1000 } },
 );
-emailWorker.on('failed', (job, err) => logger.error({ err, jobId: job?.id }, 'Échec envoi email'));
+emailWorker.on('failed', (job, err) => {
+  logger.error({ err, jobId: job?.id }, 'Échec envoi email');
+  if (job) void apresEchecEmail(job);
+});
 
 const leadsWorker = new Worker<{ leadId?: string }>(
   LEADS_QUEUE,
