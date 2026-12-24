@@ -5,7 +5,7 @@ import puppeteer from 'puppeteer-core';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { API, CHROME, hydrated, logMark, otpFor } from '../e2e-env.mjs';
-import { attendreEnvoi, attendrePage, passager, relireSaisies, resteOccupe, suivreRequetes, toucher } from './gestes.mjs';
+import { attendreEnvoi, attendrePage, lireRefus, passager, relireSaisies, resteOccupe, suivreRequetes, toucher } from './gestes.mjs';
 import { argumentsReseau, masquer } from './pile.mjs';
 
 export { attendrePage };
@@ -70,7 +70,7 @@ export async function ouvrirNavigateur({ captures, noter, services, interdite })
       page.on('request', (r) => versApi(r.url()) && r.method() !== 'OPTIONS' && requetes.partie(r, r.method(), new URL(r.url()).pathname, r.postData()));
       page.on('requestfailed', (r) => requetes.repondue(r, r.failure()?.errorText === 'net::ERR_ABORTED' ? -1 : 0, r.failure()?.errorText));
       page.on('response', async (rep) => {
-        const corps = rep.status() >= 400 ? await rep.json().catch(() => null) : null;
+        const corps = rep.status() >= 400 ? await lireRefus(rep) : null;
         requetes.repondue(rep.request(), rep.status(), `${corps?.code ?? ''} ${corps?.message ?? ''}`.trim());
       });
       ouverts.push({ contexte, page });
