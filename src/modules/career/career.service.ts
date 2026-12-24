@@ -152,6 +152,7 @@ export async function apply(db: Db, candidateId: string, listingId: string, inpu
     to: owner.email,
     ...(await renderMail(db, 'career_application_new', vars)),
     tag: 'career_application_new',
+    userId: owner.id,
   });
   return { id: app.id, status: app.status };
 }
@@ -312,6 +313,7 @@ export async function setApplicationStatus(db: Db, applicationId: string, userId
       to: candidate.email,
       ...(await renderMail(db, 'career_application_status', vars)),
       tag: 'career_application_status',
+      userId: candidate.id,
     });
   }
   return { id: a.id, status: to };
@@ -582,14 +584,14 @@ export async function revokeRecruiter(db: Db, actorId: string, orgId: string, us
 
 // ------------------------------------------------------------------ Tâche quotidienne
 
-type PendingReminders = { firstName: string; jobs: Map<string, { title: string; n: number }>; appIds: string[] };
+type PendingReminders = { ownerId: string; firstName: string; jobs: Map<string, { title: string; n: number }>; appIds: string[] };
 
 /** Relance les recruteurs dont des candidatures attendent une réponse depuis N jours (une relance par candidature). Un envoi en échec est journalisé et repris au passage suivant, sans priver les autres recruteurs. Renvoie le nombre d'e-mails envoyés. */
 export async function runApplicationReminders(db: Db): Promise<number> {
   const days = await getSetting(db, 'career.applicationReminderDays');
   const before = new Date(Date.now() - days * 24 * 3600_000);
   const rows = await db
-    .select({ appId: jobApplications.id, listingId: listings.id, title: listings.title, ownerEmail: users.email, ownerFirstName: users.firstName })
+    .select({ appId: jobApplications.id, listingId: listings.id, title: listings.title, ownerId: users.id, ownerEmail: users.email, ownerFirstName: users.firstName })
     .from(jobApplications)
     .innerJoin(listings, eq(listings.id, jobApplications.listingId))
     .innerJoin(users, eq(users.id, listings.ownerId))
@@ -597,7 +599,7 @@ export async function runApplicationReminders(db: Db): Promise<number> {
     .limit(2000);
   const byOwner = new Map<string, PendingReminders>();
   for (const r of rows) {
-    const o: PendingReminders = byOwner.get(r.ownerEmail) ?? { firstName: r.ownerFirstName, jobs: new Map(), appIds: [] };
+    const o: PendingReminders = byOwner.get(r.ownerEmail) ?? { ownerId: r.ownerId, firstName: r.ownerFirstName, jobs: new Map(), appIds: [] };
     const j = o.jobs.get(r.listingId) ?? { title: r.title, n: 0 };
     j.n++;
     o.jobs.set(r.listingId, j);
@@ -624,6 +626,7 @@ async function remindOwner(db: Db, email: string, o: PendingReminders) {
     to: email,
     ...(await renderMail(db, 'career_application_reminder', { firstName: o.firstName, total, plural: total > 1 ? '1' : '', jobsHtml: list, link })),
     tag: 'career_application_reminder',
+    userId: o.ownerId,
   });
   await db.update(jobApplications).set({ reminderSentAt: new Date() }).where(inArray(jobApplications.id, o.appIds));
 }

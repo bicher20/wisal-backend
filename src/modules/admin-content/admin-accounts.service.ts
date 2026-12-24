@@ -182,6 +182,7 @@ export async function sendInvite(db: Db, userId: string, actorId: string, ip?: s
     to: u.email,
     ...(await renderMail(db, 'account_invite', { firstName: u.firstName, code, link })),
     tag: 'account_invite',
+    userId: u.id,
     priority: 'critical',
   });
   await auditChange(db, { actorId, action: 'user.invited_by_staff', targetType: 'user', targetId: u.id, ip });
@@ -231,11 +232,12 @@ export async function createUser(db: Db, input: z.infer<typeof createUserBody>, 
 /** « d•••@exemple.ma » : assez pour reconnaître sa propre adresse, sans livrer celle d'une autre personne. */
 const maskEmail = (value: string) => value.replace(/^(.)[^@]*/, '$1•••');
 
-async function warnFormerAddress(db: Db, former: { email: string; firstName: string }, newEmail: string) {
+async function warnFormerAddress(db: Db, former: { id: string; email: string; firstName: string }, newEmail: string) {
   await sendMail({
     to: former.email,
     ...(await renderMail(db, 'account_email_changed', { firstName: former.firstName, newEmail: maskEmail(newEmail), link: `${env.WEB_URL}/contact` })),
     tag: 'account_email_changed',
+    userId: former.id,
     priority: 'critical',
   });
 }

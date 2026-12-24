@@ -268,6 +268,7 @@ export async function createOrder(
       to: m.email,
       ...(await renderMail(db, 'lab_order_received', { firstName: m.firstName, reference: order.reference, workType: WORK_TYPES[input.workType]!.label, link: orderLink(order.id) })),
       tag: 'lab_order_received',
+      userId: m.id,
     }).catch(() => undefined);
   }
   return order;
@@ -398,6 +399,7 @@ export async function changeStatus(db: Db, userId: string, orderId: string, next
       to: dentist.email,
       ...(await renderMail(db, 'lab_order_status', { firstName: dentist.firstName, status: statusLabels()[next], reference: order.reference, workType: WORK_TYPES[order.workType]?.label ?? order.workType, link: orderLink(order.id) })),
       tag: 'lab_order_status',
+      userId: order.dentistId,
     }).catch(() => undefined);
   }
   return publicOrder(updated);

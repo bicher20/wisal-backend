@@ -315,15 +315,15 @@ async function afterLeadCreated(...args: Parameters<typeof acknowledgeLead>): Pr
   for (const [suite, run] of Object.entries(suites)) await run().catch((err: unknown) => logger.error({ err, leadId: lead.id, suite }, 'Suites de création du lead'));
 }
 
-async function acknowledgeLead(db: Db, lead: Lead, requester: { email: string; firstName: string } | null, contact: { name: string; email: string; phone: string | null }, silentAck: boolean) {
+async function acknowledgeLead(db: Db, lead: Lead, requester: { id: string; email: string; firstName: string } | null, contact: { name: string; email: string; phone: string | null }, silentAck: boolean) {
   // Sans accusé : le parcours d'origine a déjà confirmé par e-mail (commande, inscription)
   if (silentAck) return;
   if (requester) {
-    await sendMail({ to: requester.email, ...(await leadAckEmail(db, { firstName: requester.firstName, reference: lead.reference, rubric: lead.rubric })), tag: 'lead_ack' });
+    await sendMail({ to: requester.email, ...(await leadAckEmail(db, { firstName: requester.firstName, reference: lead.reference, rubric: lead.rubric })), tag: 'lead_ack', userId: requester.id });
   } else {
     // Visiteur sans compte : accusé de réception + invitation à créer un compte pour suivre la demande
     const link = `${env.WEB_URL}/inscription`;
-    await sendMail({ to: contact.email, ...(await guestLeadAckEmail(db, { name: contact.name, reference: lead.reference, rubric: lead.rubric, link, consentLink: consentLink(lead) ?? '' })), tag: 'guest_lead_ack' });
+    await sendMail({ to: contact.email, ...(await guestLeadAckEmail(db, { name: contact.name, reference: lead.reference, rubric: lead.rubric, link, consentLink: consentLink(lead) ?? '' })), tag: 'guest_lead_ack', userId: null });
   }
 }
 

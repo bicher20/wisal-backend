@@ -1,14 +1,17 @@
-import { and, asc, eq, gte, inArray, lte, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNull, lte, ne, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { auditLogs, emailDeliveries, users } from '../../db/schema.js';
 import { CODE_TAGS, isBulk, normalizePriority } from '../../shared/email/policy.js';
 import { AppError } from '../../shared/utils/AppError.js';
 
 /**
- * E-mails d'un compte dans le journal. Une ligne ne porte qu'une adresse, et un visiteur peut avoir la même : accusé d'une
- * demande ou suivi d'une commande sans compte. Règle sûre par défaut : une ligne n'est rattachée à un compte que si son
+ * E-mails d'un compte dans le journal : `email_deliveries.user_id`, donné par chaque envoi (migration 0061). Un visiteur peut avoir la
+ * même adresse ; ses lignes n'ont pas de compte.
+ *
+ * Lignes d'AVANT la 0061 seulement, sans cette colonne : le compte se déduit du modèle. Règle sûre par défaut : une ligne n'est rattachée que si son
  * modèle n'est envoyé qu'à des comptes (liste ci-dessous), ou si un lien en base le prouve (automatisation, commande, demande). Un
- * modèle absent de la liste reste donc à son adresse. Ajouter ici un nouveau modèle destiné aux seuls comptes. N'y sont pas : `consent_request`,
+ * modèle absent de la liste reste donc à son adresse. Liste close : un nouveau modèle fournit `userId`. À retirer quand le journal ne contient
+ * plus de ligne d'avant (12 mois par défaut). N'y sont pas : `consent_request`,
  * envoyé aussi à un visiteur, et `organization_invite`, liée à l'adresse invitée, qui n'a parfois pas de compte.
  */
 const MODELES_COMPTE = [
@@ -34,10 +37,10 @@ const MODELES_COMPTE = [
   'project_forwarded',
 ];
 
-/** Ligne du journal qui concerne ce compte (l'adresse est à vérifier en plus). */
-function duCompte(userId: string): SQL {
+/** Ligne d'avant la 0061 qui concerne ce compte (l'adresse est à vérifier en plus). */
+function duCompteAvant(userId: string): SQL {
   const d = emailDeliveries;
-  return sql`(${inArray(d.template, MODELES_COMPTE)}
+  return sql`${isNull(d.userId)} and (${inArray(d.template, MODELES_COMPTE)}
     or exists (select 1 from automation_sends s where s.email_delivery_id = ${d.id} and s.user_id = ${userId})
     or (${d.template} like 'supply_order_%' and exists (
       select 1 from supply_orders o where o.user_id = ${userId}
@@ -46,6 +49,9 @@ function duCompte(userId: string): SQL {
       select 1 from leads l where l.requester_id = ${userId}
         and (position(l.reference in ${d.subject}) > 0 or position(l.reference in coalesce(${d.payload}::text, '')) > 0))))`;
 }
+const duCompte = (userId: string) => sql`(${eq(emailDeliveries.userId, userId)} or (${duCompteAvant(userId)}))`;
+/** Avis d'un changement, envoyé exprès à l'ancienne adresse : effacé avec le compte, jamais envoyé ailleurs. */
+const AVIS_CHANGEMENT = 'account_email_changed';
 const aAdresse = (adresse: string) => sql`(cardinality(${emailDeliveries.recipients}) = 1 and lower(${emailDeliveries.recipients}[1]) = ${adresse.toLowerCase()})`;
 const pourClient = eq(emailDeliveries.audience, 'user');
 
@@ -56,13 +62,13 @@ const pourClient = eq(emailDeliveries.audience, 'user');
  * reprise. L'envoi lit le destinataire dans le journal (deliverMail).
  */
 export async function suivreAdresse(tx: DbOrTx, userId: string, ancienne: string, nouvelle: string): Promise<void> {
-  const enAttente = and(inArray(emailDeliveries.status, ['queued', 'deferred']), pourClient, aAdresse(ancienne), duCompte(userId));
+  const enAttente = and(inArray(emailDeliveries.status, ['queued', 'deferred']), pourClient, ne(emailDeliveries.template, AVIS_CHANGEMENT), aAdresse(ancienne), duCompte(userId));
   const annule = sql`(${inArray(emailDeliveries.template, [...CODE_TAGS])} or ${inArray(emailDeliveries.priority, ['engagement', 'marketing'])})`;
   await tx
     .update(emailDeliveries)
-    .set({ status: 'suppressed', payload: null, lastError: 'Adresse du compte changée avant l’envoi', deferredUntil: new Date() })
+    .set({ status: 'suppressed', payload: null, lastError: 'Adresse du compte changée avant l’envoi', deferredUntil: new Date(), userId })
     .where(and(enAttente, annule));
-  await tx.update(emailDeliveries).set({ recipients: [nouvelle] }).where(enAttente);
+  await tx.update(emailDeliveries).set({ recipients: [nouvelle], userId }).where(enAttente);
 }
 
 const CHANGEMENT = 'user.updated_by_staff';
@@ -79,40 +85,47 @@ async function anciennesAdresses(tx: DbOrTx, userId: string): Promise<{ adresse:
 }
 
 /**
- * Suppression d'un compte : ses e-mails partis à une ancienne adresse sont anonymisés comme les autres. Seulement pendant la
- * période où il la portait, et seulement les siens : un visiteur ou un autre compte garde ses lignes.
+ * Suppression d'un compte : ses e-mails sont anonymisés, quelle que soit l'adresse où ils sont partis, même déplacés plusieurs fois (T1).
+ * Lignes d'avant la 0061 : seulement pendant la période où il portait l'adresse, et seulement les siennes. Un visiteur ou un autre
+ * compte garde ses lignes.
  */
 export async function effacerAnciennesAdresses(tx: DbOrTx, userId: string, anonyme: string): Promise<void> {
+  await tx.update(emailDeliveries).set({ recipients: [anonyme], payload: null }).where(eq(emailDeliveries.userId, userId));
   for (const a of await anciennesAdresses(tx, userId)) {
     await tx
       .update(emailDeliveries)
       .set({ recipients: [anonyme], payload: null })
-      .where(and(pourClient, aAdresse(a.adresse), duCompte(userId), a.du ? gte(emailDeliveries.createdAt, a.du) : undefined, lte(emailDeliveries.createdAt, a.au)));
+      .where(and(pourClient, aAdresse(a.adresse), duCompteAvant(userId), a.du ? gte(emailDeliveries.createdAt, a.du) : undefined, lte(emailDeliveries.createdAt, a.au)));
   }
 }
 
-/**
- * Adresse d'un renvoi depuis l'admin. Si la ligne appartient à un compte qui a changé d'adresse depuis, le renvoi part à son
- * adresse actuelle : l'ancienne peut être celle d'une autre personne. Une relance ne se transfère pas (son lien de
- * désinscription vise l'ancienne adresse).
- */
-export async function adresseDeRenvoi(db: Db, row: typeof emailDeliveries.$inferSelect): Promise<string> {
-  const to = row.recipients[0]!;
-  if (row.audience !== 'user') return to;
-  // Le premier changement qui a quitté cette adresse après l'envoi désigne le compte qui la portait alors
+/** Compte d'une ligne d'avant la 0061 : le premier changement qui a quitté cette adresse après l'envoi désigne qui la portait alors. */
+async function compteAvant(db: Db, row: typeof emailDeliveries.$inferSelect): Promise<string | null> {
   const [depart] = await db
     .select({ userId: auditLogs.targetId })
     .from(auditLogs)
-    .where(and(eq(auditLogs.action, CHANGEMENT), sql`lower(${avantChangement}) = ${to.toLowerCase()}`, gte(auditLogs.createdAt, row.createdAt)))
+    .where(and(eq(auditLogs.action, CHANGEMENT), sql`lower(${avantChangement}) = ${row.recipients[0]!.toLowerCase()}`, gte(auditLogs.createdAt, row.createdAt)))
     .orderBy(asc(auditLogs.createdAt))
     .limit(1);
-  if (!depart?.userId) return to;
-  const [sienne] = await db.select({ id: emailDeliveries.id }).from(emailDeliveries).where(and(eq(emailDeliveries.id, row.id), duCompte(depart.userId)));
-  if (!sienne) return to;
-  const [u] = await db.select({ email: users.email, supprime: users.deletionRequestedAt }).from(users).where(eq(users.id, depart.userId));
+  if (!depart?.userId) return null;
+  const [sienne] = await db.select({ id: emailDeliveries.id }).from(emailDeliveries).where(and(eq(emailDeliveries.id, row.id), duCompteAvant(depart.userId)));
+  return sienne ? depart.userId : null;
+}
+
+/**
+ * Adresse d'un renvoi depuis l'admin, et le compte à inscrire sur la nouvelle ligne. Si la ligne appartient à un compte qui a changé
+ * d'adresse depuis, le renvoi part à son adresse actuelle : l'ancienne peut être celle d'une autre personne. Une relance ne se
+ * transfère pas (son lien de désinscription vise l'ancienne adresse).
+ */
+export async function adresseDeRenvoi(db: Db, row: typeof emailDeliveries.$inferSelect): Promise<{ to: string; userId: string | null }> {
+  const to = row.recipients[0]!;
+  if (row.audience !== 'user' || row.template === AVIS_CHANGEMENT) return { to, userId: row.userId };
+  const userId = row.userId ?? (await compteAvant(db, row));
+  if (!userId) return { to, userId: null };
+  const [u] = await db.select({ email: users.email, supprime: users.deletionRequestedAt }).from(users).where(eq(users.id, userId));
   if (!u || u.supprime) throw AppError.conflict('NOT_RESENDABLE', 'Renvoi impossible : ce compte a été supprimé.');
   if (u.email.toLowerCase() !== to.toLowerCase() && isBulk(normalizePriority(row.priority) ?? 'business', 'user')) {
     throw AppError.conflict('ADDRESS_CHANGED', 'L’adresse de ce compte a changé depuis : cette relance ne se renvoie pas.');
   }
-  return u.email;
+  return { to: u.email, userId };
 }

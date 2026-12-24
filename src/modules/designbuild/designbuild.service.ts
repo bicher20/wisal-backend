@@ -629,7 +629,7 @@ export async function submitQuote(
   const to = row.requesterId ? (await db.select({ email: users.email, firstName: users.firstName }).from(users).where(eq(users.id, row.requesterId)))[0] : row.guestEmail ? { email: row.guestEmail, firstName: row.guestName ?? '' } : undefined;
   if (to) {
     const link = row.requesterId ? `${env.WEB_URL}/espace/projets/${f.requestId}` : `${env.WEB_URL}/inscription`;
-    await sendMail({ to: to.email, ...(await renderMail(db, row.requesterId ? 'project_quote' : 'project_quote_guest', { firstName: to.firstName, reference: row.reference, link })), tag: 'project_quote' });
+    await sendMail({ to: to.email, ...(await renderMail(db, row.requesterId ? 'project_quote' : 'project_quote_guest', { firstName: to.firstName, reference: row.reference, link })), tag: 'project_quote', userId: row.requesterId });
   }
   return quote;
 }
@@ -809,7 +809,7 @@ export async function forwardProject(db: Db, staffId: string, requestId: string,
   if (!sent.length) return created;
   // Emails aux propriétaires/administrateurs des structures (hors transaction)
   const admins = await db
-    .select({ email: users.email, firstName: users.firstName })
+    .select({ id: users.id, email: users.email, firstName: users.firstName })
     .from(memberships)
     .innerJoin(users, eq(users.id, memberships.userId))
     .where(and(inArray(memberships.organizationId, sent.map((p) => p.organizationId)), inArray(memberships.role, ['owner', 'admin']), eq(users.status, 'active')));
@@ -819,6 +819,7 @@ export async function forwardProject(db: Db, staffId: string, requestId: string,
       to: a.email,
       ...(await renderMail(db, 'project_forwarded', { firstName: a.firstName, rubric: listLabels('rubriques', RUBRIC_NAMES)[row.r.rubric as Rubric], city: row.r.city, link })),
       tag: 'project_forwarded',
+      userId: a.id,
     });
   }
   return created;

@@ -143,17 +143,17 @@ export async function recordAction(db: DbOrTx, def: RuleDef, t: Pick<Target, 'su
   return (await claim(db, def, { ...t, vars: {}, path: '' }, 'action', false)) !== null;
 }
 
-async function queueEmail(db: DbOrTx, def: RuleDef, to: string, mail: { subject: string; html: string; text: string }): Promise<string | null> {
+async function queueEmail(db: DbOrTx, def: RuleDef, to: string, userId: string | null, mail: { subject: string; html: string; text: string }): Promise<string | null> {
   // Comptes d'exemple : aucun envoi, donc aucune ligne « En file » éternelle dans le journal (admin-11)
   if (isExampleEmail(to)) return null;
   const tag = tagOf(def);
   const audience = def.audience;
   const [row] = await db
     .insert(emailDeliveries)
-    .values({ template: tag, recipients: [to], subject: mail.subject, maxAttempts: isTest ? 1 : EMAIL_MAX_ATTEMPTS, audience, priority: def.priority })
+    .values({ template: tag, recipients: [to], subject: mail.subject, maxAttempts: isTest ? 1 : EMAIL_MAX_ATTEMPTS, audience, priority: def.priority, userId })
     .returning({ id: emailDeliveries.id });
   try {
-    await sendMail({ to, ...mail, tag, priority: def.priority, audience, deliveryId: row!.id });
+    await sendMail({ to, ...mail, tag, priority: def.priority, audience, deliveryId: row!.id, userId });
   } catch (err) {
     logger.error({ err, rule: def.key }, 'Automatisation : e-mail non envoyé');
   }
@@ -203,7 +203,7 @@ export async function dispatch(db: Db, key: string, t: Target, ctx: RunContext):
       belled = true;
     }
     if (tpl && t.email) {
-      deliveryId = await queueEmail(db, def, t.email, renderEmail(tpl, { ...t.vars, link }));
+      deliveryId = await queueEmail(db, def, t.email, t.userId ?? null, renderEmail(tpl, { ...t.vars, link }));
       emailed = deliveryId !== null;
     }
   } else {
@@ -226,7 +226,7 @@ export async function dispatch(db: Db, key: string, t: Target, ctx: RunContext):
     if (tpl && email) {
       for (const to of recipients) {
         const [first] = to.split('@');
-        const id = await queueEmail(db, def, to, renderEmail(tpl, { firstName: first ?? '', ...t.vars, link }));
+        const id = await queueEmail(db, def, to, null, renderEmail(tpl, { firstName: first ?? '', ...t.vars, link }));
         if (id) {
           deliveryId = id;
           emailed = true;

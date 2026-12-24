@@ -270,7 +270,7 @@ export async function requestConsents(tx: DbOrTx, lead: Lead, wanted: Partner[],
   const to = u?.email ?? lead.guestEmail;
   if (!to) return null;
   const link = u ? `${env.WEB_URL}${path}` : consentLink(lead)!;
-  return { to, ...(await renderMail(tx, 'consent_request', { name: u?.firstName ?? lead.guestName ?? '', partners: names, reference: lead.reference, link })), tag: 'consent_request' };
+  return { to, ...(await renderMail(tx, 'consent_request', { name: u?.firstName ?? lead.guestName ?? '', partners: names, reference: lead.reference, link })), tag: 'consent_request', userId: u ? lead.requesterId : null };
 }
 
 export async function requestConsent(db: Db, leadId: string, partnerId: string, actorId: string): Promise<void> {

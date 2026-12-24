@@ -76,7 +76,7 @@ export async function postMessage(db: Db, c: Conversation, authorId: string, fro
     const [u] = await db.select({ email: users.email, firstName: users.firstName }).from(users).where(eq(users.id, c.userId));
     if (u) {
       const link = `${env.WEB_URL}/espace/messages/${c.id}`;
-      await sendMail({ to: u.email, ...(await renderMail(db, 'chat_reply', { firstName: u.firstName, subject: c.subject, link })), tag: 'chat_reply' });
+      await sendMail({ to: u.email, ...(await renderMail(db, 'chat_reply', { firstName: u.firstName, subject: c.subject, link })), tag: 'chat_reply', userId: c.userId });
     }
   } else {
     await alertTeam(db, c, body);

@@ -52,7 +52,7 @@ async function mailCode(db: Db, user: Pick<User, 'id' | 'email' | 'firstName'>, 
   const template = purpose === 'login' ? 'login_otp' : purpose;
   const key = (await otpBlocked(db, user.id, purpose)) ? 'otp_blocked' : template;
   const mail = await renderMail(db, key, { firstName: user.firstName, ...(key === 'otp_blocked' ? { link: `${env.WEB_URL}/contact` } : { code }) });
-  await sendMail({ to: user.email, ...mail, tag: key, ...(key === 'otp_blocked' ? { priority: 'critical' as const } : {}) });
+  await sendMail({ to: user.email, ...mail, tag: key, userId: user.id, ...(key === 'otp_blocked' ? { priority: 'critical' as const } : {}) });
 }
 
 type NewAccount = {
