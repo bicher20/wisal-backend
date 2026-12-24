@@ -156,7 +156,7 @@ jobs:
 
   comparer:
     # Deux versions de l'API sur la même machine et la même base, en alternant : la vitesse des machines GitHub varie du simple au double
-    if: 'comparer' == 'comparer'
+    if: ${{ 'comparer' == 'comparer' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
