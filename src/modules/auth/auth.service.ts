@@ -454,6 +454,8 @@ export async function loginWithGoogle(db: Db, profile: GoogleProfile, ctx: Ctx):
       .update(users)
       .set({
         googleSub: profile.sub,
+        // Une connexion ne change pas la fiche qu'un modérateur a lue
+        updatedAt: sql`${users.updatedAt}`,
         lastLoginAt: new Date(),
         ...(wasPending ? { status: 'active' as const, emailVerifiedAt: new Date(), passwordHash: await hashPassword(generateToken(32)) } : {}),
       })

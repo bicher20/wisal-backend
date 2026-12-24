@@ -6,7 +6,7 @@ import { consentTexts, leadConsents, leadEvents, leads, memberships, organizatio
 import { sendMail } from '../../shared/email/mailer.js';
 import { isDeletedEmail } from '../../shared/example-data.js';
 import { AppError } from '../../shared/utils/AppError.js';
-import { cleanName } from './consents.schema.js';
+import { cleanName } from '../../shared/validation/noms.js';
 import { hashToken, safeEqual } from '../../shared/utils/crypto.js';
 import { audit } from '../audit/audit.service.js';
 import { refreshContentCache, textOf } from '../content/content.service.js';

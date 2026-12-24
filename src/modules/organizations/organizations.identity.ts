@@ -1,6 +1,6 @@
-import { and, asc, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import type { DbOrTx } from '../../db/client.js';
-import { staffNotifications } from '../../db/schema.js';
+import { academyCourses, products, proProfiles, staffNotifications } from '../../db/schema.js';
 import { teamText } from '../notifications/notifications.service.js';
 import { recordTeamEvent } from '../team-notifications/team-notifications.service.js';
 
@@ -14,6 +14,22 @@ const KIND = 'identity_changed';
 
 export async function reportIdentityChange(tx: DbOrTx, target: Target, id: string, before: Identity): Promise<void> {
   await recordTeamEvent(tx, 'moderation_queue', { ...(await teamText(tx, 'equipe.identite_modifiee')), link: '/verifications', payload: { kind: KIND, [target]: id, before } });
+}
+
+/** Fiche vérifiée qui change sans que rien de vérifié ne change (déménagement d'un fournisseur, premier cabinet) : badge gardé, équipe avisée (X3, X4). */
+export async function noticeIdentity(tx: DbOrTx, target: Target, id: string): Promise<void> {
+  await recordTeamEvent(tx, 'moderation_queue', { ...(await teamText(tx, 'equipe.identite_a_noter')), link: target === 'userId' ? `/utilisateurs/${id}` : '/verifications', payload: { kind: 'identity_notice', [target]: id } });
+}
+
+/**
+ * Champs montrés à l'équipe avec une fiche, mais venus d'une autre table : leur changement est aussi une nouvelle version de la fiche en
+ * attente, sinon la décision porterait sur ce que personne n'a lu (X1). Structure : nom et badge. Vendeur : nom.
+ */
+export async function touchPending(tx: DbOrTx, target: Target, id: string): Promise<void> {
+  const now = { updatedAt: new Date() };
+  if (target === 'userId') return void (await tx.update(products).set(now).where(and(eq(products.sellerId, id), eq(products.status, 'pending_review'))));
+  await tx.update(proProfiles).set(now).where(and(eq(proProfiles.organizationId, id), eq(proProfiles.status, 'pending')));
+  await tx.update(academyCourses).set(now).where(and(eq(academyCourses.organizationId, id), eq(academyCourses.status, 'pending_review')));
 }
 
 /** Dernière identité vérifiée de chaque fiche : celle d'avant le premier changement qui a suivi la dernière décision. */

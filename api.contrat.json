@@ -2392,8 +2392,7 @@
          },
          "name": {
           "type": "string",
-          "minLength": 2,
-          "maxLength": 160
+          "maxLength": 400
          },
          "city": {
           "type": "string",
@@ -2450,8 +2449,7 @@
         "properties": {
          "name": {
           "type": "string",
-          "minLength": 2,
-          "maxLength": 160
+          "maxLength": 400
          },
          "city": {
           "type": "string",
@@ -3243,8 +3241,7 @@
          },
          "name": {
           "type": "string",
-          "minLength": 2,
-          "maxLength": 160
+          "maxLength": 400
          },
          "city": {
           "type": "string",
@@ -3431,8 +3428,7 @@
         "properties": {
          "name": {
           "type": "string",
-          "minLength": 2,
-          "maxLength": 160
+          "maxLength": 400
          },
          "city": {
           "anyOf": [
@@ -3746,8 +3742,7 @@
          },
          "organizationName": {
           "type": "string",
-          "minLength": 2,
-          "maxLength": 160
+          "maxLength": 400
          },
          "city": {
           "type": "string",
@@ -12305,8 +12300,7 @@
          },
          "organizationName": {
           "type": "string",
-          "minLength": 2,
-          "maxLength": 160
+          "maxLength": 400
          },
          "data": {
           "type": "object",
@@ -28541,8 +28535,7 @@
          },
          "organizationName": {
           "type": "string",
-          "minLength": 2,
-          "maxLength": 160
+          "maxLength": 400
          },
          "city": {
           "type": "string",
@@ -29274,8 +29267,7 @@
          },
          "organizationName": {
           "type": "string",
-          "minLength": 2,
-          "maxLength": 160
+          "maxLength": 400
          },
          "city": {
           "type": "string",
@@ -41979,8 +41971,7 @@
          },
          "organizationName": {
           "type": "string",
-          "minLength": 2,
-          "maxLength": 160
+          "maxLength": 400
          },
          "rubrics": {
           "minItems": 1,

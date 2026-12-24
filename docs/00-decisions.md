@@ -1386,6 +1386,10 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Identité vérifiée puis modifiée** (H1). Structure : nom, ville. Praticien : prénom, nom, numéro, ville d'exercice (celle du premier cabinet dont il est propriétaire). Changée par la
   personne : à vérifier de nouveau, badge et publication directe retirés, annonces en ligne gardées. Un laboratoire ne reçoit plus de nouveau bon jusqu'à la décision, comme avant sa
   première vérification. Correction par l'équipe : rien n'est relancé. L'identité d'avant est gardée dans l'avis à l'équipe, donc effaçable avec le compte, et non au journal d'audit.
+- **Précisions sur l'identité vérifiée** (A21, X1 à X5). Casse, accents seuls et espaces en trop : même identité, la nouvelle écriture est gardée. La ville compte pour un praticien, un
+  cabinet et un laboratoire ; pour une autre structure, le badge reste et l'équipe est avisée. Première ville connue (premier cabinet d'un praticien vérifié) : badge gardé, équipe
+  avisée. Un champ venu d'une autre table (ville du cabinet, nom de la structure, nom du vendeur) change aussi la version de la fiche en attente. Noms de structure mêlant deux
+  alphabets refusés partout, équipe comprise.
 - **Version lue** (409). `updatedAt` facultatif : structure, praticien, laboratoire, fiche professionnelle, formation, produit d'équipement, publicité, « À la une ». `revision` : codes promo et
   ventes flash. Une connexion, un affichage ou un clic ne changent plus la date de modification.
 - **Conservation à 3 ans** : purge écrite et DÉSACTIVÉE (`privacy.retention`). L'activer demande la référence d'un avis juridique et un essai à blanc de moins de 7 jours. [juriste] : point

@@ -8,6 +8,7 @@
 import { randomUUID } from 'node:crypto';
 import { and, asc, count, desc, eq, ilike, inArray, or, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
+import { structureName } from '../../shared/validation/noms.js';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { contentTrash, memberships, organizations, proPhotos, proProfiles, projectForwards, users } from '../../db/schema.js';
 import { storage } from '../../shared/storage/storage.js';
@@ -43,7 +44,7 @@ export const createProBody = z.strictObject({
   organizationId: z.uuid().optional(),
   /** …ou compte client pour lequel créer la structure (il en devient propriétaire). */
   ownerId: z.uuid().optional(),
-  organizationName: z.string().trim().min(2).max(160).optional(),
+  organizationName: structureName.optional(),
   data: z.record(z.string(), z.unknown()),
 });
 export const updateProBody = z.strictObject({ data: z.record(z.string(), z.unknown()) });

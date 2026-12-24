@@ -2,11 +2,6 @@ import { z } from 'zod';
 
 const version = z.string().regex(/^[a-f0-9]{64}$/);
 
-/** Nom affiché au client : espaces normalisés, caractères invisibles retirés, pour que deux noms identiques à l'écran soient le même (W7). */
-export const cleanName = (name: string) => name.normalize('NFKC').replace(/[\p{Cf}]/gu, '').replace(/[\s\p{Cc}]+/gu, ' ').trim();
-/** Lettres latines mêlées à des lettres cyrilliques ou grecques, qui leur ressemblent. */
-export const mixedScripts = (name: string) => /\p{Script=Latin}/u.test(name) && /[\p{Script=Cyrillic}\p{Script=Greek}]/u.test(name);
-
 /** `consentVersion` : empreinte du texte et du nom affichés pour CE partenaire, rendue avec eux par l'API. */
 export const grantSchema = z.strictObject({ partnerId: z.uuid(), consentVersion: version });
 

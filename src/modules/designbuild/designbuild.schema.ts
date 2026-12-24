@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { structureName } from '../../shared/validation/noms.js';
 import { partnerShareFields, professionalConsentSchema } from '../consents/consents.schema.js';
 import { isActiveCode, termCode } from '../taxonomy/taxonomy.cache.js';
 import { staffTagsInput, tagQueryParam } from '../tags/tags.schema.js';
@@ -141,7 +142,7 @@ function priceRefine(v: { priceMinMad?: number | undefined; priceMaxMad?: number
 export const createProfileSchema = z
   .strictObject({
     organizationId: z.uuid().optional(),
-    organizationName: z.string().trim().min(2).max(160).optional(),
+    organizationName: structureName.optional(),
     ...profileFields,
   })
   .superRefine((v, ctx) => {

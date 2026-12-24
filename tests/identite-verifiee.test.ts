@@ -5,7 +5,7 @@ import { academyCourses, adCampaigns, equipCategories, products, emailDeliveries
 import { anonymizeAccount } from '../src/modules/account/account.service.js';
 import { deliverMail, devOutbox } from '../src/shared/email/mailer.js';
 import { account, makeListing, reload } from './annonces.helpers.js';
-import { agent, flushOutbox, login, registeredAgent, resetDb, staffAgent } from './helpers.js';
+import { agent, flushOutbox, login, registeredAgent, resetDb, staffAgent, validUser } from './helpers.js';
 
 /** Identité vérifiée puis modifiée (H1), décisions sur la version lue, et suites du contrôle A21 (W1 à W7). */
 beforeEach(resetDb);
@@ -89,6 +89,85 @@ describe('praticien vérifié puis modifié (H1)', () => {
     await decider().expect(204);
     await send(dr, 'patch', `/api/account/organizations/${await orgDe(dr.id)}`, { city: 'Casablanca' }).expect(200);
     expect(await file()).toMatchObject([{ city: 'Casablanca', previous: { city: 'Rabat' } }]);
+  });
+});
+
+describe('précisions du contrôle A21 (X1 à X5)', () => {
+  const statutDe = async (id: string) => (await db.select().from(users).where(eq(users.id, id)))[0]!.professionalVerification;
+  const avis = async (kind: string) => (await db.select().from(staffNotifications)).filter((n) => (n.payload as { kind?: string }).kind === kind).length;
+
+  it('ville du cabinet changée pendant l’attente : la version lue par l’équipe ne vaut plus (X1)', async () => {
+    const dr = await account('dr.amal@example.ma', { city: 'Rabat' });
+    const mod = await staffAgent('nadia@wisal.ma', 'moderator');
+    const file = async () => (await mod.get('/api/admin/verifications')).body.items as { updatedAt: string; city: string }[];
+    await dr.post('/api/account/verification', { professionalNumber: 'ORD-1' }).expect(202);
+    const [lu] = await file();
+    await send(dr, 'patch', `/api/account/organizations/${await orgDe(dr.id)}`, { city: 'Marrakech' }).expect(200);
+    const decider = (updatedAt: string) => mod.post(`/api/admin/verifications/${dr.id}`, { decision: 'approve', updatedAt });
+    expect(code(await decider(lu!.updatedAt))).toEqual([409, 'VERIFICATION_CHANGED']);
+    const [relu] = await file();
+    expect(relu!.city).toBe('Marrakech');
+    await decider(relu!.updatedAt).expect(204);
+  });
+
+  it('autres champs venus d’une autre table : nom de la structure (fiche professionnelle, formation), nom du vendeur (revente) (X1)', async () => {
+    const u = await account('organisme@example.ma', { accountType: 'training_org', organizationName: 'Implanto Academy' });
+    const orgId = await orgDe(u.id);
+    const [c] = await db.insert(academyCourses).values({ slug: 'guidee', title: 'Chirurgie guidée', summary: 's', description: 'd', theme: 'implantologie', format: 'in_person', durationHours: 7, organizationId: orgId, createdById: u.id, status: 'pending_review' } as typeof academyCourses.$inferInsert).returning();
+    const [f] = await db.insert(proProfiles).values({ organizationId: orgId, slug: 'f', rubrics: ['design'], headline: 'h', status: 'pending' } as typeof proProfiles.$inferInsert).returning();
+    const [cat] = await db.select().from(equipCategories).limit(1);
+    const [p] = await db.insert(products).values({ name: 'Autoclave', slug: 'a', description: '', categoryId: cat!.id, sku: 'A-1', sellerType: 'practitioner', sellerId: u.id, status: 'pending_review' } as typeof products.$inferInsert).returning();
+    await send(u, 'patch', `/api/account/organizations/${orgId}`, { name: 'Groupe Formation' }).expect(200);
+    await send(u, 'patch', '/api/account/profile', { lastName: 'Autre' }).expect(200);
+    const mod = await staffAgent('nadia@wisal.ma', 'moderator');
+    const decider = (url: string, row: { updatedAt: Date }) => mod.post(url, { decision: 'approve', updatedAt: row.updatedAt.toISOString() });
+    expect([code(await decider(`/api/admin/academy/courses/${c!.id}/decision`, c!)), code(await decider(`/api/admin/designbuild/profiles/${f!.id}/moderate`, f!)), code(await decider(`/api/admin/equip/resales/${p!.id}/verify`, p!))]).toEqual([[409, 'COURSE_CHANGED'], [409, 'PROFILE_CHANGED'], [409, 'RESALE_CHANGED']]);
+  });
+
+  it('casse, accents seuls, espaces en trop : même identité, nouvelle écriture gardée (X2)', async () => {
+    const dr = await account('dr.amal@example.ma', { firstName: 'Amal', lastName: 'Bénnani', organizationName: 'Cabinet Agdal', city: 'Salé' });
+    const id = await orgDe(dr.id);
+    await db.update(organizations).set({ verificationStatus: 'approved', verifiedAt: new Date() });
+    await db.update(users).set({ professionalVerification: 'approved', professionalNumber: 'ORD-1' }).where(eq(users.id, dr.id));
+    await send(dr, 'patch', `/api/account/organizations/${id}`, { name: 'CABINET  agdal', city: 'SALE' }).expect(200);
+    await send(dr, 'patch', '/api/account/profile', { firstName: 'AMAL', lastName: 'Bennani' }).expect(200);
+    expect(code(await dr.post('/api/account/verification', { professionalNumber: 'ord - 1' }))).toEqual([409, 'ALREADY_VERIFIED']);
+    const [o] = await db.select().from(organizations).where(eq(organizations.id, id));
+    expect([o!.verificationStatus, o!.name, o!.city, await statutDe(dr.id)]).toEqual(['approved', 'CABINET agdal', 'SALE', 'approved']);
+    expect((await db.select().from(users).where(eq(users.id, dr.id)))[0]!.firstName).toBe('AMAL');
+  });
+
+  it('déménagement : un cabinet et un laboratoire sont à vérifier de nouveau, un fournisseur garde son badge et l’équipe est avisée (X3)', async () => {
+    const statuts: string[] = [];
+    for (const [accountType, email] of [['practitioner', 'dr@example.ma'], ['lab', 'labo@example.ma'], ['supplier', 'fournisseur@example.ma']] as const) {
+      const u = await account(email, { accountType, organizationName: `Structure ${accountType}`, city: 'Rabat' });
+      const id = await orgDe(u.id);
+      await db.update(organizations).set({ verificationStatus: 'approved', verifiedAt: new Date() }).where(eq(organizations.id, id));
+      statuts.push((await send(u, 'patch', `/api/account/organizations/${id}`, { city: 'Tanger' }).expect(200)).body.verificationStatus);
+    }
+    expect(statuts).toEqual(['pending', 'pending', 'approved']);
+    expect(await avis('identity_notice')).toBe(1);
+  });
+
+  it('premier cabinet ajouté après la vérification : badge gardé, équipe avisée ; un second ne dit rien (X4)', async () => {
+    const dr = await account('dr.amal@example.ma');
+    await db.delete(memberships).where(eq(memberships.userId, dr.id));
+    await db.update(users).set({ professionalVerification: 'approved', professionalNumber: 'ORD-1' }).where(eq(users.id, dr.id));
+    const creer = (name: string, city: string) => dr.post('/api/account/organizations', { type: 'cabinet', name, city }).expect(201);
+    await creer('Cabinet Un', 'Rabat');
+    expect([await statutDe(dr.id), await avis('identity_notice'), await avis('identity_changed')]).toEqual(['approved', 1, 0]);
+    await creer('Cabinet Deux', 'Tanger');
+    expect([await statutDe(dr.id), await avis('identity_notice')]).toEqual(['approved', 1]);
+  });
+
+  it('nom de structure mêlant deux alphabets : refusé partout, comme pour un partenaire (X5)', async () => {
+    const dr = await account('dr.amal@example.ma');
+    const faux = 'Bаnque Atlas'; // « а » cyrillique
+    const id = await orgDe(dr.id);
+    expect(code(await send(dr, 'patch', `/api/account/organizations/${id}`, { name: faux }))).toEqual([400, 'VALIDATION_ERROR']);
+    expect(code(await dr.post('/api/account/organizations', { type: 'cabinet', name: faux }))).toEqual([400, 'VALIDATION_ERROR']);
+    const inscription = await (await agent()).post('/api/auth/register', validUser({ email: 'faux@example.ma', organizationName: faux }));
+    expect(code(inscription)).toEqual([400, 'VALIDATION_ERROR']);
   });
 });
 

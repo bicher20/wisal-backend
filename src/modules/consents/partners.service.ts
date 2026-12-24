@@ -2,15 +2,15 @@ import { asc, eq, ilike, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '../../db/client.js';
 import { leadConsents, organizations, partners } from '../../db/schema.js';
+import { structureName } from '../../shared/validation/noms.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
 import { LEAD_RUBRICS } from '../leads/leads.schema.js';
-import { cleanName, mixedScripts } from './consents.schema.js';
 import { everAccepted, shownName } from './consents.service.js';
 
 /** Partenaires proposés dans les formulaires (A06-1). Jamais supprimés : les accords les citent ; `active: false` les retire. */
 const fields = {
-  name: z.string().max(400).transform(cleanName).pipe(z.string().min(2).max(160).refine((v) => !mixedScripts(v), 'Ce nom mélange des lettres de plusieurs alphabets qui se ressemblent : ressaisissez-le.')),
+  name: structureName,
   organizationId: z.uuid().nullable(),
   rubrics: z.array(z.enum(LEAD_RUBRICS)).max(13),
   active: z.boolean(),
