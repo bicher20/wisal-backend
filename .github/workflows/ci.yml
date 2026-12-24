@@ -137,6 +137,10 @@ jobs:
     # main a sa route. La mise à jour du fichier lui-même est vérifiée dans « Tests » (tests/api-contrat.test.ts).
     runs-on: ${{ vars.RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","wisal"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
+    # « actions » en lecture : trouver la dernière image publiée depuis main (scripts/contrat-reference.mjs)
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -148,19 +152,24 @@ jobs:
       - run: npm ci
       - name: Aucune rupture par rapport à main
         env:
-          AVANT: ${{ github.event.before }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # Sur main : l'état d'avant l'envoi, même s'il compte plusieurs commits (lancement manuel : commit précédent). Ailleurs : la tête de main.
-          if [ "$GITHUB_REF" != refs/heads/main ]; then git fetch --quiet --depth=1 origin main; avant=FETCH_HEAD
-          elif [ -n "$AVANT" ]; then git fetch --quiet --depth=1 origin "$AVANT"; avant=FETCH_HEAD
-          else avant=HEAD^1; fi
-          if [ -z "$(git ls-tree --name-only "$avant" api.contrat.json)" ]; then
-            echo "::notice::Pas encore de contrat sur main : rien à comparer"
+          # PR : la version de main de sa fusion d'essai. Sur main : la dernière image publiée, jamais un envoi refusé.
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then reference=HEAD^1
+          else
+            reference=$(node scripts/contrat-reference.mjs)
+            if [ -n "$reference" ]; then git fetch --quiet --depth=1 origin "$reference"
+            else echo "::warning::Aucune image publiée avant ce commit : comparaison avec le commit précédent"; reference=HEAD^1; fi
+          fi
+          echo "Comparaison avec $(git rev-parse "$reference")"
+          if [ -z "$(git ls-tree --name-only "$reference" api.contrat.json)" ]; then
+            echo "::notice::Pas encore de contrat dans cette version : rien à comparer"
             exit 0
           fi
-          git show "$avant:api.contrat.json" > "$RUNNER_TEMP/contrat-avant.json"
-          npx tsx scripts/api-contrat.ts --ruptures "$RUNNER_TEMP/contrat-avant.json"
+          git show "$reference:api.contrat.json" > "$RUNNER_TEMP/contrat-avant.json"
+          git show "$reference:api.ruptures.json" > "$RUNNER_TEMP/ruptures-avant.json" 2>/dev/null || echo '{}' > "$RUNNER_TEMP/ruptures-avant.json"
+          npx tsx scripts/api-contrat.ts --ruptures "$RUNNER_TEMP/contrat-avant.json" "$RUNNER_TEMP/ruptures-avant.json"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: bicher20/wisal-front

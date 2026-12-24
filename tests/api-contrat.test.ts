@@ -61,18 +61,60 @@ describe('job « contrat » de la CI', () => {
   it('image publiée seulement si « qualite » et « contrat » réussissent (V5)', () => {
     expect(ci()).toMatch(/\n {2}image:\n {4}needs: \[qualite, contrat\]\n/);
   });
-  it('sur main, comparaison avec l’état d’avant l’envoi, même de plusieurs commits (V12)', () => {
-    expect(ci()).toContain('AVANT: ${{ github.event.before }}');
+  it('PR : base de sa fusion d’essai ; ailleurs : commit choisi par contrat-reference.mjs (V12, C3, C4)', () => {
+    const job = ci().slice(ci().indexOf('\n  contrat:'), ci().indexOf('\n  parcours:'));
+    expect(job).toMatch(/if \[ "\$GITHUB_EVENT_NAME" = pull_request \]; then reference=HEAD\^1/);
+    expect(job).toContain('node scripts/contrat-reference.mjs');
+    expect(job).toMatch(/permissions:\n {6}contents: read\n {6}actions: read\n/);
+    expect(job).not.toContain('FETCH_HEAD:');
   });
   it('fins de ligne fixes : un poste Windows ne juge pas le contrat périmé (V10)', () => {
     expect(readFileSync('.gitattributes', 'utf8')).toMatch(/^api\.contrat\.json text eol=lf\r?$/m);
   });
 });
 
+describe('version de main à comparer (C3)', () => {
+  type Reference = (o: { depot: string; sha: string; surMain: boolean; lire: (chemin: string) => Promise<unknown> }) => Promise<string | null>;
+  // Historique fictif de main : a (image publiée), b (contrat refusé), c (envoi suivant), d (branche à part)
+  const image: Record<string, string> = { a: 'success', b: 'skipped', c: 'failure', d: 'success' };
+  const ordre = ['a', 'b', 'c'];
+  const lire = async (chemin: string): Promise<unknown> => {
+    if (chemin.includes('/workflows/ci.yml/runs')) return { workflow_runs: ['d', 'c', 'b', 'a'].map((s) => ({ id: s, head_sha: s })) };
+    const jobs = /runs\/(\w)\/jobs/.exec(chemin);
+    if (jobs) return { jobs: [{ name: 'qualite', conclusion: 'success' }, { name: 'image', conclusion: image[jobs[1]!] }] };
+    const [, avant, apres] = /compare\/(\w+)\.\.\.(\w+)/.exec(chemin)!;
+    if (avant === 'main') return { merge_base_commit: { sha: 'b' } };
+    const [i, j] = [ordre.indexOf(avant!), ordre.indexOf(apres!)];
+    return { status: i < 0 ? 'diverged' : i < j ? 'ahead' : i === j ? 'identical' : 'behind' };
+  };
+  let reference: Reference;
+  beforeAll(async () => {
+    const fichier = '../scripts/contrat-reference.mjs';
+    reference = ((await import(fichier)) as { trouverReference: Reference }).trouverReference;
+  });
+
+  it('après un envoi refusé, l’envoi suivant se compare à la dernière image publiée', async () => {
+    expect(await reference({ depot: 'x/y', sha: 'c', surMain: true, lire })).toBe('a');
+  });
+  it('une relance de l’envoi refusé se compare à la même version, jamais à elle-même ni à une autre branche', async () => {
+    expect(await reference({ depot: 'x/y', sha: 'b', surMain: true, lire })).toBe('a');
+    expect(await reference({ depot: 'x/y', sha: 'a', surMain: true, lire })).toBeNull();
+  });
+  it('lancement manuel sur une branche : point de départ de la branche', async () => {
+    expect(await reference({ depot: 'x/y', sha: 'z', surMain: false, lire })).toBe('b');
+  });
+});
+
 describe('dérogations (api.ruptures.json)', () => {
-  it('refuse une rupture non déclarée, et une dérogation qui ne sert plus (V11)', () => {
-    expect(controlerRuptures(['A'], { A: 'raison' })).toEqual({ refusees: [], perimees: [] });
-    expect(controlerRuptures(['A'], { B: 'raison' })).toEqual({ refusees: ['A'], perimees: ['B'] });
+  it('refuse une rupture non déclarée ; une dérogation sans objet est un avis, pas un échec (C2)', () => {
+    expect(controlerRuptures(['A'], { A: 'raison' }, {})).toEqual({ refusees: [], sansObjet: [] });
+    expect(controlerRuptures(['A'], { B: 'raison' }, {})).toEqual({ refusees: ['A'], sansObjet: ['B'] });
+    // Rupture déjà dans la version comparée : une PR sans rapport reste verte
+    expect(controlerRuptures([], { A: 'raison' }, { A: 'raison' })).toEqual({ refusees: [], sansObjet: ['A'] });
+  });
+  it('une dérogation déjà utilisée ne sert plus : la même rupture, plus tard, se redéclare (V11, C2)', () => {
+    expect(controlerRuptures(['A'], { A: '01/01' }, { A: '01/01' }).refusees).toEqual(['A']);
+    expect(controlerRuptures(['A'], { A: '02/02, de nouveau' }, { A: '01/01' }).refusees).toEqual([]);
   });
 });
 
@@ -216,6 +258,51 @@ describe('ruptures entre deux contrats', () => {
     ['en-tête retiré', op({ parameters: [{ name: 'X-A', in: 'header', schema: chaine }] }), op({}), 'en-tête.X-A : champ retiré'],
   ])('%s : signalé (V4)', (_cas, a, b, attendu) => {
     expect(ruptures(a, b)).toEqual([`POST /api/x : ${attendu}`]);
+  });
+
+  const texte = (plus: object) => corps(objet({ x: { type: 'string', ...plus } }));
+  const liste = (...v: unknown[]) => corps(objet({ x: { type: 'string', enum: v } }));
+  const dico = (v: object, plus: object = {}) => corps(objet({ x: { type: 'object', propertyNames: { type: 'string' }, additionalProperties: v, ...plus } }));
+  const requete = (schema: object) => op({ parameters: [{ name: 'f', in: 'query', schema }] });
+  it.each([
+    ['liste remplacée par un texte contraint par un motif', liste('a', 'bb'), texte({ pattern: '^a' }), ['corps.x : valeur "bb" refusée (pattern)']],
+    ['liste remplacée par un identifiant', liste('a'), texte({ format: 'uuid' }), ['corps.x : valeur "a" refusée (format uuid)']],
+    ['liste remplacée par un texte court', liste('a', 'bbb'), texte({ maxLength: 2 }), ['corps.x : valeur "bbb" refusée (maxLength)']],
+    ['valeur fixe au-delà du nouveau maximum', corps(objet({ x: { type: 'number', const: 5 } })), corps(objet({ x: { type: 'number', maximum: 3 } })), ['corps.x : valeur 5 refusée (maximum)']],
+    ['paramètre', requete({ type: 'string', enum: ['a'] }), requete({ type: 'string', minLength: 2 }), ['requête.f : valeur "a" refusée (minLength)']],
+    ['dictionnaire devenu objet simple', dico({ type: 'number' }), corps(objet({ x: objet({ a: { type: 'number' }, b: chaine }) })), ['corps.x : autres clés ignorées', 'corps.x.b : type number refusé']],
+    ['objet libre devenu objet simple', corps(objet({ x: { type: 'object', properties: {}, additionalProperties: {} } })), corps(objet({ x: objet({ a: chaine }) })), ['corps.x : autres clés ignorées', 'corps.x.a : type string imposé']],
+    ['valeur par défaut changée', texte({ default: 'a' }), texte({ default: 'b' }), ['corps.x : valeur par défaut "a" → "b"']],
+    ['valeur par défaut retirée', texte({ default: 'a' }), texte({}), ['corps.x : valeur par défaut "a" → aucune']],
+    ['champ commun durci puis redéclaré', corps({ type: 'object', properties: { x: { type: 'string', maxLength: 9 } }, anyOf: [{ properties: { x: { type: 'string' } } }] }), corps({ type: 'object', properties: { x: { type: 'string', maxLength: 3 } }, anyOf: [{ properties: { x: { type: 'string' } } }] }), ['corps.x : forme non comparée (allOf), à relire']],
+  ])('%s : signalé (C1)', (_cas, a, b, attendus) => {
+    expect(ruptures(a, b)).toEqual(attendus.map((x) => `POST /api/x : ${x}`));
+  });
+
+  it('corps facultatif devenu exigé : signalé (C1)', () => {
+    const avec = (required: boolean) => op({ requestBody: { required, content: { 'application/json': { schema: objet({}) } } } });
+    expect(ruptures(avec(false), avec(true))).toEqual(['POST /api/x : corps devenu obligatoire']);
+  });
+
+  it('dictionnaire d’une réponse : clés élargies ou champs d’un autre type (C1)', () => {
+    const rep = (schema: object) => op({ responses: { 200: { content: { 'application/json': { schema } } } } });
+    const parCle = (cles: object) => rep({ type: 'object', propertyNames: cles, additionalProperties: { type: 'number' } });
+    expect(ruptures(parCle({ type: 'string', enum: ['a'] }), parCle({ type: 'string', enum: ['a', 'b'] }))).toEqual(['POST /api/x : réponse 200{nom} : peut maintenant valoir "b"']);
+    expect(ruptures(parCle({ type: 'string' }), rep(objet({ a: { type: 'number' }, b: chaine })))).toEqual(['POST /api/x : réponse 200.b : peut maintenant valoir string']);
+  });
+
+  it.each([
+    ['méthode ajoutée avec un autre nom de paramètre', { paths: { '/a/{id}': { get: {} } } }, { paths: { '/a/{id}': { get: {} }, '/a/{slug}': { patch: {} } } }],
+    ['positif devenu positif ou nul', corps(objet({ x: { type: 'integer', exclusiveMinimum: 0 } })), corps(objet({ x: { type: 'integer', minimum: 0 } }))],
+    ['minimum 1 écrit « strictement positif »', corps(objet({ x: { type: 'integer', minimum: 1 } })), corps(objet({ x: { type: 'integer', exclusiveMinimum: 0 } }))],
+    ['liste écrite en plusieurs valeurs fixes', liste('a', 'b'), corps(objet({ x: { anyOf: [{ type: 'string', const: 'a' }, { type: 'string', const: 'b' }] } }))],
+    ['valeurs fixes écrites en liste', corps(objet({ x: { anyOf: [{ type: 'string', const: 'a' }, { type: 'string', const: 'b' }] } })), liste('a', 'b')],
+    ['[texte, null] écrit en choix', corps(objet({ x: { type: ['string', 'null'] } })), corps(objet({ x: { anyOf: [chaine, { type: 'null' }] } }))],
+    ['annotation ajoutée', texte({}), texte({ examples: ['a'], deprecated: true })],
+    ['valeur par défaut ajoutée', texte({}), texte({ default: 'a' })],
+    ['liste remplacée par un texte libre assez long', liste('a'), texte({ maxLength: 10, pattern: '^[a-z]+$' })],
+  ])('%s : pas une rupture (C4)', (_cas, a, b) => {
+    expect(ruptures(a, b)).toEqual([]);
   });
 
   it('assouplir reste compatible', () => {

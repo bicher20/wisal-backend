@@ -1281,6 +1281,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Contrat d'API** (A06, point F). `api.contrat.json` (OpenAPI 3.1) est généré depuis les routes et les schémas Zod, sans dépendance ajoutée et sans
   réécrire de route. La CI refuse un contrat périmé, une rupture non déclarée (`api.ruptures.json`) et un appel du site ou de l'admin sans
   route. Réponses : schémas pour les parcours essentiels seulement, vérifiés sur les vraies réponses. → `contrat-api.md`
+- **Version comparée au contrat** (A20, C2 et C3). Sur `main`, la dernière image publiée, jamais un envoi refusé. Une dérogation ne sert qu'une fois et,
+  une fois fusionnée, ne bloque plus les autres PR.
 - **Image de l'API** (A12-10). `/app/VERSION` contient le commit construit ; la CI construit, contrôle, puis seulement publie, comme pour le site et l'admin.
 - **Parcours dans un navigateur** (A14-4, A14-5). Le job « parcours » lance l'API et le worker du commit avec le site et l'admin de `main`, sur une base vide
   remplie par l'API. Obligatoire seulement après trois passages verts de suite. → `e2e/README.md`

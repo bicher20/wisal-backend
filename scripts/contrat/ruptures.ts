@@ -3,7 +3,7 @@
  * devenu obligatoire, type changé, limite durcie, accès restreint ; pour une réponse vérifiée, champ retiré ou devenu facultatif.
  * Une garde affaiblie est signalée aussi : elle ne casse personne, mais ne doit jamais passer inaperçue.
  * Les choix imbriqués (`anyOf`, `oneOf`) sont comparés à toute profondeur. Une forme que ce fichier ne sait pas lire est signalée
- * dès qu'elle change, jamais jugée compatible.
+ * dès qu'elle change, jamais jugée compatible. Un même choix écrit autrement, ou une limite assouplie, n'est pas une rupture.
  */
 type S = {
   type?: string | string[];
@@ -27,16 +27,16 @@ type Operation = {
   'x-wisal-droits'?: string[];
   'x-wisal-csrf'?: boolean;
   parameters?: { name: string; in: string; required?: boolean; schema?: S }[];
-  requestBody?: { content: Contenu };
+  requestBody?: { required?: boolean; content: Contenu };
   responses?: Record<string, { content?: Contenu }>;
 };
 type Contrat = { paths?: Record<string, Record<string, Operation>> };
 
 const RANG: Record<string, number> = { public: 0, 'public, compte reconnu': 0, compte: 1, equipe: 2 };
-const LIMITES_HAUTES = ['maximum', 'exclusiveMaximum', 'maxLength', 'maxItems', 'maxProperties'];
-const LIMITES_BASSES = ['minimum', 'exclusiveMinimum', 'minLength', 'minItems', 'minProperties'];
+const TAILLES_MAX = ['maxLength', 'maxItems', 'maxProperties'];
+const TAILLES_MIN = ['minLength', 'minItems', 'minProperties'];
 /** Mots comparés plus bas, ou sans effet sur ce qui est accepté. Tout autre mot rend la forme illisible. */
-const LUS = new Set(['type', 'enum', 'const', 'properties', 'required', 'additionalProperties', 'propertyNames', 'items', 'prefixItems', 'anyOf', 'oneOf', 'title', 'format', 'pattern', 'default', 'description', ...LIMITES_HAUTES, ...LIMITES_BASSES]);
+const LUS = new Set(['type', 'enum', 'const', 'properties', 'required', 'additionalProperties', 'propertyNames', 'items', 'prefixItems', 'anyOf', 'oneOf', 'title', 'format', 'pattern', 'default', 'description', 'examples', 'deprecated', '$comment', 'minimum', 'exclusiveMinimum', 'maximum', 'exclusiveMaximum', ...TAILLES_MAX, ...TAILLES_MIN]);
 
 const egal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const valeurs = (s: S): unknown[] | undefined => s.enum ?? ('const' in s ? [s.const] : undefined);
@@ -47,16 +47,20 @@ const illisibles = (...schemas: S[]) => [...new Set(schemas.flatMap((s) => Objec
 /** Tous les choix possibles, mis à plat ; ce qui entoure un choix (titre, champs communs) vaut pour chacune de ses variantes. */
 function variantes(s: S): S[] {
   const { anyOf, oneOf, ...autour } = s;
-  if (!anyOf && !oneOf) return [s];
+  if (!anyOf && !oneOf) return Array.isArray(s.type) && s.type.length > 1 ? s.type.map((type) => ({ ...s, type })) : [s];
+  // Champ commun redéclaré dans une variante : les deux règles valent, ce que le comparateur ne sait pas calculer (« allOf »)
+  const communs = (v: S) => Object.fromEntries(Object.entries(v.properties ?? {}).map(([nom, p]) => [nom, autour.properties?.[nom] && !egal(autour.properties[nom], p) ? ({ allOf: [autour.properties[nom], p] } as S) : p]));
   // Les deux à la fois : la forme n'est pas mise à plat, `anyOf` ou `oneOf` restant dans une variante est traité comme illisible
-  return (anyOf ?? oneOf)!.flatMap((v) => variantes({ ...autour, ...v, ...(anyOf && oneOf ? { 'anyOf + oneOf': oneOf } : {}), ...(autour.properties || v.properties ? { properties: { ...autour.properties, ...v.properties } } : {}), ...(autour.required || v.required ? { required: [...new Set([...(autour.required ?? []), ...(v.required ?? [])])] } : {}) }));
+  return (anyOf ?? oneOf)!.flatMap((v) => variantes({ ...autour, ...v, ...(anyOf && oneOf ? { 'anyOf + oneOf': oneOf } : {}), ...(autour.properties || v.properties ? { properties: { ...autour.properties, ...communs(v) } } : {}), ...(autour.required || v.required ? { required: [...new Set([...(autour.required ?? []), ...(v.required ?? [])])] } : {}) }));
 }
 
 /** Chaque variante de `a` doit trouver sa place dans `b` ; sinon, les écarts avec la variante la plus proche. */
 function parVariante(a: S, b: S, ou: string, comparer: (x: S, y: S) => string[]): string[] {
   if (egal(a, b)) return [];
   const cibles = variantes(b);
-  return variantes(a).flatMap((va) => {
+  // Plusieurs cibles : chaque valeur d'une liste peut trouver la sienne
+  const eclater = (v: S) => (cibles.length > 1 && v.enum && v.enum.length > 1 ? v.enum.map((x) => ({ ...v, enum: [x] })) : [v]);
+  return variantes(a).flatMap(eclater).flatMap((va) => {
     const memeTitre = cibles.filter((vb) => va.title && vb.title === va.title);
     const essais = (memeTitre.length ? memeTitre : cibles).map((vb) => {
       if (egal(va, vb)) return [];
@@ -70,6 +74,44 @@ function parVariante(a: S, b: S, ou: string, comparer: (x: S, y: S) => string[])
 /** Ce que `s` dit du champ `nom` : son schéma, celui des champs en plus, ou rien. */
 const champ = (s: S, nom: string): S | undefined => s.properties?.[nom] ?? (typeof s.additionalProperties === 'object' ? s.additionalProperties : !s.properties && s.additionalProperties !== false ? {} : undefined);
 
+type Borne = { v: number; stricte: boolean } | undefined;
+/** Borne réelle d'un nombre ; pour un entier, « > 0 » et « ≥ 1 » sont la même. */
+function borne(s: S, sens: 'min' | 'max'): Borne {
+  const [large, stricte] = (sens === 'min' ? [s.minimum, s.exclusiveMinimum] : [s.maximum, s.exclusiveMaximum]) as (number | undefined)[];
+  const pas = sens === 'min' ? 1 : -1;
+  const plusDure = stricte !== undefined && (large === undefined || (stricte - large) * pas >= 0);
+  if (!plusDure) return large === undefined ? undefined : { v: large, stricte: false };
+  return s.type === 'integer' ? { v: (pas > 0 ? Math.floor(stricte) : Math.ceil(stricte)) + pas, stricte: false } : { v: stricte, stricte: true };
+}
+const ecrire = (b: Borne) => (b ? `${b.v}${b.stricte ? ' exclu' : ''}` : 'aucun');
+function bornesDurcies(x: S, y: S, ou: string): string[] {
+  return (['min', 'max'] as const).flatMap((sens) => {
+    const [p, q] = [borne(x, sens), borne(y, sens)];
+    if (!q) return [];
+    const nom = sens === 'min' ? 'minimum' : 'maximum';
+    if (!p) return [`${ou} : ${nom} ${ecrire(q)} imposé`];
+    const ecart = sens === 'min' ? q.v - p.v : p.v - q.v;
+    return ecart > 0 || (ecart === 0 && q.stricte && !p.stricte) ? [`${ou} : ${nom} ${ecrire(p)} → ${ecrire(q)}`] : [];
+  });
+}
+
+/** Pourquoi une valeur de l'ancienne liste n'est plus acceptée par la nouvelle forme, ou rien. */
+function refus(v: unknown, y: S): string | undefined {
+  if (typeof v === 'string') {
+    if (v.length > ((y.maxLength as number | undefined) ?? Infinity)) return 'maxLength';
+    if (v.length < ((y.minLength as number | undefined) ?? 0)) return 'minLength';
+    if (y.pattern && !new RegExp(y.pattern, 'u').test(v)) return 'pattern';
+    // Un format ne se vérifie pas ici : une valeur choisie dans une liste n'en a pas, sauf si elle le déclarait déjà
+    if (y.format) return `format ${y.format}`;
+  }
+  if (typeof v === 'number') {
+    const [min, max] = [borne(y, 'min'), borne(y, 'max')];
+    if (min && (v < min.v || (min.stricte && v === min.v))) return 'minimum';
+    if (max && (v > max.v || (max.stricte && v === max.v))) return 'maximum';
+  }
+  return undefined;
+}
+
 /** Tout ce que l'ancien contrat permettait d'envoyer doit encore être accepté. */
 function entree(a: S, b: S, ou: string): string[] {
   return parVariante(a, b, ou, (x, y) => {
@@ -81,22 +123,32 @@ function entree(a: S, b: S, ou: string): string[] {
     const [vx, vy] = [valeurs(x), valeurs(y)];
     if (vy && !vx) out.push(`${ou} : limité à une liste de valeurs`);
     if (vx && vy) for (const v of vx) if (!vy.includes(v)) out.push(`${ou} : valeur ${JSON.stringify(v)} retirée`);
-    // Une valeur prise dans une liste n'a pas d'autre limite utile
+    if (vx && !vy) for (const v of vx) {
+      const pourquoi = refus(v, y.format === x.format ? { ...y, format: undefined } : y);
+      if (pourquoi) out.push(`${ou} : valeur ${JSON.stringify(v)} refusée (${pourquoi})`);
+    }
     if (!vx) {
-      for (const [mots, durcie] of [[LIMITES_HAUTES, (p: number, q: number) => q < p], [LIMITES_BASSES, (p: number, q: number) => q > p]] as const)
+      out.push(...bornesDurcies(x, y, ou));
+      for (const [mots, durcie] of [[TAILLES_MAX, (p: number, q: number) => q < p], [TAILLES_MIN, (p: number, q: number) => q > p]] as const)
         for (const mot of mots) {
           const [p, q] = [x[mot], y[mot]] as (number | undefined)[];
-          if (q === undefined || (p === undefined && mot.startsWith('min') && q === 0 && mot !== 'minimum')) continue;
+          if (q === undefined || (p === undefined && mot.startsWith('min') && q === 0)) continue;
           if (p === undefined) out.push(`${ou} : ${mot} ${q} imposé`);
           else if (durcie(p, q)) out.push(`${ou} : ${mot} ${p} → ${q}`);
         }
       for (const mot of ['format', 'pattern'] as const) if (y[mot] && y[mot] !== x[mot]) out.push(`${ou} : ${mot} ${y[mot]} imposé`);
     }
+    // Champ omis : l'API prend sa valeur par défaut, elle fait partie de ce que l'appelant obtient
+    if ('default' in x && !egal(x.default, y.default)) out.push(`${ou} : valeur par défaut ${JSON.stringify(x.default)} → ${'default' in y ? JSON.stringify(y.default) : 'aucune'}`);
     const [plusX, plusY] = [x.additionalProperties, y.additionalProperties];
     if (types(x).includes('object') && plusX !== false && plusY === false && (x.properties || plusX)) out.push(`${ou} : champs en plus refusés`);
     else if (typeof plusY === 'object') {
       if (typeof plusX === 'object') out.push(...entree(plusX, plusY, `${ou}{}`));
       else if (plusX !== false && !x.properties) out.push(`${ou} : champs en plus limités`);
+    } else if (typeof plusX === 'object' && plusY === undefined && y.properties) {
+      // Dictionnaire ou objet libre remplacé par un objet simple : Zod jette les clés qu'il ne connaît pas
+      out.push(`${ou} : autres clés ignorées`);
+      for (const [nom, s] of Object.entries(y.properties)) if (!x.properties?.[nom]) out.push(...entree(plusX, s, `${ou}.${nom}`));
     }
     if (y.propertyNames && !egal(x.propertyNames, y.propertyNames)) out.push(...entree(x.propertyNames ?? { type: 'string' }, y.propertyNames, `${ou}{nom}`));
     for (const [nom, s] of Object.entries(x.properties ?? {})) {
@@ -133,6 +185,8 @@ function sortie(a: S, b: S, ou: string): string[] {
     if (typeof x.additionalProperties === 'object') {
       if (typeof y.additionalProperties === 'object') out.push(...sortie(x.additionalProperties, y.additionalProperties, `${ou}{}`));
       else if (!y.properties) out.push(`${ou}{} : forme plus garantie`);
+      for (const [nom, s] of Object.entries(y.properties ?? {})) if (!x.properties?.[nom]) out.push(...sortie(x.additionalProperties, s, `${ou}.${nom}`));
+      if (x.propertyNames && y.propertyNames) out.push(...sortie(x.propertyNames, y.propertyNames, `${ou}{nom}`));
     }
     for (const [nom, s] of Object.entries(x.properties ?? {})) {
       const suite = y.properties?.[nom];
@@ -172,7 +226,8 @@ export function ruptures(ancien: object, nouveau: object): string[] {
   const out: string[] = [];
   // Le nom d'un paramètre de chemin ne change rien pour l'appelant
   const forme = (chemin: string) => chemin.replace(/\{\w+\}/g, '{}');
-  const nouveaux = new Map(Object.entries(apres.paths ?? {}).map(([c, ops]) => [forme(c), ops]));
+  const nouveaux = new Map<string, Record<string, Operation>>();
+  for (const [c, ops] of Object.entries(apres.paths ?? {})) nouveaux.set(forme(c), { ...nouveaux.get(forme(c)), ...ops });
   for (const [chemin, ops] of Object.entries(avant.paths ?? {})) {
     for (const [methode, a] of Object.entries(ops)) {
       const cle = `${methode.toUpperCase()} ${chemin}`;
@@ -190,11 +245,13 @@ export function ruptures(ancien: object, nouveau: object): string[] {
       const [ca, cb] = [a.requestBody?.content ?? {}, b.requestBody?.content ?? {}];
       if (!Object.keys(ca).length) for (const { schema } of Object.values(cb).slice(0, 1)) out.push(...corpsNouveau(schema ?? {}, `${cle} : corps`));
       else if (!Object.keys(cb).length) out.push(`${cle} : corps retiré`);
-      else
+      else {
+        if (!a.requestBody?.required && b.requestBody?.required) out.push(`${cle} : corps devenu obligatoire`);
         for (const [format, { schema }] of Object.entries(ca)) {
           if (!cb[format]) out.push(`${cle} : corps ${format} refusé`);
           else out.push(...entree(schema ?? {}, cb[format].schema ?? {}, `${cle} : corps`));
         }
+      }
       for (const [statut, r] of Object.entries(a.responses ?? {})) {
         const garantie = r.content?.['application/json']?.schema;
         if (!garantie) continue;
