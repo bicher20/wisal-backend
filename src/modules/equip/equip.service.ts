@@ -221,7 +221,7 @@ export async function compare(db: Db, ids: string[]) {
 export async function requestQuote(
   db: Db,
   who: string | GuestContact,
-  input: { productIds: string[]; action: 'quote' | 'demo' | 'callback'; message?: string | undefined; city?: string | undefined; preferredSlots: string[]; wantsFinancing: boolean; partnerConsent: boolean; partnerIds?: string[] | undefined; consentVersion?: string | undefined; source: Record<string, string> },
+  input: { productIds: string[]; action: 'quote' | 'demo' | 'callback'; message?: string | undefined; city?: string | undefined; preferredSlots: string[]; wantsFinancing: boolean; partnerConsent: boolean; partnerConsents?: { partnerId: string; consentVersion: string }[] | undefined; source: Record<string, string> },
 ) {
   const rows = await db.select().from(products).where(and(inArray(products.id, input.productIds), await publicProducts(db)));
   if (rows.length !== new Set(input.productIds).size) throw AppError.badRequest('UNKNOWN_PRODUCT', 'Produit introuvable dans la sélection.');
@@ -240,8 +240,7 @@ export async function requestQuote(
     },
     source: input.source,
     partnerConsent: input.partnerConsent,
-    partnerIds: input.partnerIds,
-    consentVersion: input.consentVersion,
+    partnerConsents: input.partnerConsents,
   });
 }
 

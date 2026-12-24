@@ -6,7 +6,7 @@ import { consentLinkLimiter } from '../../shared/middlewares/rateLimit.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { LEAD_RUBRICS, type LeadRubric } from '../leads/leads.schema.js';
-import { linkGrantSchema, linkSchema, linkWithdrawSchema } from './consents.schema.js';
+import { linkGrantSchema, linkSchema, linkWithdrawSchema, professionalsQuery } from './consents.schema.js';
 import * as svc from './consents.service.js';
 import * as partners from './partners.service.js';
 
@@ -19,7 +19,11 @@ consentsRouter.use((_req, res, next) => {
 
 consentsRouter.get('/partners', validate({ query: z.object({ rubric: z.enum(LEAD_RUBRICS) }) }), async (req, res) => {
   const { rubric } = req.validatedQuery as { rubric: LeadRubric };
-  res.json({ ...(await svc.consentText(db, 'partner_share')), partners: await svc.offeredPartners(db, rubric) });
+  res.json({ partners: await svc.offeredPartners(db, rubric) });
+});
+/** Professionnels souhaités dans un projet : texte et empreinte pour chacun. */
+consentsRouter.get('/professionals', validate({ query: professionalsQuery }), async (req, res) => {
+  res.json({ items: await svc.offeredProfessionals(db, (req.validatedQuery as z.infer<typeof professionalsQuery>).profileId) });
 });
 
 consentsRouter.post('/link/view', consentLinkLimiter, validate({ body: linkSchema }), async (req, res) => {

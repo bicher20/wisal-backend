@@ -32775,6 +32775,37 @@
     }
    }
   },
+  "/api/consents/professionals": {
+   "get": {
+    "operationId": "get_api_consents_professionals",
+    "tags": [
+     "consents"
+    ],
+    "security": [],
+    "x-wisal-acces": "public",
+    "parameters": [
+     {
+      "name": "profileId",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "minItems": 1,
+       "maxItems": 3,
+       "type": "array",
+       "items": {
+        "type": "string",
+        "format": "uuid"
+       }
+      }
+     }
+    ],
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
   "/api/content/dictionary": {
    "get": {
     "operationId": "get_api_content_dictionary",
@@ -33704,17 +33735,27 @@
             "default": false,
             "type": "boolean"
            },
-           "partnerIds": {
+           "partnerConsents": {
             "maxItems": 20,
             "type": "array",
             "items": {
-             "type": "string",
-             "format": "uuid"
+             "type": "object",
+             "properties": {
+              "partnerId": {
+               "type": "string",
+               "format": "uuid"
+              },
+              "consentVersion": {
+               "type": "string",
+               "pattern": "^[a-f0-9]{64}$"
+              }
+             },
+             "required": [
+              "partnerId",
+              "consentVersion"
+             ],
+             "additionalProperties": false
             }
-           },
-           "consentVersion": {
-            "type": "string",
-            "pattern": "^[a-f0-9]{64}$"
            },
            "source": {
             "default": {},
@@ -33781,17 +33822,27 @@
             "default": false,
             "type": "boolean"
            },
-           "partnerIds": {
+           "partnerConsents": {
             "maxItems": 20,
             "type": "array",
             "items": {
-             "type": "string",
-             "format": "uuid"
+             "type": "object",
+             "properties": {
+              "partnerId": {
+               "type": "string",
+               "format": "uuid"
+              },
+              "consentVersion": {
+               "type": "string",
+               "pattern": "^[a-f0-9]{64}$"
+              }
+             },
+             "required": [
+              "partnerId",
+              "consentVersion"
+             ],
+             "additionalProperties": false
             }
-           },
-           "consentVersion": {
-            "type": "string",
-            "pattern": "^[a-f0-9]{64}$"
            },
            "source": {
             "default": {},
@@ -34088,17 +34139,27 @@
           "default": false,
           "type": "boolean"
          },
-         "partnerIds": {
+         "partnerConsents": {
           "maxItems": 20,
           "type": "array",
           "items": {
-           "type": "string",
-           "format": "uuid"
+           "type": "object",
+           "properties": {
+            "partnerId": {
+             "type": "string",
+             "format": "uuid"
+            },
+            "consentVersion": {
+             "type": "string",
+             "pattern": "^[a-f0-9]{64}$"
+            }
+           },
+           "required": [
+            "partnerId",
+            "consentVersion"
+           ],
+           "additionalProperties": false
           }
-         },
-         "consentVersion": {
-          "type": "string",
-          "pattern": "^[a-f0-9]{64}$"
          },
          "source": {
           "default": {},
@@ -35323,17 +35384,27 @@
             "default": false,
             "type": "boolean"
            },
-           "partnerIds": {
+           "partnerConsents": {
             "maxItems": 20,
             "type": "array",
             "items": {
-             "type": "string",
-             "format": "uuid"
+             "type": "object",
+             "properties": {
+              "partnerId": {
+               "type": "string",
+               "format": "uuid"
+              },
+              "consentVersion": {
+               "type": "string",
+               "pattern": "^[a-f0-9]{64}$"
+              }
+             },
+             "required": [
+              "partnerId",
+              "consentVersion"
+             ],
+             "additionalProperties": false
             }
-           },
-           "consentVersion": {
-            "type": "string",
-            "pattern": "^[a-f0-9]{64}$"
            },
            "source": {
             "default": {},
@@ -35381,17 +35452,27 @@
             "default": false,
             "type": "boolean"
            },
-           "partnerIds": {
+           "partnerConsents": {
             "maxItems": 20,
             "type": "array",
             "items": {
-             "type": "string",
-             "format": "uuid"
+             "type": "object",
+             "properties": {
+              "partnerId": {
+               "type": "string",
+               "format": "uuid"
+              },
+              "consentVersion": {
+               "type": "string",
+               "pattern": "^[a-f0-9]{64}$"
+              }
+             },
+             "required": [
+              "partnerId",
+              "consentVersion"
+             ],
+             "additionalProperties": false
             }
-           },
-           "consentVersion": {
-            "type": "string",
-            "pattern": "^[a-f0-9]{64}$"
            },
            "source": {
             "default": {},
@@ -38777,17 +38858,27 @@
             "default": false,
             "type": "boolean"
            },
-           "partnerIds": {
+           "partnerConsents": {
             "maxItems": 20,
             "type": "array",
             "items": {
-             "type": "string",
-             "format": "uuid"
+             "type": "object",
+             "properties": {
+              "partnerId": {
+               "type": "string",
+               "format": "uuid"
+              },
+              "consentVersion": {
+               "type": "string",
+               "pattern": "^[a-f0-9]{64}$"
+              }
+             },
+             "required": [
+              "partnerId",
+              "consentVersion"
+             ],
+             "additionalProperties": false
             }
-           },
-           "consentVersion": {
-            "type": "string",
-            "pattern": "^[a-f0-9]{64}$"
            }
           },
           "required": [
@@ -38885,17 +38976,27 @@
             "default": false,
             "type": "boolean"
            },
-           "partnerIds": {
+           "partnerConsents": {
             "maxItems": 20,
             "type": "array",
             "items": {
-             "type": "string",
-             "format": "uuid"
+             "type": "object",
+             "properties": {
+              "partnerId": {
+               "type": "string",
+               "format": "uuid"
+              },
+              "consentVersion": {
+               "type": "string",
+               "pattern": "^[a-f0-9]{64}$"
+              }
+             },
+             "required": [
+              "partnerId",
+              "consentVersion"
+             ],
+             "additionalProperties": false
             }
-           },
-           "consentVersion": {
-            "type": "string",
-            "pattern": "^[a-f0-9]{64}$"
            },
            "name": {
             "type": "string",
@@ -39968,29 +40069,53 @@
                "format": "uuid"
               }
              },
-             "consentProfileIds": {
+             "professionalConsents": {
               "maxItems": 3,
               "type": "array",
               "items": {
-               "type": "string",
-               "format": "uuid"
+               "type": "object",
+               "properties": {
+                "profileId": {
+                 "type": "string",
+                 "format": "uuid"
+                },
+                "consentVersion": {
+                 "type": "string",
+                 "pattern": "^[a-f0-9]{64}$"
+                }
+               },
+               "required": [
+                "profileId",
+                "consentVersion"
+               ],
+               "additionalProperties": false
               }
              },
              "partnerConsent": {
               "default": false,
               "type": "boolean"
              },
-             "partnerIds": {
+             "partnerConsents": {
               "maxItems": 20,
               "type": "array",
               "items": {
-               "type": "string",
-               "format": "uuid"
+               "type": "object",
+               "properties": {
+                "partnerId": {
+                 "type": "string",
+                 "format": "uuid"
+                },
+                "consentVersion": {
+                 "type": "string",
+                 "pattern": "^[a-f0-9]{64}$"
+                }
+               },
+               "required": [
+                "partnerId",
+                "consentVersion"
+               ],
+               "additionalProperties": false
               }
-             },
-             "consentVersion": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
              },
              "source": {
               "default": {},
@@ -40114,29 +40239,53 @@
                "format": "uuid"
               }
              },
-             "consentProfileIds": {
+             "professionalConsents": {
               "maxItems": 3,
               "type": "array",
               "items": {
-               "type": "string",
-               "format": "uuid"
+               "type": "object",
+               "properties": {
+                "profileId": {
+                 "type": "string",
+                 "format": "uuid"
+                },
+                "consentVersion": {
+                 "type": "string",
+                 "pattern": "^[a-f0-9]{64}$"
+                }
+               },
+               "required": [
+                "profileId",
+                "consentVersion"
+               ],
+               "additionalProperties": false
               }
              },
              "partnerConsent": {
               "default": false,
               "type": "boolean"
              },
-             "partnerIds": {
+             "partnerConsents": {
               "maxItems": 20,
               "type": "array",
               "items": {
-               "type": "string",
-               "format": "uuid"
+               "type": "object",
+               "properties": {
+                "partnerId": {
+                 "type": "string",
+                 "format": "uuid"
+                },
+                "consentVersion": {
+                 "type": "string",
+                 "pattern": "^[a-f0-9]{64}$"
+                }
+               },
+               "required": [
+                "partnerId",
+                "consentVersion"
+               ],
+               "additionalProperties": false
               }
-             },
-             "consentVersion": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
              },
              "source": {
               "default": {},
@@ -40265,29 +40414,53 @@
                "format": "uuid"
               }
              },
-             "consentProfileIds": {
+             "professionalConsents": {
               "maxItems": 3,
               "type": "array",
               "items": {
-               "type": "string",
-               "format": "uuid"
+               "type": "object",
+               "properties": {
+                "profileId": {
+                 "type": "string",
+                 "format": "uuid"
+                },
+                "consentVersion": {
+                 "type": "string",
+                 "pattern": "^[a-f0-9]{64}$"
+                }
+               },
+               "required": [
+                "profileId",
+                "consentVersion"
+               ],
+               "additionalProperties": false
               }
              },
              "partnerConsent": {
               "default": false,
               "type": "boolean"
              },
-             "partnerIds": {
+             "partnerConsents": {
               "maxItems": 20,
               "type": "array",
               "items": {
-               "type": "string",
-               "format": "uuid"
+               "type": "object",
+               "properties": {
+                "partnerId": {
+                 "type": "string",
+                 "format": "uuid"
+                },
+                "consentVersion": {
+                 "type": "string",
+                 "pattern": "^[a-f0-9]{64}$"
+                }
+               },
+               "required": [
+                "partnerId",
+                "consentVersion"
+               ],
+               "additionalProperties": false
               }
-             },
-             "consentVersion": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
              },
              "source": {
               "default": {},
@@ -40430,29 +40603,53 @@
                "format": "uuid"
               }
              },
-             "consentProfileIds": {
+             "professionalConsents": {
               "maxItems": 3,
               "type": "array",
               "items": {
-               "type": "string",
-               "format": "uuid"
+               "type": "object",
+               "properties": {
+                "profileId": {
+                 "type": "string",
+                 "format": "uuid"
+                },
+                "consentVersion": {
+                 "type": "string",
+                 "pattern": "^[a-f0-9]{64}$"
+                }
+               },
+               "required": [
+                "profileId",
+                "consentVersion"
+               ],
+               "additionalProperties": false
               }
              },
              "partnerConsent": {
               "default": false,
               "type": "boolean"
              },
-             "partnerIds": {
+             "partnerConsents": {
               "maxItems": 20,
               "type": "array",
               "items": {
-               "type": "string",
-               "format": "uuid"
+               "type": "object",
+               "properties": {
+                "partnerId": {
+                 "type": "string",
+                 "format": "uuid"
+                },
+                "consentVersion": {
+                 "type": "string",
+                 "pattern": "^[a-f0-9]{64}$"
+                }
+               },
+               "required": [
+                "partnerId",
+                "consentVersion"
+               ],
+               "additionalProperties": false
               }
-             },
-             "consentVersion": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
              },
              "source": {
               "default": {},
@@ -45167,17 +45364,27 @@
           "default": false,
           "type": "boolean"
          },
-         "partnerIds": {
+         "partnerConsents": {
           "maxItems": 20,
           "type": "array",
           "items": {
-           "type": "string",
-           "format": "uuid"
+           "type": "object",
+           "properties": {
+            "partnerId": {
+             "type": "string",
+             "format": "uuid"
+            },
+            "consentVersion": {
+             "type": "string",
+             "pattern": "^[a-f0-9]{64}$"
+            }
+           },
+           "required": [
+            "partnerId",
+            "consentVersion"
+           ],
+           "additionalProperties": false
           }
-         },
-         "consentVersion": {
-          "type": "string",
-          "pattern": "^[a-f0-9]{64}$"
          }
         },
         "additionalProperties": false

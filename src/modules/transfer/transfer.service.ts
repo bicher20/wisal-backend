@@ -297,7 +297,7 @@ export async function estimateValue(
 }
 
 /** « Financer cette reprise » : lead Finance prérempli, traité par l'équipe Wisal. */
-export async function financeDeal(db: Db, listingId: string, userId: string, input: { personalContribution?: number | undefined; message?: string | undefined; partnerConsent: boolean; partnerIds?: string[] | undefined; consentVersion?: string | undefined }) {
+export async function financeDeal(db: Db, listingId: string, userId: string, input: { personalContribution?: number | undefined; message?: string | undefined; partnerConsent: boolean; partnerConsents?: { partnerId: string; consentVersion: string }[] | undefined }) {
   const l = await liveTransfer(db, listingId);
   // Le prix va au CRM dans tous les cas ; le demandeur ne le relit que si le cédant l'affichait à ce moment-là (publicLeadData)
   const askingPriceVisible = (l.details as { priceVisible?: boolean }).priceVisible === true;
@@ -311,7 +311,6 @@ export async function financeDeal(db: Db, listingId: string, userId: string, inp
     data: { purpose: 'reprise', listingTitle: l.title, askingPrice: l.price, askingPriceVisible, personalContribution: input.personalContribution ?? null },
     source: {},
     partnerConsent: input.partnerConsent,
-    partnerIds: input.partnerIds,
-    consentVersion: input.consentVersion,
+    partnerConsents: input.partnerConsents,
   });
 }

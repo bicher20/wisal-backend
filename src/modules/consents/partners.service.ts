@@ -1,10 +1,11 @@
-import { asc, count, eq, isNull } from 'drizzle-orm';
+import { asc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '../../db/client.js';
 import { leadConsents, organizations, partners } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
 import { LEAD_RUBRICS } from '../leads/leads.schema.js';
+import { everAccepted } from './consents.service.js';
 
 /** Partenaires proposés dans les formulaires (A06-1). Jamais supprimés : les accords les citent ; `active: false` les retire. */
 const fields = {
@@ -18,11 +19,19 @@ export const updatePartnerSchema = z.strictObject(fields).partial().refine((v) =
 
 export async function listPartners(db: Db) {
   const rows = await db.select({ p: partners, organizationName: organizations.name }).from(partners).leftJoin(organizations, eq(organizations.id, partners.organizationId)).orderBy(asc(partners.name));
-  const n = await db.select({ id: leadConsents.partnerId, n: count() }).from(leadConsents).where(isNull(leadConsents.withdrawnAt)).groupBy(leadConsents.partnerId);
-  return rows.map(({ p, organizationName }) => ({ ...p, organizationName, activeConsents: n.find((x) => x.id === p.id)?.n ?? 0 }));
+  const n = await db.select({ id: leadConsents.partnerId, active: sql<number>`count(*) filter (where ${leadConsents.withdrawnAt} is null)::int` }).from(leadConsents).groupBy(leadConsents.partnerId);
+  // `accepted` : au moins un accord, même retiré ; nom et structure ne se modifient plus
+  return rows.map(({ p, organizationName }) => {
+    const c = n.find((x) => x.id === p.id);
+    return { ...p, organizationName, activeConsents: c?.active ?? 0, accepted: Boolean(c) };
+  });
 }
 
-/** Création (`id` nul) ou modification. Renommer corrige une faute : les accords gardent le nom montré. Une autre entité est un autre partenaire. */
+/**
+ * Création (`id` nul) ou modification. Dès qu'un client a accepté ce partenaire, son nom et sa structure ne changent plus : l'accord vaut pour
+ * l'entité montrée (U1). Autre nom, autre structure : un nouveau partenaire. Verrou exclusif : un accord donné au même instant est vu ici, ou
+ * voit le changement et fait relire le client.
+ */
 export async function savePartner(db: Db, id: string | null, input: z.infer<typeof updatePartnerSchema>, actorId: string) {
   if (input.organizationId) {
     const [org] = await db.select({ id: organizations.id }).from(organizations).where(eq(organizations.id, input.organizationId));
@@ -31,6 +40,8 @@ export async function savePartner(db: Db, id: string | null, input: z.infer<type
   return db.transaction(async (tx) => {
     const [before] = id ? await tx.select().from(partners).where(eq(partners.id, id)).for('update') : [];
     if (id && !before) throw AppError.notFound('Partenaire introuvable.');
+    const moved = before && ((input.name !== undefined && input.name !== before.name) || (input.organizationId !== undefined && input.organizationId !== before.organizationId));
+    if (moved && (await everAccepted(tx, before.id))) throw AppError.conflict('PARTNER_ACCEPTED', 'Un client a déjà accepté ce partenaire : son nom et sa structure ne changent plus. Créez un autre partenaire et désactivez celui-ci.');
     const values = Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)) as Partial<typeof partners.$inferInsert>;
     const saved = await tx.transaction(async (sp) => (id ? sp.update(partners).set(values).where(eq(partners.id, id)).returning() : sp.insert(partners).values(values as typeof partners.$inferInsert).returning())).catch((e: unknown) => {
       if (((e as { cause?: { code?: string } }).cause?.code ?? (e as { code?: string }).code) === '23505') throw AppError.conflict('PARTNER_EXISTS', 'Ce partenaire existe déjà.');

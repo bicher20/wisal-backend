@@ -7,7 +7,7 @@ import { devOutbox } from '../src/shared/email/mailer.js';
 import { processOutboxBatch } from '../src/modules/outbox/outbox.processor.js';
 import { eq } from 'drizzle-orm';
 import { leads, memberships, partners, proProfiles, projectForwards, projectRequests, rubric, taxonomyTerms, users } from '../src/db/schema.js';
-import { consentText, grantConsents, keepText, partnerOf } from '../src/modules/consents/consents.service.js';
+import { consentText, grantConsents, keepText, ensurePartner } from '../src/modules/consents/consents.service.js';
 import { enqueueTuples, orgRef, PLATFORM, userRef } from '../src/modules/authz/authz.service.js';
 import { hotp, base32Decode, currentCounter } from '../src/shared/utils/totp.js';
 
@@ -150,7 +150,7 @@ export async function verrouTenu<T>(tenir: (c: PoolClient) => Promise<unknown>, 
 export async function partnerShare() {
   await db.insert(partners).values({ name: 'Partenaire Test', rubrics: [...rubric.enumValues] }).onConflictDoNothing();
   const [p] = await db.select({ id: partners.id }).from(partners).where(eq(partners.name, 'Partenaire Test'));
-  return { partnerIds: [p!.id], consentVersion: (await consentText(db, 'partner_share')).version };
+  return { partnerConsents: [{ partnerId: p!.id, consentVersion: (await consentText(db, 'partner_share', 'Partenaire Test')).version }] };
 }
 
 /** Le praticien accepte tous les professionnels déjà sollicités pour ce projet. */
@@ -162,7 +162,11 @@ export async function acceptPros(requestId: string) {
     .innerJoin(leads, eq(leads.id, projectRequests.leadId))
     .innerJoin(proProfiles, eq(proProfiles.id, projectForwards.profileId))
     .where(eq(projectForwards.requestId, requestId));
-  for (const r of rows) await grantConsents(db, r.lead, { partners: [await partnerOf(db, r.organizationId)], version: await keepText(db, 'partner_share', (await consentText(db, 'partner_share')).version) }, { origin: 'form', userId: null });
+  for (const r of rows) {
+    const p = await ensurePartner(db, r.organizationId);
+    const version = await keepText(db, 'partner_share', p.name, (await consentText(db, 'partner_share', p.name)).version);
+    await grantConsents(db, r.lead, { partners: [{ ...p, version }] }, { origin: 'form', userId: null });
+  }
 }
 
 /** Compte existant ajouté à une structure, comme après une invitation acceptée. */
