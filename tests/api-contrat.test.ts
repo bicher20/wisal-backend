@@ -100,6 +100,15 @@ describe('version de main à comparer (C3)', () => {
     expect(await reference({ depot: 'x/y', sha: 'b', surMain: true, lire })).toBe('a');
     expect(await reference({ depot: 'x/y', sha: 'a', surMain: true, lire })).toBeNull();
   });
+  it('plus de 100 exécutions sans image : lit les pages suivantes, puis échoue au lieu de se rabattre sur le commit précédent (N5)', async () => {
+    const pages = (vides: number) => async (chemin: string): Promise<unknown> => {
+      if (!chemin.includes('/workflows/ci.yml/runs')) return lire(chemin);
+      const page = Number(/[?&]page=(\d+)/.exec(chemin)?.[1] ?? 1);
+      return { workflow_runs: page <= vides ? Array.from({ length: 100 }, (_, i) => ({ id: 'b', head_sha: `b${page}-${i}` })) : [{ id: 'a', head_sha: 'a' }] };
+    };
+    expect(await reference({ depot: 'x/y', sha: 'c', surMain: true, lire: pages(2) })).toBe('a');
+    await expect(reference({ depot: 'x/y', sha: 'c', surMain: true, lire: pages(1000) })).rejects.toThrow('Aucune image publiée dans les 500 dernières exécutions');
+  });
   it('lancement manuel sur une branche : point de départ de la branche', async () => {
     expect(await reference({ depot: 'x/y', sha: 'z', surMain: false, lire })).toBe('b');
   });

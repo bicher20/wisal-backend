@@ -27,6 +27,7 @@ personne ; la CI rappelle par un avis de la retirer.
 
 Version comparée : pour une PR, la version de `main` avec laquelle elle est essayée ; sur `main`, la dernière image publiée avant ce
 commit (`scripts/contrat-reference.mjs`). Après un envoi refusé, ni une relance ni l'envoi suivant ne laissent donc passer la rupture.
+Aucune image dans les 500 dernières exécutions : le job échoue, il ne se rabat pas sur le commit précédent.
 
 L'image n'est publiée que si les jobs « qualite » et « contrat » réussissent.
 
