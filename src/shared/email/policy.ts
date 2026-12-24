@@ -25,7 +25,7 @@ export function normalizePriority(p: string | undefined | null): EmailPriority |
 }
 
 /** Codes à usage unique : jamais stockés pour un renvoi, jamais reportés (un code périmé ne sert à rien). */
-const CODE_TAGS = new Set(['verify_email', 'reset_password', 'login_otp', 'login_code', 'staff_invite', 'account_invite']);
+export const CODE_TAGS = new Set(['verify_email', 'reset_password', 'login_otp', 'login_code', 'staff_invite', 'account_invite']);
 const CRITICAL_PREFIXES = ['supply_order_', 'lab_order_', 'payment_', 'receipt_', 'invoice_'];
 const CRITICAL_TAGS = new Set([...CODE_TAGS, 'academy_registration', 'academy_promoted', 'test_envoi']);
 const ENGAGEMENT_TAGS = new Set(['daily_digest', 'search_alert', 'career_application_reminder']);
@@ -34,6 +34,9 @@ const ENGAGEMENT_PREFIXES = ['digest_', 'reminder_'];
 const MARKETING_TAGS = new Set(['newsletter']);
 const MARKETING_PREFIXES = ['newsletter_issue', 'campaign_', 'marketing_'];
 const TEAM_TAGS = new Set(['lead_alert', 'lead_sla', 'lead_recontact', 'chat_team', 'daily_digest', 'team_test', 'geo-quota', 'email_quota', 'system_alert', 'refund_review']);
+
+/** Validité d'un code (minutes) : un code reçu après ne marche plus, il n'est donc jamais envoyé. */
+export const CODE_VALIDITE_MIN = 10;
 
 export const isCodeTag = (tag: string | undefined) => !!tag && CODE_TAGS.has(tag);
 

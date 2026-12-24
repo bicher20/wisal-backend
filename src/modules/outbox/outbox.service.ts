@@ -9,7 +9,7 @@ import { outbox } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
-import { fga } from '../authz/fga.js';
+import { fga, normalizeTuples } from '../authz/fga.js';
 import { renderMail } from '../emails/emails.templates.js';
 import { teamText } from '../notifications/notifications.service.js';
 import { notifyTeam } from '../team-notifications/team-notifications.service.js';
@@ -92,8 +92,10 @@ export async function acquitter(db: Db, id: number, input: { actorId: string; mo
     const m = await echecOu404(tx, id);
     const p = tuplesPayload.safeParse(m.payload);
     if (p.success) {
-      const depasses = await tuplesDepasses(tx, id, p.data.deletes);
-      for (const t of p.data.deletes.filter((d) => !depasses(d))) {
+      // Retiré et redonné dans le même message : c'est un octroi (même règle que le worker)
+      const { deletes } = normalizeTuples(p.data.writes, p.data.deletes);
+      const depasses = await tuplesDepasses(tx, id, deletes);
+      for (const t of deletes.filter((d) => !depasses(d))) {
         // OpenFGA injoignable : l'erreur remonte, rien n'est acquitté
         if (((await fga().read(t)).tuples ?? []).length) throw AppError.conflict('ACCESS_STILL_OPEN', 'Le droit à retirer est toujours actif dans OpenFGA : rejouez ce message au lieu de l’acquitter.');
       }

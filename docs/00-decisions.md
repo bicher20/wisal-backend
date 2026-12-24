@@ -1137,6 +1137,22 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   une commande remise en stock ne passe plus « livrée ». **E-learning** retiré pendant le paiement : aucun débit.
 - **Une requête à la fois dans une transaction** : `Promise.all` y est interdit à partir de pg 9 (`tests/requetes-paralleles.test.ts`).
 - **Tâche trop longue** : signalée au journal ; le worker n'est relancé que si tous les emplacements de la file sont bloqués.
+- **Coupure de PostgreSQL pendant une transaction** : la requête échoue, la connexion est remplacée, le processus continue.
+- **Newsletter** : texte figé dès le début de l'envoi ; modification et abandon refusés (409 `NEWSLETTER_SENDING`). L'admin reçoit
+  `sending` et n'a de date d'envoi qu'à la fin.
+- **Droits refusés par OpenFGA** : les retraits du message sont appliqués seuls, un octroi invalide ne garde pas un accès ouvert.
+  100 droits au plus par message.
+- **« À la une » payée** : une alerte par passage en ligne interrompu par l'équipe (refus, retrait, corbeille) ; rien si l'annonceur retire lui-même son annonce.
+- **File des e-mails (loi 09-08)** : adresse, texte et code effacés dès l'envoi ou l'échec définitif, tâche gardée un jour au plus.
+  Compte supprimé : ses e-mails en attente quittent la file au passage suivant (15 minutes au plus).
+- **Code périmé** : jamais envoyé. **Adresse changée par l'équipe** : le suivi en attente part à la nouvelle adresse, les codes et
+  les relances sont annulés, la newsletter suit son inscription. Une ligne n'est rattachée à un compte que si son modèle ne vise que
+  des comptes, ou si un lien en base le prouve ; tout autre modèle reste à son adresse (visiteur). Renvoi depuis l'admin et
+  suppression du compte couvrent les anciennes adresses, retrouvées dans le journal d'audit.
+- **Invitation non partie à temps** : signalée à l'équipe, renvoyable avec un code neuf (`POST /api/admin/staff/:id/invite` pour un
+  membre de l'équipe).
+- **Panne pendant la vérification de session** : 503 `SERVICE_UNAVAILABLE`, cookies gardés. 401 seulement pour un jeton absent, faux,
+  expiré ou révoqué.
 - **Migration 0059** : cinq colonnes de suivi sur `outbox`, valeurs `system_alert` et `payment_refund` des catégories de
   l'équipe, valeur `refund` des motifs de crédits (C-4). Additive.
 

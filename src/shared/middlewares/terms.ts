@@ -6,6 +6,7 @@ import { ACCESS_COOKIE } from '../../modules/auth/cookies.js';
 import { verifyAccess } from '../../modules/auth/session.service.js';
 import { termsRequired } from '../../modules/auth/terms.js';
 import { getSetting } from '../../modules/settings/settings.service.js';
+import { sessionUnavailable } from './auth.js';
 import { AppError } from '../utils/AppError.js';
 
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -39,6 +40,6 @@ export const requireTermsForWrites: RequestHandler = async (req, _res, next) => 
     }
     next();
   } catch (err) {
-    next(err);
+    next(sessionUnavailable(err));
   }
 };
