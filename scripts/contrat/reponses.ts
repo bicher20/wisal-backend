@@ -110,7 +110,7 @@ export const REPONSES: Record<string, Record<number, z.ZodType>> = {
   'GET /api/leads/mine/{id}': { 200: demande.extend({ city: nul(s), message: nul(s), firstContactAt: nul(date), closedAt: nul(date), documents: z.array(z.unknown()), canAddDocuments: b, ...accords }) },
   'GET /api/admin/crm/leads': { 200: liste(lead).extend({ total: n }) },
   'GET /api/admin/crm/leads/{id}': {
-    200: lead.extend({ message: nul(s), data: z.record(s, z.unknown()), partnerConsentAt: nul(date), lostReasonId: nul(id), events: z.array(z.object({ id, type: s, actorId: nul(id), body: nul(s), meta: z.unknown(), createdAt: date })), ...accords }),
+    200: lead.extend({ message: nul(s), data: z.record(s, z.unknown()), partnerConsentAt: nul(date), lostReasonId: nul(id), events: z.array(z.object({ id, type: s, actorId: nul(id), body: nul(s), meta: z.unknown(), createdAt: date })), consents: accords.consents, consentRequests: accords.consentRequests }),
   },
   'POST /api/admin/crm/leads/{id}/activities': { 201: z.object({ id, leadId: id, type: s, body: nul(s), createdAt: date }) },
   'POST /api/admin/crm/leads/{id}/stage': { 200: leadChange },

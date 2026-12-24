@@ -14796,17 +14796,6 @@
              "text"
             ]
            }
-          },
-          "generalConsentAt": {
-           "anyOf": [
-            {
-             "type": "string",
-             "format": "date-time"
-            },
-            {
-             "type": "null"
-            }
-           ]
           }
          },
          "required": [
@@ -14837,8 +14826,7 @@
           "lostReasonId",
           "events",
           "consents",
-          "consentRequests",
-          "generalConsentAt"
+          "consentRequests"
          ]
         }
        }
