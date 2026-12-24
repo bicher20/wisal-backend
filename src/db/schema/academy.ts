@@ -7,7 +7,7 @@
  */
 import { sql } from 'drizzle-orm';
 import { boolean, check, index, integer, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
-import { leads, organizations, users } from '../schema.js';
+import { consentTexts, leads, organizations, users } from '../schema.js';
 
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 const updatedAt = () =>
@@ -119,6 +119,9 @@ export const academyRegistrations = pgTable(
     /** Lead créé dans le CRM Wisal pour cette inscription. */
     leadId: uuid('lead_id').references(() => leads.id, { onDelete: 'set null' }),
     partnerConsent: boolean('partner_consent').notNull().default(false),
+    /** Preuve que l'inscrit a lu à qui vont ses coordonnées (A03-4) : date et texte exact. Vide : preuve non enregistrée. */
+    contactNoticeAt: timestamp('contact_notice_at', { withTimezone: true }),
+    contactNoticeVersion: text('contact_notice_version').references(() => consentTexts.version),
     promotedAt: timestamp('promoted_at', { withTimezone: true }),
     /** Inscription payante en attente : date limite de paiement (place rendue ensuite). */
     paymentDueAt: timestamp('payment_due_at', { withTimezone: true }),

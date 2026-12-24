@@ -548,6 +548,12 @@ export const listings = pgTable(
       .notNull()
       .references(() => users.id),
     organizationId: uuid('organization_id').references(() => organizations.id),
+    /**
+     * En attente d'une décision de l'équipe après le départ de son auteur (R3) : ni lui ni la structure n'y accèdent. La structure
+     * d'origine est gardée à part, le temps de trancher.
+     */
+    heldAt: timestamp('held_at', { withTimezone: true }),
+    heldOrganizationId: uuid('held_organization_id').references(() => organizations.id, { onDelete: 'set null' }),
     contactMode: contactMode('contact_mode').notNull().default('wisal'),
     featuredUntil: timestamp('featured_until', { withTimezone: true }),
     publishedAt: timestamp('published_at', { withTimezone: true }),
@@ -665,6 +671,10 @@ export const accessRequests = pgTable(
     leadId: uuid('lead_id').references(() => leads.id),
     decidedById: uuid('decided_by_id'),
     decidedAt: timestamp('decided_at', { withTimezone: true }),
+    /** Pré-qualification par l'équipe ; `decidedAt` est écrasée ensuite. Vide pour une demande antérieure au 24/12/2026. */
+    prequalifiedAt: timestamp('prequalified_at', { withTimezone: true }),
+    /** Accès ouvert puis fermé : distingue une fermeture d'un refus, le statut restant « declined ». */
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -697,7 +707,7 @@ export const documents = pgTable(
     uploadedById: uuid('uploaded_by_id').notNull(),
     createdAt: createdAt(),
   },
-  (t) => [index('documents_context_idx').on(t.contextType, t.contextId), index('documents_sha256_idx').on(t.sha256), index('documents_storage_key_idx').on(t.storageKey)],
+  (t) => [index('documents_context_idx').on(t.contextType, t.contextId), index('documents_sha256_idx').on(t.sha256), index('documents_storage_key_idx').on(t.storageKey), index('documents_uploader_idx').on(t.uploadedById, t.createdAt)],
 );
 
 /** Journal des consultations de documents (qui a téléchargé quoi, quand). */
@@ -876,7 +886,7 @@ export const cmsPageVersions = pgTable(
     createdById: uuid('created_by_id'),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex('cms_versions_page_version_uq').on(t.pageId, t.version)],
+  (t) => [uniqueIndex('cms_versions_page_version_uq').on(t.pageId, t.version), index('cms_versions_slug_idx').on(sql`(${t.snapshot}->>'slug')`)],
 );
 
 /** Menus (en-tête, pied de page) et emails automatiques modifiables. */
@@ -1028,6 +1038,107 @@ export const newsletterSubscribers = pgTable(
   },
   (t) => [uniqueIndex('newsletter_email_uq').on(sql`lower(${t.email})`)],
 );
+
+// ---------------------------------------------------------------- Accords par partenaire (A06-1) et invitations (A07-7)
+
+/** Texte montré au moment d'un accord ou d'une information. En ajout seul : les textes du site changent, la preuve non. */
+export const consentTexts = pgTable(
+  'consent_texts',
+  {
+    /** Empreinte SHA-256 du type, de la langue et du texte. */
+    version: text('version').primaryKey(),
+    kind: text('kind').notNull(),
+    locale: text('locale').notNull().default('fr'),
+    body: text('body').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [check('consent_texts_kind_ck', sql`${t.kind} in ('partner_share', 'academy_contact')`)],
+);
+
+/** Partenaire nommé à qui une demande peut être transmise : banque ou fournisseur sans compte, ou structure du site. */
+export const partners = pgTable(
+  'partners',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    /** Nom montré au client. Une autre entité (rachat) est un autre partenaire : nouvel accord. */
+    name: text('name').notNull(),
+    organizationId: uuid('organization_id').references(() => organizations.id, { onDelete: 'set null' }),
+    /** Formulaires où il est proposé. Vide : jamais proposé d'avance (professionnel choisi après la demande). */
+    rubrics: rubric('rubrics').array().notNull(),
+    active: boolean('active').notNull().default(true),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => [uniqueIndex('partners_organization_uq').on(t.organizationId), uniqueIndex('partners_name_uq').on(sql`lower(${t.name})`)],
+);
+
+/** Accord d'un demandeur pour UN partenaire. Le retrait date la ligne ; un nouvel accord en ajoute une autre. */
+export const leadConsents = pgTable(
+  'lead_consents',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    leadId: uuid('lead_id')
+      .notNull()
+      .references(() => leads.id, { onDelete: 'cascade' }),
+    partnerId: uuid('partner_id')
+      .notNull()
+      .references(() => partners.id, { onDelete: 'restrict' }),
+    /** Nom montré ce jour-là. */
+    partnerName: text('partner_name').notNull(),
+    textVersion: text('text_version')
+      .notNull()
+      .references(() => consentTexts.version, { onDelete: 'restrict' }),
+    origin: text('origin').notNull(),
+    /** Compte ; vide pour un visiteur (identifié par la demande). */
+    grantedById: uuid('granted_by_id').references(() => users.id, { onDelete: 'set null' }),
+    grantedAt: timestamp('granted_at', { withTimezone: true }).notNull().defaultNow(),
+    withdrawnAt: timestamp('withdrawn_at', { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex('lead_consents_active_uq').on(t.leadId, t.partnerId).where(sql`${t.withdrawnAt} is null`),
+    index('lead_consents_partner_idx').on(t.partnerId),
+    check('lead_consents_origin_ck', sql`${t.origin} in ('form', 'space', 'email_link')`),
+    check('lead_consents_dates_ck', sql`${t.withdrawnAt} >= ${t.grantedAt}`),
+  ],
+);
+
+/** Invitation à rejoindre une structure : à accepter, 7 jours, liée à l'adresse invitée. Le jeton n'est jamais stocké en clair. */
+export const organizationInvitations = pgTable(
+  'organization_invitations',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    email: text('email').notNull(),
+    role: memberRole('role').notNull(),
+    tokenHash: text('token_hash').notNull(),
+    invitedById: uuid('invited_by_id').references(() => users.id, { onDelete: 'set null' }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    lastSentAt: timestamp('last_sent_at', { withTimezone: true }).notNull().defaultNow(),
+    sendCount: integer('send_count').notNull().default(1),
+    acceptedAt: timestamp('accepted_at', { withTimezone: true }),
+    cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('organization_invitations_token_uq').on(t.tokenHash),
+    // Une invitation ouverte par adresse et par structure ; expirée, elle est renouvelée sur la même ligne
+    uniqueIndex('organization_invitations_open_uq').on(t.organizationId, t.email).where(sql`${t.acceptedAt} is null and ${t.cancelledAt} is null`),
+    index('organization_invitations_email_idx').on(t.email, t.lastSentAt),
+    check('organization_invitations_email_ck', sql`${t.email} = lower(${t.email})`),
+    check('organization_invitations_role_ck', sql`${t.role} <> 'owner'`),
+    check('organization_invitations_sends_ck', sql`${t.sendCount} >= 1`),
+    check('organization_invitations_end_ck', sql`${t.acceptedAt} is null or ${t.cancelledAt} is null`),
+  ],
+);
+
+export type Partner = typeof partners.$inferSelect;
+export type LeadConsent = typeof leadConsents.$inferSelect;
+export type OrganizationInvitation = typeof organizationInvitations.$inferSelect;
 
 /** Campagne publicitaire gérée par l'équipe Wisal, diffusée sur un emplacement du site. */
 export const adCampaigns = pgTable(

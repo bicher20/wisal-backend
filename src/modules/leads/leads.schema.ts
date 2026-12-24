@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { partnerShareFields } from '../consents/consents.schema.js';
 import { listLabels, textOf } from '../content/content.service.js';
 import { email, moroccanPhone } from '../auth/auth.schema.js';
 
@@ -57,6 +58,7 @@ export const createLeadSchema = z.strictObject({
   source: sourceSchema,
   /** Consentement explicite au partage avec les partenaires de Wisal (horodaté). */
   partnerConsent: z.boolean().default(false),
+  ...partnerShareFields,
 });
 export type CreateLeadInput = z.infer<typeof createLeadSchema>;
 
@@ -91,6 +93,8 @@ export const adminListQuery = z.object({
 
 export const stageChangeSchema = z.strictObject({
   stage: z.string().trim().max(40),
+  /** Étape « Transmis au partenaire » : à qui. Facultatif si le client n'en a accepté qu'un. */
+  partnerId: z.uuid().optional(),
   /** Étape affichée au moment du geste : 409 STAGE_CHANGED si elle a changé entre-temps. */
   seenStage: z.string().trim().max(40).optional(),
   lostReason: z.string().trim().max(40).optional(),
@@ -102,6 +106,8 @@ export const assignSchema = z.strictObject({ assigneeId: z.uuid().nullable() });
 export const activitySchema = z.strictObject({
   type: z.enum(['note', 'call', 'email', 'whatsapp', 'transferred_to_partner']),
   body: z.string().trim().min(1).max(5000),
+  /** Transmission : à quel partenaire. Facultatif si le client n'en a accepté qu'un. */
+  partnerId: z.uuid().optional(),
 });
 
 /** Période des statistiques (défaut : 30 derniers jours). */

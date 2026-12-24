@@ -2437,6 +2437,116 @@
     }
    }
   },
+  "/api/account/organizations/{id}/invitations": {
+   "get": {
+    "operationId": "get_api_account_organizations_id_invitations",
+    "tags": [
+     "account"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/account/organizations/{id}/invitations/{invitationId}": {
+   "delete": {
+    "operationId": "delete_api_account_organizations_id_invitations_invitationid",
+    "tags": [
+     "account"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "invitationId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/account/organizations/{id}/invitations/{invitationId}/resend": {
+   "post": {
+    "operationId": "post_api_account_organizations_id_invitations_invitationid_resend",
+    "tags": [
+     "account"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "invitationId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
   "/api/account/organizations/{id}/members": {
    "get": {
     "operationId": "get_api_account_organizations_id_members",
@@ -5960,9 +6070,11 @@
         "otp_blocked",
         "staff_invite",
         "account_invite",
+        "organization_invite",
         "account_email_changed",
         "lead_ack",
         "guest_lead_ack",
+        "consent_request",
         "lead_alert",
         "lead_escalation",
         "lead_recontact",
@@ -6100,9 +6212,11 @@
         "otp_blocked",
         "staff_invite",
         "account_invite",
+        "organization_invite",
         "account_email_changed",
         "lead_ack",
         "guest_lead_ack",
+        "consent_request",
         "lead_alert",
         "lead_escalation",
         "lead_recontact",
@@ -9527,6 +9641,24 @@
        "type": "string",
        "format": "uuid"
       }
+     },
+     {
+      "name": "version",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "name": "draftUpdatedAt",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "format": "date-time"
+      }
      }
     ],
     "responses": {
@@ -9787,6 +9919,45 @@
       }
      }
     ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "default": {},
+        "type": "object",
+        "properties": {
+         "base": {
+          "type": "object",
+          "properties": {
+           "version": {
+            "type": "integer",
+            "minimum": 1
+           },
+           "draftUpdatedAt": {
+            "anyOf": [
+             {
+              "type": "string",
+              "format": "date-time"
+             },
+             {
+              "type": "null"
+             }
+            ]
+           }
+          },
+          "required": [
+           "version",
+           "draftUpdatedAt"
+          ],
+          "additionalProperties": false
+         }
+        },
+        "additionalProperties": false
+       }
+      }
+     }
+    },
     "responses": {
      "default": {
       "description": "Réponse sans schéma vérifié"
@@ -11451,6 +11622,64 @@
           "maxLength": 500
          }
         },
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/admin/content/listings/{id}/attribution": {
+   "post": {
+    "operationId": "post_api_admin_content_listings_id_attribution",
+    "tags": [
+     "admin/content"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "equipe",
+    "x-wisal-droits": [
+     "can_manage_wisal_content",
+     "can_manage_content"
+    ],
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "to": {
+          "type": "string",
+          "enum": [
+           "organization",
+           "person"
+          ]
+         }
+        },
+        "required": [
+         "to"
+        ],
         "additionalProperties": false
        }
       }
@@ -14481,6 +14710,92 @@
              "createdAt"
             ]
            }
+          },
+          "consents": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "partnerId": {
+              "type": "string",
+              "format": "uuid"
+             },
+             "partnerName": {
+              "type": "string"
+             },
+             "grantedAt": {
+              "type": "string",
+              "format": "date-time"
+             },
+             "withdrawnAt": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "date-time"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "offer": {
+              "anyOf": [
+               {
+                "type": "object",
+                "properties": {
+                 "version": {
+                  "type": "string"
+                 },
+                 "text": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "version",
+                 "text"
+                ]
+               },
+               {
+                "type": "null"
+               }
+              ]
+             }
+            },
+            "required": [
+             "partnerId",
+             "partnerName",
+             "grantedAt",
+             "withdrawnAt",
+             "offer"
+            ]
+           }
+          },
+          "consentRequests": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "partnerId": {
+              "type": "string",
+              "format": "uuid"
+             },
+             "partnerName": {
+              "type": "string"
+             },
+             "version": {
+              "type": "string"
+             },
+             "text": {
+              "type": "string"
+             }
+            },
+            "required": [
+             "partnerId",
+             "partnerName",
+             "version",
+             "text"
+            ]
+           }
           }
          },
          "required": [
@@ -14509,7 +14824,9 @@
           "data",
           "partnerConsentAt",
           "lostReasonId",
-          "events"
+          "events",
+          "consents",
+          "consentRequests"
          ]
         }
        }
@@ -14566,6 +14883,10 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 5000
+         },
+         "partnerId": {
+          "type": "string",
+          "format": "uuid"
          }
         },
         "required": [
@@ -14719,6 +15040,60 @@
     }
    }
   },
+  "/api/admin/crm/leads/{id}/consent-requests": {
+   "post": {
+    "operationId": "post_api_admin_crm_leads_id_consent_requests",
+    "tags": [
+     "admin/crm"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "equipe",
+    "x-wisal-droits": [
+     "can_access_admin"
+    ],
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "partnerId": {
+          "type": "string",
+          "format": "uuid"
+         }
+        },
+        "required": [
+         "partnerId"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
   "/api/admin/crm/leads/{id}/invoiced": {
    "post": {
     "operationId": "post_api_admin_crm_leads_id_invoiced",
@@ -14790,6 +15165,10 @@
          "stage": {
           "type": "string",
           "maxLength": 40
+         },
+         "partnerId": {
+          "type": "string",
+          "format": "uuid"
          },
          "seenStage": {
           "type": "string",
@@ -16238,9 +16617,11 @@
         "otp_blocked",
         "staff_invite",
         "account_invite",
+        "organization_invite",
         "account_email_changed",
         "lead_ack",
         "guest_lead_ack",
+        "consent_request",
         "lead_alert",
         "lead_escalation",
         "lead_recontact",
@@ -19543,6 +19924,28 @@
              "updatedAt": {
               "type": "string",
               "format": "date-time"
+             },
+             "heldAt": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "date-time"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "heldOrganizationId": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "uuid"
+               },
+               {
+                "type": "null"
+               }
+              ]
              }
             },
             "required": [
@@ -19559,7 +19962,9 @@
              "ownerId",
              "rejectionReason",
              "createdAt",
-             "updatedAt"
+             "updatedAt",
+             "heldAt",
+             "heldOrganizationId"
             ]
            }
           }
@@ -19728,6 +20133,28 @@
           "updatedAt": {
            "type": "string",
            "format": "date-time"
+          },
+          "heldAt": {
+           "anyOf": [
+            {
+             "type": "string",
+             "format": "date-time"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "heldOrganizationId": {
+           "anyOf": [
+            {
+             "type": "string",
+             "format": "uuid"
+            },
+            {
+             "type": "null"
+            }
+           ]
           }
          },
          "required": [
@@ -19736,7 +20163,9 @@
           "status",
           "rejectionReason",
           "publishedAt",
-          "updatedAt"
+          "updatedAt",
+          "heldAt",
+          "heldOrganizationId"
          ]
         }
        }
@@ -20934,6 +21363,197 @@
     }
    }
   },
+  "/api/admin/partners": {
+   "get": {
+    "operationId": "get_api_admin_partners",
+    "tags": [
+     "admin/partners"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "equipe",
+    "x-wisal-droits": [
+     "can_manage_leads"
+    ],
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   },
+   "post": {
+    "operationId": "post_api_admin_partners",
+    "tags": [
+     "admin/partners"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "equipe",
+    "x-wisal-droits": [
+     "can_manage_leads"
+    ],
+    "x-wisal-csrf": true,
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+         },
+         "organizationId": {
+          "default": null,
+          "anyOf": [
+           {
+            "type": "string",
+            "format": "uuid"
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "rubrics": {
+          "maxItems": 13,
+          "type": "array",
+          "items": {
+           "type": "string",
+           "enum": [
+            "immo",
+            "transfer",
+            "finance",
+            "equip",
+            "career",
+            "academy",
+            "design",
+            "build",
+            "supply",
+            "campus",
+            "lab",
+            "media",
+            "account"
+           ]
+          }
+         },
+         "active": {
+          "default": true,
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "name",
+         "rubrics"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/admin/partners/{id}": {
+   "patch": {
+    "operationId": "patch_api_admin_partners_id",
+    "tags": [
+     "admin/partners"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "equipe",
+    "x-wisal-droits": [
+     "can_manage_leads"
+    ],
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+         },
+         "organizationId": {
+          "anyOf": [
+           {
+            "type": "string",
+            "format": "uuid"
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "rubrics": {
+          "maxItems": 13,
+          "type": "array",
+          "items": {
+           "type": "string",
+           "enum": [
+            "immo",
+            "transfer",
+            "finance",
+            "equip",
+            "career",
+            "academy",
+            "design",
+            "build",
+            "supply",
+            "campus",
+            "lab",
+            "media",
+            "account"
+           ]
+          }
+         },
+         "active": {
+          "type": "boolean"
+         }
+        },
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
   "/api/admin/payments": {
    "get": {
     "operationId": "get_api_admin_payments",
@@ -21788,6 +22408,7 @@
         "credits.costs",
         "credits.packs",
         "designbuild.maxForwards",
+        "organizations.invitationLimits",
         "organizations.autoPublishAfterApproval",
         "listings.defaultContactMode",
         "transfer.valuation",
@@ -26701,12 +27322,36 @@
           },
           "status": {
            "type": "string"
+          },
+          "prequalifiedAt": {
+           "anyOf": [
+            {
+             "type": "string",
+             "format": "date-time"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "revokedAt": {
+           "anyOf": [
+            {
+             "type": "string",
+             "format": "date-time"
+            },
+            {
+             "type": "null"
+            }
+           ]
           }
          },
          "required": [
           "id",
           "listingId",
-          "status"
+          "status",
+          "prequalifiedAt",
+          "revokedAt"
          ]
         }
        }
@@ -32155,6 +32800,210 @@
     }
    }
   },
+  "/api/consents/link/grant": {
+   "post": {
+    "operationId": "post_api_consents_link_grant",
+    "tags": [
+     "consents"
+    ],
+    "security": [],
+    "x-wisal-acces": "public",
+    "x-wisal-csrf": true,
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "token": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 600
+         },
+         "partnerId": {
+          "type": "string",
+          "format": "uuid"
+         },
+         "consentVersion": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+         }
+        },
+        "required": [
+         "token",
+         "partnerId",
+         "consentVersion"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/consents/link/view": {
+   "post": {
+    "operationId": "post_api_consents_link_view",
+    "tags": [
+     "consents"
+    ],
+    "security": [],
+    "x-wisal-acces": "public",
+    "x-wisal-csrf": true,
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "token": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 600
+         }
+        },
+        "required": [
+         "token"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/consents/link/withdraw": {
+   "post": {
+    "operationId": "post_api_consents_link_withdraw",
+    "tags": [
+     "consents"
+    ],
+    "security": [],
+    "x-wisal-acces": "public",
+    "x-wisal-csrf": true,
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "token": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 600
+         },
+         "partnerId": {
+          "anyOf": [
+           {
+            "type": "string",
+            "format": "uuid"
+           },
+           {
+            "type": "null"
+           }
+          ]
+         }
+        },
+        "required": [
+         "token",
+         "partnerId"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/consents/partners": {
+   "get": {
+    "operationId": "get_api_consents_partners",
+    "tags": [
+     "consents"
+    ],
+    "security": [],
+    "x-wisal-acces": "public",
+    "parameters": [
+     {
+      "name": "rubric",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "immo",
+        "transfer",
+        "finance",
+        "equip",
+        "career",
+        "academy",
+        "design",
+        "build",
+        "supply",
+        "campus",
+        "lab",
+        "media",
+        "account"
+       ]
+      }
+     }
+    ],
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/consents/professionals": {
+   "get": {
+    "operationId": "get_api_consents_professionals",
+    "tags": [
+     "consents"
+    ],
+    "security": [],
+    "x-wisal-acces": "public",
+    "parameters": [
+     {
+      "name": "profileId",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "minItems": 1,
+       "maxItems": 3,
+       "type": "array",
+       "items": {
+        "type": "string",
+        "format": "uuid"
+       }
+      }
+     }
+    ],
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
   "/api/content/dictionary": {
    "get": {
     "operationId": "get_api_content_dictionary",
@@ -33084,6 +33933,28 @@
             "default": false,
             "type": "boolean"
            },
+           "partnerConsents": {
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+             "type": "object",
+             "properties": {
+              "partnerId": {
+               "type": "string",
+               "format": "uuid"
+              },
+              "consentVersion": {
+               "type": "string",
+               "pattern": "^[a-f0-9]{64}$"
+              }
+             },
+             "required": [
+              "partnerId",
+              "consentVersion"
+             ],
+             "additionalProperties": false
+            }
+           },
            "source": {
             "default": {},
             "type": "object",
@@ -33148,6 +34019,28 @@
            "partnerConsent": {
             "default": false,
             "type": "boolean"
+           },
+           "partnerConsents": {
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+             "type": "object",
+             "properties": {
+              "partnerId": {
+               "type": "string",
+               "format": "uuid"
+              },
+              "consentVersion": {
+               "type": "string",
+               "pattern": "^[a-f0-9]{64}$"
+              }
+             },
+             "required": [
+              "partnerId",
+              "consentVersion"
+             ],
+             "additionalProperties": false
+            }
            },
            "source": {
             "default": {},
@@ -33443,6 +34336,28 @@
          "partnerConsent": {
           "default": false,
           "type": "boolean"
+         },
+         "partnerConsents": {
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+           "type": "object",
+           "properties": {
+            "partnerId": {
+             "type": "string",
+             "format": "uuid"
+            },
+            "consentVersion": {
+             "type": "string",
+             "pattern": "^[a-f0-9]{64}$"
+            }
+           },
+           "required": [
+            "partnerId",
+            "consentVersion"
+           ],
+           "additionalProperties": false
+          }
          },
          "source": {
           "default": {},
@@ -34667,6 +35582,28 @@
             "default": false,
             "type": "boolean"
            },
+           "partnerConsents": {
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+             "type": "object",
+             "properties": {
+              "partnerId": {
+               "type": "string",
+               "format": "uuid"
+              },
+              "consentVersion": {
+               "type": "string",
+               "pattern": "^[a-f0-9]{64}$"
+              }
+             },
+             "required": [
+              "partnerId",
+              "consentVersion"
+             ],
+             "additionalProperties": false
+            }
+           },
            "source": {
             "default": {},
             "type": "object",
@@ -34712,6 +35649,28 @@
            "partnerConsent": {
             "default": false,
             "type": "boolean"
+           },
+           "partnerConsents": {
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+             "type": "object",
+             "properties": {
+              "partnerId": {
+               "type": "string",
+               "format": "uuid"
+              },
+              "consentVersion": {
+               "type": "string",
+               "pattern": "^[a-f0-9]{64}$"
+              }
+             },
+             "required": [
+              "partnerId",
+              "consentVersion"
+             ],
+             "additionalProperties": false
+            }
            },
            "source": {
             "default": {},
@@ -36338,6 +37297,82 @@
       }
      }
     ],
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/invitations/accept": {
+   "post": {
+    "operationId": "post_api_invitations_accept",
+    "tags": [
+     "invitations"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "x-wisal-csrf": true,
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "token": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{20,100}$"
+         }
+        },
+        "required": [
+         "token"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/invitations/view": {
+   "post": {
+    "operationId": "post_api_invitations_view",
+    "tags": [
+     "invitations"
+    ],
+    "security": [],
+    "x-wisal-acces": "public",
+    "x-wisal-csrf": true,
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "token": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{20,100}$"
+         }
+        },
+        "required": [
+         "token"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
     "responses": {
      "default": {
       "description": "Réponse sans schéma vérifié"
@@ -38020,6 +39055,28 @@
            "partnerConsent": {
             "default": false,
             "type": "boolean"
+           },
+           "partnerConsents": {
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+             "type": "object",
+             "properties": {
+              "partnerId": {
+               "type": "string",
+               "format": "uuid"
+              },
+              "consentVersion": {
+               "type": "string",
+               "pattern": "^[a-f0-9]{64}$"
+              }
+             },
+             "required": [
+              "partnerId",
+              "consentVersion"
+             ],
+             "additionalProperties": false
+            }
            }
           },
           "required": [
@@ -38116,6 +39173,28 @@
            "partnerConsent": {
             "default": false,
             "type": "boolean"
+           },
+           "partnerConsents": {
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+             "type": "object",
+             "properties": {
+              "partnerId": {
+               "type": "string",
+               "format": "uuid"
+              },
+              "consentVersion": {
+               "type": "string",
+               "pattern": "^[a-f0-9]{64}$"
+              }
+             },
+             "required": [
+              "partnerId",
+              "consentVersion"
+             ],
+             "additionalProperties": false
+            }
            },
            "name": {
             "type": "string",
@@ -38354,6 +39433,103 @@
           },
           "canAddDocuments": {
            "type": "boolean"
+          },
+          "consents": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "partnerId": {
+              "type": "string",
+              "format": "uuid"
+             },
+             "partnerName": {
+              "type": "string"
+             },
+             "grantedAt": {
+              "type": "string",
+              "format": "date-time"
+             },
+             "withdrawnAt": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "date-time"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "offer": {
+              "anyOf": [
+               {
+                "type": "object",
+                "properties": {
+                 "version": {
+                  "type": "string"
+                 },
+                 "text": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "version",
+                 "text"
+                ]
+               },
+               {
+                "type": "null"
+               }
+              ]
+             }
+            },
+            "required": [
+             "partnerId",
+             "partnerName",
+             "grantedAt",
+             "withdrawnAt",
+             "offer"
+            ]
+           }
+          },
+          "consentRequests": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "partnerId": {
+              "type": "string",
+              "format": "uuid"
+             },
+             "partnerName": {
+              "type": "string"
+             },
+             "version": {
+              "type": "string"
+             },
+             "text": {
+              "type": "string"
+             }
+            },
+            "required": [
+             "partnerId",
+             "partnerName",
+             "version",
+             "text"
+            ]
+           }
+          },
+          "generalConsentAt": {
+           "anyOf": [
+            {
+             "type": "string",
+             "format": "date-time"
+            },
+            {
+             "type": "null"
+            }
+           ]
           }
          },
          "required": [
@@ -38370,11 +39546,139 @@
           "firstContactAt",
           "closedAt",
           "documents",
-          "canAddDocuments"
+          "canAddDocuments",
+          "consents",
+          "consentRequests",
+          "generalConsentAt"
          ]
         }
        }
       }
+     }
+    }
+   }
+  },
+  "/api/leads/mine/{id}/consents": {
+   "post": {
+    "operationId": "post_api_leads_mine_id_consents",
+    "tags": [
+     "leads"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "partnerId": {
+          "type": "string",
+          "format": "uuid"
+         },
+         "consentVersion": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+         }
+        },
+        "required": [
+         "partnerId",
+         "consentVersion"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   },
+   "delete": {
+    "operationId": "delete_api_leads_mine_id_consents",
+    "tags": [
+     "leads"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/leads/mine/{id}/consents/{partnerId}": {
+   "delete": {
+    "operationId": "delete_api_leads_mine_id_consents_partnerid",
+    "tags": [
+     "leads"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "partnerId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
      }
     }
    }
@@ -39063,9 +40367,53 @@
                "format": "uuid"
               }
              },
+             "professionalConsents": {
+              "maxItems": 3,
+              "type": "array",
+              "items": {
+               "type": "object",
+               "properties": {
+                "profileId": {
+                 "type": "string",
+                 "format": "uuid"
+                },
+                "consentVersion": {
+                 "type": "string",
+                 "pattern": "^[a-f0-9]{64}$"
+                }
+               },
+               "required": [
+                "profileId",
+                "consentVersion"
+               ],
+               "additionalProperties": false
+              }
+             },
              "partnerConsent": {
               "default": false,
               "type": "boolean"
+             },
+             "partnerConsents": {
+              "maxItems": 20,
+              "type": "array",
+              "items": {
+               "type": "object",
+               "properties": {
+                "partnerId": {
+                 "type": "string",
+                 "format": "uuid"
+                },
+                "consentVersion": {
+                 "type": "string",
+                 "pattern": "^[a-f0-9]{64}$"
+                }
+               },
+               "required": [
+                "partnerId",
+                "consentVersion"
+               ],
+               "additionalProperties": false
+              }
              },
              "source": {
               "default": {},
@@ -39189,9 +40537,53 @@
                "format": "uuid"
               }
              },
+             "professionalConsents": {
+              "maxItems": 3,
+              "type": "array",
+              "items": {
+               "type": "object",
+               "properties": {
+                "profileId": {
+                 "type": "string",
+                 "format": "uuid"
+                },
+                "consentVersion": {
+                 "type": "string",
+                 "pattern": "^[a-f0-9]{64}$"
+                }
+               },
+               "required": [
+                "profileId",
+                "consentVersion"
+               ],
+               "additionalProperties": false
+              }
+             },
              "partnerConsent": {
               "default": false,
               "type": "boolean"
+             },
+             "partnerConsents": {
+              "maxItems": 20,
+              "type": "array",
+              "items": {
+               "type": "object",
+               "properties": {
+                "partnerId": {
+                 "type": "string",
+                 "format": "uuid"
+                },
+                "consentVersion": {
+                 "type": "string",
+                 "pattern": "^[a-f0-9]{64}$"
+                }
+               },
+               "required": [
+                "partnerId",
+                "consentVersion"
+               ],
+               "additionalProperties": false
+              }
              },
              "source": {
               "default": {},
@@ -39320,9 +40712,53 @@
                "format": "uuid"
               }
              },
+             "professionalConsents": {
+              "maxItems": 3,
+              "type": "array",
+              "items": {
+               "type": "object",
+               "properties": {
+                "profileId": {
+                 "type": "string",
+                 "format": "uuid"
+                },
+                "consentVersion": {
+                 "type": "string",
+                 "pattern": "^[a-f0-9]{64}$"
+                }
+               },
+               "required": [
+                "profileId",
+                "consentVersion"
+               ],
+               "additionalProperties": false
+              }
+             },
              "partnerConsent": {
               "default": false,
               "type": "boolean"
+             },
+             "partnerConsents": {
+              "maxItems": 20,
+              "type": "array",
+              "items": {
+               "type": "object",
+               "properties": {
+                "partnerId": {
+                 "type": "string",
+                 "format": "uuid"
+                },
+                "consentVersion": {
+                 "type": "string",
+                 "pattern": "^[a-f0-9]{64}$"
+                }
+               },
+               "required": [
+                "partnerId",
+                "consentVersion"
+               ],
+               "additionalProperties": false
+              }
              },
              "source": {
               "default": {},
@@ -39465,9 +40901,53 @@
                "format": "uuid"
               }
              },
+             "professionalConsents": {
+              "maxItems": 3,
+              "type": "array",
+              "items": {
+               "type": "object",
+               "properties": {
+                "profileId": {
+                 "type": "string",
+                 "format": "uuid"
+                },
+                "consentVersion": {
+                 "type": "string",
+                 "pattern": "^[a-f0-9]{64}$"
+                }
+               },
+               "required": [
+                "profileId",
+                "consentVersion"
+               ],
+               "additionalProperties": false
+              }
+             },
              "partnerConsent": {
               "default": false,
               "type": "boolean"
+             },
+             "partnerConsents": {
+              "maxItems": 20,
+              "type": "array",
+              "items": {
+               "type": "object",
+               "properties": {
+                "partnerId": {
+                 "type": "string",
+                 "format": "uuid"
+                },
+                "consentVersion": {
+                 "type": "string",
+                 "pattern": "^[a-f0-9]{64}$"
+                }
+               },
+               "required": [
+                "partnerId",
+                "consentVersion"
+               ],
+               "additionalProperties": false
+              }
              },
              "source": {
               "default": {},
@@ -39758,6 +41238,61 @@
           "documents": {
            "type": "array",
            "items": {}
+          },
+          "professionals": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "forwardId": {
+              "type": "string",
+              "format": "uuid"
+             },
+             "name": {
+              "type": "string"
+             },
+             "slug": {
+              "type": "string"
+             },
+             "consentAt": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "date-time"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "consent": {
+              "type": "object",
+              "properties": {
+               "name": {
+                "type": "string"
+               },
+               "version": {
+                "type": "string"
+               },
+               "text": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "name",
+               "version",
+               "text"
+              ]
+             }
+            },
+            "required": [
+             "forwardId",
+             "name",
+             "slug",
+             "consentAt",
+             "consent"
+            ]
+           }
           }
          },
          "required": [
@@ -39770,7 +41305,8 @@
           "message",
           "timeline",
           "quotes",
-          "documents"
+          "documents",
+          "professionals"
          ]
         }
        }
@@ -39881,6 +41417,104 @@
      },
      {
       "name": "docId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/projects/mine/{id}/professionals/{forwardId}/consent": {
+   "post": {
+    "operationId": "post_api_projects_mine_id_professionals_forwardid_consent",
+    "tags": [
+     "projects"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "forwardId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "consentVersion": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+         }
+        },
+        "required": [
+         "consentVersion"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   },
+   "delete": {
+    "operationId": "delete_api_projects_mine_id_professionals_forwardid_consent",
+    "tags": [
+     "projects"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "forwardId",
       "in": "path",
       "required": true,
       "schema": {
@@ -44083,6 +45717,28 @@
          "partnerConsent": {
           "default": false,
           "type": "boolean"
+         },
+         "partnerConsents": {
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+           "type": "object",
+           "properties": {
+            "partnerId": {
+             "type": "string",
+             "format": "uuid"
+            },
+            "consentVersion": {
+             "type": "string",
+             "pattern": "^[a-f0-9]{64}$"
+            }
+           },
+           "required": [
+            "partnerId",
+            "consentVersion"
+           ],
+           "additionalProperties": false
+          }
          }
         },
         "additionalProperties": false

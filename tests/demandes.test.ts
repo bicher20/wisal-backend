@@ -9,7 +9,7 @@ import { setSetting } from '../src/modules/settings/settings.service.js';
 import { requestAccess } from '../src/modules/transfer/transfer.service.js';
 import { NDA_VERSION } from '../src/modules/transfer/transfer.nda.js';
 import { devOutbox, setMailTransport } from '../src/shared/email/mailer.js';
-import { agent, flushOutbox, registeredAgent, resetDb, staffAgent } from './helpers.js';
+import { agent, flushOutbox, partnerShare, registeredAgent, resetDb, staffAgent } from './helpers.js';
 import { during } from './simultane.js';
 
 /** Demandes et CRM : attribution, doublons, création en une fois, étapes, retards (lot B5, étape 2). */
@@ -202,7 +202,7 @@ describe('étapes du CRM', () => {
     const sales = await staffAgent('karim@wisal.ma', 'sales');
     const dr = await registeredAgent();
     const no = (await dr.post('/api/leads', input())).body.id;
-    const yes = (await dr.post('/api/leads', input({ partnerConsent: true }))).body.id;
+    const yes = (await dr.post('/api/leads', input(await partnerShare()))).body.id;
     const move = (id: string) => sales.post(`/api/admin/crm/leads/${id}/stage`, { stage: 'transferred' });
     expect(await move(no).then((r) => [r.status, r.body.code])).toEqual([400, 'NO_PARTNER_CONSENT']);
     expect((await sales.get(`/api/admin/crm/leads/${no}`)).body.stage).toBe('new');

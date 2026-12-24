@@ -1284,12 +1284,21 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   note (`project_forwarded`), pas « transmis au partenaire ». Le message libre suit donc les coordonnées et les pièces, y compris après une annulation.
 - **Compte supprimé** (R2). Plus rien de personnel chez le professionnel. Nom, e-mail et téléphone saisis sans connexion sont effacés des demandes du compte et de
   celles envoyées avec son adresse vérifiée. Le CV est effacé dans la même transaction que le compte, son fichier après.
-- **Départ d'un administrateur** (R3, remplace la règle des cessions de B5, E2). Sans structure à lui, tout ce qu'il a publié pour la structure passe au responsable,
-  cession comprise. S'il possède une autre structure et n'a pas choisi, l'annonce lui reste ; le responsable et l'équipe (file de modération) sont prévenus.
+- **Cession publiée par un membre d'une structure** (R3, remplace la règle des cessions de B5, E2). Une cession n'est jamais rattachée d'office. Qui administre
+  une structure sans en posséder doit dire au nom de qui il publie (`organizationId`, ou `null` en son nom) : sinon 400 `ORGANIZATION_CHOICE_REQUIRED`, avec
+  `details.organizations`. Au départ, une cession rattachée sans choix est mise en attente : hors ligne, repreneurs et dossier fermés, plus aucun accès pour la
+  personne ni pour la structure, avis neutre aux deux (ni titre, ni nature), alerte à l'équipe. Révéler une vente à un employeur est irréversible, une attente non.
+- **Attribution par l'équipe** (R3). `POST /api/admin/content/listings/:id/attribution` `{ to: 'organization' | 'person' }`, journalisée (`listing.attributed`) ;
+  l'annonce reste retirée, à son destinataire de la remettre en ligne. Avant la décision : 409 `LISTING_ON_HOLD` pour la corbeille (elle efface le dossier), le
+  statut et la structure. L'état est gardé dans `listings.held_at` et `held_organization_id`. La route sert aussi aux cas `aDecider` de la reprise.
 - **Consentement d'une demande renvoyée** (R5). Le dernier choix compte. Case décochée : l'accord précédent est retiré, sa date reste dans l'historique, le
-  demandeur et le commercial sont prévenus. Case cochée : l'accord s'ajoute pour un compte connecté ; un visiteur ouvre une nouvelle demande.
-- **Prix immobilier** (R6). `PRICE_UNIT_REQUIRED` si une modification laisse un prix sans unité.
-- **Attribution** (R8). Les comptes candidats sont verrouillés en partage : une désactivation simultanée attend, puis libère la demande.
+  demandeur et le commercial sont prévenus. Case cochée : l'accord s'ajoute pour un compte connecté ; un visiteur ouvre une nouvelle demande. S'il alterne la
+  case, deux demandes au plus : ensuite la dernière est rejointe sans enregistrer l'accord, que le commercial confirme (S4).
+- **Accord donné après la transmission** (S3). Il n'ouvre rien seul : le commercial est prévenu, et sa nouvelle transmission au même professionnel lui ouvre
+  coordonnées, message et pièces.
+- **Compte à l'adresse non confirmée** (S7). Une demande de visiteur ne lui est rattachée qu'à la confirmation ; l'effacer ne touche pas aux coordonnées saisies.
+- **Prix immobilier** (R6). `PRICE_UNIT_REQUIRED` si une modification, équipe comprise, laisse un prix sans unité.
+- **Attribution** (R8, S2, S8), automatique ou à la main. Les comptes candidats sont verrouillés en partage, avant la demande : une désactivation simultanée attend, puis libère la demande.
 - **Lien signé** (R9). Il reste valable 5 minutes après une suspension, une annulation ou un retrait d'accès : risque accepté, le lien est lié au compte qui l'a demandé.
 
 ### Contrat d'API et image contrôlée (lot B6) — 24/12/2026
@@ -1307,6 +1316,62 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   l'accord nommé et les invitations sont écrits d'avance et deviennent obligatoires dès que l'API et le site les ont (24/12/2026).
 - **`HOST`** : adresse d'écoute facultative de l'API ; vide, toutes les interfaces comme avant.
 - **`seed:media`** : ses articles portent la marque « exemple », donc retirés par « Supprimer les exemples ».
+
+## Comptes, demandes et textes : suites sans migration — 23/12/2026 (lot B5, étape 3)
+
+- **Droit commercial retiré**. Une personne qui perd son dernier accès commercial (direct ou par un rôle) rend ses demandes ouvertes, comme à la
+  désactivation ; motif `access_removed` dans l'historique. Les changements d'accès et de rôles de l'équipe se font un à la fois.
+- **Contact d'annonce renvoyé**. Un second envoi rattaché à la première demande ne prévient plus l'annonceur et n'augmente plus le compteur de contacts.
+- **Automatisations**. Chaque règle parcourt tous ses sujets par pages, jusqu'à 500 nouveaux envois par passage : les sujets déjà traités ne cachent plus les suivants.
+- **Pages du CMS**. `base` (facultatif) contrôle aussi la restauration d'une version (corps) et l'abandon d'un brouillon (`?version=&draftUpdatedAt=`) :
+  409 `PAGE_CHANGED`. Absent : comme avant.
+- **Compte supprimé** (A11-4, A04-7, règle publiée dans la politique de confidentialité). Effacés avec le compte : pièces déposées dans ses propres dossiers
+  (financement, projet, cession, bon de laboratoire terminé), CV, candidatures. Le recruteur est prévenu, sans nom. Coordonnées saisies sans connexion vidées.
+  Gardés : pièces d'un bon en cours, jusqu'à la fin du bon ; pièces déposées dans le dossier d'un autre (PDF d'un devis, document d'une cession de sa
+  structure). Ces exceptions sont à relire par un juriste.
+- **Fichiers**. Effacés après la validation de la suppression. Leur liste est écrite dans la même transaction (`account.files_pending`) : un échec est repris chaque
+  nuit avec la purge de la corbeille (`resumeErasures`), jusqu'à `account.files_erased`. Ce passage reprend aussi les comptes supprimés avant cette règle.
+- **Export du compte**. Ajout des bons de laboratoire et messages, projets et devis, liste des documents, échanges avec l'équipe, commandes et devis Fournitures.
+- **Avant la migration de durcissement** (A08-6). `scripts/controle-durcissement.ts` compte, en lecture seule, les lignes que chaque contrainte refuserait. Un code
+  promo refusé par la base donne le message de la règle concernée, plus toujours celui du plafond d'utilisations.
+- **Cession archivée** (A19, E7). `reopenable` est faux tant que la cession est retirée : l'API refusait déjà la réouverture (`LISTING_ARCHIVED`).
+- **Textes du site** (lot F2). Ses clés sont modifiables dans l'admin. Règles du site ajoutées le 23/12/2026 : voir `docs/decisions-front.md` du site
+  (carte hébergée, page déplacée, dossier de cession suspendu ou fermé, remboursement en cours, coordonnées des inscrits, version de l'image).
+
+## Accords par partenaire, invitations et annonces en attente — 24/12/2026 (lot B5, migration 0060)
+
+- **Accord par partenaire nommé** (A06-1). Tables `partners`, `lead_consents`, `consent_texts`. Le formulaire montre les partenaires de la rubrique et le texte
+  (`GET /api/consents/partners`) ; une case par partenaire, décochée. Preuve : partenaire et nom montré, texte exact, date, origine, retrait. Chaque partenaire a son texte et
+  son empreinte (`version`), qui couvre aussi le nom ; elle revient avec l'accord (`consentVersion`). Texte ou nom changé entre-temps : 409 `CONSENT_TEXT_CHANGED` (U2). Un accord général ancien (`partner_consent_at`) reste en historique et ne permet plus aucune transmission.
+- **Transmission**. L'étape et l'activité « Transmis au partenaire » exigent un accord valable : `partnerId`, facultatif s'il n'y en a qu'un (`PARTNER_REQUIRED`
+  sinon). Partenaire ajouté plus tard : l'équipe demande l'accord, une fois par jour et par partenaire.
+- **Professionnel choisi après la demande** (Aménagement, Travaux). Transmis avec la ville et le besoin structuré ; coordonnées, message et pièces s'ouvrent quand le
+  praticien accepte ce professionnel, et se referment à son retrait. Il voit donc les professionnels sollicités, sauf ceux qui ont décliné.
+- **Retrait**. Depuis l'espace client, ou par le lien signé de l'accusé de réception pour un visiteur. Il arrête toute transmission ; ce qui a été transmis n'est pas repris,
+  l'équipe est chargée de prévenir le partenaire. Le lien prouve l'accès à la boîte de la demande : il permet toujours de retirer, et de donner un accord pendant 30 jours.
+- **Invitations dans une structure** (A07-7). 7 jours, usage unique, liées à l'adresse, jeton haché. Réponse, e-mail et écritures identiques, que l'adresse ait un compte ou
+  non ; exception, une personne déjà membre (409). Limites : réglage `organizations.invitationLimits`. L'équipe Wisal invite aussi, sauf le premier propriétaire. Départ ou
+  rétrogradation de l'auteur : ses invitations tombent. Invitation finie : effacée après 30 jours.
+- **Annonce en attente** (R3, T1 à T15). État dans `listings.held_at` et `held_organization_id`. Hors modération, elle répond comme une annonce introuvable, partout, liens
+  signés compris : une réponse différente désignerait la cession de la personne partie. Jamais purgée ni remise en ligne par la corbeille ; attribuée, elle en sort et reste
+  retirée. Attribution refusée à un compte inactif. Une cession choisie pour une structure sans responsable actif attend aussi.
+- **Journal d'audit** (T3). Aucun nom de fichier : il désigne souvent une personne.
+- **Compte supprimé** (T12). Tout le dossier part, y compris les pièces ajoutées par l'équipe dans la demande, le projet ou la cession du client. Celles du laboratoire et le
+  PDF d'un devis restent à leur auteur. [juriste]
+- **Attribution d'une demande** (T9). Droit commercial lu après le verrou. À la main, la demande peut toujours être confiée à tout membre actif, qui ne voit qu'elle
+  (décision du 17/12/2026) ; elle lui reste quand ses autres accès changent.
+- **Partenaire déjà accepté** (U1). Dès le premier accord, même retiré, son nom et sa structure ne changent plus : 409 `PARTNER_ACCEPTED`, créer un autre partenaire et
+  désactiver l'ancien. Seconde barrière : les coordonnées ne s'ouvrent que si la structure actuelle est celle gardée dans l'événement de l'accord. Un professionnel jamais
+  accepté suit le nom de sa structure ; ensuite, le nom accepté reste affiché. Limite : une structure n'a qu'un partenaire (index unique), donc une structure qui change de
+  nom garde l'ancien nom dans ses accords ; en ouvrir un second demande une migration.
+- **Liens signés** (U3). Le journal des e-mails garde la demande concernée, jamais le jeton. Reprise ou renvoi : lien recalculé, seulement vers l'adresse actuelle de la
+  demande. Invitation dans une structure et confirmation de la newsletter : contenu jamais gardé, donc non renvoyable depuis le journal. Ce ne sont pas des codes de
+  10 minutes : elles partent même en retard, et ne suivent pas un changement d'adresse.
+- **Invitations** (U5 à U7). Valables tant que leur auteur est actif et pourrait encore les envoyer, relu à l'ouverture et à l'acceptation. Annulées au transfert de
+  propriété (administrateurs) et à la désactivation du compte. Renvoi impossible ce jour-là : l'ancien lien reste bon ; l'écran ne le dit pas, ce serait révéler d'autres
+  invitations.
+- **Compte supprimé** (U8). Les notifications de l'équipe sur ses demandes, et celle de la personne qui l'avait invité, perdent la ligne où figurait son nom.
+- **Ancienne marque d'attente** (U9). `scripts/structures-reprise.ts` passe `details.decisionEnAttente` dans les colonnes de la migration 0060 (`enAttente` au rapport).
 
 ## Liens et ressources du projet
 

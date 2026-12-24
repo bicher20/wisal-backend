@@ -41,7 +41,7 @@ async function scene() {
 }
 
 describe('suppression du compte (A03-13)', () => {
-  it('libère la place, promeut la personne en attente, retire les candidatures en cours, garde l’historique', async () => {
+  it('libère la place, promeut la personne en attente, efface les candidatures, garde l’historique des formations', async () => {
     const { next, past, salma, nora } = await scene();
     devOutbox.length = 0;
     await salma.a.delete('/api/account').set('X-CSRF-Token', salma.csrf).send({ password: 'MotDePasse2026', confirm: 'SUPPRIMER' }).expect(204);
@@ -53,9 +53,9 @@ describe('suppression du compte (A03-13)', () => {
     expect((await db.select().from(academySessions).where(eq(academySessions.id, next.id)))[0]!.seatsTaken).toBe(1);
     expect(devOutbox.some((m) => m.to === 'nora@example.ma')).toBe(true);
 
-    const apps = await db.select().from(jobApplications).where(eq(jobApplications.candidateId, salma.id));
-    expect(apps.map((a) => a.status).sort()).toEqual(['rejected', 'withdrawn']);
-    expect((await db.select().from(jobApplicationEvents)).map((e) => e.toStatus)).toEqual(['withdrawn']);
+    // Candidatures effacées avec le compte, étapes comprises (décision du 23/12/2026)
+    expect(await db.select().from(jobApplications)).toEqual([]);
+    expect(await db.select().from(jobApplicationEvents)).toEqual([]);
     expect(devOutbox.filter((m) => m.to === 'salma@example.ma' || m.to.endsWith('@wisal.invalid'))).toEqual([]);
   });
 
@@ -72,16 +72,16 @@ describe('suppression du compte (A03-13)', () => {
     expect(await status()).toBe('confirmed');
     expect((await db.select().from(jobApplications)).map((a) => a.status).sort()).toEqual(['interview', 'rejected']);
 
-    await db.execute(sql`alter table job_applications add constraint essai_echec check (status <> 'withdrawn') not valid`);
+    await db.execute(sql`alter table academy_registrations add constraint essai_echec check (status <> 'cancelled') not valid`);
     try {
       await erase().expect(204);
     } finally {
-      await db.execute(sql`alter table job_applications drop constraint essai_echec`);
+      await db.execute(sql`alter table academy_registrations drop constraint essai_echec`);
     }
-    expect(await status()).toBe('cancelled');
+    expect(await status()).toBe('confirmed');
     expect((await db.select().from(users).where(eq(users.id, salma.id)))[0]!.status).toBe('disabled');
     const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'account.commitment_failed'));
-    expect(log).toMatchObject({ targetType: 'job_application', meta: { userId: salma.id } });
+    expect(log).toMatchObject({ targetType: 'academy_registration', meta: { userId: salma.id } });
   });
 
   it('e-learning confirmé et accessible : gardé, sans remboursement à examiner ; payé mais jamais accessible : signalé', async () => {

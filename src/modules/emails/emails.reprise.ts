@@ -5,6 +5,7 @@ import { emailDeliveries } from '../../db/schema.js';
 import { optionsEnvoi, type DeliverResult, type Mail } from '../../shared/email/mailer.js';
 import { normalizePriority } from '../../shared/email/policy.js';
 import { logger } from '../../shared/utils/logger.js';
+import { retablirLiens } from './emails.liens.js';
 
 const DELAI_MS = 15 * 60_000;
 /**
@@ -99,7 +100,7 @@ export async function reconcilierEmails(db: Db, queue: Queue, now = new Date()):
       } else if (etat === 'unknown') {
         const echeance = l.deferredUntil && l.deferredUntil > l.createdAt ? l.deferredUntil : l.createdAt;
         if (l.payload && now.getTime() - echeance.getTime() < AGE_MAX_MS) {
-          await queue.add('send', mailDe(l), optionsEnvoi(l.priority, l.id));
+          await queue.add('send', await retablirLiens(db, mailDe(l), l.recipients[0]!), optionsEnvoi(l.priority, l.id));
           bilan.remis++;
         } else {
           await marquer(l, { status: 'failed', lastError: l.payload ? 'Absent de la file depuis plus de 23 heures : à renvoyer si l’e-mail est encore utile' : 'Absent de la file, contenu non conservé : non envoyé' });

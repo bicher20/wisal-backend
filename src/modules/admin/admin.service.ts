@@ -1,5 +1,5 @@
 import { and, desc, eq, gte, ilike, inArray, isNull, lt, lte, or, sql, type SQL } from 'drizzle-orm';
-import type { Db } from '../../db/client.js';
+import type { Db, DbOrTx } from '../../db/client.js';
 import {
   accessRequests,
   auditLogs,
@@ -25,13 +25,20 @@ import { enqueueTuples, PLATFORM, userRef } from '../authz/authz.service.js';
 import { hashPassword } from '../auth/password.js';
 import { issueOtp } from '../auth/otp.service.js';
 import { revokeAllSessions } from '../auth/session.service.js';
-import { releaseLeads } from '../leads/leads.service.js';
+import { activeSales, releaseLeads, releaseLostSales } from '../leads/leads.service.js';
+import { cancelInvitationsFrom } from '../organizations/organizations.invitations.js';
 import { resetTotp } from '../mfa/mfa.service.js';
 
 /** Relations de la plateforme attribuables (voir authz/model.fga). */
 export const PLATFORM_RELATIONS = ['super_admin', 'moderator', 'sales', 'editor', 'notifications_manager', 'staff'] as const;
 export type PlatformRelation = (typeof PLATFORM_RELATIONS)[number];
 const roleRef = (id: string) => `role:${id}`;
+
+/**
+ * Accès d'une personne et contenu d'un rôle : une modification à la fois. Sinon, deux retraits simultanés croiraient chacun
+ * que l'autre accès donne encore le droit commercial, et les demandes resteraient à une personne qui ne peut plus les lire.
+ */
+const lockStaffAccess = (tx: DbOrTx) => tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('wisal.staff_access', 0))`);
 
 // ------------------------------------------------------------------ Équipe Wisal
 
@@ -105,8 +112,10 @@ export async function updateStaffAccess(db: Db, userId: string, input: { relatio
     throw AppError.badRequest('SELF_DEMOTION', 'Vous ne pouvez pas retirer votre propre rôle de super admin.');
   }
   await db.transaction(async (tx) => {
+    await lockStaffAccess(tx);
     // Verrou sur la personne : ses rôles et accès sont lus puis remplacés sans qu'une autre modification s'intercale
     await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for('update');
+    const sellers = await activeSales(tx, [userId]);
     const t = tx as unknown as Db;
     await setGrants(t, userId, input.relations, actorId);
     const current = (await tx.select({ roleId: staffRoleMembers.roleId }).from(staffRoleMembers).where(eq(staffRoleMembers.userId, userId))).map((r) => r.roleId);
@@ -122,6 +131,7 @@ export async function updateStaffAccess(db: Db, userId: string, input: { relatio
       writes: toAdd.map((id) => ({ user: userRef(userId), relation: 'assignee', object: roleRef(id) })),
       deletes: toRemove.map((id) => ({ user: userRef(userId), relation: 'assignee', object: roleRef(id) })),
     });
+    await releaseLostSales(tx, sellers, actorId);
   });
 }
 
@@ -143,6 +153,10 @@ export async function listStaff(db: Db) {
 export async function upsertRole(db: Db, input: { key: string; name: string; description?: string | undefined; relations: PlatformRelation[] }, actorId: string, id?: string) {
   if (input.relations.includes('super_admin')) throw AppError.badRequest('FORBIDDEN_RELATION', 'Le rôle super admin ne s’attribue qu’individuellement.');
   return db.transaction(async (tx) => {
+    await lockStaffAccess(tx);
+    // Membres verrouillés avant le changement : une attribution en cours l'attend, puis lit les droits d'après (T9)
+    const members = id ? await tx.select({ id: users.id }).from(users).where(inArray(users.id, tx.select({ id: staffRoleMembers.userId }).from(staffRoleMembers).where(eq(staffRoleMembers.roleId, id)))).orderBy(users.id).for('update') : [];
+    const sellers = await activeSales(tx, members.map((m) => m.id));
     let previous: string[] = [];
     let role;
     if (id) {
@@ -162,6 +176,7 @@ export async function upsertRole(db: Db, input: { key: string; name: string; des
       writes: add.map((relation) => ({ user: `${roleRef(r.id)}#assignee`, relation, object: PLATFORM })),
       deletes: remove.map((relation) => ({ user: `${roleRef(r.id)}#assignee`, relation, object: PLATFORM })),
     });
+    if (remove.length) await releaseLostSales(tx, sellers, actorId);
     await audit(tx, { actorId, action: id ? 'staff.role_updated' : 'staff.role_created', targetType: 'staff_role', targetId: r.id, meta: { relations: input.relations } });
     return r;
   });
@@ -201,6 +216,7 @@ export async function setUserStatus(db: Db, userId: string, status: 'active' | '
     if (status === 'disabled') {
       await revokeAllSessions(tx, userId);
       await releaseLeads(tx, userId, actorId);
+      await cancelInvitationsFrom(tx, userId);
     }
     await audit(tx, { actorId, action: `user.${status === 'disabled' ? 'disabled' : 'enabled'}`, targetType: 'user', targetId: userId, meta: reason ? { reason } : undefined });
   });

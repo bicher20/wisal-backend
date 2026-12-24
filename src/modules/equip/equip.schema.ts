@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { partnerShareFields } from '../consents/consents.schema.js';
 import { email, moroccanPhone } from '../auth/auth.schema.js';
 import { CONDITIONS, PRICE_MODES, SERVICES } from './equip.constants.js';
 // Constantes sans import (lues aussi par le dictionnaire : évite l'import circulaire content.registry ↔ schémas).
@@ -93,6 +94,7 @@ export const quoteSchema = z.strictObject({
   preferredSlots: z.array(z.string().trim().max(60)).max(6).default([]),
   wantsFinancing: z.boolean().default(false),
   partnerConsent: z.boolean().default(false),
+  ...partnerShareFields,
   source: z.record(z.string(), z.string().max(500)).default({}),
 });
 

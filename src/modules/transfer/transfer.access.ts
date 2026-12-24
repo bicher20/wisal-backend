@@ -52,9 +52,9 @@ const revokedSql = sql<boolean>`(access_requests.status = 'declined' and coalesc
 const closedBySellerSql = sql<boolean>`(select o.owner_id = access_requests.decided_by_id or exists (select 1 from users c where c.id = access_requests.decided_by_id and c.kind <> 'staff') from listings o where o.id = access_requests.listing_id)`;
 export const closureSql = { revoked: revokedSql, bySeller: sql<boolean>`coalesce(${closedBySellerSql}, false)` };
 
-/** Demande que ce lecteur peut rouvrir : l'équipe, toute fermeture ; le cédant, seulement les siennes. */
+/** Demande que ce lecteur peut rouvrir : l'équipe, toute fermeture ; le cédant, seulement les siennes. Jamais sur une cession retirée (A19, E7). */
 export const reopenableSql = (viewerId: string) =>
-  sql<boolean>`(${revokedSql} and (${closureSql.bySeller} or exists (select 1 from users v, listings o where v.id = ${viewerId}::uuid and v.kind = 'staff' and o.id = access_requests.listing_id and o.owner_id <> v.id)))`;
+  sql<boolean>`(${revokedSql} and exists (select 1 from listings x where x.id = access_requests.listing_id and x.status <> 'archived') and (${closureSql.bySeller} or exists (select 1 from users v, listings o where v.id = ${viewerId}::uuid and v.kind = 'staff' and o.id = access_requests.listing_id and o.owner_id <> v.id)))`;
 
 /**
  * Cession retirée (archivée, vendue, mise à la corbeille) : tous les accès ouverts au dossier sont fermés (décision du

@@ -26,8 +26,13 @@ export function normalizePriority(p: string | undefined | null): EmailPriority |
 
 /** Codes à usage unique : jamais stockés pour un renvoi, jamais reportés (un code périmé ne sert à rien). */
 export const CODE_TAGS = new Set(['verify_email', 'reset_password', 'login_otp', 'login_code', 'staff_invite', 'account_invite']);
+/**
+ * Liens qui agissent au nom du destinataire, valables bien plus longtemps qu'un code : leur contenu n'est jamais gardé non plus (U3), mais
+ * ils partent même en retard. Une invitation perdue se renvoie depuis la liste de la structure.
+ */
+const LIENS_PERSONNELS = new Set(['organization_invite', 'newsletter_confirm']);
 const CRITICAL_PREFIXES = ['supply_order_', 'lab_order_', 'payment_', 'receipt_', 'invoice_'];
-const CRITICAL_TAGS = new Set([...CODE_TAGS, 'academy_registration', 'academy_promoted', 'test_envoi']);
+const CRITICAL_TAGS = new Set([...CODE_TAGS, 'organization_invite', 'academy_registration', 'academy_promoted', 'test_envoi']);
 const ENGAGEMENT_TAGS = new Set(['daily_digest', 'search_alert', 'career_application_reminder']);
 // Les rappels Academy (J-7, J-1) restent « business » : ils font venir les inscrits à des sessions payées
 const ENGAGEMENT_PREFIXES = ['digest_', 'reminder_'];
@@ -39,6 +44,8 @@ const TEAM_TAGS = new Set(['lead_alert', 'lead_sla', 'lead_recontact', 'chat_tea
 export const CODE_VALIDITE_MIN = 10;
 
 export const isCodeTag = (tag: string | undefined) => !!tag && CODE_TAGS.has(tag);
+/** Contenu recopié dans le journal, donc lisible et renvoyable depuis l'admin. */
+export const contenuGarde = (tag: string | undefined) => !isCodeTag(tag) && !LIENS_PERSONNELS.has(tag ?? '');
 
 export function priorityFor(tag: string | undefined): EmailPriority {
   if (!tag) return 'business';

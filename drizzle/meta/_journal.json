@@ -421,6 +421,13 @@
       "when": 1798035453586,
       "tag": "0059_outbox_echecs",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1798071659324,
+      "tag": "0060_accords_invitations",
+      "breakpoints": true
     }
   ]
 }

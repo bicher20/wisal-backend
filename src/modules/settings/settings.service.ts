@@ -66,6 +66,11 @@ export const SETTINGS = {
   },
   /** Wisal Design / Build : nombre maximum de professionnels à qui une demande peut être transmise. */
   'designbuild.maxForwards': { schema: z.number().int().min(1).max(10), default: 3 },
+  /** Invitations dans une structure (A07-7) : envois par jour et par structure, invitations ouvertes, envois par adresse et par jour, envois par destinataire toutes structures confondues. */
+  'organizations.invitationLimits': {
+    schema: z.object({ perDay: z.number().int().min(1).max(500), open: z.number().int().min(1).max(500), perAddress: z.number().int().min(1).max(20), perRecipient: z.number().int().min(1).max(50) }),
+    default: { perDay: 20, open: 50, perAddress: 3, perRecipient: 5 },
+  },
   'organizations.autoPublishAfterApproval': { schema: z.boolean(), default: true },
   /** Mode de contact par défaut des nouvelles annonces : via l'équipe Wisal ou direct (téléphone visible). */
   'listings.defaultContactMode': { schema: z.enum(['wisal', 'direct']), default: 'wisal' as 'wisal' | 'direct' },

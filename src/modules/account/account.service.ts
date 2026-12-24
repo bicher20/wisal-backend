@@ -1,27 +1,36 @@
 import { randomBytes } from 'node:crypto';
 import { revalidateListings } from '../listings/listings.revalidate.js';
-import { and, desc, eq, gt, inArray, isNull, ne, notInArray, or, sql } from 'drizzle-orm';
+import { notHeld } from '../listings/listings.hold.js';
+import { and, asc, desc, eq, gt, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import {
   academyCourses,
   academyRegistrations,
   academySessions,
   candidateProfiles,
+  conversations,
   creditTransactions,
   documents,
   emailDeliveries,
   jobApplications,
+  labOrderMessages,
+  labOrders,
   labProfiles,
+  leadConsents,
   newsletterSubscribers,
   savedSearches,
   favorites,
   leads,
   listings,
   memberships,
+  messages,
   notifications,
+  organizationInvitations,
   organizations,
+  projectRequests,
   proProfiles,
   sessions,
+  supplyOrders,
   trustedDevices,
   users,
 } from '../../db/schema.js';
@@ -38,10 +47,13 @@ import { publicLeadData } from '../leads/leads.service.js';
 import { effacerAnciennesAdresses } from '../emails/emails.adresse.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { setRegistrationStatus } from '../academy/academy.service.js';
-import { myUnlocks, withdraw } from '../career/career.service.js';
+import { myUnlocks } from '../career/career.service.js';
+import { cancelInvitationsBy } from '../organizations/organizations.invitations.js';
 import { detachMember } from '../organizations/organizations.members.js';
 import { closeAllAccess } from '../transfer/transfer.access.js';
-import { releaseDocumentFiles, supprimerDocuments } from '../documents/documents.service.js';
+import { getMyProject } from '../designbuild/designbuild.service.js';
+import { myQuotes, orderView } from '../supply/supply.service.js';
+import { eraseAccountData, eraseFiles } from './account.erasure.js';
 
 export async function updateProfile(db: Db, userId: string, data: { firstName?: string; lastName?: string; phone?: string }) {
   const [u] = await db.update(users).set(data).where(eq(users.id, userId)).returning();
@@ -134,21 +146,6 @@ export async function listMembers(db: Db, userId: string, orgId: string) {
     .where(eq(memberships.organizationId, orgId));
 }
 
-/** Ajoute un membre existant (par email). Seul le propriétaire nomme des administrateurs. */
-export async function addMember(db: Db, actorId: string, orgId: string, email: string, role: 'admin' | 'member') {
-  const actor = await assertOrgAdmin(db, actorId, orgId);
-  if (role === 'admin' && actor.role !== 'owner') throw AppError.forbidden('Seul le propriétaire nomme des administrateurs.');
-  const [target] = await db.select().from(users).where(sql`lower(${users.email}) = ${email.toLowerCase()}`);
-  if (!target || target.status !== 'active') throw AppError.badRequest('USER_NOT_FOUND', 'Aucun compte actif avec cette adresse : la personne doit d’abord créer son compte Wisal.');
-  if (await membership(db, target.id, orgId)) throw AppError.conflict('ALREADY_MEMBER', 'Cette personne fait déjà partie de la structure.');
-  await db.transaction(async (tx) => {
-    await tx.insert(memberships).values({ userId: target.id, organizationId: orgId, role });
-    await enqueueTuples(tx, { writes: [{ user: userRef(target.id), relation: role, object: orgRef(orgId) }] });
-    await notify(tx, { userId: target.id, type: 'organization.member_added', ...(await notifText(tx, 'structure_membre_ajoute')), link: '/espace/profil' });
-    await audit(tx, { actorId, action: 'organization.member_added', targetType: 'organization', targetId: orgId, meta: { memberId: target.id, role } });
-  });
-}
-
 export async function removeMember(db: Db, actorId: string, orgId: string, memberId: string) {
   const actor = await assertOrgAdmin(db, actorId, orgId);
   const target = await membership(db, memberId, orgId);
@@ -159,7 +156,7 @@ export async function removeMember(db: Db, actorId: string, orgId: string, membe
     const left = await detachMember(tx, orgId, memberId);
     // Rôle relu sous verrou : la personne a pu être nommée administratrice entre-temps
     if (left.role === 'admin' && actor.role !== 'owner') throw AppError.forbidden();
-    await audit(tx, { actorId, action: 'organization.member_removed', targetType: 'organization', targetId: orgId, meta: { memberId, listings: left.listings, kept: left.kept } });
+    await audit(tx, { actorId, action: 'organization.member_removed', targetType: 'organization', targetId: orgId, meta: { memberId, listings: left.listings, kept: left.kept, held: left.held } });
     return left.site;
   });
   await revalidateListings(site);
@@ -239,7 +236,40 @@ async function exportRequests(db: Db, userId: string) {
     })
     .from(leads)
     .where(eq(leads.requesterId, userId));
-  return rows.map((r) => ({ ...r, data: publicLeadData(r.data) }));
+  const given = rows.length ? await db.select().from(leadConsents).where(inArray(leadConsents.leadId, rows.map((r) => r.id))).orderBy(asc(leadConsents.grantedAt)) : [];
+  return rows.map((r) => ({ ...r, data: publicLeadData(r.data), consents: given.filter((c) => c.leadId === r.id).map(({ partnerName, origin, grantedAt, withdrawnAt, textVersion }) => ({ partnerName, origin, grantedAt, withdrawnAt, textVersion })) }));
+}
+
+/** Bons envoyés à un laboratoire, avec leurs échanges. Lecture seule : l'export ne marque aucun message comme lu. */
+async function exportLabOrders(db: Db, userId: string) {
+  const rows = await db.select({ o: labOrders, lab: organizations.name }).from(labOrders).innerJoin(organizations, eq(organizations.id, labOrders.labOrganizationId)).where(eq(labOrders.dentistId, userId)).orderBy(desc(labOrders.createdAt));
+  const thread = rows.length
+    ? await db.select({ orderId: labOrderMessages.orderId, fromLab: labOrderMessages.fromLab, body: labOrderMessages.body, createdAt: labOrderMessages.createdAt }).from(labOrderMessages).where(inArray(labOrderMessages.orderId, rows.map((r) => r.o.id))).orderBy(asc(labOrderMessages.createdAt))
+    : [];
+  return rows.map(({ o: { dentistId: _d, ...o }, lab }) => ({ ...o, lab, messages: thread.filter((m) => m.orderId === o.id).map(({ orderId: _o, ...m }) => m) }));
+}
+
+/** Projets d'aménagement et de travaux : mêmes données que dans son espace (devis reçus, frise, pièces). */
+async function exportProjects(db: Db, userId: string) {
+  const rows = await db.select({ id: projectRequests.id }).from(projectRequests).innerJoin(leads, eq(leads.id, projectRequests.leadId)).where(eq(leads.requesterId, userId)).orderBy(desc(projectRequests.createdAt));
+  const out = [];
+  for (const { id } of rows) out.push(await getMyProject(db, userId, id));
+  return out;
+}
+
+/** Échanges avec l'équipe Wisal (messagerie). */
+async function exportConversations(db: Db, userId: string) {
+  const rows = await db.select({ id: conversations.id, subject: conversations.subject, status: conversations.status, createdAt: conversations.createdAt }).from(conversations).where(eq(conversations.userId, userId)).orderBy(desc(conversations.createdAt));
+  const thread = rows.length
+    ? await db.select({ conversationId: messages.conversationId, fromStaff: messages.fromStaff, body: messages.body, createdAt: messages.createdAt }).from(messages).where(inArray(messages.conversationId, rows.map((r) => r.id))).orderBy(asc(messages.createdAt))
+    : [];
+  return rows.map((c) => ({ ...c, messages: thread.filter((m) => m.conversationId === c.id).map(({ conversationId: _c, ...m }) => m) }));
+}
+
+async function exportOrders(db: Db, userId: string) {
+  const out = [];
+  for (const o of await db.select().from(supplyOrders).where(eq(supplyOrders.userId, userId)).orderBy(desc(supplyOrders.createdAt))) out.push(await orderView(db, o));
+  return out;
 }
 
 /** Export de toutes les données personnelles du compte (loi 09-08). */
@@ -252,7 +282,7 @@ export async function exportData(db: Db, userId: string) {
     exportedAt: new Date().toISOString(),
     profile,
     organizations: orgs,
-    listings: (await db.select().from(listings).where(eq(listings.ownerId, userId))).map(({ moderatedById: _m, ...l }) => l),
+    listings: (await db.select().from(listings).where(and(eq(listings.ownerId, userId), notHeld))).map(({ moderatedById: _m, ...l }) => l),
     requests: await exportRequests(db, userId),
     credits: { balance: await getBalance(db, userId), transactions: await db.select().from(creditTransactions).where(eq(creditTransactions.userId, userId)) },
     favorites: await db.select().from(favorites).where(eq(favorites.userId, userId)),
@@ -265,6 +295,21 @@ export async function exportData(db: Db, userId: string) {
     academyRegistrations: await exportRegistrations(db, userId),
     // Qui a débloqué mon profil candidat : mêmes données que dans son espace
     profileUnlocks: await myUnlocks(db, userId),
+    // Liste des documents déposés (le contenu se télécharge depuis chaque dossier)
+    documents: await db.select({ id: documents.id, contextType: documents.contextType, contextId: documents.contextId, filename: documents.filename, mime: documents.mime, sizeBytes: documents.sizeBytes, createdAt: documents.createdAt }).from(documents).where(and(eq(documents.uploadedById, userId), sql`not exists (select 1 from listings held where held.id = ${documents.contextId} and held.held_at is not null)`)).orderBy(desc(documents.createdAt)),
+    labOrders: await exportLabOrders(db, userId),
+    projects: await exportProjects(db, userId),
+    conversations: await exportConversations(db, userId),
+    supplyOrders: await exportOrders(db, userId),
+    supplyQuotes: await myQuotes(db, userId, null),
+    // Invitations reçues : seulement si l'adresse est confirmée
+    invitations: u.emailVerifiedAt
+      ? await db
+          .select({ organization: organizations.name, role: organizationInvitations.role, sentAt: organizationInvitations.lastSentAt, expiresAt: organizationInvitations.expiresAt, acceptedAt: organizationInvitations.acceptedAt, cancelledAt: organizationInvitations.cancelledAt })
+          .from(organizationInvitations)
+          .innerJoin(organizations, eq(organizations.id, organizationInvitations.organizationId))
+          .where(eq(organizationInvitations.email, u.email.toLowerCase()))
+      : [],
   };
 }
 
@@ -281,8 +326,8 @@ export async function deleteAccount(db: Db, userId: string, password: string) {
 }
 
 /**
- * Engagements en cours d'un compte supprimé (A03-13), par les mêmes chemins que si la personne les annulait : inscriptions à
- * venir (la place revient à la liste d'attente, l'organisme voit l'annulation) et candidatures ouvertes.
+ * Inscriptions à venir d'un compte supprimé (A03-13), par le même chemin que si la personne les annulait : la place revient à la
+ * liste d'attente, l'organisme voit l'annulation. Les candidatures sont effacées avec le compte (`eraseAccountData`).
  * Après la suppression validée : si elle échoue, rien n'a été annulé. Une annulation en erreur n'arrête pas les autres ; elle
  * est écrite au journal d'audit pour être reprise à la main (B5, E4).
  * E-learning confirmé et accessible : le service est rendu, l'inscription reste. Sans adresse d'accès, il ne l'est pas : elle est
@@ -301,20 +346,12 @@ async function cancelCommitments(db: Db, userId: string, actorId: string | null)
         or(gt(academySessions.startsAt, new Date()), and(isNull(academyRegistrations.sessionId), or(ne(academyRegistrations.status, 'confirmed'), isNull(academyCourses.elearningUrl)))),
       ),
     );
-  const applications = await db
-    .select({ id: jobApplications.id })
-    .from(jobApplications)
-    .where(and(eq(jobApplications.candidateId, userId), notInArray(jobApplications.status, ['hired', 'rejected', 'withdrawn'])));
-  const steps = [
-    ...registrations.map(({ id }) => ({ targetType: 'academy_registration', id, run: () => setRegistrationStatus(db, userId, id, 'cancelled') })),
-    ...applications.map(({ id }) => ({ targetType: 'job_application', id, run: () => withdraw(db, userId, id) })),
-  ];
-  for (const { targetType, id, run } of steps) {
+  for (const { id } of registrations) {
     try {
-      await run();
+      await setRegistrationStatus(db, userId, id, 'cancelled');
     } catch (err) {
-      logger.error({ err, userId, targetType, id }, 'Compte supprimé : engagement non annulé');
-      await audit(db, { actorId, action: 'account.commitment_failed', targetType, targetId: id, meta: { userId } });
+      logger.error({ err, userId, registrationId: id }, 'Compte supprimé : engagement non annulé');
+      await audit(db, { actorId, action: 'account.commitment_failed', targetType: 'academy_registration', targetId: id, meta: { userId } });
     }
   }
 }
@@ -357,10 +394,13 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
     const left = await tx.select({ orgId: memberships.organizationId }).from(memberships).where(and(eq(memberships.userId, userId), ne(memberships.role, 'owner'))).orderBy(memberships.organizationId);
     for (const { orgId } of left) {
       const gone = await detachMember(tx, orgId, userId);
-      await audit(tx, { actorId, action: 'organization.member_account_deleted', targetType: 'organization', targetId: orgId, meta: { memberId: userId, listings: gone.listings, kept: gone.kept } });
+      await audit(tx, { actorId, action: 'organization.member_account_deleted', targetType: 'organization', targetId: orgId, meta: { memberId: userId, listings: gone.listings, kept: gone.kept, held: gone.held } });
     }
     // Structures dont il était le seul membre : plus personne pour répondre, leurs fiches quittent les annuaires (A04-4)
     const orgIds = owned.map((o) => o.orgId);
+    for (const orgId of orgIds) await cancelInvitationsBy(tx, orgId);
+    // Invitations reçues à son adresse confirmée
+    if (u.emailVerifiedAt) await tx.delete(organizationInvitations).where(eq(organizationInvitations.email, u.email.toLowerCase()));
     const labs = orgIds.length ? await tx.update(labProfiles).set({ published: false }).where(and(inArray(labProfiles.organizationId, orgIds), eq(labProfiles.published, true))).returning({ id: labProfiles.organizationId }) : [];
     const pros = orgIds.length ? await tx.update(proProfiles).set({ status: 'suspended', rejectionReason: 'Compte supprimé : fiche retirée de l’annuaire.' }).where(and(inArray(proProfiles.organizationId, orgIds), inArray(proProfiles.status, ['published', 'pending']))).returning({ id: proProfiles.id }) : [];
     const live = await tx.select({ rubric: listings.rubric, slug: listings.slug }).from(listings).where(and(eq(listings.ownerId, userId), eq(listings.status, 'published')));
@@ -368,15 +408,11 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
     // Cessions : plus aucun repreneur n'ouvre le dossier d'un compte supprimé
     for (const l of archived) await closeAllAccess(tx, l, actorId);
     // Profil candidat (CVthèque), alertes et inscription à la newsletter : effacés (loi 09-08, minimisation)
-    const [profile] = await tx.delete(candidateProfiles).where(eq(candidateProfiles.userId, userId)).returning({ cv: candidateProfiles.cvDocumentId });
-    // CV du profil (fichier privé) : supprimé, sauf s'il est joint à une candidature déjà envoyée (gardée par le recruteur)
-    const cv = profile?.cv ? await supprimerDocuments(tx, and(eq(documents.id, profile.cv), sql`not exists (select 1 from job_applications a where a.cv_document_id = ${documents.id})`), actorId) : [];
-    // Coordonnées saisies sans connexion (R2) : demandes rattachées au compte, et celles restées à la même adresse vérifiée. Une
-    // demande garde toujours un compte ou une adresse (contrainte) : celle du compte anonymisé
-    await tx.update(leads).set({ guestName: null, guestEmail: null, guestPhone: null }).where(eq(leads.requesterId, userId));
-    if (u.emailVerifiedAt) await tx.update(leads).set({ guestName: null, guestPhone: null, guestEmail: `supprime-${userId}@wisal.invalid` }).where(and(isNull(leads.requesterId), sql`lower(${leads.guestEmail}) = ${u.email.toLowerCase()}`));
+    await tx.delete(candidateProfiles).where(eq(candidateProfiles.userId, userId));
     await tx.delete(savedSearches).where(eq(savedSearches.userId, userId));
     await tx.delete(newsletterSubscribers).where(sql`lower(${newsletterSubscribers.email}) = ${u.email.toLowerCase()}`);
+    // Pièces de ses dossiers, candidatures et coordonnées saisies : rien ne reste sans durée légale (A11-4, décision du 23/12/2026)
+    const files = await eraseAccountData(tx, userId, actorId, u.email);
     // Journal des e-mails (tech-07) : l'adresse est remplacée par celle du compte anonymisé (ligne gardée pour les
     // statistiques d'envoi) et le contenu conservé pour le renvoi est effacé.
     const erased = `supprime-${u.id}@wisal.invalid`;
@@ -399,10 +435,10 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
         .set({ verificationStatus: 'rejected', rejectionReason: 'Compte supprimé : structure retirée de la file de validation.' })
         .where(inArray(organizations.id, alone.map((o) => o.id)));
     await audit(tx, { actorId, action: actorId === null ? 'account.anonymized_inactive' : 'account.deleted', targetType: 'user', targetId: userId, ...(actorId !== null && actorId !== userId ? { meta: { byStaff: true, ...(meta ?? {}) } } : {}) });
-    return { live, cv, tags: [...(labs.length ? RUBRIC_WRITE_TAGS.lab : []), ...(pros.length ? RUBRIC_WRITE_TAGS.designbuild : [])] };
+    return { live, files, tags: [...(labs.length ? RUBRIC_WRITE_TAGS.lab : []), ...(pros.length ? RUBRIC_WRITE_TAGS.designbuild : [])] };
   });
-  // Fichier effacé seulement une fois la suppression validée (R9)
-  await releaseDocumentFiles(db, removed.cv.map((d) => d.storageKey)).catch((err: unknown) => logger.error({ err, userId }, 'Compte supprimé : CV à reprendre par le ménage'));
+  // Fichiers effacés seulement une fois la suppression validée (R9). Un échec ne l'annule pas : reprise la nuit
+  if (removed.files) await eraseFiles(db, removed.files).catch((err: unknown) => logger.error({ err, userId }, 'Compte supprimé : fichiers à reprendre'));
   await cancelCommitments(db, userId, actorId);
   // Annonces retirées avec le compte : le site les retire tout de suite
   await revalidateListings(removed.live);

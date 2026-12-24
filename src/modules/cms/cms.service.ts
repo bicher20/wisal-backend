@@ -118,11 +118,11 @@ export async function listVersions(db: Db, id: string) {
  * Retour arrière : la version choisie devient une nouvelle version (l'historique n'est jamais réécrit).
  * `toDraft` : elle est rechargée dans le brouillon (rien ne change sur le site avant « Publier », comme Storyblok).
  */
-export async function restoreVersion(db: Db, id: string, version: number, actorId: string, toDraft = false) {
+export async function restoreVersion(db: Db, id: string, version: number, actorId: string, toDraft = false, base?: BasePage) {
   const [v] = await db.select().from(cmsPageVersions).where(and(eq(cmsPageVersions.pageId, id), eq(cmsPageVersions.version, version)));
   if (!v) throw AppError.notFound('Version introuvable.');
-  if (toDraft) return saveDraft(db, id, v.snapshot as Partial<Page>, actorId);
-  return updatePage(db, id, v.snapshot as Partial<Page>, actorId);
+  if (toDraft) return saveDraft(db, id, v.snapshot as Partial<Page>, actorId, base);
+  return updatePage(db, id, v.snapshot as Partial<Page>, actorId, base);
 }
 
 // ------------------------------------------------------------------ Brouillons (benchmark Storyblok / Webflow)
@@ -176,11 +176,13 @@ export async function publishDraft(db: Db, id: string, actorId: string, base?: B
 }
 
 /** « Abandonner le brouillon » : retour à la version en ligne (l'historique garde le brouillon). */
-export async function discardDraft(db: Db, id: string, actorId: string) {
-  const [p] = await db.update(cmsPages).set(SANS_BROUILLON).where(eq(cmsPages.id, id)).returning();
-  if (!p) throw AppError.notFound('Page introuvable.');
-  await audit(db, { actorId, action: 'cms.draft_discarded', targetType: 'cms_page', targetId: id });
-  return p;
+export async function discardDraft(db: Db, id: string, actorId: string, base?: BasePage) {
+  return db.transaction(async (tx) => {
+    verifierBase(await verrouillerPage(tx, id), base);
+    const [p] = await tx.update(cmsPages).set(SANS_BROUILLON).where(eq(cmsPages.id, id)).returning();
+    await audit(tx, { actorId, action: 'cms.draft_discarded', targetType: 'cms_page', targetId: id });
+    return p!;
+  });
 }
 
 /** Aperçu du brouillon enregistré (page /apercu du site, session du rédacteur) : brouillon, ou version en ligne s'il n'y en a pas. */

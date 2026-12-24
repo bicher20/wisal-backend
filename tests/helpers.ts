@@ -6,8 +6,9 @@ import { db, pool } from '../src/db/client.js';
 import { devOutbox } from '../src/shared/email/mailer.js';
 import { processOutboxBatch } from '../src/modules/outbox/outbox.processor.js';
 import { eq } from 'drizzle-orm';
-import { taxonomyTerms, users } from '../src/db/schema.js';
-import { enqueueTuples, PLATFORM, userRef } from '../src/modules/authz/authz.service.js';
+import { leads, memberships, partners, proProfiles, projectForwards, projectRequests, rubric, taxonomyTerms, users } from '../src/db/schema.js';
+import { consentText, grantConsents, keepText, ensurePartner } from '../src/modules/consents/consents.service.js';
+import { enqueueTuples, orgRef, PLATFORM, userRef } from '../src/modules/authz/authz.service.js';
 import { hotp, base32Decode, currentCounter } from '../src/shared/utils/totp.js';
 
 export const app = createApp();
@@ -34,7 +35,7 @@ let catalogTerms: (typeof taxonomyTerms.$inferSelect)[] | undefined;
 
 export async function resetDb() {
   catalogTerms ??= await db.select().from(taxonomyTerms).where(sql`${taxonomyTerms.scheme} in ('equip.category', 'media.category') and ${taxonomyTerms.slug} not like 'test-%'`);
-  await db.execute(sql`truncate table email_usage, email_suppressions, geo_usage, neighborhoods, lab_order_messages, lab_order_events, lab_orders, lab_profile_photos, lab_profiles, campus_events, promotion_exposures, listing_promotions, email_deliveries, staff_notification_reads, staff_notifications, ad_campaigns, newsletter_subscribers, saved_searches, messages, conversations, staff_role_members, staff_roles, staff_grants, cms_page_versions, cms_pages, cms_menus, email_templates, trusted_devices, recovery_codes, product_photos, products, document_access_logs, documents, access_requests, reports, favorites, listing_photos, listings, notifications, lead_events, leads, lead_routing_rules, audit_logs, credit_transactions, memberships, organizations, otp_codes, sessions, settings, outbox, users restart identity cascade`);
+  await db.execute(sql`truncate table email_usage, consent_texts, email_suppressions, geo_usage, neighborhoods, lab_order_messages, lab_order_events, lab_orders, lab_profile_photos, lab_profiles, campus_events, promotion_exposures, listing_promotions, email_deliveries, staff_notification_reads, staff_notifications, ad_campaigns, newsletter_subscribers, saved_searches, messages, conversations, staff_role_members, staff_roles, staff_grants, cms_page_versions, cms_pages, cms_menus, email_templates, trusted_devices, recovery_codes, product_photos, products, document_access_logs, documents, access_requests, reports, favorites, listing_photos, listings, notifications, lead_events, leads, lead_routing_rules, audit_logs, credit_transactions, memberships, organizations, otp_codes, sessions, settings, outbox, users restart identity cascade`);
   await db.execute(sql`delete from lead_stages where is_system = false`);
   await db.execute(sql`delete from lead_lost_reasons where is_system = false`);
   // Catégories Équipement et Actualités : termes de la taxonomie depuis #50 (voir catalogTerms)
@@ -143,4 +144,34 @@ export async function verrouTenu<T>(tenir: (c: PoolClient) => Promise<unknown>, 
     c.release();
   }
   return lancee;
+}
+
+/** Champs d'un formulaire où le partenaire « Partenaire Test » est coché (créé au besoin, toutes rubriques). */
+export async function partnerShare() {
+  await db.insert(partners).values({ name: 'Partenaire Test', rubrics: [...rubric.enumValues] }).onConflictDoNothing();
+  const [p] = await db.select({ id: partners.id }).from(partners).where(eq(partners.name, 'Partenaire Test'));
+  return { partnerConsents: [{ partnerId: p!.id, consentVersion: (await consentText(db, 'partner_share', 'Partenaire Test')).version }] };
+}
+
+/** Le praticien accepte tous les professionnels déjà sollicités pour ce projet. */
+export async function acceptPros(requestId: string) {
+  const rows = await db
+    .select({ lead: leads, organizationId: proProfiles.organizationId })
+    .from(projectForwards)
+    .innerJoin(projectRequests, eq(projectRequests.id, projectForwards.requestId))
+    .innerJoin(leads, eq(leads.id, projectRequests.leadId))
+    .innerJoin(proProfiles, eq(proProfiles.id, projectForwards.profileId))
+    .where(eq(projectForwards.requestId, requestId));
+  for (const r of rows) {
+    const p = await ensurePartner(db, r.organizationId);
+    const version = await keepText(db, 'partner_share', p.name, (await consentText(db, 'partner_share', p.name)).version);
+    await grantConsents(db, r.lead, { partners: [{ ...p, version }] }, { origin: 'form', userId: null });
+  }
+}
+
+/** Compte existant ajouté à une structure, comme après une invitation acceptée. */
+export async function joinOrg(organizationId: string, email: string, role: 'admin' | 'member') {
+  const [u] = await db.select({ id: users.id }).from(users).where(eq(users.email, email));
+  await db.insert(memberships).values({ userId: u!.id, organizationId, role });
+  await enqueueTuples(db, { writes: [{ user: userRef(u!.id), relation: role, object: orgRef(organizationId) }] });
 }

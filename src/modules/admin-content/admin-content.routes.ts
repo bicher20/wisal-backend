@@ -82,8 +82,12 @@ adminContentRouter.post('/listings/:id/status', memberRight, validate({ params: 
   const l = await svc.setListingStatus(db, String(req.params.id), req.body.action, req.body.reason, req.auth!.userId, req.ip);
   res.json({ id: l.id, status: l.status });
 });
+adminContentRouter.post('/listings/:id/attribution', memberRight, validate({ params: idParams, body: s.attributionBody }), async (req, res) => {
+  const l = await svc.decideAttribution(db, String(req.params.id), req.body.to, req.auth!.userId, req.ip);
+  res.json({ id: l.id, status: l.status, ownerId: l.ownerId, organizationId: l.organizationId });
+});
 adminContentRouter.post('/listings/:id/photos', memberRight, validate({ params: idParams }), upload.array('photos', 10), async (req, res) => {
-  const l = await getListingOr404(db, String(req.params.id));
+  const l = await getListingOr404(db, String(req.params.id), req.auth!.userId);
   const files = (req.files as Express.Multer.File[] | undefined) ?? [];
   if (files.length === 0) throw AppError.badRequest('NO_FILE', 'Aucune photo reçue.');
   const photos = await addPhotos(db, l, files.map((f) => f.buffer));
@@ -91,13 +95,13 @@ adminContentRouter.post('/listings/:id/photos', memberRight, validate({ params: 
   res.status(201).json({ items: photos.map((p) => ({ id: p.id, position: p.position })) });
 });
 adminContentRouter.delete('/listings/:id/photos/:photoId', memberRight, validate({ params: z.object({ id: z.uuid(), photoId: z.uuid() }) }), async (req, res) => {
-  const l = await getListingOr404(db, String(req.params.id));
+  const l = await getListingOr404(db, String(req.params.id), req.auth!.userId);
   await deletePhoto(db, l, String(req.params.photoId));
   await auditChange(db, { actorId: req.auth!.userId, action: 'listing.photo_deleted_by_staff', targetType: 'listing', targetId: l.id, ip: req.ip, extra: { photoId: req.params.photoId } });
   res.status(204).end();
 });
 adminContentRouter.post('/listings/:id/photos/order', memberRight, validate({ params: idParams, body: z.strictObject({ ids: z.array(z.uuid()).min(1).max(20) }) }), async (req, res) => {
-  const l = await getListingOr404(db, String(req.params.id));
+  const l = await getListingOr404(db, String(req.params.id), req.auth!.userId);
   await reorderPhotos(db, l, req.body.ids);
   await auditChange(db, { actorId: req.auth!.userId, action: 'listing.photos_reordered_by_staff', targetType: 'listing', targetId: l.id, ip: req.ip });
   res.status(204).end();

@@ -35,7 +35,7 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX
 const PUBLISHER_TYPES = new Set(['practitioner', 'agency', 'owner']);
 
 async function loadEditable(id: string, userId: string) {
-  const l = await svc.getListingOr404(db, id);
+  const l = await svc.getListingOr404(db, id, userId);
   if (l.rubric !== 'immo') throw AppError.notFound('Annonce introuvable.');
   await svc.assertCanEdit(l, userId);
   return l;

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { partnerShareFields } from '../consents/consents.schema.js';
 import { effacable } from '../../shared/validation/effacable.js';
 import { termCode } from '../taxonomy/taxonomy.cache.js';
 import { REVENUE_RANGES } from './transfer.constants.js';
@@ -92,4 +93,5 @@ export const financeDealSchema = z.strictObject({
   personalContribution: z.number().int().min(0).max(1_000_000_000).optional(),
   message: z.string().trim().max(2000).optional(),
   partnerConsent: z.boolean().default(false),
+  ...partnerShareFields,
 });

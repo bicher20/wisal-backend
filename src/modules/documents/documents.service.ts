@@ -240,12 +240,10 @@ export async function getDocument(db: Db, id: string) {
 
 /** Consultations recopiées par document dans le journal d'audit (le total est toujours exact). */
 const CONSULTATIONS_MAX = 500;
-/** Dossiers dont les noms de pièces désignent souvent une personne (« CIN Prénom Nom.pdf ») : nom jamais recopié. */
-const NOM_CONFIDENTIEL = new Set(['lead', 'data_room', 'lab_order', 'career_cv', 'career_application']);
 
 /**
  * Garde la preuve des consultations avant de supprimer des documents (A11-14) : le journal des téléchargements disparaît
- * avec la ligne du document. Réduite au nécessaire : qui (compte) et quand, sans adresse IP ni empreinte du fichier. Gardée
+ * avec la ligne du document. Le nom du fichier n'est jamais recopié : il désigne souvent une personne (« CIN Prénom Nom.pdf », T3). Réduite au nécessaire : qui (compte) et quand, sans adresse IP ni empreinte du fichier. Gardée
  * le temps du journal d'audit (réglage `audit.retentionMonths`, 60 mois par défaut), puis effacée avec lui.
  */
 async function journaliserRetrait(tx: DbOrTx, docs: (typeof documents.$inferSelect)[], actorId: string | null): Promise<void> {
@@ -264,7 +262,6 @@ async function journaliserRetrait(tx: DbOrTx, docs: (typeof documents.$inferSele
       meta: {
         contextType: d.contextType,
         contextId: d.contextId,
-        ...(NOM_CONFIDENTIEL.has(d.contextType) ? {} : { filename: d.filename }),
         uploadedById: d.uploadedById,
         uploadedAt: d.createdAt,
         nbConsultations: rows[0]?.total ?? 0,

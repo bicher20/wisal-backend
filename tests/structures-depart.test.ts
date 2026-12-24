@@ -1,11 +1,11 @@
 import { rm } from 'node:fs/promises';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { db, type DbOrTx } from '../src/db/client.js';
 import { listings, memberships, organizationRecruiters, users } from '../src/db/schema.js';
 import { check, enqueueTuples, orgRef, userRef } from '../src/modules/authz/authz.service.js';
 import { detachMember, repairDepartedMembers } from '../src/modules/organizations/organizations.members.js';
-import { flushOutbox, registeredAgent, resetDb, staffAgent } from './helpers.js';
+import { flushOutbox, joinOrg, registeredAgent, resetDb, staffAgent } from './helpers.js';
 import { during } from './simultane.js';
 
 /** Départ d'un membre d'une structure : plus aucun droit, la structure garde tout (A03-2, A15-2). */
@@ -27,7 +27,7 @@ async function cabinet() {
   const karimId = await userId('karim@example.ma');
   await db.delete(memberships).where(eq(memberships.userId, karimId));
   const orgId = (await amal.get('/api/auth/me')).body.organizations[0].id as string;
-  await amal.post(`/api/account/organizations/${orgId}/members`, { email: 'karim@example.ma', role: 'admin' }).expect(201);
+  await joinOrg(orgId, 'karim@example.ma', 'admin');
   await amal.post(`/api/career/organizations/${orgId}/recruiters`, { userId: karimId }).expect(201);
   const offer = await karim.post('/api/career/my-jobs', { ...job, organizationId: orgId });
   expect(offer.status, JSON.stringify(offer.body)).toBe(201);
@@ -107,7 +107,7 @@ describe('départ d’un membre d’une structure', () => {
     expect(await repairDepartedMembers(db, { apply: true })).toEqual(plan);
     expect((await db.select().from(listings).where(eq(listings.id, c.jobId)))[0]!.updatedAt).toEqual(before.updatedAt);
     await expectGone(c);
-    expect(await repairDepartedMembers(db, { apply: true })).toEqual({ recruteurs: 0, transferees: [], aDecider: [] });
+    expect(await repairDepartedMembers(db, { apply: true })).toEqual({ enAttente: 0, recruteurs: 0, transferees: [], aDecider: [] });
   });
 });
 
@@ -121,7 +121,7 @@ async function deputy(own: boolean) {
   const ownId = (await karim.get('/api/auth/me')).body.organizations[0].id as string;
   if (!own) await db.delete(memberships).where(eq(memberships.userId, karimId));
   const orgId = (await amal.get('/api/auth/me')).body.organizations[0].id as string;
-  await amal.post(`/api/account/organizations/${orgId}/members`, { email: 'karim@example.ma', role: 'admin' }).expect(201);
+  await joinOrg(orgId, 'karim@example.ma', 'admin');
   await flushOutbox();
   const create = async (body: object, path = '/api/immo/my-listings') => {
     const r = await karim.post(path, body);
@@ -171,20 +171,11 @@ describe('structure d’une annonce et annonces personnelles (B5, E2)', () => {
     expect(await check(c.amalId, 'can_edit', `listing:${guessed}`)).toBe(false);
   });
 
-  it('sans structure à lui, cession rattachée sans choix : elle passe au propriétaire, dossier compris (R3)', async () => {
-    const c = await deputy(false);
-    const deal = await c.create(sale, '/api/transfer/my-listings');
-    const local = await c.create(immo);
-    await send(c.amal, 'delete', `/api/account/organizations/${c.orgId}/members/${c.karimId}`).expect(204);
-    await flushOutbox();
-    for (const id of [deal, local]) expect(await c.row(id)).toMatchObject({ ownerId: c.amalId, organizationId: c.orgId });
-    expect((await c.amal.get(`/api/transfer/listings/${deal}/documents`)).status).toBe(200);
-    expect((await c.karim.get(`/api/transfer/listings/${deal}/documents`)).status).toBe(403);
-  });
-
   it('reprise : les cas douteux et les structures sans responsable actif sont listés, jamais modifiés (E8)', async () => {
     const c = await deputy(false);
-    const deal = await c.create(sale, '/api/transfer/my-listings');
+    // Cession rattachée d'office par l'ancienne règle, sans choix explicite
+    const deal = await c.create({ ...sale, organizationId: null }, '/api/transfer/my-listings');
+    await db.update(listings).set({ organizationId: c.orgId }).where(eq(listings.id, deal));
     const local = await c.create(immo);
     await db.delete(memberships).where(and(eq(memberships.userId, c.karimId), eq(memberships.organizationId, c.orgId)));
     const summary = async (apply: boolean) => {
@@ -192,12 +183,13 @@ describe('structure d’une annonce et annonces personnelles (B5, E2)', () => {
       return { transferees: r.transferees.map((x) => x.annonce), aDecider: r.aDecider.map((x) => [x.annonce, x.motif]) };
     };
     await db.update(users).set({ status: 'disabled' }).where(eq(users.id, c.amalId));
-    expect(await summary(true)).toEqual({ transferees: [], aDecider: [[deal, 'structure_sans_responsable_actif'], [local, 'structure_sans_responsable_actif']] });
+    expect(await summary(true)).toEqual({ transferees: [], aDecider: [[deal, 'cession'], [local, 'structure_sans_responsable_actif']] });
     await db.update(users).set({ status: 'active' }).where(eq(users.id, c.amalId));
-    expect(await summary(true)).toEqual({ transferees: [deal, local], aDecider: [] });
-    for (const id of [deal, local]) expect((await c.row(id)).ownerId).toBe(c.amalId);
+    expect(await summary(true)).toEqual({ transferees: [local], aDecider: [[deal, 'cession']] });
+    expect(await c.row(deal)).toMatchObject({ ownerId: c.karimId, organizationId: c.orgId });
+    expect((await c.row(local)).ownerId).toBe(c.amalId);
     // Il possède maintenant une autre structure
-    await db.update(listings).set({ ownerId: c.karimId }).where(inArray(listings.id, [deal, local]));
+    await db.update(listings).set({ ownerId: c.karimId }).where(eq(listings.id, local));
     await db.insert(memberships).values({ userId: c.karimId, organizationId: c.ownId, role: 'owner' });
     expect(await summary(true)).toEqual({ transferees: [], aDecider: [[deal, 'cession'], [local, 'possede_une_autre_structure']] });
   });
