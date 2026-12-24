@@ -295,12 +295,16 @@ export async function createListingForOwner(
   // Cession : l'équipe dit au nom de qui, comme le cédant (R3)
   let l = await createListing(db, input.rubric, owner.id, input.rubric === 'transfer' && input.organizationId !== undefined ? { ...data, organizationId: null } : data, extra);
   if (input.organizationId !== undefined && input.organizationId !== l.organizationId) {
-    const [u] = await db.update(listings).set({ organizationId: input.organizationId }).where(eq(listings.id, l.id)).returning();
-    if (input.organizationId) {
-      await enqueueTuples(db, { writes: [{ user: orgRef(input.organizationId), relation: 'organization', object: `listing:${l.id}` }] });
-      await recordChosenOrganization(db, actorId, l.id, input.organizationId);
-    }
-    l = u!;
+    const { organizationId } = input;
+    // Base et droits dans la même transaction (A09-14)
+    l = await db.transaction(async (tx) => {
+      const [u] = await tx.update(listings).set({ organizationId }).where(eq(listings.id, l.id)).returning();
+      if (organizationId) {
+        await enqueueTuples(tx, { writes: [{ user: orgRef(organizationId), relation: 'organization', object: `listing:${l.id}` }] });
+        await recordChosenOrganization(tx, actorId, l.id, organizationId);
+      }
+      return u!;
+    });
   }
   if (input.rubric === 'career') {
     const chosen = await resolveUserTags(db, 'listing', tagSlugs ?? []);
@@ -319,18 +323,22 @@ export async function updateListingByStaff(db: Db, id: string, raw: Record<strin
   if (organizationId !== undefined) assertNotHeld(before);
   if (organizationId) await checkOrganization(db, before.ownerId, organizationId);
   assertPriceUnit(before, rest as Partial<Listing>);
-  const [after] = await db
-    .update(listings)
-    .set({ ...(rest as Partial<Listing>), ...details, ...(location as Partial<Listing>), ...slugAfterEdit(before, rest as Partial<Listing>), ...(organizationId !== undefined ? { organizationId } : {}) })
-    .where(eq(listings.id, id))
-    .returning();
-  if (organizationId !== undefined && organizationId !== before.organizationId) {
-    if (organizationId) await recordChosenOrganization(db, actorId, id, organizationId);
-    await enqueueTuples(db, {
-      writes: organizationId ? [{ user: orgRef(organizationId), relation: 'organization', object: `listing:${id}` }] : [],
-      deletes: before.organizationId ? [{ user: orgRef(before.organizationId), relation: 'organization', object: `listing:${id}` }] : [],
-    });
-  }
+  // Base et droits dans la même transaction (A09-14)
+  const after = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(listings)
+      .set({ ...(rest as Partial<Listing>), ...details, ...(location as Partial<Listing>), ...slugAfterEdit(before, rest as Partial<Listing>), ...(organizationId !== undefined ? { organizationId } : {}) })
+      .where(eq(listings.id, id))
+      .returning();
+    if (organizationId !== undefined && organizationId !== before.organizationId) {
+      if (organizationId) await recordChosenOrganization(tx, actorId, id, organizationId);
+      await enqueueTuples(tx, {
+        writes: organizationId ? [{ user: orgRef(organizationId), relation: 'organization', object: `listing:${id}` }] : [],
+        deletes: before.organizationId ? [{ user: orgRef(before.organizationId), relation: 'organization', object: `listing:${id}` }] : [],
+      });
+    }
+    return row;
+  });
   if (before.rubric === 'career') {
     const chosen = tagSlugs ? await resolveUserTags(db, 'listing', tagSlugs) : undefined;
     await setContentTags(db, 'listing', id, { manual: chosen, derivedKeys: specialtyKeys((rest.details as { specialties?: string[] } | undefined)?.specialties) });

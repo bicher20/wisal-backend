@@ -17,6 +17,7 @@ import { processImage } from '../uploads/images.js';
 import { facticeInterdit, fournisseur } from './fournisseurs.js';
 import { construirePrompt, MODELES_PROMPT, modelePrompt, NEGATIF_COMMUN, termeInterdit } from './modeles.js';
 import { ErreurFournisseur, FORMATS, RATIOS, type FormatVisuel, type FournisseurId, type ImageGenerationProvider } from './provider.js';
+import { avantDelai } from '../../shared/jobs/producteur.js';
 import { planifierGeneration } from './visuels.jobs.js';
 
 type Generation = typeof visuelGenerations.$inferSelect;
@@ -167,7 +168,7 @@ export async function lancerGeneration(db: Db, actorId: string, d: DemandeVisuel
     return row!;
   });
   try {
-    await avantDelai(planifier(g.id), DELAI_FILE_MS);
+    await avantDelai(planifier(g.id));
   } catch (err) {
     // La tâche a pu entrer dans la file malgré tout : on n'annule que si le worker n'a pas déjà commencé
     const [annulee] = await db
@@ -181,15 +182,6 @@ export async function lancerGeneration(db: Db, actorId: string, d: DemandeVisuel
     }
   }
   return vue(g, []);
-}
-
-const DELAI_FILE_MS = 2500;
-async function avantDelai<T>(p: Promise<T>, ms: number): Promise<T> {
-  let minuterie: NodeJS.Timeout | undefined;
-  const limite = new Promise<never>((_ok, ko) => {
-    minuterie = setTimeout(() => ko(new Error(`Mise en file : pas de réponse en ${ms} ms`)), ms);
-  });
-  return Promise.race([p, limite]).finally(() => clearTimeout(minuterie));
 }
 
 // ------------------------------------------------------------------ Exécution (worker)

@@ -10,6 +10,8 @@ import { modelSignature, syncAuthorizationModel } from '../src/modules/authz/mod
 const apiUrl = () => process.env.OPENFGA_API_URL!;
 const modele = async () => JSON.parse(await readFile(path.resolve('authz/model.json'), 'utf8')) as Record<string, unknown>;
 const run = promisify(execFile);
+/** Lance le script avec Node directement : `npx` n'est pas un exécutable sous Windows. */
+const script = (env: Record<string, string>) => run(process.execPath, ['--import', 'tsx', 'scripts/authz-sync.ts'], { env: { ...process.env, OPENFGA_API_URL: apiUrl(), ...env } });
 
 describe('publication automatique du modèle OpenFGA', () => {
   it('crée le store au premier démarrage, puis ne republie rien tant que le modèle est inchangé', async () => {
@@ -64,12 +66,9 @@ describe('publication automatique du modèle OpenFGA', () => {
 
   it('le script imprime uniquement des lignes export sûres pour eval', async () => {
     const storeName = `wisal-sync-script-${Date.now()}`;
-    const { stdout } = await run('npx', ['tsx', 'scripts/authz-sync.ts'], {
-      env: { ...process.env, OPENFGA_API_URL: apiUrl(), OPENFGA_STORE_ID: '', OPENFGA_STORE_NAME: storeName },
-    });
+    const { stdout } = await script({ OPENFGA_STORE_ID: '', OPENFGA_STORE_NAME: storeName });
     expect(stdout).toMatch(/^export OPENFGA_STORE_ID=[0-9A-Z]{26}\nexport OPENFGA_MODEL_ID=[0-9A-Z]{26}\n$/);
-    await expect(
-      run('npx', ['tsx', 'scripts/authz-sync.ts'], { env: { ...process.env, OPENFGA_API_URL: apiUrl(), OPENFGA_STORE_ID: 'x; rm -rf /' } }),
-    ).rejects.toThrow();
+    // Refusé par le contrôle de l'identifiant, sans aucune ligne à évaluer
+    await expect(script({ OPENFGA_STORE_ID: 'x; rm -rf /' })).rejects.toMatchObject({ code: 1, stdout: '', stderr: expect.stringContaining('OPENFGA_STORE_ID invalide') });
   });
 });

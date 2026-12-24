@@ -3,18 +3,35 @@ import {
   ClientWriteRequestOnMissingDeletes,
   CredentialsMethod,
   OpenFgaClient,
+  type UserClientConfigurationParams,
 } from '@openfga/sdk';
 import { env } from '../../config/env.js';
 
 export type Tuple = { user: string; relation: string; object: string };
+export const tupleKey = (t: Tuple) => `${t.user}|${t.relation}|${t.object}`;
 
 let client: OpenFgaClient | undefined;
+let writer: OpenFgaClient | undefined;
 
+/** Client des vérifications de droits (API). */
 export function fga(): OpenFgaClient {
+  return (client ??= createClient());
+}
+
+/**
+ * Client de l'outbox : un seul essai borné, la reprise est faite par l'outbox. Avec les reprises du SDK, une panne coûtait
+ * plus de deux secondes par message et une écriture abandonnée pouvait encore partir après un message plus récent.
+ */
+function fgaWriter(): OpenFgaClient {
+  return (writer ??= createClient({ retryParams: { maxRetry: 0 }, baseOptions: { timeout: 10_000 } }));
+}
+
+function createClient(options: Pick<UserClientConfigurationParams, 'retryParams' | 'baseOptions'> = {}): OpenFgaClient {
   if (!env.OPENFGA_STORE_ID || !env.OPENFGA_MODEL_ID) {
     throw new Error('OPENFGA_STORE_ID et OPENFGA_MODEL_ID sont requis (lancer `npm run authz:bootstrap`).');
   }
-  client ??= new OpenFgaClient({
+  return new OpenFgaClient({
+    ...options,
     apiUrl: env.OPENFGA_API_URL,
     storeId: env.OPENFGA_STORE_ID,
     authorizationModelId: env.OPENFGA_MODEL_ID,
@@ -23,27 +40,25 @@ export function fga(): OpenFgaClient {
       ? { credentials: { method: CredentialsMethod.ApiToken, config: { token: env.OPENFGA_API_TOKEN } } }
       : {}),
   });
-  return client;
 }
 
-/** Écriture idempotente : rejouer un message de l'outbox ne provoque pas d'erreur. */
 /**
  * Normalise un changement de droits : doublons retirés, et un tuple à la fois retiré et ajouté (ex. lead réattribué à la
  * même personne) n'est qu'ajouté — OpenFGA refuse sinon la requête entière (« cannot_allow_duplicate_tuples_in_one_request »)
  * et le message d'outbox restait bloqué en reprise (constaté pendant les correctifs du 19/12).
  */
 export function normalizeTuples(writes: Tuple[], deletes: Tuple[]): { writes: Tuple[]; deletes: Tuple[] } {
-  const key = (t: Tuple) => `${t.user}|${t.relation}|${t.object}`;
-  const uniq = (list: Tuple[]) => [...new Map(list.map((t) => [key(t), t])).values()];
+  const uniq = (list: Tuple[]) => [...new Map(list.map((t) => [tupleKey(t), t])).values()];
   const w = uniq(writes);
-  const written = new Set(w.map(key));
-  return { writes: w, deletes: uniq(deletes).filter((t) => !written.has(key(t))) };
+  const written = new Set(w.map(tupleKey));
+  return { writes: w, deletes: uniq(deletes).filter((t) => !written.has(tupleKey(t))) };
 }
 
+/** Écriture idempotente : rejouer un message de l'outbox ne provoque pas d'erreur. */
 export async function writeTuples(rawWrites: Tuple[], rawDeletes: Tuple[]): Promise<void> {
   const { writes, deletes } = normalizeTuples(rawWrites, rawDeletes);
   if (writes.length === 0 && deletes.length === 0) return;
-  await fga().write(
+  await fgaWriter().write(
     { writes, deletes },
     {
       conflict: {
@@ -57,4 +72,5 @@ export async function writeTuples(rawWrites: Tuple[], rawDeletes: Tuple[]): Prom
 /** Réinitialise le client (tests). */
 export function resetFgaClient(): void {
   client = undefined;
+  writer = undefined;
 }

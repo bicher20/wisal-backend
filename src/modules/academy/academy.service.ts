@@ -1,23 +1,19 @@
 import { courseDeletability } from '../listings/listings.delete.js';
 import { listLabels, textOf } from '../content/content.service.js';
 import { tagFilterConditions } from '../tags/tags.service.js';
-import { and, asc, desc, eq, gt, inArray, isNull, lt, lte, ne, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import {
   academyCourses,
   academyRegistrations,
   academySessions,
-  emailDeliveries,
   memberships,
   organizations,
   users,
   type AcademyCourse,
   type AcademySession,
 } from '../../db/schema.js';
-import { EMAIL_MAX_ATTEMPTS, sendMail, type Mail } from '../../shared/email/mailer.js';
-import { FOOTER_SLOT } from '../../shared/email/design/shell.js';
-import { audienceFor, priorityFor } from '../../shared/email/policy.js';
-import { isExampleEmail } from '../../shared/example-data.js';
+import { envoyerInscrits, inscrireMail, sendMail, type Mail } from '../../shared/email/mailer.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { logger } from '../../shared/utils/logger.js';
 import { uniqueSlug } from '../../shared/utils/slug.js';
@@ -83,14 +79,17 @@ export async function createCourse(db: Db, userId: string, input: CourseInput & 
     throw AppError.badRequest('ORGANIZATION_REQUIRED', 'Choisissez l’organisme de formation qui propose cette formation.');
   }
   const { organizationId: _o, ...rest } = input;
-  const [c] = await db
-    .insert(academyCourses)
-    .values({ ...(rest as object), organizationId: orgId, createdById: userId, slug: uniqueSlug(String(input.title)), status: 'draft' } as typeof academyCourses.$inferInsert)
-    .returning();
-  // Droit de suppression définitive (OpenFGA) : l'organisme propriétaire de la formation
-  if (orgId) await enqueueTuples(db, { writes: [{ user: orgRef(orgId), relation: 'organization', object: `course:${c!.id}` }] });
-  await audit(db, { actorId: userId, action: 'academy.course_created', targetType: 'academy_course', targetId: c!.id });
-  return c!;
+  // La formation et son droit ensemble : sans droit, son organisme ne pourrait jamais la supprimer (A09-14)
+  return db.transaction(async (tx) => {
+    const [c] = await tx
+      .insert(academyCourses)
+      .values({ ...(rest as object), organizationId: orgId, createdById: userId, slug: uniqueSlug(String(input.title)), status: 'draft' } as typeof academyCourses.$inferInsert)
+      .returning();
+    // Droit de suppression définitive (OpenFGA) : l'organisme propriétaire de la formation
+    if (orgId) await enqueueTuples(tx, { writes: [{ user: orgRef(orgId), relation: 'organization', object: `course:${c!.id}` }] });
+    await audit(tx, { actorId: userId, action: 'academy.course_created', targetType: 'academy_course', targetId: c!.id });
+    return c!;
+  });
 }
 
 export async function updateCourse(db: Db, userId: string, id: string, input: CourseInput) {
@@ -235,7 +234,7 @@ export async function updateSession(db: Db, userId: string, sessionId: string, i
     // Date changée après paiement : accepter le report ou être remboursé (CGV, article 8). L'équipe le sait en même temps.
     const paid = moved ? active.filter((r) => r.paidOnline && r.status === 'confirmed') : [];
     if (paid.length) {
-      await notifyRefundDue(tx, 'academy_registration', paid.map((r) => r.id), c.title, 'postponed');
+      await notifyRefundDue(tx, 'academy_registration', paid.map((r) => r.id), c.title, { kind: 'postponed' });
       const t = await notifText(tx, 'formation_session_reportee', { formation: c.title, date: mails.sessionDate(u!.startsAt) });
       await notify(tx, paid.map((r) => ({ userId: r.userId, type: 'academy.session_postponed', title: t.title, body: t.body, link: '/espace/academy' })));
     }
@@ -248,25 +247,29 @@ export async function updateSession(db: Db, userId: string, sessionId: string, i
   });
 }
 
-/** Date, lieu ou lien modifiés : notification aux places réservées, et e-mail aux confirmés avec les informations à jour. */
+/** Date, lieu ou lien modifiés : notification et e-mail aux inscrits. `alreadyTold` : ont payé et la date change, donc le choix. */
 async function notifySessionChanged(db: Db, c: AcademyCourse, s: AcademySession, exceptIds: string[], alreadyTold: string[]) {
   if (s.endsAt <= new Date()) return;
   const regs = (
     await db
-      .select({ id: academyRegistrations.id, status: academyRegistrations.status, paidOnline: academyRegistrations.paidOnline, userId: users.id, email: users.email, firstName: users.firstName })
+      .select({ id: academyRegistrations.id, status: academyRegistrations.status, userId: users.id, email: users.email, firstName: users.firstName })
       .from(academyRegistrations)
       .innerJoin(users, eq(users.id, academyRegistrations.userId))
       .where(and(eq(academyRegistrations.sessionId, s.id), inArray(academyRegistrations.status, ['confirmed', 'waitlisted', 'pending_payment'])))
   ).filter((r) => !exceptIds.includes(r.id));
   const { title } = await notifText(db, 'formation_session_modifiee');
   await notify(db, regs.filter((r) => !alreadyTold.includes(r.id)).map((r) => ({ userId: r.userId, type: 'academy.session_updated', title, body: c.title, link: '/espace/academy' })));
-  for (const r of regs.filter((x) => x.status === 'confirmed')) await sendMail({ to: r.email, ...(await mails.registrationEmail(db, { firstName: r.firstName, course: c, session: s, status: r.status, paidOnline: r.paidOnline })), tag: 'academy_registration' });
+  for (const r of regs) {
+    await sendMail({ to: r.email, ...(await mails.sessionChangedEmail(db, { firstName: r.firstName, course: c, session: s, status: r.status, choice: alreadyTold.includes(r.id) })), tag: 'academy_session_changed' }).catch((err: unknown) =>
+      logger.error({ err, registrationId: r.id }, 'E-mail de modification de session'),
+    );
+  }
 }
 
 /**
  * Annulation d'une session par l'organisateur, en une seule transaction : session, places impayées et leurs paiements,
  * remboursements à examiner, notifications, et e-mails inscrits au journal des envois. Un arrêt avant la validation
- * n'annule rien (on recommence) ; un arrêt après laisse les e-mails au journal, repris par `resumeCancelledSessionMails`.
+ * n'annule rien (on recommence) ; un arrêt après laisse les e-mails au journal, finalisés, repris par la reprise générale (emails.reprise.ts).
  */
 export async function commitSessionCancellation(db: Db, userId: string, sessionId: string, reason: string): Promise<{ session: AcademySession; outgoing: Mail[] }> {
   const { c } = await managedSession(db, userId, sessionId);
@@ -300,50 +303,22 @@ export async function commitSessionCancellation(db: Db, userId: string, sessionI
       .where(and(eq(academyRegistrations.sessionId, sessionId), or(inArray(academyRegistrations.status, ['confirmed', 'waitlisted']), released.length ? inArray(academyRegistrations.id, released.map((r) => r.id)) : undefined)))
       .orderBy(academyRegistrations.id);
     const paid = regs.filter((r) => r.paidOnline).map((r) => r.id);
-    await notifyRefundDue(tx, 'academy_registration', paid, c.title);
+    const outgoing = await notifyRefundDue(tx, 'academy_registration', paid, c.title, { reason });
     const nt = await notifText(tx, 'formation_session_annulee');
     await notify(tx, regs.map((r) => ({ userId: r.userId, type: 'academy.session_cancelled', title: nt.title, body: c.title, link: '/espace/academy' })));
-    const outgoing: Mail[] = [];
     for (const r of regs) {
-      if (isExampleEmail(r.email)) continue;
-      const mail = await mails.sessionCancelledEmail(tx, { firstName: r.firstName, course: c, session: s, reason });
-      const [row] = await tx
-        .insert(emailDeliveries)
-        .values({ template: SESSION_CANCELLED_TAG, recipients: [r.email], subject: mail.subject, maxAttempts: EMAIL_MAX_ATTEMPTS, priority: priorityFor(SESSION_CANCELLED_TAG), audience: audienceFor(SESSION_CANCELLED_TAG), payload: { subject: mail.subject, html: mail.html, text: mail.text } })
-        .returning({ id: emailDeliveries.id });
-      outgoing.push({ to: r.email, ...mail, tag: SESSION_CANCELLED_TAG, deliveryId: row!.id });
+      const mail = await inscrireMail(tx, { to: r.email, ...(await mails.sessionCancelledEmail(tx, { firstName: r.firstName, course: c, session: s, reason })), tag: 'academy_session_cancelled' });
+      if (mail) outgoing.push(mail);
     }
     await audit(tx, { actorId: userId, action: 'academy.session_cancelled', targetType: 'academy_session', targetId: sessionId, meta: { reason, registrants: regs.length, paidOnline: paid.length } });
     return { session: s, outgoing };
   });
 }
 
-const SESSION_CANCELLED_TAG = 'academy_session_cancelled';
-
 export async function cancelSession(db: Db, userId: string, sessionId: string, reason: string) {
   const { session, outgoing } = await commitSessionCancellation(db, userId, sessionId, reason);
-  // Session annulée quoi qu'il arrive ici : un e-mail non mis en file est repris par la tâche
-  for (const mail of outgoing) await sendMail(mail).catch((err: unknown) => logger.error({ err, sessionId }, 'E-mail d’annulation de session : repris par la tâche'));
+  await envoyerInscrits(outgoing);
   return session;
-}
-
-/**
- * E-mails d'annulation inscrits au journal mais jamais remis à la file (arrêt de l'API juste après la validation).
- * La tâche de file porte l'identifiant du journal : un e-mail déjà en file n'est pas envoyé deux fois.
- */
-export async function resumeCancelledSessionMails(db: Db, now: Date): Promise<number> {
-  const rows = await db
-    .select()
-    .from(emailDeliveries)
-    .where(and(eq(emailDeliveries.template, SESSION_CANCELLED_TAG), eq(emailDeliveries.status, 'queued'), eq(emailDeliveries.attempts, 0), isNull(emailDeliveries.resentFromId), lt(emailDeliveries.createdAt, new Date(now.getTime() - 10 * 60_000))))
-    .orderBy(asc(emailDeliveries.createdAt))
-    .limit(200);
-  for (const r of rows) {
-    if (!r.payload || !r.recipients[0]) continue;
-    // Pied de page encore à poser : l'e-mail n'était jamais passé par la file
-    await sendMail({ ...r.payload, to: r.recipients[0], tag: r.template, deliveryId: r.id, prepared: !r.payload.html.includes(FOOTER_SLOT) }).catch((err: unknown) => logger.error({ err, deliveryId: r.id }, 'Reprise d’un e-mail d’annulation de session'));
-  }
-  return rows.length;
 }
 
 // ---------------------------------------------------------------- Catalogue public
@@ -634,7 +609,7 @@ export async function payRegistration(db: Db, userId: string, registrationId: st
     const [c] = await tx.select().from(academyCourses).where(eq(academyCourses.id, r.courseId));
     const s = r.sessionId ? (await tx.select().from(academySessions).where(eq(academySessions.id, r.sessionId)))[0] : null;
     const price = s ? s.price : (c?.elearningPrice ?? 0);
-    if (!c || price <= 0 || (s && (s.status !== 'scheduled' || s.startsAt <= new Date()))) throw AppError.conflict('CANNOT_PAY', 'Cette inscription ne peut plus être payée en ligne.');
+    if (!c || price <= 0 || (s ? s.status !== 'scheduled' || s.startsAt <= new Date() : c.status !== 'published')) throw AppError.conflict('CANNOT_PAY', 'Cette inscription ne peut plus être payée en ligne.');
     await cancelPendingPayments(tx, 'academy_registration', r.id, replaced, { skipLocked: true });
     const p = await startRegistrationPayment(tx, r.id, userId, price);
     return { reference: p.reference, form: p.form };
@@ -730,10 +705,19 @@ export async function notifyPromoted(db: Db, list: Promoted[]) {
   }
 }
 
-/** Au participant : son inscription a été annulée par quelqu'un d'autre (organisme, remboursement constaté par l'équipe). */
-export async function notifyRegistrationCancelled(db: Db, r: { userId: string; courseId: string }) {
+/**
+ * Au participant : son inscription a été annulée par quelqu'un d'autre (organisme, remboursement constaté par l'équipe).
+ * `refund` : paiement remboursé. `silent` : inscription déjà annulée, l'e-mail de remboursement suffit.
+ */
+export async function notifyRegistrationCancelled(db: Db, r: typeof academyRegistrations.$inferSelect, opts: { refund?: string; silent?: boolean } = {}) {
   const c = await courseOr404(db, r.courseId);
-  await notify(db, { userId: r.userId, type: 'academy.registration_cancelled', title: (await notifText(db, 'formation_inscription_annulee')).title, body: c.title, link: '/espace/academy' });
+  const [u] = await db.select({ email: users.email, firstName: users.firstName }).from(users).where(eq(users.id, r.userId));
+  const [s] = r.sessionId ? await db.select().from(academySessions).where(eq(academySessions.id, r.sessionId)) : [];
+  if (u) {
+    const mail = await mails.registrationCancelledEmail(db, { firstName: u.firstName, course: c, session: s ?? null, paidOnline: r.paidOnline, refunded: !!opts.refund });
+    await sendMail({ to: u.email, ...mail, tag: 'academy_registration_cancelled', ...(opts.refund ? { cle: `remboursement:${opts.refund}` } : {}) }).catch((err: unknown) => logger.error({ err, registrationId: r.id }, 'E-mail d’inscription annulée'));
+  }
+  if (!opts.silent) await notify(db, { userId: r.userId, type: 'academy.registration_cancelled', title: (await notifText(db, 'formation_inscription_annulee')).title, body: c.title, link: '/espace/academy' });
 }
 
 /** Prévient l'autre partie : le participant si l'organisateur a agi, l'organisateur si le participant a annulé. */
@@ -775,7 +759,7 @@ export async function setRegistrationStatus(db: Db, actorId: string, registratio
     const s = reg.sessionId ? (await tx.select().from(academySessions).where(eq(academySessions.id, reg.sessionId)).for('update'))[0]! : null;
     const [cur] = await tx.select().from(academyRegistrations).where(eq(academyRegistrations.id, registrationId)).for('update');
     const from = cur!.status;
-    if (from === status) return { reg: cur!, promoted: [] as Promoted[], from, changed: false };
+    if (from === status) return { reg: cur!, promoted: [] as Promoted[], from, changed: false, refunds: [] as Mail[] };
     if (from === 'cancelled') throw AppError.conflict('CANCELLED', 'Inscription annulée.');
     const holdsSeat = (st: string) => ['confirmed', 'attended', 'no_show', 'pending_payment'].includes(st);
     if (status === 'attended' || status === 'no_show') {
@@ -804,9 +788,10 @@ export async function setRegistrationStatus(db: Db, actorId: string, registratio
     }
     await audit(tx, { actorId, action: 'academy.registration_status', targetType: 'academy_registration', targetId: registrationId, meta: { from, to: status, byManager: isManager && !isOwner, paidOnline: cur!.paidOnline } });
     // Remboursement éventuel (conditions de vente) : à la main de l'équipe, qui doit le savoir
-    if (status === 'cancelled' && cur!.paidOnline) await notifyRefundDue(tx, 'academy_registration', [registrationId], course.title);
-    return { reg: u!, promoted, from, changed: true };
+    const refunds = status === 'cancelled' && cur!.paidOnline ? await notifyRefundDue(tx, 'academy_registration', [registrationId], course.title) : [];
+    return { reg: u!, promoted, from, changed: true, refunds };
   });
+  await envoyerInscrits(res.refunds);
   await notifyPromoted(db, res.promoted);
   if (res.changed) await tellOthers(db, course, res.reg, res.from, isOwner).catch((err: unknown) => logger.error({ err, registrationId }, 'Messages de changement d’inscription'));
   return res.reg;
@@ -872,7 +857,7 @@ export async function myRegistrations(db: Db, userId: string) {
       createdAt: r.createdAt,
       paidOnline: r.paidOnline,
       paymentDueAt: r.status === 'pending_payment' ? r.paymentDueAt : null,
-      canPay: r.status === 'pending_payment' && !!r.paymentDueAt && r.paymentDueAt > now && (!s || (s.status === 'scheduled' && s.startsAt > now)),
+      canPay: r.status === 'pending_payment' && !!r.paymentDueAt && r.paymentDueAt > now && (s ? s.status === 'scheduled' && s.startsAt > now : c.status === 'published'),
       priceMad: s ? s.price : (c.elearningPrice ?? 0),
       course: { id: c.id, slug: c.slug, title: c.title, format: c.format, organizationName: orgName ?? 'Wisal' },
       session: s ? { id: s.id, startsAt: s.startsAt, endsAt: s.endsAt, city: s.city, venue: s.venue, price: s.price, status: s.status, onlineUrl: confirmed ? s.onlineUrl : null } : null,
@@ -918,8 +903,9 @@ export async function decide(db: Db, staffId: string, courseId: string, decision
 // ---------------------------------------------------------------- Rappels (worker)
 
 /**
- * Rappels aux inscrits confirmés : J-7 et J-1. La date d'envoi est posée par un UPDATE … RETURNING
- * atomique : deux exécutions simultanées ne peuvent pas envoyer deux fois le même rappel.
+ * Rappels aux inscrits confirmés : J-7 et J-1. La session n'est marquée « rappelée » qu'une fois tous ses inscrits traités :
+ * un arrêt au milieu est repris au passage suivant. La clé d'unicité (rappel, session, date, inscrit) évite tout doublon, même
+ * si deux workers passent ensemble ; la date en fait partie, car une session déplacée est rappelée de nouveau.
  * Le J-7 n'est pas envoyé si la session commence dans moins de 2 jours (le J-1 suffit).
  */
 export async function runReminders(db: Db, now = new Date()): Promise<{ d7: number; d1: number }> {
@@ -930,44 +916,54 @@ export async function runReminders(db: Db, now = new Date()): Promise<{ d7: numb
   if (!cfg.enabled) return { d7: 0, d1: 0 };
   const firstDays = Number(cfg.params.firstDays);
   const lastDays = Number(cfg.params.lastDays);
-  const d7Sessions = await db
-    .update(academySessions)
-    .set({ reminder7SentAt: now })
-    .where(
-      and(
-        sql`${cfg.params.firstEnabled === true}`,
-        eq(academySessions.status, 'scheduled'),
-        isNull(academySessions.reminder7SentAt),
-        lte(academySessions.startsAt, new Date(now.getTime() + firstDays * day)),
-        gt(academySessions.startsAt, new Date(now.getTime() + (lastDays + 1) * day)),
-      ),
-    )
-    .returning();
+  const d7Sessions = cfg.params.firstEnabled === true
+    ? await db
+        .select()
+        .from(academySessions)
+        .where(
+          and(
+            eq(academySessions.status, 'scheduled'),
+            isNull(academySessions.reminder7SentAt),
+            lte(academySessions.startsAt, new Date(now.getTime() + firstDays * day)),
+            gt(academySessions.startsAt, new Date(now.getTime() + (lastDays + 1) * day)),
+          ),
+        )
+    : [];
   const d1Sessions = await db
-    .update(academySessions)
-    .set({ reminder1SentAt: now })
-    .where(and(eq(academySessions.status, 'scheduled'), isNull(academySessions.reminder1SentAt), lte(academySessions.startsAt, new Date(now.getTime() + lastDays * day)), gt(academySessions.startsAt, now)))
-    .returning();
-  let d7 = 0;
-  let d1 = 0;
+    .select()
+    .from(academySessions)
+    .where(and(eq(academySessions.status, 'scheduled'), isNull(academySessions.reminder1SentAt), lte(academySessions.startsAt, new Date(now.getTime() + lastDays * day)), gt(academySessions.startsAt, now)));
+  const envoyes = { d7: 0, d1: 0 };
   for (const [list, kind] of [[d7Sessions, 'd7'], [d1Sessions, 'd1']] as const) {
     for (const s of list) {
       const [c] = await db.select().from(academyCourses).where(eq(academyCourses.id, s.courseId));
-      if (!c) continue; // formation archivée ou retirée : la session a toujours lieu, les inscrits sont rappelés
+      if (!c) continue; // (formation archivée ou retirée : la session a toujours lieu, les inscrits sont rappelés)
       const regs = await db
         .select({ id: users.id, email: users.email, firstName: users.firstName })
         .from(academyRegistrations)
         .innerJoin(users, eq(users.id, academyRegistrations.userId))
         .where(and(eq(academyRegistrations.sessionId, s.id), eq(academyRegistrations.status, 'confirmed')));
+      let complet = true;
       for (const r of regs) {
-        if (!(await userPrefs(db, r.id)).formations.email) continue;
-        await sendMail({ to: r.email, ...(await mails.reminderEmail(db, { firstName: r.firstName, course: c, session: s, daysBefore: kind === 'd7' ? firstDays : lastDays })), tag: `academy_reminder_${kind}` });
-        if (kind === 'd7') d7++;
-        else d1++;
+        try {
+          if (!(await userPrefs(db, r.id)).formations.email) continue;
+          await sendMail({
+            to: r.email,
+            ...(await mails.reminderEmail(db, { firstName: r.firstName, course: c, session: s, daysBefore: kind === 'd7' ? firstDays : lastDays })),
+            tag: `academy_reminder_${kind}`,
+            cle: `rappel:${kind}:${s.id}:${s.startsAt.getTime()}:${r.id}`,
+          });
+          envoyes[kind]++;
+        } catch (err) {
+          complet = false; // les autres inscrits sont rappelés quand même ; la session est reprise au passage suivant
+          logger.error({ err, sessionId: s.id, kind }, 'Rappel de formation');
+        }
       }
+      // Déplacée pendant l'envoi : la nouvelle date a droit à son rappel
+      if (complet) await db.update(academySessions).set(kind === 'd7' ? { reminder7SentAt: now } : { reminder1SentAt: now }).where(and(eq(academySessions.id, s.id), eq(academySessions.startsAt, s.startsAt)));
     }
   }
-  return { d7, d1 };
+  return envoyes;
 }
 
 // ---------------------------------------------------------------- Administration : toutes les sessions

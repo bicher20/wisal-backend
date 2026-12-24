@@ -276,22 +276,32 @@ export async function createLead(db: Db, who: string | GuestContact, input: Lead
 
   // Après validation de la transaction : emails et contrôle SLA planifié
   const contact = { name: displayName, email: requester?.email ?? guest!.email, phone: guest?.phone ?? null };
-  await afterLeadCreated(db, lead, requester, contact, opts.silentAck ?? false).catch((err) => logger.error({ err, leadId: lead.id }, 'Suites de création du lead'));
+  await afterLeadCreated(db, lead, requester, contact, opts.silentAck ?? false);
   // Mesure d'audience : toute demande (toutes rubriques et routes), sans aucune donnée du demandeur
   trackServerEventInScope('demande_envoyee', { rubrique: lead.rubric, type: lead.type, invite: !requesterId });
   return lead;
 }
 
-async function afterLeadCreated(db: Db, lead: Lead, requester: { email: string; firstName: string } | null, contact: { name: string; email: string; phone: string | null }, silentAck: boolean) {
-  if (silentAck) {
-    // Le parcours d'origine a déjà confirmé par e-mail (commande, inscription)
-  } else if (requester) {
+/** Trois suites indépendantes : l'échec de l'une ne prive ni le demandeur ni l'équipe des autres (A06-4). Ne lève jamais. */
+async function afterLeadCreated(...args: Parameters<typeof acknowledgeLead>): Promise<void> {
+  const [db, lead] = args;
+  const suites = { accuse: () => acknowledgeLead(...args), equipe: () => alertTeam(db, lead, args[2], args[3]), delai: () => scheduleSlaCheck(lead.id, lead.slaDueAt) };
+  for (const [suite, run] of Object.entries(suites)) await run().catch((err: unknown) => logger.error({ err, leadId: lead.id, suite }, 'Suites de création du lead'));
+}
+
+async function acknowledgeLead(db: Db, lead: Lead, requester: { email: string; firstName: string } | null, contact: { name: string; email: string; phone: string | null }, silentAck: boolean) {
+  // Sans accusé : le parcours d'origine a déjà confirmé par e-mail (commande, inscription)
+  if (silentAck) return;
+  if (requester) {
     await sendMail({ to: requester.email, ...(await leadAckEmail(db, { firstName: requester.firstName, reference: lead.reference, rubric: lead.rubric })), tag: 'lead_ack' });
   } else {
     // Visiteur sans compte : accusé de réception + invitation à créer un compte pour suivre la demande
     const link = `${env.WEB_URL}/inscription`;
     await sendMail({ to: contact.email, ...(await guestLeadAckEmail(db, { name: contact.name, reference: lead.reference, rubric: lead.rubric, link })), tag: 'guest_lead_ack' });
   }
+}
+
+async function alertTeam(db: Db, lead: Lead, requester: { email: string } | null, contact: { name: string; email: string; phone: string | null }) {
   const extra: string[] = [];
   if (lead.assigneeId) {
     const [a] = await db.select({ email: users.email }).from(users).where(eq(users.id, lead.assigneeId));
@@ -304,7 +314,6 @@ async function afterLeadCreated(db: Db, lead: Lead, requester: { email: string; 
     email: { ...(await leadAlertEmail(db, { reference: lead.reference, rubric: lead.rubric, leadId: lead.id, slaDueAt: lead.slaDueAt, contact, hasAccount: !!requester })), tag: 'lead_alert' },
     extraRecipients: extra,
   });
-  await scheduleSlaCheck(lead.id, lead.slaDueAt);
 }
 
 /**

@@ -9,6 +9,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import http from 'node:http';
 import { exportJWK, exportPKCS8, generateKeyPair } from 'jose';
+import { verifierBaseDeTest } from './tools/base-test.js';
 
 /**
  * Prépare un environnement de test réel :
@@ -43,7 +44,7 @@ async function waitFor(url: string, timeoutMs = 20000) {
 }
 
 export async function setup() {
-  const dbUrl = process.env.TEST_DATABASE_URL ?? 'postgresql://postgres@127.0.0.1:5432/wisal_test';
+  const dbUrl = verifierBaseDeTest(process.env.TEST_DATABASE_URL ?? 'postgresql://postgres@127.0.0.1:5432/wisal_test');
   const pool = new pg.Pool({ connectionString: dbUrl });
   await pool.query('drop schema if exists public cascade; drop schema if exists drizzle cascade; create schema public;');
   await migrate(drizzle(pool), { migrationsFolder: path.resolve('drizzle') });

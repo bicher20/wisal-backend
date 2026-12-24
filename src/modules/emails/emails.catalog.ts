@@ -413,6 +413,37 @@ const DEFS: EmailDef[] = [
     button: { label: 'Voir la formation', url: '{{link}}' },
   },
   {
+    key: 'academy_registration_cancelled',
+    group: 'academy',
+    label: 'Formation : inscription annulée (au participant)',
+    when: 'L’organisateur annule l’inscription d’un participant, ou son paiement est remboursé.',
+    audience: 'user',
+    vars: [FIRST, COURSE, WHERE, v('refunded', 'Non vide si le paiement par carte a été remboursé', ''), v('paidOnline', 'Non vide si payé par carte sur Wisal.ma et pas encore remboursé', ''), v('link', 'Lien « Mes formations » (fixé par le code)', 'https://wisal.ma/espace/academy')],
+    subject: 'Inscription annulée : {{course}}',
+    body: `<p>Bonjour {{firstName}},</p>
+<p>Votre inscription à <strong>{{course}}</strong> est <strong>annulée</strong>.</p>
+<p>{{where}}</p>
+<p>{{#refunded}}Votre paiement par carte est remboursé. Le délai d’affichage sur votre compte dépend de votre banque.{{/refunded}}{{^refunded}}{{#paidOnline}}Vous avez payé par carte sur Wisal.ma : l’équipe Wisal examine votre remboursement.{{/paidOnline}}{{^paidOnline}}Si vous aviez réglé l’organisateur, voyez le remboursement directement avec lui.{{/paidOnline}}{{/refunded}}</p>
+<p>{{bouton}}</p>`,
+    button: { label: 'Voir mes formations', url: '{{link}}' },
+  },
+  {
+    key: 'academy_session_changed',
+    group: 'academy',
+    label: 'Formation : session modifiée (aux inscrits)',
+    when: 'L’organisateur change la date, le lieu ou le lien de connexion d’une session.',
+    audience: 'user',
+    vars: [FIRST, COURSE, WHERE, v('waitlisted', 'Non vide si la personne est en liste d’attente', ''), v('choice', 'Non vide si la personne a payé par carte et que la date change (garder sa place ou être remboursée)', ''), v('onlineUrl', 'Lien de connexion (sessions en ligne, sinon vide)', ''), v('link', 'Lien « Mes formations » (fixé par le code)', 'https://wisal.ma/espace/academy')],
+    subject: 'Session modifiée : {{course}}',
+    body: `<p>Bonjour {{firstName}},</p>
+<p>L’organisateur a modifié la session de <strong>{{course}}</strong> {{#waitlisted}}pour laquelle vous êtes en liste d’attente{{/waitlisted}}{{^waitlisted}}à laquelle vous êtes inscrit(e){{/waitlisted}}. Voici les informations à jour :</p>
+<p><strong>{{where}}</strong></p>
+<p>{{#onlineUrl}}Lien de connexion : <a href="{{onlineUrl}}">{{onlineUrl}}</a>{{/onlineUrl}}</p>
+<p>{{#choice}}Vous avez payé par carte et la date change : vous pouvez garder votre place, sans rien faire, ou demander le remboursement intégral en annulant votre inscription depuis votre espace.{{/choice}}{{^choice}}Cela ne vous convient plus ? Annulez depuis votre espace pour libérer votre place.{{/choice}}</p>
+<p>{{bouton}}</p>`,
+    button: { label: 'Voir mes formations', url: '{{link}}' },
+  },
+  {
     key: 'academy_reminder',
     group: 'academy',
     label: 'Formation : rappel avant la session (J-7, J-1)',
@@ -655,6 +686,39 @@ const DEFS: EmailDef[] = [
     subject: 'E-mails Wisal : {{pct}} % du plafond {{#day}}du jour{{/day}}{{^day}}du mois{{/day}} ({{period}}) atteint',
     body: '<h1>Plafond d’e-mails bientôt atteint</h1><p>{{value}} e-mails envoyés sur {{cap}} autorisés {{#day}}du jour{{/day}}{{^day}}du mois{{/day}} ({{period}}) (seuil d’alerte : {{alertPct}} %). Les e-mails « engagement » et « marketing » (alertes de recherche, résumés, newsletter) sont reportés ; les codes, commandes et reçus partent toujours. Si cela se répète : passer en offre Pro chez Resend puis activer le « mode Pro » dans l’admin (E-mails).</p><p>{{bouton}}</p>',
     button: { label: 'Voir la consommation', url: '{{link}}' },
+  },
+  {
+    key: 'refund_review',
+    group: 'team',
+    label: 'Équipe : remboursement à examiner',
+    when: 'Un achat payé par carte est annulé ou ne peut plus être fourni : l’équipe décide du remboursement.',
+    audience: 'team',
+    vars: [
+      v('reference', 'Référence du paiement', 'WSL2612230001'),
+      v('object', 'Objet payé', 'Formation : Implantologie, les bases chirurgicales'),
+      v('amount', 'Montant payé', '2 500 MAD'),
+      v('reason', 'Raison (vide si inconnue)', 'Session annulée par l’organisateur'),
+      v('link', 'Lien des paiements (fixé par le code)', 'https://admin.wisal.ma/paiements'),
+    ],
+    subject: 'Remboursement à examiner : {{reference}} ({{amount}})',
+    body: '<h1>Remboursement à examiner</h1><p>{{object}}</p><p>Référence : <strong>{{reference}}</strong><br>Montant : <strong>{{amount}}</strong></p><p>{{#reason}}Raison : {{reason}}{{/reason}}</p><p>Aucun remboursement n’est automatique : faites-le dans l’espace marchand CMI, puis marquez le paiement remboursé dans l’admin.</p><p>{{bouton}}</p>',
+    button: { label: 'Voir les paiements', url: '{{link}}' },
+  },
+  {
+    key: 'system_alert',
+    group: 'team',
+    label: 'Équipe : droits d’accès non appliqués',
+    when: 'Des changements de droits ont échoué définitivement (rappel chaque jour tant qu’ils ne sont pas traités).',
+    audience: 'team',
+    vars: [
+      v('total', 'Nombre de changements en échec', '2'),
+      v('critiques', 'Dont retraits d’accès (vide si aucun)', '1'),
+      v('numeros', 'Numéros des messages', '1204, 1207'),
+      v('link', 'Lien du centre de notifications (fixé par le code)', 'https://admin.wisal.ma/notifications'),
+    ],
+    subject: '{{#critiques}}URGENT : {{/critiques}}droits d’accès Wisal non appliqués ({{total}})',
+    body: '<h1>Droits d’accès non appliqués</h1><p>Changements de droits en échec définitif : {{total}} (messages {{numeros}}).</p>{{#critiques}}<p>Dont retraits d’accès : {{critiques}}. Des personnes gardent peut-être un accès qui leur a été retiré.</p>{{/critiques}}<p>À transmettre à l’administrateur technique : les messages se rejouent ou s’acquittent avec l’outil « outbox » du serveur. Rappel chaque jour tant qu’ils ne sont pas traités.</p><p>{{bouton}}</p>',
+    button: { label: 'Ouvrir les notifications', url: '{{link}}' },
   },
 ];
 

@@ -2,7 +2,7 @@ import { env } from './config/env.js';
 import { createApp } from './app.js';
 import { db, pool } from './db/client.js';
 import { startCacheRefresh } from './modules/taxonomy/taxonomy.service.js';
-import { closeQueues } from './shared/jobs/queues.js';
+import { closeQueues, fermerProducteur } from './shared/jobs/queues.js';
 import { closeLeadsQueue } from './modules/leads/leads.jobs.js';
 import { closeVisuelsQueue } from './modules/visuels/visuels.jobs.js';
 import { redis } from './shared/jobs/redis.js';
@@ -20,6 +20,7 @@ function shutdown(signal: string) {
   logger.info({ signal }, 'Arrêt en cours');
   server.close(async () => {
     await Promise.allSettled([closeQueues(), closeLeadsQueue(), closeVisuelsQueue(), closeSiteQueue(), pool.end(), redis.quit()]);
+    fermerProducteur();
     process.exit(0);
   });
   setTimeout(() => process.exit(1), 15_000).unref();

@@ -484,16 +484,19 @@ export async function buildNewsletterDraft(db: Db, now = new Date(), maxItems = 
 export async function sendNewsletterDraft(db: Db, id: string) {
   const [d] = await db.select().from(newsletterDrafts).where(eq(newsletterDrafts.id, id));
   if (!d || d.status !== 'approved') return 0;
-  // Verrou : un seul envoi même si deux tâches tournent en même temps
-  const [locked] = await db.update(newsletterDrafts).set({ status: 'sent', sentAt: new Date() }).where(and(eq(newsletterDrafts.id, id), eq(newsletterDrafts.status, 'approved'))).returning({ id: newsletterDrafts.id });
-  if (!locked) return 0;
+  // Marquée « envoyée » une fois tous les abonnés traités : un arrêt au milieu est repris au passage suivant. La clé d'unicité
+  // garantit un seul e-mail par abonné, même si deux tâches tournent en même temps (A09-11)
+  let complet = true;
   const subs = await db.select({ email: newsletterSubscribers.email }).from(newsletterSubscribers).where(eq(newsletterSubscribers.status, 'confirmed'));
   for (const s of subs) {
     const body = `${d.body}<p style="font-size:13px;color:#666"><a href="${escape(newsletterUnsubscribeLink(s.email))}">Se désinscrire de la newsletter</a></p>`;
     const mail = renderEmail({ subject: d.subject, body }, {});
-    await sendMail({ to: s.email, ...mail, tag: 'newsletter_issue', priority: 'marketing', audience: 'user' }).catch((err) => logger.error({ err }, 'Newsletter : envoi en échec'));
+    await sendMail({ to: s.email, ...mail, tag: 'newsletter_issue', priority: 'marketing', audience: 'user', cle: `newsletter:${id}:${s.email}` }).catch((err) => {
+      complet = false;
+      logger.error({ err, draftId: id }, 'Newsletter : envoi en échec, repris au passage suivant');
+    });
   }
-  await db.update(newsletterDrafts).set({ recipients: subs.length }).where(eq(newsletterDrafts.id, id));
+  if (complet) await db.update(newsletterDrafts).set({ status: 'sent', sentAt: new Date(), recipients: subs.length }).where(and(eq(newsletterDrafts.id, id), eq(newsletterDrafts.status, 'approved')));
   return subs.length;
 }
 

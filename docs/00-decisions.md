@@ -1087,6 +1087,59 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **CVthèque, profil déjà débloqué** : le recruteur garde l'accès si le candidat passe ensuite en « Candidatures seulement » ou en
   « Masqué » (référence : Indeed) ; les deux textes montrés au candidat le disent. La suppression du compte coupe cet accès.
 
+## 23/12/2026 — Worker, outbox, e-mails et panne de Redis (lot B3)
+
+- **Droits d'accès (outbox) : le dernier changement gagne** (A09-1, A06-11). `enqueueTuples` prend un verrou PostgreSQL par
+  droit avant l'attribution du numéro, gardé jusqu'à la validation : pour un même droit, l'ordre des numéros est celui des
+  validations. Le worker ignore dans un message les droits repris par un message plus récent. Une reprise tardive ne
+  redonne donc jamais un droit retiré. Un message par transaction ; un seul worker applique les droits à la fois.
+- **Panne ou refus** (A09-2, A09-13). OpenFGA injoignable, lent, mal configuré (clé, modèle) ou en erreur 5xx/429 : reprise sans
+  limite, au plus toutes les cinq minutes, la passe s'arrête au premier message. Message refusé pour son contenu : dix essais,
+  puis `failed`. Un `failed` prévient l'équipe (catégorie « Alertes techniques », un seul message pour tous, rappel chaque jour,
+  sans nom ni droit), se rejoue ou s'acquitte avec `scripts/outbox.ts` (journal d'audit). L'acquittement est refusé si
+  l'accès à retirer est toujours ouvert.
+- **`/health/ready`** donne deux états d'information, **sans effet sur `status` ni sur le code HTTP** : `outbox_echecs`
+  (`ok` / `a_traiter`) et `worker` (`ok` / `ko`). D'anciens échecs ne rendent jamais l'API indisponible.
+- **Santé du worker** (A09-4). Toutes les 15 secondes, le worker évalue sa progression et ne réécrit `/tmp/worker-sante` que si tout
+  avance : passe d'outbox depuis moins de 3 minutes, tâche « battement » exécutée depuis moins de 5 minutes, aucune file
+  pleine sans prise (5 minutes ; studio visuel 15), aucune tâche au-delà de sa durée maximale (60, 20 ou 10 minutes). Une tâche longue
+  mais dans sa limite reste saine. Fichier et clé Redis (3 minutes) ; aucune adresse ouverte. Bloqué depuis 15 minutes avec
+  base et Redis joignables : le worker s'arrête et Docker le relance.
+- **Redis arrêté ou bloqué** (A09-3, A06-4, A15-4). Les mises en file passent par une connexion à échec rapide (2 s au plus, puis
+  refus immédiat pendant 5 s). Reprise de chaque effet : e-mail → journal rapproché de la file toutes les 15 minutes ; code à usage
+  unique → 503 tout de suite, car il n'est jamais conservé ; contrôle du délai → balayage existant ; revalidation
+  du site → étiquettes gardées en mémoire, redemandées toutes les 30 s (perdues si l'API redémarre : le cache expire alors
+  normalement). Les trois suites d'une demande sont indépendantes. La revalidation d'un « À la une » payé part après la validation.
+- **E-mails : une seule file avec priorité** (A09-6). Codes et reçus d'abord, puis business, engagement, marketing. Une seconde file a
+  été écartée : chaque file a son propre débit, deux files dépasseraient la limite de Resend. Aucun e-mail n'est retiré ni
+  reporté par ce choix.
+- **E-mails : pas de doublon, pas de perte silencieuse** (A09-8, A09-9, A09-11). Clé d'idempotence Resend = ligne du journal ; une erreur
+  du journal après l'envoi ne fait plus renvoyer. Une ligne absente de la file est remise si son contenu est conservé et date de
+  moins de 23 heures (Resend oublie la clé après 24 heures), sinon marquée « échec ». `sendMail` accepte `cle` : un lot repris n'envoie pas deux fois.
+- **Tâches récurrentes** (A09-7, A09-10, A09-12, A03-3). Planifications contrôlées toutes les deux minutes et remises si Redis a perdu
+  ses données ; un élément en erreur n'arrête pas un balayage ; un nom de tâche inconnu est un échec visible ; les
+  catégories de l'admin sont chargées avant la première tâche, puis toutes les 30 s ; arrêt forcé à 25 s.
+- **Résumé quotidien** (A06-14) : journée du Maroc, changement d'heure compris.
+- **Tests** : la préparation n'efface qu'une base locale dont le nom contient « test » entre séparateurs (A14-7) ;
+  `tests/worker-fumee.test.ts` lance le vrai worker (A14-2).
+- **« À la une » : débit seulement si l'annonce peut être mise en avant** (C-2). En ligne ou en vérification, et non échue, contrôlé
+  sous verrou au rappel de la banque. Sinon rien n'est débité et la commande est close.
+- **E-mails écrits avec l'action qu'ils annoncent.** `inscrireMail` finalise l'e-mail et l'inscrit au journal dans la transaction ;
+  `envoyerInscrits` le met en file après. La reprise générale suffit : la reprise propre aux sessions annulées est supprimée.
+- **Trois modèles d'e-mail** (C-3) : `academy_registration_cancelled` (annulée par un autre, ou remboursée), `academy_session_changed`
+  (tous les inscrits ; choix « garder ma place ou être remboursé » si payé par carte et date changée ; lien de connexion aux
+  confirmés seulement), `refund_review` (équipe).
+- **Remboursements à examiner** : catégorie d'équipe `payment_refund`, mêmes destinataires que le résumé quotidien par défaut.
+  Aussi pour une « À la une » payée dont l'annonce est ensuite refusée. Jamais de remboursement automatique.
+- **Alertes techniques** : sans destinataire réglé, elles vont aux super administrateurs, même si le résumé quotidien est coupé.
+- **Rappels de formation** : session marquée après tous ses inscrits ; clé d'unicité par rappel, session, date et inscrit.
+- **Commandes** : l'équipe est prévenue (centre de notifications) si le client annule une commande à la livraison déjà confirmée ;
+  une commande remise en stock ne passe plus « livrée ». **E-learning** retiré pendant le paiement : aucun débit.
+- **Une requête à la fois dans une transaction** : `Promise.all` y est interdit à partir de pg 9 (`tests/requetes-paralleles.test.ts`).
+- **Tâche trop longue** : signalée au journal ; le worker n'est relancé que si tous les emplacements de la file sont bloqués.
+- **Migration 0059** : cinq colonnes de suivi sur `outbox`, valeurs `system_alert` et `payment_refund` des catégories de
+  l'équipe, valeur `refund` des motifs de crédits (C-4). Additive.
+
 ## 23/12/2026 — Paiements, fournitures, crédits, Academy, équipement : corrections du lot B2
 
 - **Ordre des verrous, partout : paiement → session → objet payé (commande, inscription) → variantes (par identifiant) →

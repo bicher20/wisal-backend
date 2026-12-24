@@ -71,23 +71,22 @@ const toMap = (rows: { id: string; n: number }[]) => new Map(rows.map((r) => [r.
 export async function listingDeletability(db: DbOrTx, ids: string[]): Promise<Map<string, Deletability>> {
   const out = new Map<string, Deletability>();
   if (!ids.length) return out;
-  const [apps, access, orders, paid] = await Promise.all([
-    db.select({ id: jobApplications.listingId, n: count() }).from(jobApplications).where(inArray(jobApplications.listingId, ids)).groupBy(jobApplications.listingId),
-    db.select({ id: accessRequests.listingId, n: count() }).from(accessRequests).where(inArray(accessRequests.listingId, ids)).groupBy(accessRequests.listingId),
-    // Seule une commande réellement payée bloque (#56) : une commande en attente, abandonnée ou échouée est annulée à la
-    // suppression (ses paiements en attente aussi : un rappel tardif de la banque ne sera pas capturé).
-    db
-      .select({ id: promotionOrders.listingId, n: count() })
-      .from(promotionOrders)
-      .where(and(inArray(promotionOrders.listingId, ids), eq(promotionOrders.status, 'paid')))
-      .groupBy(promotionOrders.listingId),
-    // Mise en avant payante (sponsorisée) ou paiement lié à une commande de mise en avant
-    db
-      .select({ id: listingPromotions.listingId, n: count() })
-      .from(listingPromotions)
-      .where(and(inArray(listingPromotions.listingId, ids), eq(listingPromotions.kind, 'sponsored')))
-      .groupBy(listingPromotions.listingId),
-  ]);
+  // L'une après l'autre : appelé dans la transaction de suppression (une requête à la fois par connexion)
+  const apps = await db.select({ id: jobApplications.listingId, n: count() }).from(jobApplications).where(inArray(jobApplications.listingId, ids)).groupBy(jobApplications.listingId);
+  const access = await db.select({ id: accessRequests.listingId, n: count() }).from(accessRequests).where(inArray(accessRequests.listingId, ids)).groupBy(accessRequests.listingId);
+  // Seule une commande réellement payée bloque (#56) : une commande en attente, abandonnée ou échouée est annulée à la
+  // suppression (ses paiements en attente aussi : un rappel tardif de la banque ne sera pas capturé).
+  const orders = await db
+    .select({ id: promotionOrders.listingId, n: count() })
+    .from(promotionOrders)
+    .where(and(inArray(promotionOrders.listingId, ids), eq(promotionOrders.status, 'paid')))
+    .groupBy(promotionOrders.listingId);
+  // Mise en avant payante (sponsorisée) ou paiement lié à une commande de mise en avant
+  const paid = await db
+    .select({ id: listingPromotions.listingId, n: count() })
+    .from(listingPromotions)
+    .where(and(inArray(listingPromotions.listingId, ids), eq(listingPromotions.kind, 'sponsored')))
+    .groupBy(listingPromotions.listingId);
   const paidOrders = await db
     .select({ id: promotionOrders.listingId, n: count() })
     .from(payments)

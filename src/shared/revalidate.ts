@@ -1,7 +1,6 @@
-import { Queue } from 'bullmq';
 import type { RequestHandler } from 'express';
 import { env, isTest } from '../config/env.js';
-import { bullConnection } from './jobs/redis.js';
+import { FileProductrice } from './jobs/producteur.js';
 import { logger } from './utils/logger.js';
 
 /**
@@ -11,12 +10,32 @@ import { logger } from './utils/logger.js';
  */
 export const SITE_QUEUE = 'site';
 
-let queue: Queue | undefined;
-const getQueue = () =>
-  (queue ??= new Queue(SITE_QUEUE, {
-    connection: bullConnection,
-    defaultJobOptions: { attempts: 6, backoff: { type: 'exponential', delay: 5_000 }, removeOnComplete: 500, removeOnFail: 2000 },
-  }));
+const file = new FileProductrice(SITE_QUEUE, { attempts: 6, backoff: { type: 'exponential', delay: 5_000 }, removeOnComplete: 500, removeOnFail: 2000 });
+export const siteQueue = () => file.get();
+
+/** Étiquettes non mises en file (Redis indisponible) : gardées en mémoire et redemandées toutes les 30 secondes. */
+const enAttente = new Set<string>();
+const REPRISE_MS = 30_000;
+let reprise: NodeJS.Timeout | undefined;
+
+/** La route du site accepte 50 étiquettes au plus par appel. En échec, les étiquettes restantes sont gardées pour la reprise. */
+async function mettreEnFile(tags: string[], delaiMs = 0): Promise<void> {
+  for (let i = 0; i < tags.length; i += 50) {
+    try {
+      await file.ajouter('revalidate', { tags: tags.slice(i, i + 50) }, delaiMs ? { delay: delaiMs } : {});
+    } catch (err) {
+      for (const t of tags.slice(i)) enAttente.add(t);
+      logger.warn({ err, tags: tags.slice(i) }, 'Revalidation du site non planifiée : nouvel essai prévu');
+      reprise ??= setTimeout(() => {
+        reprise = undefined;
+        const reste = [...enAttente];
+        enAttente.clear();
+        void mettreEnFile(reste);
+      }, REPRISE_MS).unref();
+      return;
+    }
+  }
+}
 
 /** Demandes de revalidation enregistrées en test (aucune file Redis). */
 export const revalidationRequests: string[][] = [];
@@ -72,20 +91,18 @@ export function revalidateOnWrite(tags: readonly string[]): RequestHandler {
   };
 }
 
-/** Demande la revalidation (file avec reprises) ; ne fait jamais échouer l'action de l'utilisateur. */
-export async function requestSiteRevalidation(tags: string[]): Promise<void> {
+/**
+ * Demande la revalidation (file avec reprises) ; ne fait jamais échouer l'action de l'utilisateur.
+ * `delaiMs` : à fournir quand la demande part avant la validation de la transaction, pour que le site relise le nouvel état.
+ */
+export async function requestSiteRevalidation(tags: string[], delaiMs = 0): Promise<void> {
   if (!revalidationEnabled() || !tags.length) return;
   if (isTest) {
     // les tests appellent callSiteRevalidate directement ; ils lisent ici les demandes planifiées
     revalidationRequests.push(tags);
     return;
   }
-  try {
-    // la route du site accepte 50 étiquettes au plus par appel
-    for (let i = 0; i < tags.length; i += 50) await getQueue().add('revalidate', { tags: tags.slice(i, i + 50) });
-  } catch (err) {
-    logger.warn({ err, tags }, 'Revalidation du site non planifiée');
-  }
+  await mettreEnFile(tags, delaiMs);
 }
 
 /** Appel HTTP vers le site (exécuté par le worker) ; lève une erreur pour déclencher une reprise. */
@@ -101,5 +118,7 @@ export async function callSiteRevalidate(tags: string[], fetchImpl: typeof fetch
 }
 
 export async function closeSiteQueue(): Promise<void> {
-  await queue?.close();
+  clearTimeout(reprise);
+  if (enAttente.size) logger.warn({ tags: [...enAttente] }, 'Arrêt : revalidations non demandées, le site se met à jour à l’expiration de son cache');
+  await file.fermer();
 }

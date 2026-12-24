@@ -31,7 +31,7 @@ registerPayable('credit_pack', {
     await tx.execute(sql`select id from users where id = ${o.userId} for update`); // même verrou qu'une dépense
     const taken = Math.max(0, Math.min(o.credits, await getBalance(tx, o.userId)));
     if (taken) {
-      await addCredits(tx, { userId: o.userId, amount: -taken, reason: 'admin_adjustment', referenceId: `refund:${payment.id}`, note: textOf('api.credits.note_pack_rembourse', { pack: o.label }), channel: 'cmi', createdById: payment.refundedById ?? undefined });
+      await addCredits(tx, { userId: o.userId, amount: -taken, reason: 'refund', referenceId: `refund:${payment.id}`, note: textOf('api.credits.note_pack_rembourse', { pack: o.label }), channel: 'cmi', createdById: payment.refundedById ?? undefined });
       await notify(tx, { userId: o.userId, type: 'credits.updated', ...(await notifText(tx, 'credits_ajustes', { nombre: -taken })), link: '/espace/credits' });
     }
     await tx.update(creditPackOrders).set({ status: 'refunded' }).where(eq(creditPackOrders.id, orderId));
