@@ -202,9 +202,26 @@ export async function attributeListing(db: Db, listingId: string, to: 'organizat
 type Person = { id: string; nom: string };
 /** Une annonce de la reprise : qui l'a, qui la reprendrait, et pourquoi elle attend une décision. */
 export type RepairItem = { annonce: string; titre: string; rubrique: string; statut: string; structure: string; de: Person; vers: Person | null; motif?: Doubt };
-export type DepartedReport = { recruteurs: number; transferees: RepairItem[]; aDecider: RepairItem[] };
+/** `enAttente` : annonces mises en attente sous l'ancien format (`details.decisionEnAttente`, 23/12/2026), passées dans leurs colonnes. */
+export type DepartedReport = { enAttente: number; recruteurs: number; transferees: RepairItem[]; aDecider: RepairItem[] };
 
 const person = (u: { id: string; firstName: string; lastName: string }): Person => ({ id: u.id, nom: `${u.firstName} ${u.lastName}`.trim() });
+
+/** Ancien format d'attente repris (U9). Une structure disparue depuis n'est plus citée : l'annonce attend quand même. */
+async function repairOldHolds(db: Db, apply: boolean): Promise<number> {
+  const old = sql`${listings.details} ? 'decisionEnAttente'`;
+  if (!apply) return (await db.select({ id: listings.id }).from(listings).where(old)).length;
+  return db.transaction(async (tx) => {
+    const hold = sql`${listings.details}->'decisionEnAttente'`;
+    const rows = await tx
+      .update(listings)
+      .set({ heldAt: sql`coalesce(${listings.heldAt}, (${hold}->>'since')::timestamptz, now())`, heldOrganizationId: sql`coalesce(${listings.heldOrganizationId}, (select o.id from organizations o where o.id::text = ${hold}->>'organizationId'))`, details: sql`${listings.details} - 'decisionEnAttente'`, ...KEEP_DATE })
+      .where(old)
+      .returning({ id: listings.id });
+    for (const { id } of rows) await audit(tx, { action: 'listing.hold_repaired', targetType: 'listing', targetId: id });
+    return rows.length;
+  });
+}
 
 /**
  * Reprise des départs d'avant le 23/12/2026 : droits de recruteur et annonces restés à des personnes qui ne sont plus
@@ -215,7 +232,7 @@ export async function repairDepartedMembers(db: Db, opts: { apply: boolean }): P
   const memberOf = (orgId: typeof listings.organizationId | typeof organizationRecruiters.organizationId, userId: typeof listings.ownerId | typeof organizationRecruiters.userId) =>
     db.select({ x: sql`1` }).from(memberships).where(and(eq(memberships.organizationId, orgId), eq(memberships.userId, userId)));
   const recruiters = await db.select().from(organizationRecruiters).where(notExists(memberOf(organizationRecruiters.organizationId, organizationRecruiters.userId)));
-  const report: DepartedReport = { recruteurs: recruiters.length, transferees: [], aDecider: [] };
+  const report: DepartedReport = { enAttente: await repairOldHolds(db, opts.apply), recruteurs: recruiters.length, transferees: [], aDecider: [] };
 
   if (opts.apply)
     for (const r of recruiters)

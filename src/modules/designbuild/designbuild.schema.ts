@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { partnerShareFields } from '../consents/consents.schema.js';
+import { partnerShareFields, professionalConsentSchema } from '../consents/consents.schema.js';
 import { isActiveCode, termCode } from '../taxonomy/taxonomy.cache.js';
 import { staffTagsInput, tagQueryParam } from '../tags/tags.schema.js';
 import { email, moroccanPhone } from '../auth/auth.schema.js';
@@ -86,7 +86,7 @@ const projectCore = {
   listingId: z.uuid().optional(),
   wishedProfileIds: z.array(z.uuid()).max(3).default([]),
   /** Parmi les professionnels souhaités : ceux à qui le praticien accepte de transmettre ses coordonnées, son message et ses pièces. */
-  consentProfileIds: z.array(z.uuid()).max(3).optional(),
+  professionalConsents: z.array(professionalConsentSchema).max(3).optional(),
   partnerConsent: z.boolean().default(false),
   ...partnerShareFields,
   source,

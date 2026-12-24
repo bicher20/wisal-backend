@@ -9,6 +9,8 @@ import { z } from 'zod';
 export const envObjet = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(4000),
+  /** Adresse d'écoute (ex. 127.0.0.1 sur un poste). Vide : toutes les interfaces, comme avant. */
+  HOST: z.string().trim().optional().transform((v) => (v ? v : undefined)),
   WEB_URL: z.url(),
   ADMIN_URL: z.url(),
   COOKIE_DOMAIN: z.string().optional().transform((v) => (v ? v : undefined)),

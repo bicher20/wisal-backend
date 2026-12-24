@@ -196,8 +196,8 @@ for (const g of GUIDES) {
   guidesCreated++;
 }
 ok(`Campus : ${guidesCreated} guide(s) créé(s), ${GUIDES.length - guidesCreated} déjà présent(s)`);
-// Actualités : articles de démonstration du dépôt (idempotents)
-ok(execFileSync('npx', ['tsx', 'scripts/seed-media.ts'], { encoding: 'utf8', env: process.env }).trim().split('\n').pop() ?? 'Actualités');
+// Actualités : articles de démonstration du dépôt (idempotents). Node direct : npx n'est pas exécutable ainsi sous Windows
+ok(execFileSync(process.execPath, ['--import', 'tsx', 'scripts/seed-media.ts'], { encoding: 'utf8', env: process.env }).trim().split('\n').pop() ?? 'Actualités');
 
 // ------------------------------------------------------------------ Formation
 const org = await account('organisme.formation', 'Samir', 'Chraibi', 'training_org', { type: 'training_org', name: 'Institut de formation dentaire', city: 'Casablanca' });

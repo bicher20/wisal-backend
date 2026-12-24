@@ -26,6 +26,8 @@ export async function purgeAudience(now = new Date()): Promise<Record<string, nu
   const cutoff = new Date(now);
   cutoff.setUTCMonth(cutoff.getUTCMonth() - retentionMonths);
   const client = new pg.Client({ connectionString: url });
+  // Coupure entre deux lots : la requête suivante échoue et la tâche est reprise, le worker ne s'arrête pas
+  client.on('error', (err) => logger.error({ err }, 'Mesure d’audience : connexion coupée'));
   await client.connect();
   const removed: Record<string, number> = {};
   try {

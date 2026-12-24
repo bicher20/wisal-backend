@@ -44,6 +44,7 @@ import { revokeAllSessions, revokeFamily } from '../auth/session.service.js';
 import { forgetDevices } from '../auth/devices.service.js';
 import { getBalance } from '../credits/credits.service.js';
 import { publicLeadData } from '../leads/leads.service.js';
+import { effacerAnciennesAdresses } from '../emails/emails.adresse.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { setRegistrationStatus } from '../academy/academy.service.js';
 import { myUnlocks } from '../career/career.service.js';
@@ -422,6 +423,7 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
       .update(emailDeliveries)
       .set({ recipients: sql`(select array_agg(case when lower(r) = ${mail} then ${erased} else r end) from unnest(${emailDeliveries.recipients}) r)`, payload: null })
       .where(sql`exists (select 1 from unnest(${emailDeliveries.recipients}) r where lower(r) = ${mail})`);
+    await effacerAnciennesAdresses(tx, userId, erased);
     // Structures dont ce compte était le seul membre (admin-19) : retirées de la file « à valider » (plus personne pour
     // répondre à la vérification) ; elles restent rattachées aux demandes et commandes passées.
     const alone = await tx

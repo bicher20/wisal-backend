@@ -73,10 +73,11 @@ async function issue(tx: DbOrTx, orgId: string, email: string, role: InviteRole,
   }
   const token = generateToken(32);
   const now = new Date();
-  const fields = { role, tokenHash: hashToken(token), invitedById: actorId, expiresAt: new Date(now.getTime() + INVITATION_DAYS * DAY), lastSentAt: now };
+  // Renvoi que le destinataire ne peut pas recevoir aujourd'hui : l'ancien lien reste le bon (U6). Rien ne le dit, comme pour un envoi neuf
+  const fields = { role, ...(mail || !current ? { tokenHash: hashToken(token) } : {}), invitedById: actorId, expiresAt: new Date(now.getTime() + INVITATION_DAYS * DAY), lastSentAt: now };
   const [row] = current
     ? await tx.update(organizationInvitations).set({ ...fields, sendCount: sql`${organizationInvitations.sendCount} + 1` }).where(eq(organizationInvitations.id, current.id)).returning()
-    : await tx.insert(organizationInvitations).values({ organizationId: orgId, email, ...fields }).returning();
+    : await tx.insert(organizationInvitations).values({ organizationId: orgId, email, ...fields, tokenHash: hashToken(token) }).returning();
   await audit(tx, { actorId, action: mail ? SENT : 'organization.invitation_withheld', targetType: 'organization', targetId: orgId, meta: { invitationId: row!.id, role, to: mark(email) } });
   return mail ? { email, token, organization: org.name } : null;
 }
@@ -128,15 +129,27 @@ export async function listInvitations(db: Db, orgId: string, viewerId: string | 
 
 const invalid = () => AppError.badRequest('INVITATION_INVALID', 'Cette invitation n’est plus valable. Demandez à la personne qui vous a invité de vous la renvoyer.');
 
+/** L'auteur pourrait encore envoyer cette invitation : compte actif, et rôle suffisant s'il n'est pas de l'équipe Wisal (U5, U7). */
+async function stillBacked(db: DbOrTx, i: Pick<OrganizationInvitation, 'organizationId' | 'invitedById' | 'role'>): Promise<boolean> {
+  if (!i.invitedById) return false;
+  const [by] = await db
+    .select({ kind: users.kind, status: users.status, role: memberships.role })
+    .from(users)
+    .leftJoin(memberships, and(eq(memberships.userId, users.id), eq(memberships.organizationId, i.organizationId)))
+    .where(eq(users.id, i.invitedById));
+  if (by?.status !== 'active') return false;
+  return by.kind === 'staff' || by.role === 'owner' || (by.role === 'admin' && i.role === 'member');
+}
+
 /** Page du lien, sans connexion : nom de la structure et rôle. Jamais l'adresse invitée ni l'existence d'un compte. */
 export async function viewInvitation(db: Db, token: string) {
   const [i] = await db
-    .select({ organization: organizations.name, role: organizationInvitations.role, expiresAt: organizationInvitations.expiresAt })
+    .select({ i: organizationInvitations, organization: organizations.name })
     .from(organizationInvitations)
     .innerJoin(organizations, eq(organizations.id, organizationInvitations.organizationId))
     .where(and(eq(organizationInvitations.tokenHash, hashToken(token)), open, gt(organizationInvitations.expiresAt, new Date())));
-  if (!i) throw invalid();
-  return i;
+  if (!i || !(await stillBacked(db, i.i))) throw invalid();
+  return { organization: i.organization, role: i.i.role, expiresAt: i.i.expiresAt };
 }
 
 /** Acceptation : une seule fois, par le compte qui a confirmé l'adresse invitée. Un second clic de la même personne réussit sans effet. */
@@ -153,7 +166,7 @@ export async function acceptInvitation(db: Db, userId: string, token: string) {
     const result = { organizationId: i.organizationId };
     const already = members.some((m) => m.userId === userId);
     if (i.acceptedAt && already) return result;
-    if (i.acceptedAt || i.cancelledAt || i.expiresAt <= new Date()) throw invalid();
+    if (i.acceptedAt || i.cancelledAt || i.expiresAt <= new Date() || !(await stillBacked(tx, i))) throw invalid();
     await tx.update(organizationInvitations).set({ acceptedAt: new Date() }).where(eq(organizationInvitations.id, i.id));
     if (already) return result;
     await tx.insert(memberships).values({ userId, organizationId: i.organizationId, role: i.role });
@@ -169,6 +182,16 @@ export async function acceptInvitation(db: Db, userId: string, token: string) {
 /** Auteur parti ou qui n'est plus responsable, ou structure sans membre : ses invitations ouvertes ne valent plus rien. */
 export async function cancelInvitationsBy(tx: DbOrTx, orgId: string, invitedById?: string): Promise<void> {
   await tx.update(organizationInvitations).set({ cancelledAt: new Date() }).where(and(eq(organizationInvitations.organizationId, orgId), open, invitedById ? eq(organizationInvitations.invitedById, invitedById) : undefined));
+}
+
+/** Compte désactivé : tout ce qu'il a envoyé et qui n'est pas encore accepté tombe, dans toutes les structures (U7). */
+export async function cancelInvitationsFrom(tx: DbOrTx, invitedById: string): Promise<void> {
+  await tx.update(organizationInvitations).set({ cancelledAt: new Date() }).where(and(open, eq(organizationInvitations.invitedById, invitedById)));
+}
+
+/** Ancien propriétaire devenu administrateur : il ne nomme plus d'administrateur (U5). */
+export async function cancelAdminInvitationsBy(tx: DbOrTx, orgId: string, invitedById: string): Promise<void> {
+  await tx.update(organizationInvitations).set({ cancelledAt: new Date() }).where(and(open, eq(organizationInvitations.organizationId, orgId), eq(organizationInvitations.invitedById, invitedById), eq(organizationInvitations.role, 'admin')));
 }
 
 /** Passage de la nuit : invitations finies depuis 30 jours. Le journal d'audit garde l'identifiant, jamais l'adresse. */

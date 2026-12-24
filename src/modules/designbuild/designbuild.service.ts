@@ -18,6 +18,7 @@ import {
   projectQuotes,
   projectRequests,
   users,
+  type Partner,
 } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
 import { renderMail } from '../emails/emails.templates.js';
@@ -28,7 +29,7 @@ import { env } from '../../config/env.js';
 import { audit } from '../audit/audit.service.js';
 import { deleteDocument, getDocument, releaseDocumentFiles, supprimerDocuments } from '../documents/documents.service.js';
 import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
-import { acceptedOrganizations, activeConsents, consentText, grantMine, partnerOf, requestConsents, withdrawMine } from '../consents/consents.service.js';
+import { acceptedAtSql, acceptedOrganizations, ensurePartner, grantMine, organizationOffer, requestConsents, withdrawMine } from '../consents/consents.service.js';
 import { createLead, type GuestContact } from '../leads/leads.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
@@ -317,9 +318,10 @@ export async function createProject(db: Db, who: string | GuestContact, input: C
     wished = rows.map((r) => r.id);
   }
   // Accord nommé dès le formulaire : seulement pour un professionnel souhaité
-  const accepted = input.consentProfileIds;
-  if (accepted?.some((id) => !wished.includes(id))) throw AppError.badRequest('INVALID_PROFILES', 'Professionnel introuvable, non publié ou hors rubrique.');
-  const shareWith = accepted?.length ? (await db.select({ id: proProfiles.organizationId }).from(proProfiles).where(inArray(proProfiles.id, accepted))).map((r) => r.id) : accepted;
+  const accepted = input.professionalConsents;
+  if (accepted?.some((c) => !wished.includes(c.profileId))) throw AppError.badRequest('INVALID_PROFILES', 'Professionnel introuvable, non publié ou hors rubrique.');
+  const orgs = accepted?.length ? await db.select({ id: proProfiles.id, organizationId: proProfiles.organizationId }).from(proProfiles).where(inArray(proProfiles.id, accepted.map((c) => c.profileId))) : [];
+  const shareWith = accepted && orgs.map((o) => ({ organizationId: o.organizationId, consentVersion: accepted.find((c) => c.profileId === o.id)!.consentVersion }));
   let project: { id: string } | undefined;
   const lead = await createLead(db, who, {
     rubric: input.rubric,
@@ -330,8 +332,7 @@ export async function createProject(db: Db, who: string | GuestContact, input: C
     data: { details: input.details, listingId: input.listingId ?? null, wishedProfileIds: wished },
     source: input.source,
     partnerConsent: input.partnerConsent,
-    partnerIds: input.partnerIds,
-    consentVersion: input.consentVersion,
+    partnerConsents: input.partnerConsents,
   }, {
     shareWith,
     // Double envoi : même projet, sauf s'il a été annulé ou terminé entre-temps
@@ -374,6 +375,7 @@ async function quotesFor(db: DbOrTx, requestIds: string[]) {
       forwardStatus: projectForwards.status,
       profileSlug: proProfiles.slug,
       proName: organizations.name,
+      organizationId: organizations.id,
       verified: sql<boolean>`${organizations.verificationStatus} = 'approved'`,
       quoteId: projectQuotes.id,
       amountMad: projectQuotes.amountMad,
@@ -383,9 +385,10 @@ async function quotesFor(db: DbOrTx, requestIds: string[]) {
       documentId: projectQuotes.documentId,
       quotedAt: projectQuotes.createdAt,
       /** Le praticien a accepté ce professionnel : coordonnées, message et pièces ouverts. */
-      consentAt: sql<string | null>`(select lc.granted_at from lead_consents lc join partners pa on pa.id = lc.partner_id join project_requests pr on pr.lead_id = lc.lead_id where pr.id = ${projectForwards.requestId} and lc.withdrawn_at is null and pa.organization_id = ${proProfiles.organizationId} limit 1)`,
+      consentAt: acceptedAtSql(projectRequests.leadId, proProfiles.organizationId),
     })
     .from(projectForwards)
+    .innerJoin(projectRequests, eq(projectRequests.id, projectForwards.requestId))
     .innerJoin(proProfiles, eq(proProfiles.id, projectForwards.profileId))
     .innerJoin(organizations, eq(organizations.id, proProfiles.organizationId))
     .leftJoin(projectQuotes, eq(projectQuotes.forwardId, projectForwards.id))
@@ -422,6 +425,8 @@ export async function getMyProject(db: Db, userId: string, requestId: string) {
     quotesFor(db, [requestId]),
     db.select({ id: documents.id, filename: documents.filename, mime: documents.mime, sizeBytes: documents.sizeBytes, createdAt: documents.createdAt }).from(documents).where(and(eq(documents.contextType, 'project_request'), eq(documents.contextId, requestId))).orderBy(desc(documents.createdAt)),
   ]);
+  const professionals = [];
+  for (const q of quotes.filter((x) => x.forwardStatus !== 'declined')) professionals.push({ forwardId: q.forwardId, name: q.proName, slug: q.profileSlug, consentAt: q.consentAt, consent: await organizationOffer(db, q.organizationId) });
   return {
     id: row.r.id,
     reference: row.reference,
@@ -436,9 +441,9 @@ export async function getMyProject(db: Db, userId: string, requestId: string) {
     createdAt: row.r.createdAt,
     timeline: events.map((e) => ({ type: e.type, note: historyText(e), createdAt: e.createdAt })),
     // Devis : seulement les réponses. Professionnels sollicités, sauf ceux qui ont décliné : le praticien accepte chacun d'eux (A06-1)
-    quotes: quotes.filter((q) => q.quoteId).map(({ requestId: _r, forwardStatus: _s, consentAt: _c, ...q }) => q),
-    professionals: quotes.filter((q) => q.forwardStatus !== 'declined').map((q) => ({ forwardId: q.forwardId, name: q.proName, slug: q.profileSlug, consentAt: q.consentAt })),
-    consent: await consentText(db, 'partner_share'),
+    quotes: quotes.filter((q) => q.quoteId).map(({ requestId: _r, forwardStatus: _s, consentAt: _c, organizationId: _o, ...q }) => q),
+    // `consent` : nom, texte et empreinte à montrer puis à renvoyer pour ce professionnel
+    professionals,
     documents: docs,
   };
 }
@@ -483,7 +488,7 @@ export async function setProfessionalConsent(db: Db, userId: string, requestId: 
     .innerJoin(leads, eq(leads.id, projectRequests.leadId))
     .where(and(eq(projectForwards.id, forwardId), eq(projectRequests.id, requestId), eq(leads.requesterId, userId)));
   if (!f) throw AppError.notFound('Demande introuvable.');
-  const partner = await partnerOf(db, f.organizationId);
+  const partner = await ensurePartner(db, f.organizationId);
   if (seen === null) await withdrawMine(db, userId, f.leadId, partner.id);
   else await grantMine(db, userId, f.leadId, partner.id, seen);
 }
@@ -763,6 +768,8 @@ export async function forwardProject(db: Db, staffId: string, requestId: string,
     .innerJoin(organizations, eq(organizations.id, proProfiles.organizationId))
     .where(and(inArray(proProfiles.id, ids), eq(proProfiles.status, 'published'), arrayContains(proProfiles.rubrics, [row.r.rubric]), hasActiveMember(db)));
   if (profiles.length !== ids.length) throw AppError.badRequest('INVALID_PROFILES', 'Professionnel introuvable, non publié ou hors rubrique.');
+  const named = new Map<string, Partner>();
+  for (const p of profiles) named.set(p.organizationId, await ensurePartner(db, p.organizationId));
   const { created, sent, mail } = await db.transaction(async (tx) => {
     // Projet verrouillé avant de compter : deux transmissions simultanées ne dépassent pas le maximum, ni ne suivent une annulation
     const [now] = await tx.select({ status: projectRequests.status }).from(projectRequests).where(eq(projectRequests.id, requestId)).for('update');
@@ -772,9 +779,9 @@ export async function forwardProject(db: Db, staffId: string, requestId: string,
     if (existing.length + fresh.length > max) throw AppError.badRequest('TOO_MANY_FORWARDS', fmt('{max} professionnels maximum par demande.', { max }));
     // Demande verrouillée après le projet : un accord ou un retrait simultané est vu ici, ou voit la transmission
     const [lead] = await tx.select().from(leads).where(eq(leads.id, row.r.leadId)).for('update');
-    const chosen = [];
-    for (const p of profiles) chosen.push({ ...p, partner: await partnerOf(tx, p.organizationId) });
-    const consented = new Set((await activeConsents(tx, lead!.id)).map((c) => c.partnerId));
+    const chosen = profiles.map((p) => ({ ...p, partner: named.get(p.organizationId)! }));
+    const accepted = await acceptedOrganizations(tx, lead!.id);
+    const consented = new Set(chosen.filter((p) => accepted.has(p.organizationId)).map((p) => p.partner.id));
     const mail = await requestConsents(tx, lead!, chosen.map((p) => p.partner), staffId);
     const sent = chosen.filter((p) => fresh.some((f) => f.id === p.id));
     if (sent.length === 0) return { created: [], sent, mail };

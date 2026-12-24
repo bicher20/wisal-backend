@@ -4,8 +4,10 @@ import type { Db, DbOrTx } from '../../db/client.js';
 import { emailDeliveries, emailSuppressions, emailUsage } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { logger } from '../../shared/utils/logger.js';
+import { masquerLiens } from '../../shared/email/liens.js';
 import { normalizePriority, type EmailPriority } from '../../shared/email/policy.js';
 import { audit } from '../audit/audit.service.js';
+import { adresseDeRenvoi } from './emails.adresse.js';
 import { getSetting } from '../settings/settings.service.js';
 
 /**
@@ -246,7 +248,8 @@ export async function deliveryContent(db: Db, id: string) {
   const [row] = await db.select({ payload: emailDeliveries.payload, subject: emailDeliveries.subject }).from(emailDeliveries).where(eq(emailDeliveries.id, id));
   if (!row) throw AppError.notFound('Envoi introuvable.');
   if (!row.payload) throw AppError.conflict('NO_CONTENT', 'Contenu non conservé (code à usage unique, ou envoi de plus de 30 jours).');
-  return row.payload;
+  // Ligne d'avant le masquage : jamais de jeton à l'écran
+  return masquerLiens(row.payload);
 }
 
 /** Renvoi depuis l'admin : nouvel envoi (nouvelle ligne du journal), même contenu, même priorité. */
@@ -254,19 +257,22 @@ export async function resendDelivery(db: Db, id: string, actorId: string, ip?: s
   const [row] = await db.select().from(emailDeliveries).where(eq(emailDeliveries.id, id));
   if (!row) throw AppError.notFound('Envoi introuvable.');
   if (!row.payload) throw AppError.conflict('NOT_RESENDABLE', 'Renvoi impossible : les codes à usage unique ne sont pas conservés (l’utilisateur doit en demander un nouveau), et le contenu est effacé après 30 jours.');
-  const to = row.recipients[0]!;
+  const to = await adresseDeRenvoi(db, row);
   const { sendMail } = await import('../../shared/email/mailer.js');
+  const { retablirLiens } = await import('./emails.liens.js');
+  const masked = masquerLiens(row.payload);
+  const content = await retablirLiens(db, masked, to);
   const [created] = await db
     .insert(emailDeliveries)
-    .values({ template: row.template, category: row.category, recipients: [to], subject: row.subject, maxAttempts: row.maxAttempts, priority: row.priority, audience: row.audience, payload: row.payload, resentFromId: row.id })
+    .values({ template: row.template, category: row.category, recipients: [to], subject: row.subject, maxAttempts: row.maxAttempts, priority: row.priority, audience: row.audience, payload: masked, resentFromId: row.id })
     .returning({ id: emailDeliveries.id });
-  await audit(db, { actorId, action: 'emails.resent', targetType: 'email_delivery', targetId: row.id, meta: { newId: created!.id }, ip });
+  await audit(db, { actorId, action: 'emails.resent', targetType: 'email_delivery', targetId: row.id, meta: { newId: created!.id, ...(to === row.recipients[0] ? {} : { currentAddress: true }) }, ip });
   try {
     await sendMail({
       to,
-      subject: row.payload.subject,
-      html: row.payload.html,
-      text: row.payload.text,
+      subject: content.subject,
+      html: content.html,
+      text: content.text,
       tag: row.template,
       priority: normalizePriority(row.priority) ?? 'business',
       audience: row.audience as 'user' | 'team',

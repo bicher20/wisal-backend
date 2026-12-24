@@ -1137,6 +1137,22 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   une commande remise en stock ne passe plus « livrée ». **E-learning** retiré pendant le paiement : aucun débit.
 - **Une requête à la fois dans une transaction** : `Promise.all` y est interdit à partir de pg 9 (`tests/requetes-paralleles.test.ts`).
 - **Tâche trop longue** : signalée au journal ; le worker n'est relancé que si tous les emplacements de la file sont bloqués.
+- **Coupure de PostgreSQL pendant une transaction** : la requête échoue, la connexion est remplacée, le processus continue.
+- **Newsletter** : texte figé dès le début de l'envoi ; modification et abandon refusés (409 `NEWSLETTER_SENDING`). L'admin reçoit
+  `sending` et n'a de date d'envoi qu'à la fin.
+- **Droits refusés par OpenFGA** : les retraits du message sont appliqués seuls, un octroi invalide ne garde pas un accès ouvert.
+  100 droits au plus par message.
+- **« À la une » payée** : une alerte par passage en ligne interrompu par l'équipe (refus, retrait, corbeille) ; rien si l'annonceur retire lui-même son annonce.
+- **File des e-mails (loi 09-08)** : adresse, texte et code effacés dès l'envoi ou l'échec définitif, tâche gardée un jour au plus.
+  Compte supprimé : ses e-mails en attente quittent la file au passage suivant (15 minutes au plus).
+- **Code périmé** : jamais envoyé. **Adresse changée par l'équipe** : le suivi en attente part à la nouvelle adresse, les codes et
+  les relances sont annulés, la newsletter suit son inscription. Une ligne n'est rattachée à un compte que si son modèle ne vise que
+  des comptes, ou si un lien en base le prouve ; tout autre modèle reste à son adresse (visiteur). Renvoi depuis l'admin et
+  suppression du compte couvrent les anciennes adresses, retrouvées dans le journal d'audit.
+- **Invitation non partie à temps** : signalée à l'équipe, renvoyable avec un code neuf (`POST /api/admin/staff/:id/invite` pour un
+  membre de l'équipe).
+- **Panne pendant la vérification de session** : 503 `SERVICE_UNAVAILABLE`, cookies gardés. 401 seulement pour un jeton absent, faux,
+  expiré ou révoqué.
 - **Migration 0059** : cinq colonnes de suivi sur `outbox`, valeurs `system_alert` et `payment_refund` des catégories de
   l'équipe, valeur `refund` des motifs de crédits (C-4). Additive.
 
@@ -1285,6 +1301,15 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Attribution** (R8, S2, S8), automatique ou à la main. Les comptes candidats sont verrouillés en partage, avant la demande : une désactivation simultanée attend, puis libère la demande.
 - **Lien signé** (R9). Il reste valable 5 minutes après une suspension, une annulation ou un retrait d'accès : risque accepté, le lien est lié au compte qui l'a demandé.
 
+### Contrat d'API et image contrôlée (lot B6) — 24/12/2026
+
+- **Contrat d'API** (A06, point F). `api.contrat.json` (OpenAPI 3.1) est généré depuis les routes et les schémas Zod, sans dépendance ajoutée et sans
+  réécrire de route. La CI refuse un contrat périmé, une rupture non déclarée (`api.ruptures.json`) et un appel du site ou de l'admin sans
+  route. Réponses : schémas pour les parcours essentiels seulement, vérifiés sur les vraies réponses. → `contrat-api.md`
+- **Image de l'API** (A12-10). `/app/VERSION` contient le commit construit ; la CI construit, contrôle, puis seulement publie, comme pour le site et l'admin.
+- **`HOST`** : adresse d'écoute facultative de l'API ; vide, toutes les interfaces comme avant.
+- **`seed:media`** : ses articles portent la marque « exemple », donc retirés par « Supprimer les exemples ».
+
 ## Comptes, demandes et textes : suites sans migration — 23/12/2026 (lot B5, étape 3)
 
 - **Droit commercial retiré**. Une personne qui perd son dernier accès commercial (direct ou par un rôle) rend ses demandes ouvertes, comme à la
@@ -1309,8 +1334,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 ## Accords par partenaire, invitations et annonces en attente — 24/12/2026 (lot B5, migration 0060)
 
 - **Accord par partenaire nommé** (A06-1). Tables `partners`, `lead_consents`, `consent_texts`. Le formulaire montre les partenaires de la rubrique et le texte
-  (`GET /api/consents/partners`) ; une case par partenaire, décochée. Preuve : partenaire et nom montré, texte exact, date, origine, retrait. Texte changé entre-temps :
-  409 `CONSENT_TEXT_CHANGED`. Un accord général ancien (`partner_consent_at`) reste en historique et ne permet plus aucune transmission.
+  (`GET /api/consents/partners`) ; une case par partenaire, décochée. Preuve : partenaire et nom montré, texte exact, date, origine, retrait. Chaque partenaire a son texte et
+  son empreinte (`version`), qui couvre aussi le nom ; elle revient avec l'accord (`consentVersion`). Texte ou nom changé entre-temps : 409 `CONSENT_TEXT_CHANGED` (U2). Un accord général ancien (`partner_consent_at`) reste en historique et ne permet plus aucune transmission.
 - **Transmission**. L'étape et l'activité « Transmis au partenaire » exigent un accord valable : `partnerId`, facultatif s'il n'y en a qu'un (`PARTNER_REQUIRED`
   sinon). Partenaire ajouté plus tard : l'équipe demande l'accord, une fois par jour et par partenaire.
 - **Professionnel choisi après la demande** (Aménagement, Travaux). Transmis avec la ville et le besoin structuré ; coordonnées, message et pièces s'ouvrent quand le
@@ -1328,6 +1353,18 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   PDF d'un devis restent à leur auteur. [juriste]
 - **Attribution d'une demande** (T9). Droit commercial lu après le verrou. À la main, la demande peut toujours être confiée à tout membre actif, qui ne voit qu'elle
   (décision du 17/12/2026) ; elle lui reste quand ses autres accès changent.
+- **Partenaire déjà accepté** (U1). Dès le premier accord, même retiré, son nom et sa structure ne changent plus : 409 `PARTNER_ACCEPTED`, créer un autre partenaire et
+  désactiver l'ancien. Seconde barrière : les coordonnées ne s'ouvrent que si la structure actuelle est celle gardée dans l'événement de l'accord. Un professionnel jamais
+  accepté suit le nom de sa structure ; ensuite, le nom accepté reste affiché. Limite : une structure n'a qu'un partenaire (index unique), donc une structure qui change de
+  nom garde l'ancien nom dans ses accords ; en ouvrir un second demande une migration.
+- **Liens signés** (U3). Le journal des e-mails garde la demande concernée, jamais le jeton. Reprise ou renvoi : lien recalculé, seulement vers l'adresse actuelle de la
+  demande. Invitation dans une structure et confirmation de la newsletter : contenu jamais gardé, donc non renvoyable depuis le journal. Ce ne sont pas des codes de
+  10 minutes : elles partent même en retard, et ne suivent pas un changement d'adresse.
+- **Invitations** (U5 à U7). Valables tant que leur auteur est actif et pourrait encore les envoyer, relu à l'ouverture et à l'acceptation. Annulées au transfert de
+  propriété (administrateurs) et à la désactivation du compte. Renvoi impossible ce jour-là : l'ancien lien reste bon ; l'écran ne le dit pas, ce serait révéler d'autres
+  invitations.
+- **Compte supprimé** (U8). Les notifications de l'équipe sur ses demandes, et celle de la personne qui l'avait invité, perdent la ligne où figurait son nom.
+- **Ancienne marque d'attente** (U9). `scripts/structures-reprise.ts` passe `details.decisionEnAttente` dans les colonnes de la migration 0060 (`enAttente` au rapport).
 
 ## Liens et ressources du projet
 

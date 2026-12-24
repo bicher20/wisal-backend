@@ -9,9 +9,12 @@ import { redis } from './shared/jobs/redis.js';
 import { closeSiteQueue } from './shared/revalidate.js';
 import { logger } from './shared/utils/logger.js';
 
-const server = createApp().listen(env.PORT, () => {
-  logger.info(`API Wisal démarrée sur le port ${env.PORT}`);
-});
+const pret = (err?: Error) => {
+  // Express 5 remet ici l'échec d'écoute (port pris, HOST inconnu) au lieu de l'émettre
+  if (err) throw err;
+  logger.info(`API Wisal démarrée sur ${env.HOST ? `${env.HOST}, ` : ''}le port ${env.PORT}`);
+};
+const server = env.HOST ? createApp().listen(env.PORT, env.HOST, pret) : createApp().listen(env.PORT, pret);
 // Catégories gérées dans l'admin : cache des codes actifs (validation et listes /meta)
 startCacheRefresh(db);
 

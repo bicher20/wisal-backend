@@ -21,7 +21,13 @@ async function scene() {
   const cree = async (body: object) => (await sales.post('/api/admin/partners', body).expect(201)).body.id as string;
   const atlas = await cree({ name: 'Banque Atlas', rubrics: ['finance', 'transfer'] });
   const rif = await cree({ name: 'Leasing du Rif', rubrics: ['finance'] });
-  const offre = async (rubric = 'finance') => (await (await agent()).get(`/api/consents/partners?rubric=${rubric}`).expect(200)).body as { version: string; text: string; partners: { id: string; name: string }[] };
+  const offre = async (rubric = 'finance') => {
+    const { partners: items } = (await (await agent()).get(`/api/consents/partners?rubric=${rubric}`).expect(200)).body as { partners: { id: string; name: string; version: string; text: string }[] };
+    const v = (id: string) => items.find((p) => p.id === id)?.version ?? 'a'.repeat(64);
+    /** Partenaires cochés, chacun avec l'empreinte lue. */
+    const coche = (...ids: string[]) => ({ partnerConsents: ids.map((partnerId) => ({ partnerId, consentVersion: v(partnerId) })) });
+    return { partners: items, v, coche };
+  };
   const transmettre = (id: string, body: object = {}) => sales.post(`/api/admin/crm/leads/${id}/activities`, { type: 'transferred_to_partner', body: 'Dossier envoyé', ...body });
   return { sales, atlas, rif, offre, transmettre };
 }
@@ -30,14 +36,13 @@ describe('formulaire', () => {
   it('montre les partenaires actifs de la rubrique et le texte ; la preuve garde le partenaire, le texte exact, la date et l’origine', async () => {
     const s = await scene();
     const o = await s.offre();
-    expect(o.partners).toEqual([{ id: s.atlas, name: 'Banque Atlas' }, { id: s.rif, name: 'Leasing du Rif' }]);
-    expect(o.text).toContain('{partenaire}');
+    expect(o.partners).toMatchObject([{ id: s.atlas, name: 'Banque Atlas', text: expect.stringContaining('Banque Atlas') }, { id: s.rif, name: 'Leasing du Rif' }]);
     expect((await s.offre('immo')).partners).toEqual([]);
     const dr = await registeredAgent();
-    const { id } = (await dr.post('/api/leads', demande({ partnerIds: [s.atlas], consentVersion: o.version })).expect(201)).body;
+    const { id } = (await dr.post('/api/leads', demande(o.coche(s.atlas))).expect(201)).body;
     const [c] = await db.select().from(leadConsents);
-    expect(c).toMatchObject({ leadId: id, partnerId: s.atlas, partnerName: 'Banque Atlas', textVersion: o.version, origin: 'form', grantedById: await userId('dr.amal@example.ma'), withdrawnAt: null });
-    expect((await db.select().from(consentTexts))[0]).toMatchObject({ version: o.version, kind: 'partner_share', body: o.text });
+    expect(c).toMatchObject({ leadId: id, partnerId: s.atlas, partnerName: 'Banque Atlas', textVersion: o.v(s.atlas), origin: 'form', grantedById: await userId('dr.amal@example.ma'), withdrawnAt: null });
+    expect((await db.select().from(consentTexts))[0]).toMatchObject({ version: o.v(s.atlas), kind: 'partner_share', body: o.partners[0]!.text });
 
     expect((await s.transmettre(id, { partnerId: s.rif })).body.code).toBe('NO_PARTNER_CONSENT');
     await s.transmettre(id, { partnerId: s.atlas }).expect(201);
@@ -50,11 +55,11 @@ describe('formulaire', () => {
     const o = await s.offre();
     const dr = await registeredAgent();
     const code = async (body: object) => { const r = await dr.post('/api/leads', demande(body)); return [r.status, r.body.code]; };
-    expect(await code({ partnerIds: [s.atlas], consentVersion: 'a'.repeat(64) })).toEqual([409, 'CONSENT_TEXT_CHANGED']);
-    expect(await code({ partnerIds: [s.atlas] })).toEqual([409, 'CONSENT_TEXT_CHANGED']);
+    expect(await code({ partnerConsents: [{ partnerId: s.atlas, consentVersion: 'a'.repeat(64) }] })).toEqual([409, 'CONSENT_TEXT_CHANGED']);
+    expect(await code({ partnerConsents: [{ partnerId: s.atlas }] })).toEqual([400, 'VALIDATION_ERROR']);
     await s.sales.a.patch(`/api/admin/partners/${s.atlas}`).set('X-CSRF-Token', s.sales.csrf).send({ active: false }).expect(200);
-    expect(await code({ partnerIds: [s.atlas], consentVersion: o.version })).toEqual([400, 'PARTNER_UNAVAILABLE']);
-    expect(await code({ rubric: 'transfer', type: 'cession_cabinet', partnerIds: [s.rif], consentVersion: o.version })).toEqual([400, 'PARTNER_UNAVAILABLE']);
+    expect(await code(o.coche(s.atlas))).toEqual([400, 'PARTNER_UNAVAILABLE']);
+    expect(await code({ rubric: 'transfer', type: 'cession_cabinet', ...o.coche(s.rif) })).toEqual([400, 'PARTNER_UNAVAILABLE']);
     expect(await db.select().from(leads)).toEqual([]);
   });
 
@@ -71,7 +76,7 @@ describe('formulaire', () => {
     const s = await scene();
     const o = await s.offre();
     const dr = await registeredAgent();
-    const creer = async (partnerIds: string[]) => (await dr.post('/api/leads', demande({ partnerIds, consentVersion: o.version })).expect(201)).body.id as string;
+    const creer = async (partnerIds: string[]) => (await dr.post('/api/leads', demande(o.coche(...partnerIds))).expect(201)).body.id as string;
     const [un, deux] = [await creer([s.atlas]), await creer([s.atlas, s.rif])];
     const etape = (id: string, over = {}) => s.sales.post(`/api/admin/crm/leads/${id}/stage`, { stage: 'transferred', ...over });
     await etape(un).expect(200);
@@ -81,10 +86,10 @@ describe('formulaire', () => {
 
   it('demande renvoyée : le dernier choix compte, partenaire par partenaire', async () => {
     const s = await scene();
-    const { version } = await s.offre();
+    const o = await s.offre();
     const dr = await registeredAgent();
     const corps = demande();
-    const envoi = async (partnerIds: string[]) => (await dr.post('/api/leads', { ...corps, partnerIds, consentVersion: version }).expect(201)).body.id as string;
+    const envoi = async (partnerIds: string[]) => (await dr.post('/api/leads', { ...corps, ...o.coche(...partnerIds) }).expect(201)).body.id as string;
     const id = await envoi([s.atlas]);
     expect(await envoi([s.rif])).toBe(id);
     const etat = await db.select().from(leadConsents).orderBy(leadConsents.partnerName);
@@ -97,7 +102,7 @@ describe('retrait et demande d’accord', () => {
     const s = await scene();
     const o = await s.offre();
     const dr = await registeredAgent();
-    const { id } = (await dr.post('/api/leads', demande({ partnerIds: [s.atlas], consentVersion: o.version, partnerConsent: true }))).body;
+    const { id } = (await dr.post('/api/leads', demande({ ...o.coche(s.atlas), partnerConsent: true }))).body;
     await s.transmettre(id).expect(201);
     const url = `/api/leads/mine/${id}/consents`;
     expect((await dr.get(`/api/leads/mine/${id}`)).body).toMatchObject({ consents: [{ partnerId: s.atlas, partnerName: 'Banque Atlas', withdrawnAt: null }], consentRequests: [], generalConsentAt: expect.any(String) });
@@ -111,7 +116,7 @@ describe('retrait et demande d’accord', () => {
     expect(alertes).toHaveLength(1);
     expect(alertes[0]!.payload).toMatchObject({ leadId: id, partnerId: s.atlas });
 
-    const accord = (partnerId: string) => dr.post(url, { partnerId, consentVersion: o.version });
+    const accord = (partnerId: string) => dr.post(url, { partnerId, consentVersion: o.v(partnerId) });
     await accord(s.atlas).expect(204);
     expect(await db.select().from(leadConsents)).toHaveLength(2);
     expect((await db.select().from(leadConsents).where(sql`${leadConsents.withdrawnAt} is null`))[0]!.origin).toBe('space');
@@ -127,14 +132,15 @@ describe('retrait et demande d’accord', () => {
     const { id } = (await dr.post('/api/leads', demande())).body;
     const cih = (await s.sales.post('/api/admin/partners', { name: 'Banque Nord', rubrics: [] }).expect(201)).body.id as string;
     const o = await s.offre();
-    expect((await dr.post(`/api/leads/mine/${id}/consents`, { partnerId: cih, consentVersion: o.version })).body.code).toBe('PARTNER_UNAVAILABLE');
+    expect((await dr.post(`/api/leads/mine/${id}/consents`, { partnerId: cih, consentVersion: o.v(cih) })).body.code).toBe('PARTNER_UNAVAILABLE');
     devOutbox.length = 0;
     const demander = () => s.sales.post(`/api/admin/crm/leads/${id}/consent-requests`, { partnerId: cih });
     await demander().expect(202);
     expect((await demander()).body.code).toBe('ALREADY_REQUESTED');
     expect(devOutbox.filter((m) => m.to === 'dr.amal@example.ma' && m.tag === 'consent_request')).toHaveLength(1);
-    expect((await dr.get(`/api/leads/mine/${id}`)).body.consentRequests).toEqual([{ partnerId: cih, partnerName: 'Banque Nord' }]);
-    await dr.post(`/api/leads/mine/${id}/consents`, { partnerId: cih, consentVersion: o.version }).expect(204);
+    const [lu] = (await dr.get(`/api/leads/mine/${id}`)).body.consentRequests;
+    expect(lu).toMatchObject({ partnerId: cih, partnerName: 'Banque Nord', text: expect.stringContaining('Banque Nord') });
+    await dr.post(`/api/leads/mine/${id}/consents`, { partnerId: cih, consentVersion: lu.version }).expect(204);
     expect((await dr.get(`/api/leads/mine/${id}`)).body.consentRequests).toEqual([]);
     expect(await db.select().from(notifications).where(eq(notifications.type, 'lead.consent_given'))).toHaveLength(1);
     await s.transmettre(id, { partnerId: cih }).expect(201);
@@ -145,17 +151,18 @@ describe('retrait et demande d’accord', () => {
     const o = await s.offre('transfer');
     devOutbox.length = 0;
     const v = await agent();
-    await v.post('/api/leads', { rubric: 'transfer', type: 'cession_cabinet', city: 'Rabat', message: 'Je cède.', ...invite, partnerIds: [s.atlas], consentVersion: o.version }).expect(201);
+    await v.post('/api/leads', { rubric: 'transfer', type: 'cession_cabinet', city: 'Rabat', message: 'Je cède.', ...invite, ...o.coche(s.atlas) }).expect(201);
     const mail = devOutbox.find((m) => m.tag === 'guest_lead_ack')!;
     const token = /\/accords#([A-Za-z0-9_.-]+)/.exec(mail.html)![1]!;
     const vue = (await v.post('/api/consents/link/view', { token }).expect(200)).body;
-    expect(vue).toMatchObject({ consents: [{ partnerId: s.atlas, withdrawnAt: null }], version: o.version });
+    expect(vue).toMatchObject({ consents: [{ partnerId: s.atlas, withdrawnAt: null, offer: null }] });
     expect(JSON.stringify(vue)).not.toMatch(/Yasmine|yasmine|0661223344|Je cède/);
     expect((await v.post('/api/consents/link/view', { token: `${token.slice(0, -2)}xx` })).body.code).toBe('LINK_INVALID');
     await v.post('/api/consents/link/withdraw', { token, partnerId: s.atlas }).expect(204);
     const [c] = await db.select().from(leadConsents);
     expect(c!.withdrawnAt).toBeInstanceOf(Date);
-    await v.post('/api/consents/link/grant', { token, partnerId: s.atlas, consentVersion: o.version }).expect(204);
+    expect((await v.post('/api/consents/link/view', { token })).body.consents[0].offer.version).toBe(o.v(s.atlas));
+    await v.post('/api/consents/link/grant', { token, partnerId: s.atlas, consentVersion: o.v(s.atlas) }).expect(204);
     expect((await db.select().from(leadConsents).where(sql`${leadConsents.withdrawnAt} is null`))[0]).toMatchObject({ origin: 'email_link', grantedById: null });
     // L'adresse de la demande a changé (compte supprimé) : le lien ne vaut plus rien
     await db.update(leads).set({ guestEmail: 'supprime@wisal.invalid' });
@@ -188,9 +195,9 @@ describe('professionnel choisi après la demande (Aménagement, Travaux)', () =>
     expect(await vu(p, fp)).toEqual([null, null]);
 
     const mien = (await dr.get(`/api/projects/mine/${id}`)).body;
-    expect(mien.professionals).toEqual([{ forwardId: fp, name: 'Atelier Concept', slug: expect.any(String), consentAt: null }, { forwardId: fq, name: 'Studio Deux', slug: expect.any(String), consentAt: null }]);
+    expect(mien.professionals).toEqual([{ forwardId: fp, name: 'Atelier Concept', slug: expect.any(String), consentAt: null, consent: expect.objectContaining({ name: 'Atelier Concept' }) }, { forwardId: fq, name: 'Studio Deux', slug: expect.any(String), consentAt: null, consent: expect.objectContaining({ name: 'Studio Deux' }) }]);
     const url = `/api/projects/mine/${id}/professionals/${fp}/consent`;
-    await dr.post(url, { consentVersion: mien.consent.version }).expect(204);
+    await dr.post(url, { consentVersion: mien.professionals[0].consent.version }).expect(204);
     expect(await vu(p, fp)).toEqual(['dr@example.ma', 'Appelez-moi au 0612345678.']);
     expect(await vu(q, fq)).toEqual([null, null]);
     expect(await db.select().from(notifications).where(and(eq(notifications.userId, p.uid), eq(notifications.type, 'project.contact_opened')))).toHaveLength(1);
@@ -205,13 +212,13 @@ describe('professionnel choisi après la demande (Aménagement, Travaux)', () =>
   it('professionnel souhaité et accepté dès le formulaire : ouvert à la transmission', async () => {
     const s = await scene();
     const p = await pro();
-    const { version } = await s.offre('design');
+    const { version } = (await (await agent()).get(`/api/consents/professionals?profileId=${p.id}`).expect(200)).body.items[0];
     const dr = await registeredAgent({ email: 'dr@example.ma' });
-    const { id } = (await dr.post('/api/projects', brief({ wishedProfileIds: [p.id], consentProfileIds: [p.id], consentVersion: version })).expect(201)).body;
+    const { id } = (await dr.post('/api/projects', brief({ wishedProfileIds: [p.id], professionalConsents: [{ profileId: p.id, consentVersion: version }] })).expect(201)).body;
     await s.sales.post(`/api/admin/designbuild/projects/${id}/forward`, { profileIds: [p.id] }).expect(201);
     const [f] = await db.select().from(projectForwards);
     expect((await p.get(`/api/pros/me/requests/${f!.id}`)).body.contact.email).toBe('dr@example.ma');
-    expect((await dr.post('/api/projects', brief({ message: 'Autre', consentProfileIds: [p.id], consentVersion: version }))).status).toBe(400);
+    expect((await dr.post('/api/projects', brief({ message: 'Autre', professionalConsents: [{ profileId: p.id, consentVersion: version }] }))).status).toBe(400);
   });
 });
 
@@ -223,7 +230,7 @@ it('partenaires : nom unique, réservé aux commerciaux ; compte supprimé : acc
   expect((await s.sales.get('/api/admin/partners')).body.items.map((p: { name: string }) => p.name)).toEqual(['Banque Atlas', 'Leasing du Rif']);
   const o = await s.offre();
   const dr = await registeredAgent();
-  await dr.post('/api/leads', demande({ partnerIds: [s.atlas], consentVersion: o.version })).expect(201);
+  await dr.post('/api/leads', demande(o.coche(s.atlas))).expect(201);
   expect((await dr.get('/api/account/export')).body.requests[0].consents).toMatchObject([{ partnerName: 'Banque Atlas' }]);
   await del(dr, '/api/account').send({ password: 'MotDePasse2026', confirm: 'SUPPRIMER' }).expect(204);
   expect((await db.select().from(leadConsents))[0]!.withdrawnAt).toBeInstanceOf(Date);

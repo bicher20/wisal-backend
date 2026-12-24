@@ -25,6 +25,10 @@ adminRouter.post('/staff', superAdmin, validate({ body: z.strictObject({ email, 
   const u = await svc.inviteStaff(db, req.body, req.auth!.userId);
   res.status(201).json({ id: u.id, email: u.email });
 });
+adminRouter.post('/staff/:id/invite', superAdmin, validate({ params: idParams }), async (req, res) => {
+  await svc.resendStaffInvite(db, String(req.params.id), req.auth!.userId);
+  res.status(204).end();
+});
 adminRouter.put('/staff/:id/access', superAdmin, validate({ params: idParams, body: z.strictObject({ relations, roleIds: z.array(z.uuid()).max(20).default([]) }) }), async (req, res) => {
   await svc.updateStaffAccess(db, String(req.params.id), req.body, req.auth!.userId);
   res.status(204).end();

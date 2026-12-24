@@ -2,7 +2,7 @@
  * Orchestration des automatisations (#55) : exécution des règles, administration (réglages, textes, aperçu,
  * statistiques), préférences de notification des utilisateurs, newsletter.
  */
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, isNull, ne, sql } from 'drizzle-orm';
 import { env } from '../../config/env.js';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { automationRules, automationSends, automationSettings, emailSuppressions, newsletterDrafts, newsletterSubscribers, notificationPreferences, users } from '../../db/schema.js';
@@ -237,7 +237,17 @@ export async function setGlobalSetting(db: Db, key: 'guards' | 'welcomeTips', va
 
 // ------------------------------------------------------------------ Newsletter (validation de l'équipe)
 
-export const listNewsletterDrafts = (db: Db) => db.select().from(newsletterDrafts).orderBy(desc(newsletterDrafts.period)).limit(24);
+/** `sent_at` posé avant la fin marque un envoi commencé : montré comme `sending`, jamais comme une date d'envoi. */
+const draftView = (d: typeof newsletterDrafts.$inferSelect) => ({ ...d, sentAt: d.status === 'sent' ? d.sentAt : null, sending: d.status === 'approved' && d.sentAt !== null });
+
+export const listNewsletterDrafts = async (db: Db) => (await db.select().from(newsletterDrafts).orderBy(desc(newsletterDrafts.period)).limit(24)).map(draftView);
+
+/** Modifiable tant qu'aucun envoi n'a commencé ; contrôlé dans l'écriture elle-même, donc aussi contre un envoi simultané. */
+const pasCommencee = (id: string) => and(eq(newsletterDrafts.id, id), ne(newsletterDrafts.status, 'sent'), isNull(newsletterDrafts.sentAt));
+async function refusEnvoi(db: Db, id: string): Promise<never> {
+  if ((await draftOr404(db, id)).status === 'sent') throw AppError.conflict('ALREADY_SENT', 'Cette newsletter est déjà partie.');
+  throw AppError.conflict('NEWSLETTER_SENDING', 'L’envoi de cette newsletter a commencé : elle ne peut plus être modifiée ni abandonnée.');
+}
 
 async function draftOr404(db: Db, id: string) {
   const [d] = await db.select().from(newsletterDrafts).where(eq(newsletterDrafts.id, id));
@@ -246,20 +256,21 @@ async function draftOr404(db: Db, id: string) {
 }
 
 export async function updateNewsletterDraft(db: Db, id: string, input: { subject: string; body: string }, actorId: string) {
-  const d = await draftOr404(db, id);
-  if (d.status === 'sent') throw AppError.conflict('ALREADY_SENT', 'Cette newsletter est déjà partie.');
-  const [u] = await db.update(newsletterDrafts).set({ subject: input.subject, body: cleanHtml(input.body), status: 'draft', approvedAt: null, approvedById: null }).where(eq(newsletterDrafts.id, id)).returning();
+  await draftOr404(db, id);
+  const [u] = await db.update(newsletterDrafts).set({ subject: input.subject, body: cleanHtml(input.body), status: 'draft', approvedAt: null, approvedById: null }).where(pasCommencee(id)).returning();
+  if (!u) return refusEnvoi(db, id);
   await audit(db, { actorId, action: 'automations.newsletter_edited', targetType: 'newsletter_draft', targetId: id });
-  return u!;
+  return draftView(u);
 }
 
 export async function decideNewsletterDraft(db: Db, id: string, decision: 'approve' | 'discard' | 'send', actorId: string) {
   const d = await draftOr404(db, id);
   if (d.status === 'sent') throw AppError.conflict('ALREADY_SENT', 'Cette newsletter est déjà partie.');
   if (decision === 'discard') {
-    await db.update(newsletterDrafts).set({ status: 'discarded' }).where(eq(newsletterDrafts.id, id));
+    const [u] = await db.update(newsletterDrafts).set({ status: 'discarded' }).where(pasCommencee(id)).returning({ id: newsletterDrafts.id });
+    if (!u) return refusEnvoi(db, id);
   } else {
-    await db.update(newsletterDrafts).set({ status: 'approved', approvedAt: new Date(), approvedById: actorId }).where(eq(newsletterDrafts.id, id));
+    await db.update(newsletterDrafts).set({ status: 'approved', approvedAt: new Date(), approvedById: actorId }).where(pasCommencee(id));
     if (decision === 'send') {
       const quota = await getSetting(db, 'emails.quota');
       if (!quota.proMode) throw AppError.conflict('PRO_MODE_REQUIRED', 'Newsletter validée : elle partira automatiquement dès le passage en mode Pro (E-mails → Plafonds).');
@@ -267,7 +278,7 @@ export async function decideNewsletterDraft(db: Db, id: string, decision: 'appro
     }
   }
   await audit(db, { actorId, action: `automations.newsletter_${decision}`, targetType: 'newsletter_draft', targetId: id });
-  return draftOr404(db, id);
+  return draftView(await draftOr404(db, id));
 }
 
 // ------------------------------------------------------------------ Préférences de l'utilisateur

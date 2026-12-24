@@ -26,6 +26,7 @@ import { hashPassword } from '../auth/password.js';
 import { issueOtp } from '../auth/otp.service.js';
 import { revokeAllSessions } from '../auth/session.service.js';
 import { activeSales, releaseLeads, releaseLostSales } from '../leads/leads.service.js';
+import { cancelInvitationsFrom } from '../organizations/organizations.invitations.js';
 import { resetTotp } from '../mfa/mfa.service.js';
 
 /** Relations de la plateforme attribuables (voir authz/model.fga). */
@@ -65,6 +66,20 @@ export async function inviteStaff(db: Db, input: { email: string; firstName: str
     await audit(tx, { actorId, action: 'staff.invited', targetType: 'user', targetId: u!.id, meta: { relations: input.relations } });
     return u!;
   });
+  await mailStaffInvite(db, user);
+  return user;
+}
+
+/** Nouvelle invitation, avec un code neuf (première perdue ou partie trop tard). */
+export async function resendStaffInvite(db: Db, userId: string, actorId: string) {
+  const [user] = await db.select().from(users).where(and(eq(users.id, userId), eq(users.kind, 'staff')));
+  if (!user) throw AppError.notFound('Membre de l’équipe introuvable.');
+  if (user.status !== 'active') throw AppError.conflict('INVALID_STATUS', 'Réactivez d’abord ce compte.');
+  await mailStaffInvite(db, user);
+  await audit(db, { actorId, action: 'staff.invite_resent', targetType: 'user', targetId: userId });
+}
+
+async function mailStaffInvite(db: Db, user: typeof users.$inferSelect) {
   const code = await issueOtp(db, user.id, 'reset_password');
   // Page du site, la seule où choisir son mot de passe avec un code et en redemander un (comme l'invitation d'un client)
   const link = `${env.WEB_URL}/mot-de-passe-oublie?email=${encodeURIComponent(user.email)}`;
@@ -73,7 +88,6 @@ export async function inviteStaff(db: Db, input: { email: string; firstName: str
     ...(await renderMail(db, 'staff_invite', { firstName: user.firstName, code, link, adminUrl: env.ADMIN_URL })),
     tag: 'staff_invite',
   });
-  return user;
 }
 
 /** Remplace les relations directes d'un membre de l'équipe (écart appliqué à OpenFGA par l'outbox). */
@@ -202,6 +216,7 @@ export async function setUserStatus(db: Db, userId: string, status: 'active' | '
     if (status === 'disabled') {
       await revokeAllSessions(tx, userId);
       await releaseLeads(tx, userId, actorId);
+      await cancelInvitationsFrom(tx, userId);
     }
     await audit(tx, { actorId, action: `user.${status === 'disabled' ? 'disabled' : 'enabled'}`, targetType: 'user', targetId: userId, meta: reason ? { reason } : undefined });
   });

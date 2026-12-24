@@ -7,9 +7,9 @@
  */
 import { revalidateListingIds, revalidateListingIdsDansTransaction } from '../listings/listings.revalidate.js';
 import { textOf } from '../content/content.service.js';
-import { and, desc, eq, gt, inArray, max } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, max, or, sql } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
-import { listingPromotions, listings, promotionOrders, users } from '../../db/schema.js';
+import { auditLogs, listingPromotions, listings, promotionOrders, users } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
 import { assertCanEdit, getListingOr404, ownerSpacePath } from '../listings/listings.service.js';
@@ -100,18 +100,40 @@ async function canBeFeatured(tx: DbOrTx, listingId: string): Promise<boolean> {
   return !!l && (l.status === 'published' || l.status === 'pending_review') && (!l.expiresAt || l.expiresAt > new Date());
 }
 
+/** Retraits décidés par l'équipe, et changements d'état qui les remplacent (journal d'audit). */
+const RETRAITS_EQUIPE = ['listing.rejected', 'listing.request_changes_by_staff', 'listing.unpublish_by_staff', 'listing.archive_by_staff', 'listing.trashed'];
+const AUTRES_ETATS = ['listing.approved', 'listing.publish_by_staff', 'listing.restored', 'listing.archived', 'listing.republished'];
+
 /**
- * « À la une » payée, puis annonce refusée avant la fin de la période : remboursement à examiner, signalé une seule fois.
- * Jamais de remboursement automatique : l'annonce peut encore être corrigée et remise en ligne.
+ * « À la une » payée, puis annonce refusée ou retirée par l'équipe avant la fin de la période : remboursement à examiner,
+ * signalé une fois par passage en ligne (refusée, remise en ligne, puis refusée de nouveau : deux fois ; refusée puis mise à
+ * la corbeille : une fois). Le retrait par l'annonceur
+ * est son choix : rien à examiner. Jamais de remboursement automatique : l'annonce peut encore être remise en ligne.
  */
 async function signalerRefusees(db: Db, now: Date): Promise<number> {
+  const dernier = db
+    .select({ action: auditLogs.action })
+    .from(auditLogs)
+    .where(and(eq(auditLogs.targetType, 'listing'), sql`${auditLogs.targetId} = ${listings.id}::text`, inArray(auditLogs.action, [...RETRAITS_EQUIPE, ...AUTRES_ETATS])))
+    .orderBy(desc(auditLogs.createdAt))
+    .limit(1)
+    .as('dernier');
   const rows = await db
-    .select({ id: promotionOrders.id, label: promotionOrders.label, title: listings.title, reason: listings.rejectionReason })
+    .select({ id: promotionOrders.id, label: promotionOrders.label, title: listings.title, reason: listings.rejectionReason, publishedAt: listings.publishedAt })
     .from(promotionOrders)
     .innerJoin(listings, eq(listings.id, promotionOrders.listingId))
     .innerJoin(listingPromotions, eq(listingPromotions.id, promotionOrders.promotionId))
-    .where(and(eq(promotionOrders.status, 'paid'), eq(listings.status, 'rejected'), gt(listingPromotions.endsAt, now)));
-  for (const r of rows) await envoyerInscrits(await db.transaction((tx) => notifyRefundDue(tx, 'promotion', [r.id], `${r.title} (${r.label})`, { kind: 'refused', reason: r.reason })));
+    .leftJoinLateral(dernier, sql`true`)
+    .where(
+      and(
+        eq(promotionOrders.status, 'paid'),
+        gt(listingPromotions.endsAt, now),
+        or(eq(listings.status, 'rejected'), and(inArray(listings.status, ['draft', 'archived']), inArray(dernier.action, RETRAITS_EQUIPE))),
+      ),
+    );
+  for (const r of rows) {
+    await envoyerInscrits(await db.transaction((tx) => notifyRefundDue(tx, 'promotion', [r.id], `${r.title} (${r.label})`, { kind: 'refused', reason: r.reason, since: r.publishedAt })));
+  }
   return rows.length;
 }
 

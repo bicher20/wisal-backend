@@ -17,7 +17,7 @@ import { getSetting } from '../settings/settings.service.js';
 import { scheduleSlaCheck } from './leads.jobs.js';
 import { LEAD_TYPE_LABELS, RUBRIC_LABELS, type CreateLeadInput, type LeadRubric as Rubric, type StageInput } from './leads.schema.js';
 import { listDocuments } from '../documents/documents.service.js';
-import { activeConsents, assertConsented, consentLink, consentsOf, grantConsents, resolveShare, withdrawConsents, type Share } from '../consents/consents.service.js';
+import { activeConsents, assertConsented, consentLink, consentsOf, ensurePartner, grantConsents, resolveShare, withdrawConsents, type Share } from '../consents/consents.service.js';
 import { env } from '../../config/env.js';
 import { businessMinutesSql, firstResponses, RESPONSE_MIN_SAMPLE, summarizeResponses, toDate } from './leads.response.js';
 import { trackServerEventInScope } from '../stats/stats.collect.js';
@@ -136,7 +136,7 @@ type LeadOptions = {
   ownerId?: string;
   silentAck?: boolean;
   /** Structures acceptées dès le formulaire (professionnels souhaités) : accord nommé, comme un partenaire coché. */
-  shareWith?: string[] | undefined;
+  shareWith?: { organizationId: string; consentVersion: string }[] | undefined;
   /**
    * Doublons (A06-6) : `false` pour un parcours qui a sa propre règle d'unicité ; ou une condition sur la demande retrouvée.
    * Sans objet avec `silentAck` (commande, inscription : chacune est un fait distinct).
@@ -250,6 +250,8 @@ export async function createLead(db: Db, who: string | GuestContact, input: Lead
   const slaDueAt = addBusinessMinutes(new Date(), slaMinutes, hours);
 
   const repeatHours = opts.silentAck || opts.repeat === false ? 0 : await getSetting(db, 'leads.duplicateWindowHours');
+
+  for (const o of opts.shareWith ?? []) await ensurePartner(db, o.organizationId);
 
   const { lead, repeated } = await db.transaction(async (tx) => {
     const share = await resolveShare(tx, input.rubric, input, opts.shareWith);

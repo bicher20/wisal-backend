@@ -5,7 +5,12 @@ storage-test
 .env
 .env.*
 !.env.example
-.git
+# Seulement de quoi lire le commit construit (scripts/version-image.mjs) : ni historique, ni configuration
+.git/*
+!.git/HEAD
+!.git/packed-refs
+!.git/refs
+.github
 docs
 tests
 coverage

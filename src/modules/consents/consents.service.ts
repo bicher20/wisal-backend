@@ -1,5 +1,5 @@
 import { createHash, createHmac } from 'node:crypto';
-import { and, arrayContains, asc, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
+import { and, arrayContains, asc, desc, eq, gt, inArray, isNull, ne, or, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import { env } from '../../config/env.js';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { consentTexts, leadConsents, leadEvents, leads, memberships, organizations, partners, proProfiles, projectForwards, projectRequests, users, type Lead, type LeadConsent, type Partner } from '../../db/schema.js';
@@ -23,19 +23,19 @@ type Kind = 'partner_share' | 'academy_contact';
 const DAY = 24 * 3600_000;
 
 const TEXT_KEY = { partner_share: 'consentement.partage_partenaire', academy_contact: 'consentement.coordonnees_formation' } as const;
-const PLACEHOLDER = { partner_share: { partenaire: '{partenaire}' }, academy_contact: { organisme: '{organisme}' } } as const;
+const NAME_VAR = { partner_share: 'partenaire', academy_contact: 'organisme' } as const;
 
-/** Texte à montrer et son empreinte. Le nom y reste une variable : il est gardé à part, avec l'accord. */
-export async function consentText(db: DbOrTx, kind: Kind): Promise<{ version: string; text: string }> {
+/** Texte exact à montrer pour ce destinataire, et l'empreinte du texte ET du nom (U2) : un nom ou un texte changé en donne une autre. */
+export async function consentText(db: DbOrTx, kind: Kind, name: string): Promise<{ version: string; text: string }> {
   await refreshContentCache(db);
-  const text = textOf(TEXT_KEY[kind], PLACEHOLDER[kind]);
-  return { version: createHash('sha256').update(`${kind}|fr|${text}`).digest('hex'), text };
+  const text = textOf(TEXT_KEY[kind], { [NAME_VAR[kind]]: name });
+  return { version: createHash('sha256').update(JSON.stringify([kind, 'fr', name, text])).digest('hex'), text };
 }
 
-/** Vérifie que le texte lu est bien le texte en vigueur, et le garde comme preuve. */
-export async function keepText(tx: DbOrTx, kind: Kind, seen: string | undefined): Promise<string> {
-  const { version, text } = await consentText(tx, kind);
-  if (seen !== version) throw AppError.conflict('CONSENT_TEXT_CHANGED', 'Le texte de l’accord a changé : relisez-le avant de l’accepter.');
+/** Vérifie que ce qui a été lu est bien le texte et le nom en vigueur, et garde ce texte comme preuve. */
+export async function keepText(tx: DbOrTx, kind: Kind, name: string, seen: string | undefined): Promise<string> {
+  const { version, text } = await consentText(tx, kind, name);
+  if (seen !== version) throw AppError.conflict('CONSENT_TEXT_CHANGED', 'Le texte de l’accord ou le nom du destinataire a changé : relisez-le avant de l’accepter.');
   await tx.insert(consentTexts).values({ version, kind, body: text }).onConflictDoNothing();
   return version;
 }
@@ -44,36 +44,96 @@ export async function keepText(tx: DbOrTx, kind: Kind, seen: string | undefined)
 
 const unavailable = () => AppError.badRequest('PARTNER_UNAVAILABLE', 'Ce partenaire n’est pas proposé pour cette demande.');
 
-/** Partenaires proposés dans les formulaires d'une rubrique. */
-export function offeredPartners(db: DbOrTx, rubric: LeadRubric) {
-  return db.select({ id: partners.id, name: partners.name }).from(partners).where(and(eq(partners.active, true), arrayContains(partners.rubrics, [rubric]))).orderBy(asc(partners.name));
+/** Partenaires proposés dans les formulaires d'une rubrique, chacun avec son texte et son empreinte. */
+export async function offeredPartners(db: DbOrTx, rubric: LeadRubric) {
+  const rows = await db.select({ id: partners.id, name: partners.name }).from(partners).where(and(eq(partners.active, true), arrayContains(partners.rubrics, [rubric]))).orderBy(asc(partners.name));
+  const out = [];
+  for (const p of rows) out.push({ ...p, ...(await consentText(db, 'partner_share', p.name)) });
+  return out;
 }
 
-/** Partenaire d'une structure du site (professionnel, fournisseur), créé au premier besoin et proposé dans aucun formulaire. */
-export async function partnerOf(tx: DbOrTx, organizationId: string): Promise<Partner> {
-  const find = async () => (await tx.select().from(partners).where(eq(partners.organizationId, organizationId)))[0];
-  const known = await find();
-  if (known) return known;
-  const [org] = await tx.select({ name: organizations.name, city: organizations.city }).from(organizations).where(eq(organizations.id, organizationId));
-  // Homonymes : la ville, puis un numéro, départagent
-  for (const name of [org!.name, ...(org!.city ? [`${org!.name} (${org!.city})`] : []), `${org!.name} (${organizationId.slice(0, 8)})`]) {
-    const [created] = await tx.insert(partners).values({ name, organizationId, rubrics: [] }).onConflictDoNothing().returning();
-    const row = created ?? (await find());
-    if (row) return row;
+/** Un client a déjà accepté ce partenaire, même s'il s'est retiré depuis : nom et structure ne changent plus (U1). */
+export const everAccepted = async (db: DbOrTx, partnerId: string) => (await db.select({ id: leadConsents.id }).from(leadConsents).where(eq(leadConsents.partnerId, partnerId)).limit(1)).length > 0;
+
+/** Nom libre pour cette structure. Homonymes : la ville, puis un numéro, départagent. */
+async function freeName(db: DbOrTx, organizationId: string, partnerId: string | null): Promise<string> {
+  const [org] = await db.select({ name: organizations.name, city: organizations.city }).from(organizations).where(eq(organizations.id, organizationId));
+  const last = `${org!.name} (${organizationId.slice(0, 8)})`;
+  for (const name of [org!.name, ...(org!.city ? [`${org!.name} (${org!.city})`] : [])]) {
+    const [taken] = await db.select({ id: partners.id }).from(partners).where(and(sql`lower(${partners.name}) = lower(${name})`, partnerId ? ne(partners.id, partnerId) : undefined));
+    if (!taken) return name;
   }
-  throw new Error('Partenaire impossible à créer');
+  return last;
 }
 
-export type Share = { partners: Partner[]; version: string } | null;
+/**
+ * Nom sous lequel une structure du site est (ou serait) acceptée : celui du premier accord s'il y en a un, sinon son nom actuel. Un
+ * partenaire proposé dans les formulaires garde le nom choisi par l'équipe.
+ */
+async function nameFor(db: DbOrTx, organizationId: string): Promise<{ partner: Partner | undefined; name: string }> {
+  const [partner] = await db.select().from(partners).where(eq(partners.organizationId, organizationId));
+  if (partner && (partner.rubrics.length || (await everAccepted(db, partner.id)))) return { partner, name: partner.name };
+  return { partner, name: await freeName(db, organizationId, partner?.id ?? null) };
+}
+
+/** Ce que le client lit avant d'accepter cette structure. N'écrit rien. */
+export async function organizationOffer(db: DbOrTx, organizationId: string): Promise<{ name: string; version: string; text: string }> {
+  const { name } = await nameFor(db, organizationId);
+  return { name, ...(await consentText(db, 'partner_share', name)) };
+}
+
+/** Professionnels publiés que le client souhaite, à accepter dès le formulaire. */
+export async function offeredProfessionals(db: DbOrTx, profileIds: string[]) {
+  const rows = await db.select({ profileId: proProfiles.id, organizationId: proProfiles.organizationId }).from(proProfiles).where(and(inArray(proProfiles.id, profileIds), eq(proProfiles.status, 'published')));
+  const out = [];
+  for (const { profileId, organizationId } of rows) out.push({ profileId, ...(await organizationOffer(db, organizationId)) });
+  return out;
+}
+
+/**
+ * Partenaire d'une structure du site (professionnel, fournisseur), créé au premier besoin et proposé dans aucun formulaire ; jamais encore
+ * accepté, il suit le nom de la structure. À appeler AVANT la transaction qui prend la demande, jamais dedans : deux transactions qui le
+ * créeraient en tenant l'une la demande, l'autre le partenaire, s'attendraient sans fin.
+ */
+export async function ensurePartner(db: Db, organizationId: string): Promise<Partner> {
+  for (let i = 0; ; i++) {
+    try {
+      return await db.transaction(async (tx) => {
+        await tx.select({ id: partners.id }).from(partners).where(eq(partners.organizationId, organizationId)).for('update');
+        const { partner, name } = await nameFor(tx, organizationId);
+        if (partner?.name === name) return partner;
+        const [saved] = partner ? await tx.update(partners).set({ name }).where(eq(partners.id, partner.id)).returning() : await tx.insert(partners).values({ name, organizationId, rubrics: [] }).returning();
+        return saved!;
+      });
+    } catch (err) {
+      // Créé ou nommé au même instant par une autre demande : relire
+      if (i === 3 || ((err as { cause?: { code?: string } }).cause?.code ?? (err as { code?: string }).code) !== '23505') throw err;
+    }
+  }
+}
+
+/** Partenaire lu pour un accord. Verrou partagé : un changement de nom ou de structure attend, puis voit l'accord et est refusé (U1). */
+const lockPartners = (tx: DbOrTx, where: SQL | undefined) => tx.select().from(partners).where(where).orderBy(asc(partners.id)).for('share');
+
+/** Partenaire accepté et l'empreinte de ce que le client a lu. */
+export type Accepted = Partner & { version: string };
+export type Share = { partners: Accepted[] } | null;
+type SeenOrganization = { organizationId: string; consentVersion: string };
 
 /** Accords cochés dans un formulaire. `null` : le formulaire n'en parle pas (ancien site). */
-export async function resolveShare(tx: DbOrTx, rubric: LeadRubric, input: { partnerIds?: string[] | undefined; consentVersion?: string | undefined }, organizationIds: string[] | undefined): Promise<Share> {
-  if (!input.partnerIds && !organizationIds) return null;
-  const ids = [...new Set(input.partnerIds ?? [])];
-  const named = ids.length ? await tx.select().from(partners).where(and(inArray(partners.id, ids), eq(partners.active, true), arrayContains(partners.rubrics, [rubric]))) : [];
-  if (named.length !== ids.length) throw unavailable();
-  for (const id of [...new Set(organizationIds ?? [])].sort()) named.push(await partnerOf(tx, id));
-  return { partners: named, version: named.length ? await keepText(tx, 'partner_share', input.consentVersion) : '' };
+export async function resolveShare(tx: DbOrTx, rubric: LeadRubric, input: { partnerConsents?: { partnerId: string; consentVersion: string }[] | undefined }, organizationsSeen: SeenOrganization[] | undefined): Promise<Share> {
+  if (!input.partnerConsents && !organizationsSeen) return null;
+  const seen = new Map((input.partnerConsents ?? []).map((c) => [c.partnerId, c.consentVersion]));
+  const orgs = new Map((organizationsSeen ?? []).map((o) => [o.organizationId, o.consentVersion]));
+  const rows = seen.size + orgs.size ? await lockPartners(tx, or(seen.size ? inArray(partners.id, [...seen.keys()]) : undefined, orgs.size ? inArray(partners.organizationId, [...orgs.keys()]) : undefined)) : [];
+  const accepted: Accepted[] = [];
+  for (const p of rows) {
+    const byForm = seen.get(p.id);
+    if (byForm !== undefined && !(p.active && p.rubrics.includes(rubric))) throw unavailable();
+    accepted.push({ ...p, version: await keepText(tx, 'partner_share', p.name, byForm ?? orgs.get(p.organizationId!)) });
+  }
+  if ([...seen.keys()].some((id) => !rows.some((p) => p.id === id)) || [...orgs.keys()].some((id) => !rows.some((p) => p.organizationId === id))) throw unavailable();
+  return { partners: accepted };
 }
 
 // ------------------------------------------------------------------ Accord et retrait
@@ -81,9 +141,21 @@ export async function resolveShare(tx: DbOrTx, rubric: LeadRubric, input: { part
 const active = (leadId: string) => and(eq(leadConsents.leadId, leadId), isNull(leadConsents.withdrawnAt));
 export const activeConsents = (db: DbOrTx, leadId: string): Promise<LeadConsent[]> => db.select().from(leadConsents).where(active(leadId)).orderBy(asc(leadConsents.grantedAt));
 
+/**
+ * Date de l'accord en vigueur pour cette structure. Seconde barrière (U1) : la structure doit être celle qui a été acceptée, gardée dans
+ * l'événement de l'accord ; un partenaire passé à une autre structure n'ouvre rien à personne.
+ */
+export const acceptedAtSql = (leadId: SQLWrapper | string, organizationId: SQLWrapper | string) =>
+  sql<string | null>`(select lc.granted_at from lead_consents lc join partners pa on pa.id = lc.partner_id join lead_events ev on ev.lead_id = lc.lead_id and ev.meta->>'consentId' = lc.id::text where lc.lead_id = ${leadId} and lc.withdrawn_at is null and pa.organization_id = ${organizationId} and ev.meta->>'organizationId' = pa.organization_id::text limit 1)`;
+
 /** Structures que le demandeur accepte pour cette demande. */
 export async function acceptedOrganizations(db: DbOrTx, leadId: string): Promise<Set<string>> {
-  const rows = await db.select({ id: partners.organizationId }).from(leadConsents).innerJoin(partners, eq(partners.id, leadConsents.partnerId)).where(active(leadId));
+  const rows = await db
+    .select({ id: partners.organizationId })
+    .from(leadConsents)
+    .innerJoin(partners, eq(partners.id, leadConsents.partnerId))
+    .innerJoin(leadEvents, and(eq(leadEvents.leadId, leadConsents.leadId), sql`${leadEvents.meta}->>'consentId' = ${leadConsents.id}::text`, sql`${leadEvents.meta}->>'organizationId' = ${partners.organizationId}::text`))
+    .where(active(leadId));
   return new Set(rows.flatMap((r) => r.id ?? []));
 }
 
@@ -94,12 +166,12 @@ export async function grantConsents(tx: DbOrTx, lead: LeadRef, share: NonNullabl
   if (!share.partners.length) return [];
   const rows = await tx
     .insert(leadConsents)
-    .values(share.partners.map((p) => ({ leadId: lead.id, partnerId: p.id, partnerName: p.name, textVersion: share.version, origin: by.origin, grantedById: by.userId })))
+    .values(share.partners.map((p) => ({ leadId: lead.id, partnerId: p.id, partnerName: p.name, textVersion: p.version, origin: by.origin, grantedById: by.userId })))
     .onConflictDoNothing()
-    .returning({ partnerId: leadConsents.partnerId });
-  const fresh = share.partners.filter((p) => rows.some((r) => r.partnerId === p.id));
-  for (const p of fresh) await audit(tx, { actorId: by.userId, action: 'lead.consent_granted', targetType: 'lead', targetId: lead.id, meta: { partnerId: p.id, partnerName: p.name, version: share.version, origin: by.origin } });
-  if (fresh.length) await tx.insert(leadEvents).values(fresh.map((p) => ({ leadId: lead.id, type: 'note' as const, actorId: by.userId, meta: { kind: 'consent_granted', partnerId: p.id, partnerName: p.name, origin: by.origin } })));
+    .returning({ id: leadConsents.id, partnerId: leadConsents.partnerId });
+  const fresh = share.partners.flatMap((p) => rows.filter((r) => r.partnerId === p.id).map((r) => ({ ...p, consentId: r.id })));
+  for (const p of fresh) await audit(tx, { actorId: by.userId, action: 'lead.consent_granted', targetType: 'lead', targetId: lead.id, meta: { partnerId: p.id, partnerName: p.name, organizationId: p.organizationId, version: p.version, origin: by.origin } });
+  if (fresh.length) await tx.insert(leadEvents).values(fresh.map((p) => ({ leadId: lead.id, type: 'note' as const, actorId: by.userId, meta: { kind: 'consent_granted', consentId: p.consentId, partnerId: p.id, partnerName: p.name, organizationId: p.organizationId, origin: by.origin } })));
   await syncForwards(tx, lead.id, fresh.flatMap((p) => p.organizationId ?? []), true);
   return fresh;
 }
@@ -224,10 +296,15 @@ async function lockLead(tx: DbOrTx, where: ReturnType<typeof eq> | undefined): P
 
 /** Accords d'une demande, tels que le client les lit. */
 export async function consentsOf(db: DbOrTx, lead: Pick<Lead, 'id' | 'partnerConsentAt'>) {
-  const rows = await db.select().from(leadConsents).where(eq(leadConsents.leadId, lead.id)).orderBy(desc(leadConsents.grantedAt));
+  const rows = await db.select({ c: leadConsents, name: partners.name, active: partners.active }).from(leadConsents).innerJoin(partners, eq(partners.id, leadConsents.partnerId)).where(eq(leadConsents.leadId, lead.id)).orderBy(desc(leadConsents.grantedAt));
+  const consents = [];
+  // `offer` : texte et empreinte pour accepter de nouveau un partenaire dont l'accord a été retiré
+  for (const { c, name, active: open } of rows) consents.push({ partnerId: c.partnerId, partnerName: c.partnerName, grantedAt: c.grantedAt, withdrawnAt: c.withdrawnAt, offer: open && !rows.some((r) => r.c.partnerId === c.partnerId && !r.c.withdrawnAt) ? await consentText(db, 'partner_share', name) : null });
+  const consentRequests = [];
+  for (const p of await pendingRequests(db, lead.id)) consentRequests.push({ ...p, ...(await consentText(db, 'partner_share', p.partnerName)) });
   return {
-    consents: rows.map((c) => ({ partnerId: c.partnerId, partnerName: c.partnerName, grantedAt: c.grantedAt, withdrawnAt: c.withdrawnAt })),
-    consentRequests: await pendingRequests(db, lead.id),
+    consents,
+    consentRequests,
     /** Accord général d'avant le 24/12/2026 : historique, ne permet plus aucune transmission. */
     generalConsentAt: lead.partnerConsentAt,
   };
@@ -241,17 +318,26 @@ async function grantLater(db: Db, access: Access, partnerId: string, seen: strin
   await db.transaction(async (tx) => {
     const lead = await lockLead(tx, access.where);
     if (lead.closedAt) throw AppError.conflict('LEAD_CLOSED', 'Cette demande est clôturée.');
-    const [p] = await tx.select().from(partners).where(and(eq(partners.id, partnerId), eq(partners.active, true)));
+    const [p] = await lockPartners(tx, and(eq(partners.id, partnerId), eq(partners.active, true)));
     if (!p || !(p.rubrics.includes(lead.rubric) || (await wasConcerned(tx, lead.id, p.id)))) throw unavailable();
-    const fresh = await grantConsents(tx, lead, { partners: [p], version: await keepText(tx, 'partner_share', seen) }, access.by);
+    const fresh = await grantConsents(tx, lead, { partners: [{ ...p, version: await keepText(tx, 'partner_share', p.name, seen) }] }, access.by);
     if (fresh.length && lead.assigneeId) await notify(tx, { userId: lead.assigneeId, type: 'lead.consent_given', ...(await notifText(tx, 'lead_accord_donne', { reference: lead.reference })), link: `/crm/leads/${lead.id}` });
   });
 }
 
-/** Partenaire déjà accepté une fois pour cette demande, ou dont l'équipe a demandé l'accord. */
+/** Partenaire déjà accepté une fois pour cette demande, dont l'équipe a demandé l'accord, ou professionnel sollicité sur ce projet (U4). */
 async function wasConcerned(tx: DbOrTx, leadId: string, partnerId: string): Promise<boolean> {
   const [before] = await tx.select({ id: leadConsents.id }).from(leadConsents).where(and(eq(leadConsents.leadId, leadId), eq(leadConsents.partnerId, partnerId))).limit(1);
-  return Boolean(before) || (await pendingRequests(tx, leadId)).some((r) => r.partnerId === partnerId);
+  if (before || (await pendingRequests(tx, leadId)).some((r) => r.partnerId === partnerId)) return true;
+  const [asked] = await tx
+    .select({ id: projectForwards.id })
+    .from(projectForwards)
+    .innerJoin(projectRequests, eq(projectRequests.id, projectForwards.requestId))
+    .innerJoin(proProfiles, eq(proProfiles.id, projectForwards.profileId))
+    .innerJoin(partners, eq(partners.organizationId, proProfiles.organizationId))
+    .where(and(eq(projectRequests.leadId, leadId), eq(partners.id, partnerId), ne(projectForwards.status, 'declined')))
+    .limit(1);
+  return Boolean(asked);
 }
 
 async function withdrawLater(db: Db, access: Access, partnerId: string | null): Promise<void> {
@@ -292,7 +378,7 @@ const byLink = (lead: Lead): Access => ({ where: eq(leads.id, lead.id), by: { or
 /** Ce que montre la page du lien : la référence et les accords, aucune donnée de la demande ni de la personne. */
 export async function viewLink(db: Db, token: string) {
   const { lead } = await openLink(db, token);
-  return { reference: lead.reference, ...(await consentsOf(db, lead)), ...(await consentText(db, 'partner_share')) };
+  return { reference: lead.reference, ...(await consentsOf(db, lead)) };
 }
 export async function grantByLink(db: Db, token: string, partnerId: string, seen: string) {
   const { lead, issuedAt } = await openLink(db, token);
