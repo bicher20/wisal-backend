@@ -122,6 +122,37 @@ describe('clic sur un élément (N1)', () => {
     await expect(toucher(page, async () => champ(), 'Prénom', { delai: 60, pas: 10 })).rejects.toThrow('recouvert par <div.drawer__backdrop> « Panier (1) »');
     expect(etat.defilements).toBeGreaterThan(0);
   });
+  it('élément désactivé : forcé seulement si le parcours le demande (B1)', async () => {
+    const { champ, clics, page } = fausseEcran();
+    const c = champ();
+    c.e.disabled = true;
+    await toucher(page, async () => c, 'option', { delai: 60, pas: 5, memeBloque: true });
+    expect(clics).toHaveLength(1);
+  });
+  it('option désactivée d’une liste : vue et cliquée par le parcours, jamais prise pour absente (B1)', async () => {
+    // Le vrai navigateur.mjs, avec un Puppeteer imité : il n'est pas installé pour ces tests
+    const programme = `
+      import { registerHooks } from 'node:module';
+      registerHooks({ resolve: (s, c, n) => (s === 'puppeteer-core' ? { url: 'data:text/javascript,export default globalThis.faux', shortCircuit: true } : n(s, c)) });
+      const option = { isConnected: true, disabled: false, parentElement: null, labels: [], checkVisibility: () => true, getAttribute: (a) => (a === 'aria-disabled' ? 'true' : null), closest: () => null, contains: () => false, getAnimations: () => [], getClientRects: () => [{ x: 10, y: 10, width: 100, height: 20 }] };
+      Object.assign(globalThis, { document: { timeline: 1, documentElement: { clientWidth: 800, clientHeight: 600 }, elementFromPoint: () => option, querySelectorAll: () => [] }, requestAnimationFrame: (f) => setTimeout(f, 1) });
+      const poignee = { evaluate: async (f, ...a) => f(option, ...a) };
+      let clics = 0;
+      const page = { on: () => page, url: () => 'http://localhost:3200/crm/1', setDefaultTimeout() {}, setViewport: async () => {}, bringToFront: async () => {}, $$: async () => [poignee], evaluate: async (f, ...a) => f(...a), mouse: { click: async () => { clics += 1; } } };
+      globalThis.faux = { launch: async () => ({ newPage: async () => ({ goto: async () => { throw new Error('bloqué'); }, close: async () => {} }), createBrowserContext: async () => ({ newPage: async () => page }), close: async () => {} }) };
+      const { ouvrirNavigateur, visible, forcer } = await import('./${DOSSIER}/navigateur.mjs');
+      const n = await ouvrirNavigateur({ captures: '.', noter() {}, services: [], interdite: 'data:,ok' });
+      const p = await n.page();
+      await visible(p, '.option');
+      await forcer(p, '.option');
+      console.log('clics', clics);
+      process.exit(0);`;
+    const d = dossierTemporaire();
+    const sortie = await new Promise((ok) => execFile(process.execPath, ['--input-type=module', '-e', programme], { env: { ...process.env, E2E_SHOTS: d, E2E_STATE: d }, timeout: 15_000 }, (e, out, err) => ok(out.trim() || err)));
+    expect(sortie).toBe('clics 1');
+    const p = texte(`${DOSSIER}/2-demande.mjs`).split('async function exigerNonChoisissable')[1]!.split('\n}\n')[0]!;
+    expect(p).toMatch(/visible\(page, option\)[\s\S]*forcer\(page, option\)/);
+  });
   it('échec : page figée, sans attendre une image qui ne vient jamais', async () => {
     const { champ, page } = fausseEcran();
     vi.stubGlobal('requestAnimationFrame', () => undefined);
@@ -138,6 +169,13 @@ describe('clic sur un élément (N1)', () => {
     expect(pretPourClic.toString()).not.toMatch(/__vi_|__vite/);
   });
 
+  it('personne reconnue dans un texte, quelle que soit l’écriture de son numéro (B5)', async () => {
+    const { traces } = await charger('gestes.mjs');
+    const qui = { prenom: 'Nadia', email: 'nadia@parcours.wisal.test', telephone: '0655443322' };
+    for (const t of ['06 55 44 33 22', '+212 6 55 44 33 22', '+212655443322', '06.55.44.33.22', '06-55-44-33-22', '{"phone":"00212 655 443 322"}']) expect(traces!(`Appelez le ${t}.`, qui), t).toEqual(['0655443322']);
+    expect(traces!('Bonjour NADIA, Nadia@Parcours.wisal.test', qui)).toEqual(['Nadia', 'nadia@parcours.wisal.test']);
+    expect(traces!('Demande WSL-2026-ZZ9LH3, Partenaire Exemple, accord donné le 24/12/2026, 05 22 00 00 00, Nadiane', qui)).toEqual([]);
+  });
   it('saisie effacée par un formulaire recréé : prise sur le fait ; autre page : ignorée', async () => {
     const champ = (value: string, isConnected = true) => ({ evaluate: async (f: Fonction) => f({ isConnected, value, checkVisibility: () => true }) });
     const saisie = { champ: champ('Samir', false), chercher: async () => champ(''), chemin: '/supply/panier', valeur: 'Samir', nom: 'Prénom' };
@@ -253,6 +291,25 @@ describe('écritures d’une page (P2b, P3b)', () => {
     requete('POST', '/api/supply/checkout', 201);
     expect(() => suivi.verifier()).toThrow('Clic sur « Valider la commande » envoyé 2 fois : « POST /api/supply/checkout »');
   });
+  it('deux objets écrits par le même clic : pas un double envoi ; la même adresse avec le même contenu en est un', () => {
+    const { suivi } = page();
+    suivi.clic('Tout retirer', 'DELETE /api/leads/mine/*/consents/*');
+    suivi.partie('a', 'DELETE', '/api/leads/mine/x/consents/1');
+    suivi.partie('b', 'DELETE', '/api/leads/mine/x/consents/2');
+    suivi.clic('Tout ajouter', 'POST /api/supply/cart/items');
+    suivi.partie('c', 'POST', '/api/supply/cart/items', '{"variantId":"1"}');
+    suivi.partie('d', 'POST', '/api/supply/cart/items', '{"variantId":"2"}');
+    expect(suivi.doubles()).toEqual([]);
+    suivi.partie('e', 'POST', '/api/supply/cart/items', '{"variantId":"2"}');
+    expect(suivi.doubles()).toEqual(['Clic sur « Tout ajouter » envoyé 2 fois : « POST /api/supply/cart/items »']);
+  });
+  it('seules les requêtes vers l’API du passage sont suivies', () => {
+    const source = /const versApi = \(url\) => (.+);/.exec(texte(`${DOSSIER}/navigateur.mjs`))![1]!;
+    const versApi = new Function('API', 'url', `return ${source}`) as Fonction;
+    const suivie = (url: string) => versApi('http://localhost:4000', url);
+    expect(suivie('http://localhost:4000/api/projects')).toBe(true);
+    for (const url of ['https://stats.exemple.test/api/send', 'http://localhost:3000/api/revalidate', 'http://localhost:40001/api/x', 'http://localhost:4000/media/api/x']) expect(suivie(url), url).toBe(false);
+  });
   it('deux clics, deux envois : normal', () => {
     const { suivi, requete } = page();
     for (const _ of [1, 2]) {
@@ -336,23 +393,80 @@ describe('accords nommés (N2)', () => {
     writeFileSync(path.join(d, 'api.contrat.json'), JSON.stringify({ paths: Object.fromEntries(routes.map((r) => [r, {}])) }));
     writeFileSync(path.join(d, 'src/lib/accords.ts'), code);
     writeFileSync(path.join(d, 'src/lib/accords.test.ts'), essai);
-    return { api: d, site: d };
+    return { api: d, site: d, admin: d };
+  };
+  /** Lecture des fichiers seulement, quelles que soient les fonctions déjà exigées (`exige`). */
+  const detecter = async (): Promise<Fonction> => {
+    const { accordsNommes, FONCTIONS } = await charger('accords.mjs');
+    const libres = Object.fromEntries(Object.entries(FONCTIONS as unknown as Record<string, object>).map(([nom, f]) => [nom, { ...f, exige: false }]));
+    return (dossiers) => accordsNommes!(dossiers, libres);
   };
   const ROUTES = ['/api/consents/partners', '/api/consents/professionals'];
 
   it('lus dans le contrat de l’API et le code du site', async () => {
-    const { accordsNommes } = await charger('accords.mjs');
-    expect(accordsNommes!(depots([], 'partnerConsent: true'))).toEqual({ partenaires: { api: false, site: false }, professionnels: { api: false, site: false }, invitations: { api: false, site: false } });
-    expect(accordsNommes!(depots(ROUTES, 'partnerConsent: true', "'/api/consents/partners'"))).toEqual({ partenaires: { api: true, site: false }, professionnels: { api: true, site: false }, invitations: { api: false, site: false } });
-    expect(accordsNommes!(depots(ROUTES, "get('/api/consents/partners')"))).toEqual({ partenaires: { api: true, site: true }, professionnels: { api: true, site: false }, invitations: { api: false, site: false } });
-    expect(() => accordsNommes!({ ...depots(ROUTES, ''), site: dossierTemporaire() })).toThrow('Code du site introuvable');
+    const accordsNommes = await detecter();
+    expect(accordsNommes(depots([], 'partnerConsent: true'))).toEqual({ partenaires: { api: false, site: false }, professionnels: { api: false, site: false }, transmission: { api: false, site: false }, invitations: { api: false, site: false } });
+    expect(accordsNommes(depots(ROUTES, 'partnerConsent: true', "'/api/consents/partners'"))).toEqual({ partenaires: { api: true, site: false }, professionnels: { api: true, site: false }, transmission: { api: false, site: false }, invitations: { api: false, site: false } });
+    expect(accordsNommes(depots(ROUTES, "get('/api/consents/partners')"))).toEqual({ partenaires: { api: true, site: true }, professionnels: { api: true, site: false }, transmission: { api: false, site: false }, invitations: { api: false, site: false } });
+    expect(() => accordsNommes({ ...depots(ROUTES, ''), site: dossierTemporaire() })).toThrow('Code du site introuvable');
   });
 
-  it('correction du focus lue dans le code du site : l’avertissement de Fournitures devient alors un échec', async () => {
-    const { correctionsDuSite } = await charger('accords.mjs');
-    expect(correctionsDuSite!(depots([], '', 'focusFirstError(form)').site)).toEqual({ focus: false });
-    expect(correctionsDuSite!(depots([], 'useEffect(() => focusFirstError(ref.current))').site)).toEqual({ focus: true });
-    expect(texte(`${DOSSIER}/5-fournitures.mjs`)).toContain('if (corrections.focus) throw new Error(');
+  it('une route citée dans un commentaire n’est pas une fonction du site', async () => {
+    const accordsNommes = await detecter();
+    const site = (code: string) => (accordsNommes(depots(['/api/invitations/accept'], code)) as { invitations: { site: boolean } }).invitations.site;
+    expect(site("// voir /api/invitations/accept\n/** POST /api/invitations/accept */\nconst x = 1; // '/api/invitations/accept'")).toBe(false);
+    expect(site("{/* clientFetch('/api/invitations/accept') */}")).toBe(false);
+    expect(site("const a = 'image/*'; clientFetch('/api/invitations/accept'); /* fin */")).toBe(true);
+    expect(site("clientFetch('http://localhost:4000/api/invitations/accept')")).toBe(true);
+  });
+  it('choix du partenaire : lu dans le code de l’admin, pas dans celui du site', async () => {
+    const accordsNommes = await detecter();
+    const avec = depots(['/api/admin/partners'], "api('/api/admin/partners')"), sans = depots([], '');
+    const lu = (site: string, admin: string) => (accordsNommes({ api: avec.api, site, admin }) as { transmission: object }).transmission;
+    expect(lu(sans.site, avec.admin)).toEqual({ api: true, site: true });
+    expect(lu(avec.site, sans.admin)).toEqual({ api: true, site: false });
+    const { applicable } = await charger('attendus.mjs');
+    const deux = (partenaires: boolean, transmission: boolean) => applicable!(['partenaires', 'transmission'], { partenaires: { api: true, site: partenaires }, transmission: { api: true, site: transmission } });
+    expect([deux(true, true), deux(true, false), deux(false, true)]).toEqual([true, false, false]);
+  });
+  it('fonction exigée : obligatoire même si le code du site ne la montre plus, chacune séparément (A1, B2)', async () => {
+    const { accordsNommes, FONCTIONS } = await charger('accords.mjs');
+    const { applicable } = await charger('attendus.mjs');
+    const vides = depots([], '');
+    const f = FONCTIONS as unknown as Record<string, { exige: boolean }>;
+    expect(Object.keys(f).sort()).toEqual(['invitations', 'partenaires', 'professionnels', 'transmission']);
+    const lus = accordsNommes!(vides, { ...f, invitations: { ...f.invitations, exige: true }, transmission: { ...f.transmission, exige: false } });
+    expect(applicable!('invitations', lus)).toBe(true);
+    expect(applicable!('transmission', lus)).toBe(false);
+  });
+  it('condition devenue vraie : avertissement pendant la transition, échec seulement quand tout est là et l’échéance passée (A1, B2)', async () => {
+    const { conditionsDevenues } = (await charger('attendus.mjs')) as Record<string, Fonction>;
+    const attendus = { 'a.mjs': { etapes: ['a', { nom: 'b', si: ['partenaires', 'transmission'] }], tolerables: { a: 'partenaires' } }, 'c.mjs': { si: 'invitations', etapes: ['c'] } };
+    const lire = (site: boolean, admin: boolean, jour: string, exige: object = {}) =>
+      conditionsDevenues!({ partenaires: { api: true, site }, invitations: { api: true, site }, transmission: { api: true, site: admin }, ...exige }, { attendus, jour, echeance: '2027-01-04' });
+    expect(lire(false, false, '2027-02-01')).toEqual({ vraies: [], attendues: ['partenaires', 'transmission', 'invitations'], bloquant: false });
+    // Entre les deux fusions, dans un ordre ou dans l'autre : jamais d'échec
+    expect(lire(false, true, '2027-02-01')).toEqual({ vraies: ['transmission'], attendues: ['partenaires', 'invitations'], bloquant: false });
+    expect(lire(true, false, '2027-02-01')).toMatchObject({ vraies: ['partenaires', 'invitations'], bloquant: false });
+    // Les deux sont là : le temps de poser le retrait, puis l'échec
+    expect(lire(true, true, '2027-01-03')).toMatchObject({ bloquant: false });
+    expect(lire(true, true, '2027-01-04')).toMatchObject({ vraies: ['partenaires', 'transmission', 'invitations'], bloquant: true });
+    // Retrait du site posé seul : il reste l'admin
+    const site = { api: true, site: true, exige: true };
+    expect(lire(true, false, '2027-02-01', { partenaires: site, invitations: site })).toEqual({ vraies: [], attendues: ['transmission'], bloquant: false });
+    expect(lire(true, true, '2027-02-01', { partenaires: site, invitations: site, transmission: site })).toEqual({ vraies: [], attendues: [], bloquant: false });
+  });
+  it('le programme joué par la CI avertit sans échouer, et dit quoi faire', async () => {
+    const { FONCTIONS } = await charger('accords.mjs');
+    const jouer = (routes: string[], code: string) => {
+      const d = depots(routes, code);
+      return new Promise((ok) => execFile(process.execPath, [`${DOSSIER}/conditions.mjs`, d.api, d.site, d.admin], (e, sortie) => ok([e?.code ?? 0, sortie.trim()])));
+    };
+    expect(await jouer([], '')).toEqual([0, 'Aucune condition des parcours devenue vraie']);
+    if (!(FONCTIONS as unknown as { transmission: { exige: boolean } }).transmission.exige)
+      expect(await jouer(['/api/admin/partners'], "api('/api/admin/partners')")).toEqual([0, expect.stringMatching(/^::warning::.* : transmission\. Mettre « exige: true »/)]);
+    const contrat = texte('.github/workflows/ci.yml').split('\n  contrat:')[1]!.split('\n  navigateur:')[0]!;
+    expect(contrat).toContain('run: node e2e/parcours/conditions.mjs . consommateurs/site consommateurs/admin\n');
   });
   it('partie stricte : obligatoire dès que l’API et le site ont l’accord nommé, en attente sinon', async () => {
     const { suivreEtapes } = await charger('attendus.mjs');
@@ -396,7 +510,7 @@ describe('accords nommés (N2)', () => {
 });
 
 describe('parcours attendus (N4)', () => {
-  type Attendus = Record<string, { si?: string; etapes: (string | { nom: string; si: string })[]; tolerables?: Record<string, string> }>;
+  type Attendus = Record<string, { si?: string; etapes: (string | { nom: string; si: string | string[] })[]; tolerables?: Record<string, string> }>;
   let ATTENDUS: Attendus, fichiersAttendus: Fonction, suivreEtapes: Fonction;
   beforeAll(async () => {
     const m = await charger('attendus.mjs');
@@ -408,8 +522,8 @@ describe('parcours attendus (N4)', () => {
   it('les douze parcours sont là, avec leurs étapes dans l’ordre', () => {
     expect(fichiersAttendus(DOSSIER)).toHaveLength(12);
     // Un parcours ou une étape sous condition l'est pour une fonction que accords.mjs sait lire
-    const conditions = Object.values(ATTENDUS).flatMap((a) => [a.si, ...a.etapes.map((e) => (typeof e === 'string' ? undefined : e.si))]).filter(Boolean);
-    expect([...new Set(conditions)].sort()).toEqual(['invitations', 'partenaires', 'professionnels']);
+    const conditions = Object.values(ATTENDUS).flatMap((a) => [a.si, ...a.etapes.map((e) => (typeof e === 'string' ? undefined : e.si))]).flat().filter(Boolean);
+    expect([...new Set(conditions)].sort()).toEqual(['invitations', 'partenaires', 'professionnels', 'transmission']);
     for (const [f, { etapes, tolerables = {} }] of Object.entries(ATTENDUS)) {
       const source = texte(`${DOSSIER}/${f}`);
       const constantes = Object.fromEntries([...source.matchAll(/const (\w+) = '([^']+)';/g)].map((m) => [m[1]!, m[2]!]));
@@ -435,10 +549,49 @@ describe('parcours attendus (N4)', () => {
     s.etape('b', 'détail');
     expect(s.terminer()).toBe(2);
   });
-  it('la CI joue tout, sans option', () => {
-    const job = texte('.github/workflows/ci.yml').split('\n  parcours:')[1]!.split('\n  image:')[0]!;
-    expect(job).toContain('run: node parcours/lancer.mjs\n');
-    expect(job).not.toContain('continue-on-error');
+  describe('workflow partagé avec le site et l’admin (A3)', () => {
+    const partage = () => texte('.github/workflows/parcours.yml');
+    const ci = () => texte('.github/workflows/ci.yml');
+
+    it('joue tout, sans option, et un échec n’est jamais toléré', () => {
+      expect(partage()).toContain('run: node parcours/lancer.mjs\n');
+      expect(partage()).not.toContain('continue-on-error');
+    });
+    it('lecture seule, aucun secret, toujours une machine GitHub, jamais avec les droits du dépôt', () => {
+      expect([...partage().matchAll(/^( *)permissions:\n((?:\1 {2}\S.*\n)+)/gm)].map((m) => m[2]!.trim())).toEqual(['contents: read', 'contents: read']);
+      expect(partage()).not.toMatch(/\$\{\{[^}]*secrets|^\s*secrets:|github\.token|GITHUB_TOKEN|: write/m);
+      expect([...partage().matchAll(/runs-on: (.*)/g)].map((m) => m[1])).toEqual(['ubuntu-latest']);
+      expect(partage().match(/persist-credentials: false/g)).toHaveLength(3);
+      expect(partage()).toMatch(/if: github\.event_name == 'pull_request_target' \|\| github\.event_name == 'workflow_run'\n\s+run: \|\n.*\n\s+exit 1\n/);
+    });
+    it('chaque dépôt vient de la version demandée, main par défaut', () => {
+      for (const [depot, entree] of [['backend', 'api'], ['front', 'site'], ['admin', 'admin']]) expect(partage()).toContain(`repository: bicher20/wisal-${depot}\n          ref: \${{ inputs.${entree} }}\n`);
+      for (const nom of ['workflow_call', 'workflow_dispatch']) {
+        const entrees = partage().split(`  ${nom}:\n`)[1]!.split(/\n(?= {2}\w|\w|\n)/)[0]!;
+        expect(entrees.match(/type: string\n {8}default: main/g), nom).toHaveLength(3);
+      }
+    });
+    it('même OpenFGA que la CI', () => {
+      const version = (t: string) => ['OPENFGA_VERSION', 'OPENFGA_SHA256'].map((v) => new RegExp(`${v}: (\\S+)`).exec(t)![1]);
+      expect(version(partage())).toEqual(version(ci()));
+    });
+    it('la CI de l’API l’appelle avec son commit ; « parcours », exigé pour fusionner, dit le résultat même en cas d’arrêt', () => {
+      const appel = ci().split('\n  navigateur:')[1]!.split('\n  parcours:')[0]!, garde = ci().split('\n  parcours:')[1]!.split('\n  image:')[0]!;
+      expect(appel).toContain('uses: ./.github/workflows/parcours.yml\n');
+      expect(appel).toContain('api: ${{ github.sha }}\n');
+      expect(appel).not.toMatch(/secrets:|\n {4}if:/);
+      expect(garde).toMatch(/needs: navigateur\n {4}if: always\(\)\n/);
+      expect(garde).toContain('test "$RESULTAT" = success');
+    });
+    it('job à copier dans le site et l’admin : lecture seule, sans secret, API de main', () => {
+      const lisezmoi = texte('e2e/README.md');
+      for (const entree of ['site', 'admin']) {
+        const job = new RegExp(`\`\`\`yaml\\n( {2}parcours:[\\s\\S]*? {6}${entree}: \\$\\{\\{ github\\.sha \\}\\}\\n)\`\`\``).exec(lisezmoi)?.[1];
+        expect(job, entree).toContain('uses: bicher20/wisal-backend/.github/workflows/parcours.yml@main\n');
+        expect(job).toMatch(/permissions:\n {6}contents: read\n/);
+        expect(job).not.toMatch(/secrets:|\bapi:|runs-on/);
+      }
+    });
   });
 });
 

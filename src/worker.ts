@@ -17,7 +17,7 @@ import type { Mail } from './shared/email/mailer.js';
 import { borner } from './shared/jobs/producteur.js';
 import { closeQueues, getEmailQueue, QUEUES } from './shared/jobs/queues.js';
 import { bullConnection } from './shared/jobs/redis.js';
-import { callSiteRevalidate, closeSiteQueue, SITE_QUEUE, siteQueue } from './shared/revalidate.js';
+import { closeSiteQueue, SITE_QUEUE, siteQueue, traiterOrdre } from './shared/revalidate.js';
 import { logger } from './shared/utils/logger.js';
 import { arreterDans } from './worker.arret.js';
 import { BATTEMENT_JOB, garderPlanifications, traiterTache } from './worker.jobs.js';
@@ -28,10 +28,12 @@ import { BATTEMENT_JOB, garderPlanifications, traiterTache } from './worker.jobs
  */
 const MIN = 60_000;
 // Seuils du témoin de santé : durée sans aucune prise quand des tâches attendent, durée maximale d'une tâche
+/** Ordres au site pris ensemble : ils ne font qu'attendre l'appel qui les réunit (`traiterOrdre`). */
+const SITE_CONCURRENCE = 200;
 const suivi = new SuiviWorker([
   { nom: LEADS_QUEUE, concurrence: 5, seuilMs: 5 * MIN, tacheMaxMs: 60 * MIN, battement: true },
   { nom: QUEUES.emails, concurrence: 2, seuilMs: 5 * MIN, tacheMaxMs: 10 * MIN },
-  { nom: SITE_QUEUE, concurrence: 2, seuilMs: 5 * MIN, tacheMaxMs: 10 * MIN },
+  { nom: SITE_QUEUE, concurrence: SITE_CONCURRENCE, seuilMs: 5 * MIN, tacheMaxMs: 10 * MIN },
   { nom: VISUELS_QUEUE, concurrence: 1, seuilMs: 15 * MIN, tacheMaxMs: 20 * MIN },
 ]);
 const nomTache = (job: Job) => job.name;
@@ -60,7 +62,7 @@ const leadsWorker = new Worker<{ leadId?: string }>(
 const visuelsWorker = new Worker<{ generationId: string }>(VISUELS_QUEUE, suivi.suivre(VISUELS_QUEUE, nomTache, async (job: Job<{ generationId: string }>) => executerGeneration(db, job.data.generationId)), { connection: bullConnection, concurrency: 1, lockDuration: 15 * 60 * 1000 });
 visuelsWorker.on('failed', (job, err) => logger.error({ err, jobId: job?.id }, 'Échec tâche studio visuel'));
 // Revalidation du site après publication (reprises exponentielles en cas d'échec)
-const siteWorker = new Worker<{ tags: string[] }>(SITE_QUEUE, suivi.suivre(SITE_QUEUE, nomTache, async (job: Job<{ tags: string[] }>) => callSiteRevalidate(job.data.tags)), { connection: bullConnection, concurrency: 2 });
+const siteWorker = new Worker<{ tags: string[] }>(SITE_QUEUE, suivi.suivre(SITE_QUEUE, nomTache, async (job: Job<{ tags: string[] }>) => traiterOrdre(job.name, job.data.tags)), { connection: bullConnection, concurrency: SITE_CONCURRENCE });
 siteWorker.on('failed', (job, err) => logger.warn({ err, jobId: job?.id }, 'Échec revalidation du site'));
 leadsWorker.on('failed', (job, err) => logger.error({ err, jobId: job?.id, name: job?.name }, 'Échec tâche leads'));
 

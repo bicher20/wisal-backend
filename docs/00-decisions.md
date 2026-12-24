@@ -1314,6 +1314,11 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Parcours : ce qui compte comme réussi** (A20, N1 à N7). Liste des parcours et des étapes figée dans `e2e/parcours/attendus.mjs`. Une seule
   tolérance : l'accord nommé que le site ne propose pas encore, lu dans son code. Adresses locales seulement, et Chrome limité aux services du job. Une écriture refusée ou envoyée deux fois fait toujours échouer ;
   l'accord nommé et les invitations sont écrits d'avance et deviennent obligatoires dès que l'API et le site les ont (24/12/2026).
+- **Parcours partagés** (A20, A1 et A3). Un seul workflow, `parcours.yml`, joué aussi par les PR du site et de l'admin avec l'API de `main` ; lecture seule, sans
+  secret, sur une machine GitHub. Une fonction présente dans tous les `main` devient obligatoire : avertissement, puis échec après une échéance (24/12/2026).
+- **Revalidation du site : ordres confirmés et regroupés** (24/12/2026, A20 B3 et B4). Next.js 16.5 pouvait garder une page demandée juste avant l'ordre avec
+  l'ancien contenu, contenu retiré compris, jusqu'à une heure sans visite. Le worker confirme chaque ordre reçu 5 secondes puis une minute après, et
+  réunit ceux d'une rafale en un appel par seconde au plus. Le premier ordre d'une écriture isolée n'attend pas.
 - **`HOST`** : adresse d'écoute facultative de l'API ; vide, toutes les interfaces comme avant.
 - **`seed:media`** : ses articles portent la marque « exemple », donc retirés par « Supprimer les exemples ».
 
