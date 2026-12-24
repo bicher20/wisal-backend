@@ -512,6 +512,29 @@ describe('newsletter_monthly — brouillon validé par l’équipe', () => {
     expect((await modifier()).body.code).toBe('ALREADY_SENT');
   });
 
+  it('une personne servie au premier passage, puis journal en panne au second : toujours figée (S3)', async () => {
+    const admin = await staffAgent('notif@wisal.ma', 'notifications_manager');
+    await db.insert(newsletterSubscribers).values(['a', 'b', 'c'].map((n) => ({ email: `${n}@exemple.ma`, status: 'confirmed' as const })));
+    const [d] = await db.insert(newsletterDrafts).values({ period: '2026-11', subject: 'Version 1', body: '<p>Texte 1</p>', status: 'approved' }).returning();
+    const panne = async (condition: string) => {
+      await db.execute(sql.raw(`create or replace function test_refus() returns trigger language plpgsql as $$ begin raise exception 'panne simulée'; end $$`));
+      await db.execute(sql.raw(`create trigger test_refus before insert on email_deliveries for each row when (${condition}) execute function test_refus()`));
+      try {
+        await sendNewsletterDraft(db, d!.id);
+      } finally {
+        await db.execute(sql.raw('drop trigger test_refus on email_deliveries'));
+      }
+    };
+    await panne(`new.recipients[1] <> 'a@exemple.ma'`);
+    // Deuxième passage : aucune ligne ne peut être écrite, et l'abonné déjà servi s'est désinscrit
+    await db.update(newsletterSubscribers).set({ status: 'unsubscribed' }).where(eq(newsletterSubscribers.email, 'a@exemple.ma'));
+    await panne('true');
+    const res = await admin.a.put(`/api/admin/automations/newsletter/${d!.id}`).set('X-CSRF-Token', admin.csrf).send({ subject: 'Version 2', body: '<p>Texte 2</p>' });
+    expect([res.status, res.body.code]).toEqual([409, 'NEWSLETTER_SENDING']);
+    await sendNewsletterDraft(db, d!.id);
+    expect(new Set(devOutbox.filter((m) => m.tag === 'newsletter_issue').map((m) => m.subject))).toEqual(new Set(['Version 1']));
+  });
+
   it('modification arrivée juste avant l’envoi : rien ne part sans nouvelle validation (F2)', async () => {
     await db.insert(newsletterSubscribers).values({ email: 'a@exemple.ma', status: 'confirmed' });
     const [d] = await db.insert(newsletterDrafts).values({ period: '2026-11', subject: 'Version 1', body: '<p>Texte 1</p>', status: 'approved' }).returning();
