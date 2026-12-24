@@ -17,7 +17,7 @@ autres scripts de ce dossier restent lancés à la main.
 | `attendus.mjs` | liste des parcours et de leurs étapes ; un parcours absent, en trop, vide ou arrêté trop tôt est un échec |
 | `navigateur.mjs` | gestes communs : attendre un état, jamais un délai fixe |
 | `gestes.mjs` | clic, relecture des saisies, attente d'une page : sans Chrome, essayés dans `tests/parcours-navigateur.test.ts` |
-| `accords.mjs` | l'API et le site proposent-ils l'accord nommé ? Lu dans le contrat et dans le code, jamais déduit d'une erreur |
+| `accords.mjs` | l'API et le site ont-ils l'accord nommé, les invitations, telle correction ? Lu dans le contrat et dans le code, jamais déduit d'une erreur |
 | `1-compte.mjs`, `2-demande.mjs`… | un parcours par fichier, joué dans l'ordre des numéros : exporter `nom` et `parcours()` |
 
 ### Ce que les parcours prouvent, rubrique par rubrique
@@ -30,7 +30,7 @@ autres scripts de ce dossier restent lancés à la main.
 | Demandes et CRM | 2 | demande sans compte, avec et sans accord ; transmission notée avec accord, refusée sans (écran et API) | envoi réel au partenaire, retrait de l'accord, relances |
 | Immobilier | 2, 3 | formulaire en six étapes, photo, modération, espace, recherche, fiche, contact | position sur la carte, refus motivé, « À la une » payante |
 | Cession | 4 | demande avec confidentialité, pré-qualification, accord, pièce visible, accès fermé | création de la cession à l'écran (faite par l'API), contenu de la pièce, refus |
-| Fournitures | 5 | panier, commande à la livraison, confirmation par l'équipe, annulation ; stock affiché dans l'admin : 49 après la commande, 50 après l'annulation. API : montants (80 et 30 MAD) et mode de paiement | paiement réel par carte, expédition, remboursement |
+| Fournitures | 5 | panier, commande à la livraison, confirmation par l'équipe, annulation ; stock affiché dans l'admin : 49 après la commande, 50 après l'annulation. API : montants (80 et 30 MAD), mode de paiement, et confirmation par l'équipe (acceptée ; à l'écran, seul le message de l'admin le dit) | paiement réel par carte, expédition, remboursement |
 | Emploi | 6, candidat sur téléphone (390 px) | offre trouvée, candidature avec CV, CV téléchargé par le recruteur et identique à l'envoi, présélection vue par le candidat | affichage du CV, création de l'offre à l'écran, CVthèque, crédits |
 | Financement | 7 | dossier ouvert depuis le simulateur, pièce envoyée, nom de la pièce visible par l'équipe | montant et durée repris du simulateur, ouverture de la pièce, justesse des taux, réponse d'une banque |
 | Équipement | 7 | matériel au catalogue, devis demandé sans compte, demande au CRM | revente par un praticien, comparateur |
@@ -38,36 +38,51 @@ autres scripts de ce dossier restent lancés à la main.
 | Actualités et équipe | 9 | connexion avec code de l'application, article publié puis corrigé, correction visible avant que le renouvellement normal du cache (une minute) ait pu la montrer | programmation à une date, images, codes de secours |
 | Formation | 10 | information sur les coordonnées, inscription gratuite, inscrit vu par l'organisme, annulation, coordonnées retirées | paiement, liste d'attente, création à l'écran |
 | Campus | 10, sur téléphone (390 px) | stage et événement ouverts depuis la page | création de l'événement à l'écran |
-| Aménagement | 11 | lien de la fiche vers le projet, accord, transmission par l'équipe, coordonnées lues par le professionnel, devis lu par le praticien, présence de son PDF | ouverture du PDF, plans joints, clôture |
+| Aménagement | 11 | lien de la fiche vers le projet, accord général, transmission par l'équipe, coordonnées lues par le professionnel, devis lu par le praticien, présence de son PDF | ouverture du PDF, plans joints, clôture |
 | Travaux | 11 | lien de la fiche vers la demande, sans compte et sans accord : le professionnel voit la ville, ni coordonnées ni message (écran et API) | détail du besoin affiché, devis de travaux, retrait de l'accord |
+
+**Écrit d'avance, pas encore joué.** Ces parties deviennent obligatoires dès que l'API et le site ont la fonction ; d'ici là, le journal les dit « en attente ».
+
+| Fonction attendue | Parcours | Ce qui sera vérifié |
+|---|---|---|
+| Accord par partenaire nommé | 2 | une case décochée par partenaire, seule celle du partenaire choisi cochée ; transmission à un autre partenaire refusée (API) ; accord retiré dans l'espace, transmission ensuite refusée (API) |
+| Accord par professionnel nommé | 11 | case du professionnel proposée et laissée vide ; ni e-mail ni message chez le professionnel avant l'accord (écran et API) ; accord donné dans l'espace, coordonnées alors lues |
+| Invitation dans une structure | 12 | invitation envoyée et en attente, lien de l'e-mail, refus pour un autre compte, connexion, acceptation, nouveau membre vu par le responsable |
 
 Jamais prouvé ici, par choix : un vrai paiement, un vrai e-mail, l'antivirus, les cartes Google. Le téléphone
 n'est vérifié que dans les parcours 6 et 10 : largeur de 390 px simulée dans Chrome, rien ne dépasse de l'écran ; ni Safari, ni un vrai appareil.
 
-Un parcours s'arrête aussitôt, en citant le message, si un champ est signalé en erreur ou si l'API refuse une écriture. Avant chaque clic,
+Un parcours échoue, en citant le message, si l'API refuse une écriture (400 et plus, ou aucune réponse), sauf refus annoncé par le parcours. Le refus
+compte même si l'écran annonce une réussite ou si un autre clic a suivi : il est relu à chaque attente, à chaque étape et à la fin. Seule exception,
+un jeton de session périmé que le site renouvelle puis renvoie. Une lecture (GET) refusée est seulement notée au journal. Il s'arrête aussi pendant
+une attente quand un champ reste signalé en erreur. Avant chaque clic,
 il relit ce qui a été saisi : un site qui efface une saisie, même en recréant son formulaire, fait échouer le parcours (« Saisie perdue »).
 Une erreur JavaScript de la page est notée dans le journal, mais n'arrête aucun parcours.
 
 **Clic.** L'élément est cherché de nouveau à chaque essai, puis cliqué une seule fois, quand il est visible, immobile, que son
 ouverture est finie et que rien ne le recouvre. En échec, le message dit pourquoi : caché, désactivé, instable, retiré de la page, recouvert par tel élément, page figée.
 
-**Effet d'un clic.** Tout clic qui écrit donne la requête qu'il doit faire partir (`envoie`). Sinon le parcours échoue en dix secondes, avec les
-autres écritures parties et les messages vus, même effacés depuis. Un clic n'est jamais rejoué. Pour une bulle ou fenêtre de confirmation :
+**Effet d'un clic.** Tout clic qui écrit donne la requête qu'il doit faire partir (`envoie`) : une seule fois, et acceptée par l'API. Si elle ne part
+pas en dix secondes, le parcours échoue avec les autres écritures parties et les messages vus, même effacés depuis. Partie deux fois : échec. Un
+bouton désactivé, recouvert ou en mouvement plus de trois secondes, ou encore occupé trois secondes après la réponse, donne un avertissement. Un clic n'est jamais rejoué. Pour une bulle ou fenêtre de confirmation :
 `confirmer(page, question, bouton, requête)`.
 
-**Accord nommé.** Seule étape qui peut être remplacée par un avertissement : l'API exige un accord par partenaire (parcours 2) ou par
+**Accord nommé.** Seule sorte d'étape qui peut être remplacée par un avertissement : l'API exige un accord par partenaire (parcours 2) ou par
 professionnel (parcours 11) et le code du site n'en contient aucune trace. Dès que le site le propose, une panne est un échec.
 
 **Réseau.** Le lanceur refuse toute adresse (site, API, admin, base, Redis, OpenFGA) qui n'est pas sur la machine, avant la moindre écriture.
 Chrome ne joint que le site, l'admin et l'API du passage : tout le reste part vers un relais fermé. Au départ, il doit échouer à ouvrir
-OpenFGA, qui répond pourtant sur la même machine ; sinon rien n'est joué.
+OpenFGA, qui répond pourtant sur la même machine ; sinon rien n'est joué. Un port déjà pris arrête tout avant le lancement, et l'API qui répond doit
+prouver qu'elle connaît le jeton tiré au hasard pour ce passage. Aucun renvoi vers une autre adresse n'est suivi.
 
 En échec : page de l'exécution GitHub, pièce jointe « parcours » (une capture par page ouverte, le HTML de ses formulaires, journaux de l'API, du worker, du site
 et de l'admin). Codes, jetons, cookies, mots de passe et clés en sont retirés (`masquer`) ; les données sont fictives. Les captures d'écran ne sont pas masquées.
 
 Lancement à la main dans GitHub (« Run workflow ») : les champs « site » et « admin » essaient une branche avant sa fusion.
 
-Sur un poste, avec une base **vide et réservée** (son nom doit contenir « e2e » ou « parcours »), Redis et OpenFGA :
+Sur un poste, avec une base **vide et réservée** (son nom doit contenir « e2e » ou « parcours »), Redis et OpenFGA. Les ports du site, de l'API et de
+l'admin doivent être libres (3000, 4000 et 3200, ou ceux de `SITE`, `API` et `ADMIN_URL`) : arrêter d'abord une installation locale qui les occupe. Le
+site et l'admin gardent l'adresse de l'API choisie à leur construction :
 
 ```bash
 export DATABASE_URL=postgresql://postgres@127.0.0.1:5432/wisal_parcours REDIS_URL=redis://127.0.0.1:6379/9 OPENFGA_API_URL=http://127.0.0.1:8080
