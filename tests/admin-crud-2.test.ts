@@ -24,7 +24,7 @@ import {
 import { purgeExpiredTrash } from '../src/modules/admin-content/admin-content.service.js';
 import { sanitizeMeta } from '../src/modules/admin-content/admin-ops.service.js';
 import { devOutbox } from '../src/shared/email/mailer.js';
-import { agent, flushOutbox, lastOtpFor, login, registeredAgent, resetDb, staffAgent } from './helpers.js';
+import { agent, flushOutbox, joinOrg, lastOtpFor, login, registeredAgent, resetDb, staffAgent } from './helpers.js';
 
 beforeEach(async () => {
   await resetDb();
@@ -294,7 +294,9 @@ describe('Comptes clients et structures', () => {
     expect(c.status).toBe(201);
     const orgId = c.body.id as string;
     await send(mod, 'patch', `/api/admin/accounts/organizations/${orgId}`, { name: 'Cabinet Amal Maârif', city: null }).expect(200);
-    await send(mod, 'put', `/api/admin/accounts/organizations/${orgId}/members`, { userId: assist, role: 'member' }).expect(204);
+    // Nouveau membre : invité (invitations.test.ts), puis géré par l'équipe
+    await send(mod, 'put', `/api/admin/accounts/organizations/${orgId}/members`, { userId: assist, role: 'member' }).expect(202);
+    await joinOrg(orgId, 'assist@example.ma', 'member');
     expect((await send(mod, 'put', `/api/admin/accounts/organizations/${orgId}/members`, { userId: amal, role: 'member' })).body.code).toBe('OWNER_REQUIRED');
     await send(mod, 'put', `/api/admin/accounts/organizations/${orgId}/members`, { userId: assist, role: 'owner' }).expect(204);
     const detail = await mod.get(`/api/admin/accounts/organizations/${orgId}`);

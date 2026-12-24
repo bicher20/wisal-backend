@@ -29,6 +29,7 @@ import { createCatalogCategory, deleteCatalogCategory, updateCatalogCategory } f
 
 const MAX_IMAGES = 10;
 const pgCode = (e: unknown) => (e as { cause?: { code?: string }; code?: string }).cause?.code ?? (e as { code?: string }).code;
+const pgConstraint = (e: unknown) => (e as { cause?: { constraint?: string } }).cause?.constraint ?? (e as { constraint?: string }).constraint;
 
 // ------------------------------------------------------------ Catégories (taxonomie commune, schéma `supply.category`, #50)
 export async function createCategory(db: Db, input: z.infer<typeof categoryInput>, actorId: string) {
@@ -264,7 +265,10 @@ export async function upsertPromo(db: Db, id: string | null, input: z.infer<type
     return row;
   } catch (e) {
     if (pgCode(e) === '23505') throw AppError.conflict('PROMO_EXISTS', 'Ce code promo existe déjà.');
-    if (pgCode(e) === '23514') throw AppError.badRequest('INVALID_PROMO', 'Le plafond d’utilisations est inférieur aux utilisations déjà faites.');
+    if (pgCode(e) === '23514') {
+      if (pgConstraint(e) === 'supply_promo_used_le_max') throw AppError.badRequest('INVALID_PROMO', 'Le plafond d’utilisations est inférieur aux utilisations déjà faites.');
+      throw AppError.badRequest('INVALID_PROMO', 'Une valeur de ce code promo n’est pas acceptée : vérifiez la remise, le montant minimum et les dates.');
+    }
     throw e;
   }
 }

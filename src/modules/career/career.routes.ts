@@ -56,7 +56,7 @@ const cvUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: M
 const optionalCv: ReturnType<typeof cvUpload.single> = (req, res, next) => (req.is('multipart/form-data') ? cvUpload.single('cv')(req, res, next) : next());
 
 async function loadEditableJob(id: string, userId: string) {
-  const l = await listingsSvc.getListingOr404(db, id);
+  const l = await listingsSvc.getListingOr404(db, id, userId);
   if (l.rubric !== 'career') throw AppError.notFound('Offre introuvable.');
   await listingsSvc.assertCanEdit(l, userId);
   return l;

@@ -1005,11 +1005,12 @@ export async function adminGetQuote(db: Db, id: string) {
   return { quote: r.q, customer: { name: `${r.u.firstName} ${r.u.lastName}`, email: r.u.email, phone: r.u.phone ?? undefined }, vat: vatBreakdown(r.q.lines) };
 }
 
-export async function myQuotes(db: Db, userId: string) {
-  return db
+/** `max` nul : tous (export du compte). */
+export async function myQuotes(db: Db, userId: string, max: number | null = 50) {
+  const rows = db
     .select({ id: supplyQuotes.id, number: supplyQuotes.number, subtotalCents: supplyQuotes.subtotalCents, validUntil: supplyQuotes.validUntil, createdAt: supplyQuotes.createdAt })
     .from(supplyQuotes)
     .where(eq(supplyQuotes.userId, userId))
-    .orderBy(desc(supplyQuotes.createdAt))
-    .limit(50);
+    .orderBy(desc(supplyQuotes.createdAt));
+  return max === null ? rows : rows.limit(max);
 }

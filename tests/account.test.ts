@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/db/client.js';
 import { listings, memberships, users } from '../src/db/schema.js';
 import { check, orgRef } from '../src/modules/authz/authz.service.js';
-import { agent, flushOutbox, login, registeredAgent, resetDb, staffAgent } from './helpers.js';
+import { agent, flushOutbox, joinOrg, login, registeredAgent, resetDb, staffAgent } from './helpers.js';
 
 beforeEach(resetDb);
 
@@ -35,9 +35,8 @@ describe('structures et membres', () => {
     expect((await dr.post('/api/account/organizations', { type: 'agency', name: 'Agence' })).status).toBe(403);
     expect((await dr.get('/api/auth/me')).body.organizations).toHaveLength(2);
 
-    const unknown = await dr.post(`/api/account/organizations/${second.body.id}/members`, { email: 'inconnu@example.ma', role: 'member' });
-    expect(unknown.body.code).toBe('USER_NOT_FOUND');
-    await dr.post(`/api/account/organizations/${second.body.id}/members`, { email: 'assistante@example.ma', role: 'member' }).expect(201);
+    // Invitation à accepter : voir invitations.test.ts
+    await joinOrg(second.body.id, 'assistante@example.ma', 'member');
     await flushOutbox();
     const [a] = await db.select().from(users).where(eq(users.email, 'assistante@example.ma'));
     expect(await check(a!.id, 'can_view', orgRef(second.body.id))).toBe(true);
@@ -94,7 +93,7 @@ describe('protection des données', () => {
     const dr = await registeredAgent();
     await registeredAgent({ email: 'assistante@example.ma', accountType: 'candidate', organizationName: undefined });
     const [m] = await db.select().from(memberships);
-    await dr.post(`/api/account/organizations/${m!.organizationId}/members`, { email: 'assistante@example.ma', role: 'member' }).expect(201);
+    await joinOrg(m!.organizationId, 'assistante@example.ma', 'member');
     const res = await dr.a.delete('/api/account').set('X-CSRF-Token', dr.csrf).send({ password: 'MotDePasse2026', confirm: 'SUPPRIMER' });
     expect(res.body.code).toBe('TRANSFER_OWNERSHIP');
   });

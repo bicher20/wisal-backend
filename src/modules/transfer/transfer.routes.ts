@@ -36,7 +36,7 @@ const docUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 
 const PUBLISHER_TYPES = new Set(['practitioner', 'buyer']);
 
 async function loadEditable(id: string, userId: string) {
-  const l = await listingsSvc.getListingOr404(db, id);
+  const l = await listingsSvc.getListingOr404(db, id, userId);
   if (l.rubric !== 'transfer') throw AppError.notFound('Annonce introuvable.');
   await listingsSvc.assertCanEdit(l, userId);
   return l;
@@ -88,7 +88,7 @@ transferRouter.post('/listings/:id/finance', requireAuth, validate({ params: idP
 });
 
 transferRouter.get('/listings/:id/documents', requireAuth, validate({ params: idParams }), async (req, res) => {
-  const l = await listingsSvc.getListingOr404(db, String(req.params.id));
+  const l = await listingsSvc.getListingOr404(db, String(req.params.id), req.auth!.userId);
   if (l.rubric !== 'transfer') throw AppError.notFound();
   const role = await svc.assertRoomAccess(db, l, req.auth!.userId);
   const items = await listDocuments(db, 'data_room', l.id);
@@ -98,7 +98,8 @@ transferRouter.get('/listings/:id/documents', requireAuth, validate({ params: id
 transferRouter.get('/documents/:id/link', requireAuth, validate({ params: idParams }), async (req, res) => {
   const doc = await getDocument(db, String(req.params.id));
   if (doc.contextType !== 'data_room') throw AppError.notFound();
-  const l = await listingsSvc.getListingOr404(db, doc.contextId);
+  // Pièce d'une annonce en attente : introuvable, comme son annonce
+  const l = await listingsSvc.getListingOr404(db, doc.contextId, req.auth!.userId).catch(() => { throw AppError.notFound('Document introuvable.'); });
   await svc.assertRoomAccess(db, l, req.auth!.userId);
   res.json(signedLink(doc.id, req.auth!.userId));
 });

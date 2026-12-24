@@ -320,6 +320,17 @@ describe('qui rouvre quoi (R1)', () => {
     expect(await docs()).toBe(200);
   });
 
+  it('cession retirée depuis : « rouvrir » n’est plus proposé, ni au cédant ni à l’équipe (A19, E7)', async () => {
+    const { seller, sales, decide, reopenableFor, l } = await open();
+    const mod = await staffAgent('nadia@wisal.ma', 'moderator');
+    await decide('revoke').expect(200);
+    expect([await reopenableFor(seller), await reopenableFor(mod)]).toEqual([true, true]);
+    await seller.post(`/api/transfer/my-listings/${l.id}/archive`).expect(200);
+    expect((await decide('reopen')).body.code).toBe('LISTING_ARCHIVED');
+    expect([await reopenableFor(seller), await reopenableFor(mod)]).toEqual([false, false]);
+    expect((await sales.get('/api/admin/transfer/access-requests?status=declined')).body.items.map((x: { reopenable: boolean }) => x.reopenable)).toEqual([false]);
+  });
+
   it('un autre éditeur de la structure compte comme le cédant', async () => {
     const { seller, l, id, staff, decide, docs, by, reopenableFor } = await open();
     const colleague = await account('associe@example.ma');

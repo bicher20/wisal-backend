@@ -17,8 +17,8 @@ export function leadAckEmail(db: DbOrTx, p: { firstName: string; reference: stri
 }
 
 /** Accusé de réception pour un visiteur sans compte, avec invitation à créer son compte. */
-export function guestLeadAckEmail(db: DbOrTx, p: { name: string; reference: string; rubric: Rubric; link: string }) {
-  return renderMail(db, 'guest_lead_ack', { name: p.name, reference: p.reference, rubric: RUBRIC_LABELS[p.rubric], link: p.link });
+export function guestLeadAckEmail(db: DbOrTx, p: { name: string; reference: string; rubric: Rubric; link: string; consentLink: string }) {
+  return renderMail(db, 'guest_lead_ack', { name: p.name, reference: p.reference, rubric: RUBRIC_LABELS[p.rubric], link: p.link, consentLink: p.consentLink });
 }
 
 /** Alerte équipe : un nouveau lead à traiter, avec les coordonnées du demandeur. */

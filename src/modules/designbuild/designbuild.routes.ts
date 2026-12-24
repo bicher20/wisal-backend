@@ -21,6 +21,7 @@ import { getDocument, MAX_DOCUMENT_BYTES, signedLink, storeDocument } from '../d
 import { MAX_IMAGE_BYTES } from '../uploads/images.js';
 import * as s from './designbuild.schema.js';
 import * as svc from './designbuild.service.js';
+import { grantSchema } from '../consents/consents.schema.js';
 
 const idParams = z.object({ id: z.uuid() });
 const pieceParams = z.object({ id: z.uuid(), docId: z.uuid() });
@@ -155,6 +156,15 @@ projectsRouter.post('/mine/:id/documents', requireAuth, validate({ params: idPar
   res.status(201).json({ id: doc.id, filename: doc.filename, mime: doc.mime, sizeBytes: doc.sizeBytes });
 });
 
+const consentParams = z.object({ id: z.uuid(), forwardId: z.uuid() });
+projectsRouter.post('/mine/:id/professionals/:forwardId/consent', requireAuth, validate({ params: consentParams, body: grantSchema.pick({ consentVersion: true }) }), async (req, res) => {
+  await svc.setProfessionalConsent(db, req.auth!.userId, String(req.params.id), String(req.params.forwardId), req.body.consentVersion);
+  res.status(204).end();
+});
+projectsRouter.delete('/mine/:id/professionals/:forwardId/consent', requireAuth, validate({ params: consentParams }), async (req, res) => {
+  await svc.setProfessionalConsent(db, req.auth!.userId, String(req.params.id), String(req.params.forwardId), null);
+  res.status(204).end();
+});
 projectsRouter.delete('/mine/:id/documents/:docId', requireAuth, validate({ params: pieceParams }), async (req, res) => {
   await svc.removeProjectDocument(db, req.auth!.userId, String(req.params.id), String(req.params.docId));
   res.status(204).end();

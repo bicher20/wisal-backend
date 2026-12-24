@@ -9,6 +9,7 @@ import { PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { email, moroccanPhone, password } from '../auth/auth.schema.js';
 import { clearAuthCookies } from '../auth/cookies.js';
 import { publicUser } from '../auth/auth.service.js';
+import * as invitations from '../organizations/organizations.invitations.js';
 import * as svc from './account.service.js';
 
 export const accountRouter = Router();
@@ -41,9 +42,22 @@ accountRouter.patch('/organizations/:id', validate({ params: idParams, body: z.s
 accountRouter.get('/organizations/:id/members', validate({ params: idParams }), async (req, res) => {
   res.json({ items: await svc.listMembers(db, req.auth!.userId, String(req.params.id)) });
 });
+/** Invitation par e-mail, à accepter (A07-7). La réponse ne dit jamais si l'adresse a un compte. */
 accountRouter.post('/organizations/:id/members', validate({ params: idParams, body: z.strictObject({ email, role: z.enum(['admin', 'member']) }) }), async (req, res) => {
-  await svc.addMember(db, req.auth!.userId, String(req.params.id), req.body.email, req.body.role);
-  res.status(201).json({ ok: true });
+  await invitations.invite(db, req.auth!.userId, String(req.params.id), req.body.email, req.body.role);
+  res.status(202).json({ ok: true, message: textOf('api.compte.invitation_envoyee') });
+});
+accountRouter.get('/organizations/:id/invitations', validate({ params: idParams }), async (req, res) => {
+  res.json({ items: await invitations.listInvitations(db, String(req.params.id), req.auth!.userId) });
+});
+const invitationParams = z.object({ id: z.uuid(), invitationId: z.uuid() });
+accountRouter.post('/organizations/:id/invitations/:invitationId/resend', validate({ params: invitationParams }), async (req, res) => {
+  await invitations.resendInvitation(db, req.auth!.userId, String(req.params.id), String(req.params.invitationId));
+  res.status(202).json({ ok: true, message: textOf('api.compte.invitation_envoyee') });
+});
+accountRouter.delete('/organizations/:id/invitations/:invitationId', validate({ params: invitationParams }), async (req, res) => {
+  await invitations.cancelInvitation(db, req.auth!.userId, String(req.params.id), String(req.params.invitationId));
+  res.status(204).end();
 });
 accountRouter.delete('/organizations/:id/members/:memberId', validate({ params: z.object({ id: z.uuid(), memberId: z.uuid() }) }), async (req, res) => {
   await svc.removeMember(db, req.auth!.userId, String(req.params.id), String(req.params.memberId));

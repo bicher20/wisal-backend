@@ -7,7 +7,7 @@ import { accessRequests, documents, labOrders, labProfiles, leadEvents, leads, l
 import { check, enqueueTuples, userRef } from '../src/modules/authz/authz.service.js';
 import { forwardProject } from '../src/modules/designbuild/designbuild.service.js';
 import { setSetting } from '../src/modules/settings/settings.service.js';
-import { agent, flushOutbox, registeredAgent, resetDb, staffAgent } from './helpers.js';
+import { acceptPros, agent, flushOutbox, joinOrg, registeredAgent, resetDb, staffAgent } from './helpers.js';
 import { during } from './simultane.js';
 
 /** Aménagement, travaux, laboratoires et suppression de compte (lot B5, étape 2). */
@@ -39,6 +39,7 @@ async function forwarded(pro: { id: string }) {
   const doc = await dentist.a.post(`/api/projects/mine/${projectId}/documents`).set('X-CSRF-Token', dentist.csrf).attach('file', pdf, 'plan.pdf');
   expect(doc.status, JSON.stringify(doc.body)).toBe(201);
   await sales.post(`/api/admin/designbuild/projects/${projectId}/forward`, { profileIds: [pro.id] }).expect(201);
+  await acceptPros(projectId);
   const [f] = await db.select().from(projectForwards);
   return { sales, dentist, projectId, docId: doc.body.id as string, forwardId: f!.id };
 }
@@ -53,6 +54,7 @@ describe('demande de projet sans compte (A04-3)', () => {
     const [lead] = await db.select().from(leads);
     expect(lead!.requesterId).toBe(await userId('dr.amal@example.ma'));
     await sales.post(`/api/admin/designbuild/projects/${lead!.subjectId}/forward`, { profileIds: [pro.id] }).expect(201);
+    await acceptPros(lead!.subjectId!);
     const [f] = await db.select().from(projectForwards);
     const seen = await pro.get(`/api/pros/me/requests/${f!.id}`);
     expect(seen.body.contact).toEqual({ name: 'Visiteur Inconnu', email: 'dr.amal@example.ma', phone: '+212699999999' });
@@ -198,7 +200,7 @@ describe('compte supprimé et structures', () => {
     const l = await lab();
     const karim = await registeredAgent({ email: 'karim@example.ma', accountType: 'candidate', organizationName: undefined });
     const karimId = await userId('karim@example.ma');
-    await l.post(`/api/account/organizations/${l.orgId}/members`, { email: 'karim@example.ma', role: 'admin' }).expect(201);
+    await joinOrg(l.orgId, 'karim@example.ma', 'admin');
     const row = (over: object) => ({ rubric: 'immo' as const, transaction: 'rent', category: 'medical_floor', status: 'published' as const, title: 'Annonce', description: 'd', city: 'Fès', ownerId: karimId, publishedAt: new Date(), expiresAt: new Date(Date.now() + 86_400_000), slug: '', ...over });
     const [ofLab, own] = await db.insert(listings).values([row({ slug: 'structure', organizationId: l.orgId, addressPrivate: '1 rue A' }), row({ slug: 'perso', addressPrivate: '2 rue B' })]).returning();
     await remove(karim).expect(204);

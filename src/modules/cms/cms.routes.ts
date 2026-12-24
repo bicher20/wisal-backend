@@ -9,7 +9,7 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { check, PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { RUBRICS } from '../leads/leads.schema.js';
 import { MAX_IMAGE_BYTES } from '../uploads/images.js';
-import { blockSchema, createPageSchema, LOCALES, MENU_KEYS, type Locale, emailTemplateInputSchema, menuSchema, publishDraftSchema, publishSchema, updatePageSchema } from './cms.schema.js';
+import { blockSchema, createPageSchema, LOCALES, MENU_KEYS, type Locale, emailTemplateInputSchema, menuSchema, baseQuerySchema, publishDraftSchema, publishSchema, updatePageSchema } from './cms.schema.js';
 import * as svc from './cms.service.js';
 import { EMAIL_KEYS } from '../emails/emails.catalog.js';
 import { adminTemplates, resetTemplate, saveTemplate } from '../emails/emails.templates.js';
@@ -81,10 +81,10 @@ adminCmsRouter.get('/pages/:id/versions', validate({ params: idParams }), async 
 });
 adminCmsRouter.post(
   '/pages/:id/versions/:version/restore',
-  validate({ params: z.object({ id: z.uuid(), version: z.coerce.number().int().min(1) }), query: z.object({ to: z.enum(['live', 'draft']).default('live') }) }),
+  validate({ params: z.object({ id: z.uuid(), version: z.coerce.number().int().min(1) }), query: z.object({ to: z.enum(['live', 'draft']).default('live') }), body: publishDraftSchema }),
   async (req, res) => {
     const { to } = req.validatedQuery as { to: 'live' | 'draft' };
-    res.json(await svc.restoreVersion(db, String(req.params.id), Number(req.params.version), req.auth!.userId, to === 'draft'));
+    res.json(await svc.restoreVersion(db, String(req.params.id), Number(req.params.version), req.auth!.userId, to === 'draft', (req.body as z.output<typeof publishDraftSchema>).base));
   },
 );
 
@@ -96,8 +96,8 @@ adminCmsRouter.put('/pages/:id/draft', validate({ params: idParams, body: update
 adminCmsRouter.post('/pages/:id/draft/publish', validate({ params: idParams, body: publishDraftSchema }), async (req, res) => {
   res.json(await svc.publishDraft(db, String(req.params.id), req.auth!.userId, (req.body as z.output<typeof publishDraftSchema>).base));
 });
-adminCmsRouter.delete('/pages/:id/draft', validate({ params: idParams }), async (req, res) => {
-  res.json(await svc.discardDraft(db, String(req.params.id), req.auth!.userId));
+adminCmsRouter.delete('/pages/:id/draft', validate({ params: idParams, query: baseQuerySchema }), async (req, res) => {
+  res.json(await svc.discardDraft(db, String(req.params.id), req.auth!.userId, req.validatedQuery as z.output<typeof baseQuerySchema>));
 });
 adminCmsRouter.get('/pages/:id/draft/preview', validate({ params: idParams }), async (req, res) => {
   res.set('Cache-Control', 'private, no-store');

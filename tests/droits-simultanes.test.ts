@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { type DbOrTx, db } from '../src/db/client.js';
 import { memberships, organizations, staffGrants, staffRoleMembers, staffRoles, users } from '../src/db/schema.js';
 import { check, enqueueTuples, orgRef, PLATFORM, userRef } from '../src/modules/authz/authz.service.js';
-import { flushOutbox, registeredAgent, resetDb, staffAgent } from './helpers.js';
+import { flushOutbox, joinOrg, registeredAgent, resetDb, staffAgent } from './helpers.js';
 import { during } from './simultane.js';
 
 /**
@@ -19,7 +19,7 @@ async function cabinet() {
   await registeredAgent({ email: 'karim@example.ma', accountType: 'candidate', organizationName: undefined });
   const karim = await userId('karim@example.ma');
   const orgId = (await db.select().from(organizations))[0]!.id;
-  await amal.post(`/api/account/organizations/${orgId}/members`, { email: 'karim@example.ma', role: 'member' }).expect(201);
+  await joinOrg(orgId, 'karim@example.ma', 'member');
   const mod = await staffAgent('nadia@wisal.ma', 'moderator');
   /** Promotion de Karim comme administrateur, faite par quelqu'un d'autre au même moment. */
   const promote = async (tx: DbOrTx) => {

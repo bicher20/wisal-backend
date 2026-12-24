@@ -62,6 +62,26 @@ async function sendAll(db: Db, key: string, targets: Target[], ctx: RunContext) 
   return { candidates: targets.length, sent, skipped };
 }
 
+/** Sujets lus à la fois, et nouveaux envois au plus par passage. */
+const LOT = 500;
+
+/**
+ * Parcourt tous les sujets, page par page (`page` : ordre stable), jusqu'à LOT nouveaux envois. Une limite posée avant d'écarter
+ * les sujets déjà traités laisserait les plus anciens cacher les suivants (A06-15).
+ */
+async function sendPaged<R>(db: Db, key: string, page: (offset: number) => PromiseLike<R[]>, toTargets: (rows: R[]) => Target[] | Promise<Target[]>, ctx: RunContext) {
+  const total = { candidates: 0, sent: 0, skipped: 0 };
+  for (let offset = 0; total.sent + total.skipped < LOT; offset += LOT) {
+    const rows = await page(offset);
+    const r = await sendAll(db, key, await toTargets(rows), ctx);
+    total.candidates += r.candidates;
+    total.sent += r.sent;
+    total.skipped += r.skipped;
+    if (rows.length < LOT) break;
+  }
+  return total;
+}
+
 // ------------------------------------------------------------------ Leads
 
 const leadUnhandled: RuleRunner = {
@@ -138,21 +158,25 @@ const quoteFollowupCrm: RuleRunner = {
     const since = new Date(ctx.now.getTime() - days * D);
     // Dernier changement d'étape (ou création) plus ancien que le délai
     const lastMove = sql<Date>`coalesce((select max(${leadEvents.createdAt}) from ${leadEvents} where ${leadEvents.leadId} = ${leads.id} and ${leadEvents.type} = 'stage_changed'), ${leads.createdAt})`;
-    const rows = await db
+    const page = (offset: number) =>
+      db
       .select({ id: leads.id, reference: leads.reference, rubric: leads.rubric, stage: leadStages.label, stageId: leads.stageId, moved: lastMove, email: users.email, firstName: users.firstName })
       .from(leads)
       .innerJoin(leadStages, eq(leadStages.id, leads.stageId))
       .leftJoin(users, eq(users.id, leads.assigneeId))
       .where(and(inArray(leadStages.key, keys), isNull(leads.closedAt), sql`${lastMove} < ${since}`))
-      .limit(500);
-    const targets: Target[] = rows.map((l) => ({
+      .orderBy(asc(leads.id))
+      .limit(LOT)
+      .offset(offset);
+    const toTargets = (rows: Awaited<ReturnType<typeof page>>): Target[] =>
+      rows.map((l) => ({
       subjectKey: `lead:${l.id}:${l.stageId}:${new Date(l.moved).toISOString().slice(0, 10)}`,
       vars: { reference: l.reference, rubric: RUBRIC[l.rubric] ?? l.rubric, stage: l.stage, days: String(days), ...(l.firstName ? { firstName: l.firstName } : {}) },
       path: `/crm/leads/${l.id}`,
       ...(l.email ? { teamRecipients: [l.email] } : {}),
       meta: { leadId: l.id, stageId: l.stageId },
     }));
-    return { ...(await sendAll(db, 'quote_followup_crm', targets, ctx)), converted: 0 };
+    return { ...(await sendPaged(db, 'quote_followup_crm', page, toTargets, ctx)), converted: 0 };
   },
   converted: async (db, s) => {
     const [l] = await db.select({ stageId: leads.stageId }).from(leads).where(eq(leads.id, String(s.meta.leadId)));
@@ -165,7 +189,8 @@ const quoteFollowupCrm: RuleRunner = {
 const quoteFollowupSupply: RuleRunner = {
   async run(db, ctx) {
     const days = num(ctx.cfg.params.days);
-    const rows = await db
+    const page = (offset: number) =>
+      db
       .select({ q: supplyQuotes, email: users.email, firstName: users.firstName })
       .from(supplyQuotes)
       .innerJoin(users, eq(users.id, supplyQuotes.userId))
@@ -178,8 +203,11 @@ const quoteFollowupSupply: RuleRunner = {
           notExists(db.select({ x: sql`1` }).from(supplyOrders).where(and(eq(supplyOrders.userId, supplyQuotes.userId), gt(supplyOrders.createdAt, supplyQuotes.createdAt)))),
         ),
       )
-      .limit(500);
-    const targets: Target[] = rows.map((r) => ({
+      .orderBy(asc(supplyQuotes.id))
+      .limit(LOT)
+      .offset(offset);
+    const toTargets = (rows: Awaited<ReturnType<typeof page>>): Target[] =>
+      rows.map((r) => ({
       subjectKey: `devis:${r.q.id}`,
       userId: r.q.userId,
       email: r.email,
@@ -187,7 +215,7 @@ const quoteFollowupSupply: RuleRunner = {
       path: '/espace/commandes',
       meta: { quoteId: r.q.id },
     }));
-    return { ...(await sendAll(db, 'quote_followup_supply', targets, ctx)), converted: 0 };
+    return { ...(await sendPaged(db, 'quote_followup_supply', page, toTargets, ctx)), converted: 0 };
   },
   converted: async (db, s) => {
     if (!s.userId) return false;
@@ -200,7 +228,8 @@ const quoteFollowupProject: RuleRunner = {
   async run(db, ctx) {
     const days = num(ctx.cfg.params.days);
     const lastQuote = sql<Date>`max(${projectQuotes.createdAt})`;
-    const rows = await db
+    const page = (offset: number) =>
+      db
       .select({ id: projectRequests.id, rubric: projectRequests.rubric, userId: leads.requesterId, email: users.email, firstName: users.firstName, n: sql<number>`count(${projectQuotes.id})::int`, last: lastQuote })
       .from(projectRequests)
       .innerJoin(leads, eq(leads.id, projectRequests.leadId))
@@ -210,8 +239,11 @@ const quoteFollowupProject: RuleRunner = {
       .where(and(eq(projectRequests.status, 'quoted'), eq(users.status, 'active')))
       .groupBy(projectRequests.id, projectRequests.rubric, leads.requesterId, users.email, users.firstName)
       .having(and(sql`${lastQuote} < ${new Date(ctx.now.getTime() - days * D)}`, sql`${lastQuote} > ${new Date(ctx.now.getTime() - (days + 30) * D)}`))
-      .limit(500);
-    const targets: Target[] = rows.map((r) => ({
+      .orderBy(asc(projectRequests.id))
+      .limit(LOT)
+      .offset(offset);
+    const toTargets = (rows: Awaited<ReturnType<typeof page>>): Target[] =>
+      rows.map((r) => ({
       subjectKey: `projet:${r.id}:${r.n}`,
       userId: r.userId,
       email: r.email,
@@ -219,7 +251,7 @@ const quoteFollowupProject: RuleRunner = {
       path: `/espace/projets/${r.id}`,
       meta: { requestId: r.id },
     }));
-    return { ...(await sendAll(db, 'quote_followup_project', targets, ctx)), converted: 0 };
+    return { ...(await sendPaged(db, 'quote_followup_project', page, toTargets, ctx)), converted: 0 };
   },
   converted: async (db, s) => {
     const [p] = await db.select({ status: projectRequests.status }).from(projectRequests).where(eq(projectRequests.id, String(s.meta.requestId)));
@@ -233,7 +265,8 @@ const cartAbandoned: RuleRunner = {
   async run(db, ctx) {
     const hours = num(ctx.cfg.params.hours);
     const last = sql<Date>`max(${supplyCartItems.addedAt})`;
-    const rows = await db
+    const page = (offset: number) =>
+      db
       .select({ cartId: supplyCarts.id, userId: supplyCarts.userId, email: users.email, firstName: users.firstName, n: sql<number>`sum(${supplyCartItems.qty})::int`, total: sql<number>`sum(${supplyCartItems.qty} * ${supplyVariants.priceCents})::int`, last })
       .from(supplyCarts)
       .innerJoin(users, eq(users.id, supplyCarts.userId))
@@ -242,7 +275,10 @@ const cartAbandoned: RuleRunner = {
       .where(and(isNotNull(supplyCarts.userId), eq(users.status, 'active')))
       .groupBy(supplyCarts.id, supplyCarts.userId, users.email, users.firstName)
       .having(and(sql`${last} < ${new Date(ctx.now.getTime() - hours * H)}`, sql`${last} > ${new Date(ctx.now.getTime() - num(ctx.cfg.params.maxAgeDays) * D)}`))
-      .limit(500);
+      .orderBy(asc(supplyCarts.id))
+      .limit(LOT)
+      .offset(offset);
+    const toTargets = async (rows: Awaited<ReturnType<typeof page>>) => {
     const targets: Target[] = [];
     for (const r of rows) {
       const lastAt = new Date(r.last);
@@ -250,7 +286,9 @@ const cartAbandoned: RuleRunner = {
       if (ordered) continue;
       targets.push({ subjectKey: `panier:${r.cartId}:${lastAt.toISOString().slice(0, 13)}`, userId: r.userId, email: r.email, vars: { firstName: r.firstName, count: String(r.n), total: mad(r.total) }, path: '/supply/panier', meta: { cartId: r.cartId } });
     }
-    return { ...(await sendAll(db, 'cart_abandoned', targets, ctx)), converted: 0 };
+    return targets;
+    };
+    return { ...(await sendPaged(db, 'cart_abandoned', page, toTargets, ctx)), converted: 0 };
   },
   converted: quoteFollowupSupply.converted!,
 };
@@ -260,7 +298,8 @@ const PAYABLE_LABEL: Record<string, string> = { supply_order: 'votre commande', 
 const paymentFailed: RuleRunner = {
   async run(db, ctx) {
     const delay = num(ctx.cfg.params.delayMinutes);
-    const rows = await db
+    const page = (offset: number) =>
+      db
       .select({ p: payments, firstName: users.firstName })
       .from(payments)
       .leftJoin(users, eq(users.id, payments.userId))
@@ -278,8 +317,10 @@ const paymentFailed: RuleRunner = {
           ),
         ),
       )
-      .orderBy(desc(payments.createdAt))
-      .limit(500);
+      .orderBy(desc(payments.createdAt), asc(payments.id))
+      .limit(LOT)
+      .offset(offset);
+    const toTargets = async (rows: Awaited<ReturnType<typeof page>>) => {
     const targets: Target[] = [];
     for (const r of rows) {
       const p = r.p;
@@ -310,7 +351,9 @@ const paymentFailed: RuleRunner = {
         meta: { payableType: p.payableType, payableId: p.payableId },
       });
     }
-    return { ...(await sendAll(db, 'payment_failed', targets, ctx)), converted: 0 };
+    return targets;
+    };
+    return { ...(await sendPaged(db, 'payment_failed', page, toTargets, ctx)), converted: 0 };
   },
   converted: async (db, s) => {
     const [p] = await db
@@ -356,14 +399,18 @@ const listingExpiring: RuleRunner = {
 const promotionEnding: RuleRunner = {
   async run(db, ctx) {
     const soon = new Date(ctx.now.getTime() + num(ctx.cfg.params.daysBefore) * D);
-    const rows = await db
+    const page = (offset: number) =>
+      db
       .select({ p: listingPromotions, title: listings.title, rubric: listings.rubric, ownerId: listings.ownerId, email: users.email, firstName: users.firstName })
       .from(listingPromotions)
       .innerJoin(listings, eq(listings.id, listingPromotions.listingId))
       .innerJoin(users, eq(users.id, listings.ownerId))
       .where(and(eq(listingPromotions.status, 'active'), eq(listingPromotions.kind, 'sponsored'), lt(listingPromotions.endsAt, soon), gt(listingPromotions.endsAt, ctx.now)))
-      .limit(500);
-    const targets: Target[] = rows.map((r) => ({
+      .orderBy(asc(listingPromotions.id))
+      .limit(LOT)
+      .offset(offset);
+    const toTargets = (rows: Awaited<ReturnType<typeof page>>): Target[] =>
+      rows.map((r) => ({
       subjectKey: `promotion:${r.p.id}`,
       userId: r.ownerId,
       email: r.email,
@@ -372,7 +419,7 @@ const promotionEnding: RuleRunner = {
       path: ownerPromotePath({ id: r.p.listingId, rubric: r.rubric }),
       meta: { listingId: r.p.listingId },
     }));
-    return { ...(await sendAll(db, 'promotion_ending', targets, ctx)), converted: 0 };
+    return { ...(await sendPaged(db, 'promotion_ending', page, toTargets, ctx)), converted: 0 };
   },
   converted: async (db, s) => {
     const [o] = await db
@@ -444,13 +491,17 @@ const RUBRIC_PATH: Record<string, string> = { immo: '/immo/publier', transfer: '
 
 const draftAbandoned: RuleRunner = {
   async run(db, ctx) {
-    const rows = await db
+    const page = (offset: number) =>
+      db
       .select({ l: listings, email: users.email, firstName: users.firstName })
       .from(listings)
       .innerJoin(users, eq(users.id, listings.ownerId))
       .where(and(eq(listings.status, 'draft'), lt(listings.updatedAt, new Date(ctx.now.getTime() - num(ctx.cfg.params.hours) * H)), gt(listings.updatedAt, new Date(ctx.now.getTime() - num(ctx.cfg.params.maxAgeDays) * D)), eq(users.status, 'active')))
-      .limit(500);
-    const targets: Target[] = rows.map((r) => ({
+      .orderBy(asc(listings.id))
+      .limit(LOT)
+      .offset(offset);
+    const toTargets = (rows: Awaited<ReturnType<typeof page>>): Target[] =>
+      rows.map((r) => ({
       subjectKey: `brouillon:${r.l.id}`,
       userId: r.l.ownerId,
       email: r.email,
@@ -459,7 +510,7 @@ const draftAbandoned: RuleRunner = {
       path: r.l.rubric === 'transfer' ? `/espace/cessions/${r.l.id}` : RUBRIC_PATH[r.l.rubric] ? (r.l.rubric === 'career' ? RUBRIC_PATH.career! : `${RUBRIC_PATH[r.l.rubric]}?annonce=${r.l.slug}`) : '/espace/annonces',
       meta: { listingId: r.l.id },
     }));
-    return { ...(await sendAll(db, 'draft_abandoned', targets, ctx)), converted: 0 };
+    return { ...(await sendPaged(db, 'draft_abandoned', page, toTargets, ctx)), converted: 0 };
   },
   converted: async (db, s) => {
     const [l] = await db.select({ status: listings.status }).from(listings).where(eq(listings.id, String(s.meta.listingId)));
@@ -480,12 +531,16 @@ function missingOf(p: typeof candidateProfiles.$inferSelect | undefined) {
 const profileIncomplete: RuleRunner = {
   async run(db, ctx) {
     const days = num(ctx.cfg.params.days);
-    const rows = await db
+    const page = (offset: number) =>
+      db
       .select({ u: users, p: candidateProfiles })
       .from(users)
       .leftJoin(candidateProfiles, eq(candidateProfiles.userId, users.id))
       .where(and(inArray(users.accountType, ['candidate', 'student']), eq(users.status, 'active'), lt(users.createdAt, new Date(ctx.now.getTime() - days * D)), gt(users.createdAt, new Date(ctx.now.getTime() - (days + 30) * D))))
-      .limit(500);
+      .orderBy(asc(users.id))
+      .limit(LOT)
+      .offset(offset);
+    const toTargets = async (rows: Awaited<ReturnType<typeof page>>) => {
     const targets: Target[] = [];
     for (const r of rows) {
       const missing = missingOf(r.p ?? undefined);
@@ -493,7 +548,9 @@ const profileIncomplete: RuleRunner = {
       const percent = r.p ? Math.round(((4 - Math.min(missing.length, 4)) / 4) * 100) : 0;
       targets.push({ subjectKey: `profil:${r.u.id}`, userId: r.u.id, email: r.u.email, vars: { firstName: r.u.firstName, percent: String(percent), missing: missing.join(', ') }, path: '/espace/career/profil' });
     }
-    return { ...(await sendAll(db, 'profile_incomplete', targets, ctx)), converted: 0 };
+    return targets;
+    };
+    return { ...(await sendPaged(db, 'profile_incomplete', page, toTargets, ctx)), converted: 0 };
   },
   converted: async (db, s) => {
     const [p] = await db.select().from(candidateProfiles).where(eq(candidateProfiles.userId, s.userId ?? '00000000-0000-0000-0000-000000000000'));
@@ -519,16 +576,20 @@ function welcome(key: 'welcome_d3' | 'welcome_d7', step: 'd3' | 'd7'): RuleRunne
     async run(db, ctx) {
       const days = num(ctx.cfg.params.days);
       const tips = await getAutomationSetting<typeof WELCOME_TIPS_DEFAULT>(db, 'welcomeTips');
-      const rows = await db
+      const page = (offset: number) =>
+      db
         .select({ id: users.id, email: users.email, firstName: users.firstName, accountType: users.accountType })
         .from(users)
         .where(and(eq(users.kind, 'customer'), eq(users.status, 'active'), lte(users.createdAt, new Date(ctx.now.getTime() - days * D)), gt(users.createdAt, new Date(ctx.now.getTime() - (days + 3) * D))))
-        .limit(1000);
-      const targets: Target[] = rows.map((u) => {
+        .orderBy(asc(users.id))
+      .limit(LOT)
+      .offset(offset);
+      const toTargets = (rows: Awaited<ReturnType<typeof page>>): Target[] =>
+      rows.map((u) => {
         const tip = tips[u.accountType] ?? tips.default ?? WELCOME_TIPS_DEFAULT.default!;
         return { subjectKey: `accueil:${u.id}`, userId: u.id, email: u.email, vars: { firstName: u.firstName, profil: tip.profil, conseil: tip[step] }, path: tip.link };
       });
-      return { ...(await sendAll(db, key, targets, ctx)), converted: 0 };
+      return { ...(await sendPaged(db, key, page, toTargets, ctx)), converted: 0 };
     },
     converted: actedSince,
   };
@@ -537,7 +598,8 @@ function welcome(key: 'welcome_d3' | 'welcome_d7', step: 'd3' | 'd7'): RuleRunne
 const reviewRequest: RuleRunner = {
   async run(db, ctx) {
     const days = num(ctx.cfg.params.days);
-    const rows = await db
+    const page = (offset: number) =>
+      db
       .select({ o: supplyOrders, firstName: users.firstName })
       .from(supplyOrders)
       .innerJoin(users, eq(users.id, supplyOrders.userId))
@@ -550,9 +612,12 @@ const reviewRequest: RuleRunner = {
           notExists(db.select({ x: sql`1` }).from(supplyReviews).where(and(eq(supplyReviews.userId, supplyOrders.userId), gt(supplyReviews.createdAt, supplyOrders.createdAt)))),
         ),
       )
-      .limit(500);
-    const targets: Target[] = rows.map((r) => ({ subjectKey: `avis:${r.o.id}`, userId: r.o.userId, email: r.o.email, vars: { firstName: r.firstName, code: r.o.code }, path: '/espace/commandes', meta: { orderId: r.o.id } }));
-    return { ...(await sendAll(db, 'review_request', targets, ctx)), converted: 0 };
+      .orderBy(asc(supplyOrders.id))
+      .limit(LOT)
+      .offset(offset);
+    const toTargets = (rows: Awaited<ReturnType<typeof page>>): Target[] =>
+      rows.map((r) => ({ subjectKey: `avis:${r.o.id}`, userId: r.o.userId, email: r.o.email, vars: { firstName: r.firstName, code: r.o.code }, path: '/espace/commandes', meta: { orderId: r.o.id } }));
+    return { ...(await sendPaged(db, 'review_request', page, toTargets, ctx)), converted: 0 };
   },
   converted: async (db, s) => {
     if (!s.userId) return false;

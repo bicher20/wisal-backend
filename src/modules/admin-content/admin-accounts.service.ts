@@ -24,6 +24,7 @@ import { suivreAdresse } from '../emails/emails.adresse.js';
 import { renderMail } from '../emails/emails.templates.js';
 import { revalidateListings } from '../listings/listings.revalidate.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
+import { cancelAdminInvitationsBy, cancelInvitationsBy, cancelInvitationsFrom, invite, listInvitations } from '../organizations/organizations.invitations.js';
 import { detachMember, lockMembers } from '../organizations/organizations.members.js';
 import { auditChange } from './admin-content.audit.js';
 
@@ -270,7 +271,10 @@ export async function setUserStatus(db: Db, id: string, status: 'active' | 'disa
   if (before.deletionRequestedAt) throw AppError.conflict('ERASED', 'Ce compte a été anonymisé.');
   await db.transaction(async (tx) => {
     await tx.update(users).set({ status }).where(eq(users.id, id));
-    if (status === 'disabled') await revokeAllSessions(tx, id);
+    if (status === 'disabled') {
+      await revokeAllSessions(tx, id);
+      await cancelInvitationsFrom(tx, id);
+    }
     await auditChange(tx, { actorId, action: status === 'disabled' ? 'user.disabled' : 'user.enabled', targetType: 'user', targetId: id, before: { status: before.status }, after: { status }, ip, extra: reason ? { reason } : undefined });
   });
 }
@@ -345,7 +349,7 @@ export async function getOrg(db: Db, id: string) {
     .innerJoin(users, eq(users.id, memberships.userId))
     .where(eq(memberships.organizationId, id))
     .orderBy(asc(users.lastName));
-  return { ...o!, memberItems: members };
+  return { ...o!, memberItems: members, invitations: await listInvitations(db, id, null) };
 }
 
 export async function createOrg(db: Db, input: z.infer<typeof createOrgBody>, actorId: string, ip?: string) {
@@ -380,6 +384,13 @@ export async function setMember(db: Db, orgId: string, input: z.infer<typeof mem
   await orgOr404(db, orgId);
   const u = await customerOr404(db, input.userId);
   if (u.status !== 'active' || u.deletionRequestedAt) throw AppError.badRequest('USER_NOT_ACTIVE', 'Ce compte n’est pas actif.');
+  const now = await db.select({ userId: memberships.userId, role: memberships.role }).from(memberships).where(eq(memberships.organizationId, orgId));
+  // Nouveau membre : son accord est demandé, comme pour un responsable (A07-7). Direct : le premier propriétaire d'une structure
+  if (!now.some((m) => m.userId === u.id) && now.some((m) => m.role === 'owner')) {
+    if (input.role === 'owner') throw AppError.conflict('INVITE_FIRST', 'Cette personne n’est pas encore membre : invitez-la, puis transférez-lui la propriété.');
+    await invite(db, actorId, orgId, u.email, input.role, { byStaff: true });
+    return { invited: true };
+  }
   await db.transaction(async (tx) => {
     const members = await lockMembers(tx, orgId);
     const current = members.find((m) => m.userId === u.id);
@@ -388,11 +399,14 @@ export async function setMember(db: Db, orgId: string, input: z.infer<typeof mem
       const owners = members.filter((m) => m.role === 'owner' && m.userId !== u.id);
       for (const o of owners) {
         await tx.update(memberships).set({ role: 'admin' }).where(and(eq(memberships.organizationId, orgId), eq(memberships.userId, o.userId)));
+        await cancelAdminInvitationsBy(tx, orgId, o.userId);
         await enqueueTuples(tx, { deletes: [{ user: userRef(o.userId), relation: 'owner', object: orgRef(orgId) }], writes: [{ user: userRef(o.userId), relation: 'admin', object: orgRef(orgId) }] });
       }
     }
     if (current) {
       if (current.role === input.role) return;
+      // Plus responsable : ses invitations ouvertes tombent
+      if (input.role === 'member') await cancelInvitationsBy(tx, orgId, u.id);
       await tx.update(memberships).set({ role: input.role }).where(and(eq(memberships.organizationId, orgId), eq(memberships.userId, u.id)));
       await enqueueTuples(tx, { deletes: [{ user: userRef(u.id), relation: current.role, object: orgRef(orgId) }], writes: [{ user: userRef(u.id), relation: input.role, object: orgRef(orgId) }] });
     } else {
@@ -402,6 +416,7 @@ export async function setMember(db: Db, orgId: string, input: z.infer<typeof mem
     }
     await auditChange(tx, { actorId, action: 'organization.member_set_by_staff', targetType: 'organization', targetId: orgId, before: { role: current?.role ?? null }, after: { role: input.role }, ip, extra: { memberId: u.id } });
   });
+  return { invited: false };
 }
 
 export async function removeMember(db: Db, orgId: string, userId: string, actorId: string, ip?: string) {

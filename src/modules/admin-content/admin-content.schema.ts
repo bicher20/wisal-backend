@@ -53,6 +53,8 @@ const reason = z.string().trim().min(3).max(500);
 export const statusBody = z
   .strictObject({ action: z.enum(['publish', 'unpublish', 'request_changes', 'archive']), reason: reason.optional() })
   .refine((v) => v.action !== 'request_changes' || !!v.reason, { path: ['reason'], message: 'Indiquez ce qui doit être corrigé.' });
+/** Annonce en attente après un départ : à la structure ou à la personne. */
+export const attributionBody = z.strictObject({ to: z.enum(['organization', 'person']) });
 export const trashBody = z.strictObject({ reason: reason.optional() });
 
 export const bulkBody = z.strictObject({

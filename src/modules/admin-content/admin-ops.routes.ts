@@ -125,7 +125,9 @@ adminAccountsRouter.patch('/organizations/:id', validate({ params: idParams, bod
   res.json({ id: o.id, name: o.name });
 });
 adminAccountsRouter.put('/organizations/:id/members', validate({ params: idParams, body: acc.memberBody }), async (req, res) => {
-  await acc.setMember(db, String(req.params.id), req.body, req.auth!.userId, req.ip);
+  const { invited } = await acc.setMember(db, String(req.params.id), req.body, req.auth!.userId, req.ip);
+  // 202 : la personne a reçu une invitation, elle n'est pas encore membre
+  if (invited) return void res.status(202).json({ invited });
   res.status(204).end();
 });
 adminAccountsRouter.delete('/organizations/:id/members/:userId', validate({ params: z.object({ id: z.uuid(), userId: z.uuid() }) }), async (req, res) => {

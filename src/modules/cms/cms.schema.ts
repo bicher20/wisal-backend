@@ -175,7 +175,12 @@ const basePageSchema = z.strictObject({ version: z.number().int().min(1), draftU
 export type BasePage = z.output<typeof basePageSchema>;
 /** `seo` sans valeur par défaut : absent, le référencement enregistré reste inchangé (A04-10). */
 export const updatePageSchema = z.strictObject({ ...pageFields, seo: seoFields, base: basePageSchema }).omit({ type: true, locale: true }).partial();
-/** Corps facultatif de « Publier le brouillon ». */
+/** Même état, en paramètres d'adresse (« Abandonner le brouillon » : DELETE sans corps). `draftUpdatedAt` absent : pas de brouillon. */
+export const baseQuerySchema = z
+  .strictObject({ version: z.coerce.number().int().min(1).optional(), draftUpdatedAt: z.coerce.date().optional() })
+  .refine((q) => q.version !== undefined || q.draftUpdatedAt === undefined, { path: ['version'], message: 'Version de la page obligatoire avec la date du brouillon.' })
+  .transform((q): BasePage | undefined => (q.version === undefined ? undefined : { version: q.version, draftUpdatedAt: q.draftUpdatedAt ?? null }));
+/** Corps facultatif de « Publier le brouillon » et de « Restaurer une version ». */
 export const publishDraftSchema = z.strictObject({ base: basePageSchema.optional() }).default({});
 
 export const publishSchema = z.strictObject({ action: z.enum(['publish', 'schedule', 'unpublish', 'archive']), publishAt: z.coerce.date().optional() }).refine((v) => v.action !== 'schedule' || (v.publishAt && v.publishAt > new Date()), { path: ['publishAt'], message: 'Date de publication future obligatoire.' });

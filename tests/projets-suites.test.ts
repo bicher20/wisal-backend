@@ -1,14 +1,13 @@
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/db/client.js';
-import { candidateProfiles, documents, leadEvents, leadRoutingRules, leads, listings, memberships, notifications, proProfiles, projectForwards, projectQuotes, projectRequests, staffNotifications, users } from '../src/db/schema.js';
+import { candidateProfiles, documents, leadEvents, leadRoutingRules, leads, notifications, proProfiles, projectForwards, projectQuotes, projectRequests, users } from '../src/db/schema.js';
 import { setUserStatus } from '../src/modules/admin/admin.service.js';
-import { enqueueTuples, orgRef } from '../src/modules/authz/authz.service.js';
 import { cancelMyProject, setProjectStatus, submitQuote } from '../src/modules/designbuild/designbuild.service.js';
 import { storeDocument } from '../src/modules/documents/documents.service.js';
 import { createLead } from '../src/modules/leads/leads.service.js';
 import { storage } from '../src/shared/storage/storage.js';
-import { agent, flushOutbox, registeredAgent, resetDb, staffAgent } from './helpers.js';
+import { acceptPros, agent, flushOutbox, registeredAgent, resetDb, staffAgent } from './helpers.js';
 import { during } from './simultane.js';
 
 /** Projets, consentement et départs : suites de la contre-expertise de l'étape 2 (R1 à R9). */
@@ -28,7 +27,7 @@ async function pro() {
   await flushOutbox();
   return { ...p, id: r.body.id as string, uid: await userId('archi@example.ma') };
 }
-async function transmis(over = {}) {
+async function transmis(over = {}, accepte = true) {
   const p = await pro();
   const sales = await staffAgent('karim@wisal.ma', 'sales');
   const d = await registeredAgent({ email: 'dr@example.ma' });
@@ -36,6 +35,7 @@ async function transmis(over = {}) {
   const doc = await d.a.post(`/api/projects/mine/${projectId}/documents`).set('X-CSRF-Token', d.csrf).attach('file', pdf, 'plan.pdf');
   expect(doc.status).toBe(201);
   await sales.post(`/api/admin/designbuild/projects/${projectId}/forward`, { profileIds: [p.id] }).expect(201);
+  if (accepte) await acceptPros(projectId);
   const [f] = await db.select().from(projectForwards);
   const vu = async () => {
     const r = await p.get(`/api/pros/me/requests/${f!.id}`);
@@ -83,7 +83,7 @@ describe('devis et clôture (R1, R7)', () => {
 
 describe('ce que le professionnel reçoit (R2, R4)', () => {
   it('sans consentement : ville et besoin seulement ; le CRM ne dit pas « transmis au partenaire »', async () => {
-    const c = await transmis({ partnerConsent: false });
+    const c = await transmis({ partnerConsent: false }, false);
     expect(await c.vu()).toEqual(RIEN);
     const events = await db.select().from(leadEvents);
     expect(events.map((e) => e.type)).not.toContain('transferred_to_partner');
@@ -107,6 +107,7 @@ describe('ce que le professionnel reçoit (R2, R4)', () => {
     const [l] = await db.select().from(leads);
     expect(l).toMatchObject({ requesterId: amalId, guestName: 'Amal Bennani' });
     await sales.post(`/api/admin/designbuild/projects/${l!.subjectId}/forward`, { profileIds: [p.id] }).expect(201);
+    await acceptPros(l!.subjectId!);
     // Même adresse, jamais rattachée au compte
     await (await agent()).post('/api/leads', { rubric: 'transfer', type: 'cession_cabinet', city: 'Rabat', message: 'Je cède.', partnerConsent: false, ...invite }).expect(201);
     await db.update(leads).set({ requesterId: null }).where(eq(leads.rubric, 'transfer'));
@@ -118,46 +119,6 @@ describe('ce que le professionnel reçoit (R2, R4)', () => {
     // Lecture protégée même si un compte supprimé avant cette règle garde des coordonnées saisies
     await db.update(leads).set({ guestName: 'Amal Bennani', guestEmail: 'x@example.ma', guestPhone: '+212612345678' }).where(eq(leads.id, l!.id));
     expect((await p.get(`/api/pros/me/requests/${f!.id}`)).body.contact).toBeNull();
-  });
-});
-
-describe('cession et départ d’un administrateur (R3)', () => {
-  const sale = { transaction: 'full_sale', category: 'general', title: 'Cabinet d’omnipratique à céder', description: 'Cabinet installé depuis 18 ans, deux fauteuils, assistante formée, bail commercial récent. Accompagnement possible.', city: 'Rabat', price: 1_200_000, details: { chairs: 2 } };
-  async function depart(own: boolean) {
-    const amal = await registeredAgent();
-    const karim = await registeredAgent({ email: 'karim@example.ma', firstName: 'Karim', organizationName: 'Cabinet de Karim' });
-    const [amalId, karimId] = [await userId('dr.amal@example.ma'), await userId('karim@example.ma')];
-    if (!own) await db.delete(memberships).where(eq(memberships.userId, karimId));
-    const orgId = (await amal.get('/api/auth/me')).body.organizations[0].id as string;
-    await amal.post(`/api/account/organizations/${orgId}/members`, { email: 'karim@example.ma', role: 'admin' }).expect(201);
-    await flushOutbox();
-    const r = await karim.post('/api/transfer/my-listings', own ? { ...sale, organizationId: null } : sale);
-    expect(r.status, JSON.stringify(r.body)).toBe(201);
-    if (own) {
-      // Ancien rattachement automatique, sans choix explicite
-      await db.update(listings).set({ organizationId: orgId }).where(eq(listings.id, r.body.id));
-      await enqueueTuples(db, { writes: [{ user: orgRef(orgId), relation: 'organization', object: `listing:${r.body.id}` }] });
-    }
-    await amal.a.delete(`/api/account/organizations/${orgId}/members/${karimId}`).set('X-CSRF-Token', amal.csrf).expect(204);
-    await flushOutbox();
-    const [l] = await db.select().from(listings).where(eq(listings.id, r.body.id));
-    return { amal, karim, amalId, karimId, orgId, l: l! };
-  }
-
-  it('sans structure à lui : la cession du cabinet passe au propriétaire, dossier compris', async () => {
-    const c = await depart(false);
-    expect(c.l).toMatchObject({ ownerId: c.amalId, organizationId: c.orgId });
-    expect((await c.amal.get(`/api/transfer/listings/${c.l.id}/documents`)).status).toBe(200);
-    expect((await c.karim.get(`/api/transfer/listings/${c.l.id}/documents`)).status).toBe(403);
-  });
-
-  it('il possède une autre structure : elle lui reste, le propriétaire et l’équipe sont prévenus', async () => {
-    const c = await depart(true);
-    expect(c.l).toMatchObject({ ownerId: c.karimId, organizationId: null });
-    const [n] = await db.select().from(notifications).where(and(eq(notifications.userId, c.amalId), eq(notifications.type, 'organization.listings_kept')));
-    expect(n!.body).toContain(sale.title);
-    const [t] = await db.select().from(staffNotifications).where(eq(staffNotifications.category, 'moderation_queue')).orderBy(desc(staffNotifications.createdAt)).limit(1);
-    expect(t).toMatchObject({ payload: { organizationId: c.orgId, memberId: c.karimId, listings: [c.l.id] } });
   });
 });
 

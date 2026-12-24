@@ -207,6 +207,17 @@ export const guestContactIpLimiter = rateLimit({
   keyGenerator: (req) => ipKeyGenerator(req.ip ?? ''),
 });
 
+/** Liens signés sans connexion (accords de partage, invitations) : lecture et réponse, par IP. */
+export const consentLinkLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: isTest ? 1000 : 60,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message,
+  ...redisBacked('signed-link', 'open'),
+  keyGenerator: (req) => ipKeyGenerator(req.ip ?? ''),
+});
+
 /** Contact d'annonce sans compte : 5 demandes par heure et par email. */
 export const guestContactEmailLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,

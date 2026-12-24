@@ -16,7 +16,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../src/db/client.js';
 import { leadEvents, leads, leadStages } from '../../src/db/schema.js';
-import { flushOutbox, registeredAgent, resetDb, staffAgent } from '../helpers.js';
+import { flushOutbox, partnerShare, registeredAgent, resetDb, staffAgent } from '../helpers.js';
 
 beforeEach(resetDb);
 
@@ -120,7 +120,7 @@ describe('parcours : délai de première réponse', () => {
     const responsable = await staffAgent('responsable.ventes@wisal.ma', 'sales');
     const praticien = await registeredAgent();
     const cree = await maroc('2026-11-23T09:00');
-    const id = await leadCreeLe(praticien, cree);
+    const id = await leadCreeLe(praticien, cree, await partnerShare());
 
     await activite(responsable, id, 'note', plus(cree, 5));
     await activite(responsable, id, 'transferred_to_partner', plus(cree, 10));

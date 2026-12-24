@@ -25,6 +25,8 @@ import {
   statsQuery,
 } from './leads.schema.js';
 import * as svc from './leads.service.js';
+import { consentRequestSchema, grantSchema } from '../consents/consents.schema.js';
+import * as consents from '../consents/consents.service.js';
 
 const idParams = z.object({ id: z.uuid() });
 
@@ -68,6 +70,20 @@ leadsRouter.get('/mine/:id', requireAuth, validate({ params: idParams }), async 
   res.json(await svc.getMyLead(db, req.auth!.userId, String(req.params.id)));
 });
 
+/** Accords de partage du demandeur (A06-1) : donner, retirer un partenaire, tout retirer (ancien accord général compris). */
+leadsRouter.post('/mine/:id/consents', requireAuth, validate({ params: idParams, body: grantSchema }), async (req, res) => {
+  await consents.grantMine(db, req.auth!.userId, String(req.params.id), req.body.partnerId, req.body.consentVersion);
+  res.status(204).end();
+});
+leadsRouter.delete('/mine/:id/consents/:partnerId', requireAuth, validate({ params: idParams.extend({ partnerId: z.uuid() }) }), async (req, res) => {
+  await consents.withdrawMine(db, req.auth!.userId, String(req.params.id), String(req.params.partnerId));
+  res.status(204).end();
+});
+leadsRouter.delete('/mine/:id/consents', requireAuth, validate({ params: idParams }), async (req, res) => {
+  await consents.withdrawMine(db, req.auth!.userId, String(req.params.id), null);
+  res.status(204).end();
+});
+
 // ------------------------------------------------------------ CRM (équipe Wisal)
 export const crmRouter = Router();
 crmRouter.use(requireAuth, requireRelation('can_access_admin', () => PLATFORM));
@@ -103,6 +119,13 @@ crmRouter.post('/leads/:id/stage', validate({ params: idParams, body: stageChang
 crmRouter.post('/leads/:id/activities', validate({ params: idParams, body: activitySchema }), async (req, res) => {
   await assertLeadAccess(req.auth!.userId, String(req.params.id));
   res.status(201).json(await svc.addActivity(db, { leadId: String(req.params.id), ...req.body, actorId: req.auth!.userId }));
+});
+
+/** Demande au client son accord pour un partenaire nommé (notification et e-mail, une fois par jour). */
+crmRouter.post('/leads/:id/consent-requests', validate({ params: idParams, body: consentRequestSchema }), async (req, res) => {
+  await assertLeadAccess(req.auth!.userId, String(req.params.id));
+  await consents.requestConsent(db, String(req.params.id), req.body.partnerId, req.auth!.userId);
+  res.status(202).json({ ok: true });
 });
 
 crmRouter.post('/leads/:id/assign', validate({ params: idParams, body: assignSchema }), async (req, res) => {

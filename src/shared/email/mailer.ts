@@ -13,8 +13,9 @@ import { resolveLogo, type InlineAttachment } from './design/assets.js';
 import { FOOTER_SLOT, renderFooter } from './design/shell.js';
 import { EMAIL_FOOTER_DEFAULTS, footerFallback, withPublisher, type EmailFooterTexts } from './design/footer.constants.js';
 import { frameText } from './design/text.js';
+import { masquerLiens } from './liens.js';
 import { redirectMail } from './redirect.js';
-import { audienceFor, CODE_VALIDITE_MIN, isBulk, isCodeTag, journalSubject, normalizePriority, priorityFor, type EmailAudience, type EmailPriority } from './policy.js';
+import { audienceFor, CODE_VALIDITE_MIN, contenuGarde, isBulk, isCodeTag, journalSubject, normalizePriority, priorityFor, type EmailAudience, type EmailPriority } from './policy.js';
 
 export { EMAIL_PRIORITIES, type EmailPriority } from './policy.js';
 
@@ -259,8 +260,8 @@ export async function deliverMail(input: Mail, attempt = { attempt: 1, maxAttemp
 /** Nombre de tentatives d'un email en file (doit correspondre à la file BullMQ). */
 export const EMAIL_MAX_ATTEMPTS = 5;
 
-/** Contenu conservé pour le renvoi depuis l'admin (jamais pour un code à usage unique). */
-const payloadOf = (m: Mail) => (isCodeTag(m.tag) ? null : { subject: m.subject, html: m.html, text: m.text, ...(m.headers && Object.keys(m.headers).length ? { headers: m.headers } : {}) });
+/** Contenu conservé pour le renvoi depuis l'admin (jamais pour un code à usage unique ; liens signés masqués, U3). */
+const payloadOf = (m: Mail) => (!contenuGarde(m.tag) ? null : { ...masquerLiens({ subject: m.subject, html: m.html, text: m.text }), ...(m.headers && Object.keys(m.headers).length ? { headers: m.headers } : {}) });
 
 /**
  * Ordre de passage dans la file (A09-6). Une seule file : deux files doubleraient la cadence autorisée par Resend. Pour

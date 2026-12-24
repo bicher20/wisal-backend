@@ -8,7 +8,8 @@ import { AppError } from '../../shared/utils/AppError.js';
  * E-mails d'un compte dans le journal. Une ligne ne porte qu'une adresse, et un visiteur peut avoir la même : accusé d'une
  * demande ou suivi d'une commande sans compte. Règle sûre par défaut : une ligne n'est rattachée à un compte que si son
  * modèle n'est envoyé qu'à des comptes (liste ci-dessous), ou si un lien en base le prouve (automatisation, commande, demande). Un
- * modèle absent de la liste reste donc à son adresse. Ajouter ici un nouveau modèle destiné aux seuls comptes.
+ * modèle absent de la liste reste donc à son adresse. Ajouter ici un nouveau modèle destiné aux seuls comptes. N'y sont pas : `consent_request`,
+ * envoyé aussi à un visiteur, et `organization_invite`, liée à l'adresse invitée, qui n'a parfois pas de compte.
  */
 const MODELES_COMPTE = [
   ...CODE_TAGS,

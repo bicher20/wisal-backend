@@ -4,7 +4,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/db/client.js';
 import { leads, projectForwards } from '../src/db/schema.js';
 import { devOutbox } from '../src/shared/email/mailer.js';
-import { agent, registeredAgent, resetDb, staffAgent } from './helpers.js';
+import { acceptPros, agent, registeredAgent, resetDb, staffAgent } from './helpers.js';
 
 beforeEach(resetDb);
 afterAll(() => rm('./storage-test', { recursive: true, force: true }));
@@ -114,8 +114,10 @@ describe('Wisal Design + Build', () => {
     const forwardId = inbox[0].forwardId as string;
     const detail = (await pro.a.get(`/api/pros/me/requests/${forwardId}`).expect(200)).body;
     expect(detail.noteFromWisal).toBe('Projet prioritaire');
-    // Le praticien a consenti au partage : le pro voit ses coordonnées
-    expect(detail.contact?.email).toBe('dr@example.ma');
+    // Un accord général n'ouvre plus rien ; accepté nommément, le pro voit les coordonnées (A06-1)
+    expect(detail.contact).toBeNull();
+    await acceptPros(projectId);
+    expect((await pro.a.get(`/api/pros/me/requests/${forwardId}`)).body.contact?.email).toBe('dr@example.ma');
 
     const quote = await pro.a
       .post(`/api/pros/me/requests/${forwardId}/quote`)

@@ -37,12 +37,16 @@ import { fusionnerDetails } from '../../shared/validation/effacable.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { orgRef, PLATFORM, userRef, enqueueTuples } from '../authz/authz.service.js';
 import { revalidateListings } from '../listings/listings.revalidate.js';
-import { createListing, LISTING_TTL_DAYS, slugAfterEdit } from '../listings/listings.service.js';
+import { assertNotHeld } from '../listings/listings.hold.js';
+import { assertPriceUnit, createListing, LISTING_TTL_DAYS, slugAfterEdit } from '../listings/listings.service.js';
+import { purgeEndedInvitations } from '../organizations/organizations.invitations.js';
+import { attributeListing, recordChosenOrganization } from '../organizations/organizations.members.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { uniqueSlug } from '../../shared/utils/slug.js';
 import { resolveUserTags, setContentTags, tagsOfOne } from '../tags/tags.service.js';
 import { imageFileKeys } from '../uploads/images.js';
 import { assertNoAttendees } from '../academy/academy.service.js';
+import { resumeErasures } from '../account/account.erasure.js';
 import { auditChange } from './admin-content.audit.js';
 import { MORE_TRASH_TYPES } from './admin-content.trash-types.js';
 import { closeAllAccess } from '../transfer/transfer.access.js';
@@ -164,6 +168,9 @@ export async function purgeExpiredTrash(db: Db, now = new Date()) {
       kept++; // ex. paiement rattaché : reste dans la corbeille, visible par l'équipe
     }
   }
+  // Comptes supprimés : fichiers non effacés et bons de laboratoire terminés depuis (A11-4) ; échecs et reprise au journal technique
+  await resumeErasures(db);
+  await purgeEndedInvitations(db);
   return { purged, kept };
 }
 
@@ -287,13 +294,17 @@ export async function createListingForOwner(
   }
   if (input.organizationId) await checkOrganization(db, owner.id, input.organizationId);
   const extra = input.rubric === 'transfer' ? (id: string) => [{ user: `listing:${id}`, relation: 'deal', object: `data_room:${id}` }] : undefined;
-  let l = await createListing(db, input.rubric, owner.id, data, extra);
+  // Cession : l'équipe dit au nom de qui, comme le cédant (R3)
+  let l = await createListing(db, input.rubric, owner.id, input.rubric === 'transfer' && input.organizationId !== undefined ? { ...data, organizationId: null } : data, extra);
   if (input.organizationId !== undefined && input.organizationId !== l.organizationId) {
     const { organizationId } = input;
     // Base et droits dans la même transaction (A09-14)
     l = await db.transaction(async (tx) => {
       const [u] = await tx.update(listings).set({ organizationId }).where(eq(listings.id, l.id)).returning();
-      if (organizationId) await enqueueTuples(tx, { writes: [{ user: orgRef(organizationId), relation: 'organization', object: `listing:${l.id}` }] });
+      if (organizationId) {
+        await enqueueTuples(tx, { writes: [{ user: orgRef(organizationId), relation: 'organization', object: `listing:${l.id}` }] });
+        await recordChosenOrganization(tx, actorId, l.id, organizationId);
+      }
       return u!;
     });
   }
@@ -306,26 +317,32 @@ export async function createListingForOwner(
 }
 
 export async function updateListingByStaff(db: Db, id: string, raw: Record<string, unknown>, organizationId: string | null | undefined, actorId: string, ip?: string) {
-  const before = await listingOr404(db, id);
-  const schemas = rubricSchemas[before.rubric as ListingRubric];
+  const schemas = rubricSchemas[(await listingOr404(db, id)).rubric as ListingRubric];
   const { tags: tagSlugs, ...patch } = schemas.update.parse(raw) as Record<string, unknown> & { tags?: string[] };
   const { rest, location } = locationPatch(patch);
-  const details = rest.details ? { details: fusionnerDetails(before.details, rest.details as Record<string, unknown>) } : {};
-  if (organizationId) await checkOrganization(db, before.ownerId, organizationId);
   // Base et droits dans la même transaction (A09-14)
-  const after = await db.transaction(async (tx) => {
+  const { before, after } = await db.transaction(async (tx) => {
+    // Relue sous verrou : un départ simultané a pu la mettre en attente, ou l'annonceur modifier d'autres détails (T5)
+    const [before] = await tx.select().from(listings).where(eq(listings.id, id)).for('update');
+    if (!before) throw AppError.notFound('Annonce introuvable.');
+    const details = rest.details ? { details: fusionnerDetails(before.details, rest.details as Record<string, unknown>) } : {};
+    if (organizationId !== undefined) assertNotHeld(before);
+    if (organizationId) await checkOrganization(tx, before.ownerId, organizationId);
+    assertPriceUnit(before, rest as Partial<Listing>);
     const [row] = await tx
       .update(listings)
       .set({ ...(rest as Partial<Listing>), ...details, ...(location as Partial<Listing>), ...slugAfterEdit(before, rest as Partial<Listing>), ...(organizationId !== undefined ? { organizationId } : {}) })
       .where(eq(listings.id, id))
       .returning();
+    // Structure confirmée, même inchangée : c'est un choix (T11)
+    if (organizationId) await recordChosenOrganization(tx, actorId, id, organizationId);
     if (organizationId !== undefined && organizationId !== before.organizationId) {
       await enqueueTuples(tx, {
         writes: organizationId ? [{ user: orgRef(organizationId), relation: 'organization', object: `listing:${id}` }] : [],
         deletes: before.organizationId ? [{ user: orgRef(before.organizationId), relation: 'organization', object: `listing:${id}` }] : [],
       });
     }
-    return row;
+    return { before, after: row };
   });
   if (before.rubric === 'career') {
     const chosen = tagSlugs ? await resolveUserTags(db, 'listing', tagSlugs) : undefined;
@@ -345,6 +362,7 @@ export type ListingAction = 'publish' | 'unpublish' | 'request_changes' | 'archi
 
 export async function setListingStatus(db: Db, id: string, action: ListingAction, reason: string | undefined, actorId: string, ip?: string) {
   const before = await listingOr404(db, id);
+  assertNotHeld(before);
   if (await trashOf(db, 'listing', id)) throw AppError.conflict('IN_TRASH', 'Restaurez d’abord cette annonce depuis la corbeille.');
   const rubric = before.rubric as ListingRubric;
   let values: Partial<Listing>;
@@ -365,6 +383,8 @@ export async function setListingStatus(db: Db, id: string, action: ListingAction
     values = { status: 'archived' };
   }
   const after = await db.transaction(async (tx) => {
+    const [now] = await tx.select().from(listings).where(eq(listings.id, id)).for('update');
+    if (now) assertNotHeld(now);
     const [u] = await tx.update(listings).set(values).where(eq(listings.id, id)).returning();
     // Cession retirée, ou remise en ligne après un retrait : le cédant doit (re)donner son accord à chaque repreneur
     if (action === 'archive' || before.status === 'archived') await closeAllAccess(tx, u!, actorId);
@@ -377,10 +397,19 @@ export async function setListingStatus(db: Db, id: string, action: ListingAction
   return after!;
 }
 
+/** Cession en attente : attribuée à la structure ou à la personne partie (R3). */
+export async function decideAttribution(db: Db, id: string, to: 'organization' | 'person', actorId: string, ip?: string) {
+  const { listing, wasLive } = await attributeListing(db, id, to, actorId, ip);
+  if (wasLive) await revalidateListings([wasLive]);
+  return listing;
+}
+
 export async function trashListing(db: Db, id: string, reason: string | undefined, actorId: string, ip?: string) {
   const before = await listingOr404(db, id);
   const after = await db.transaction(async (tx) => {
-    await tx.select({ id: listings.id }).from(listings).where(eq(listings.id, id)).for('update');
+    const [now] = await tx.select({ heldAt: listings.heldAt, heldOrganizationId: listings.heldOrganizationId, ownerId: listings.ownerId }).from(listings).where(eq(listings.id, id)).for('update');
+    // La corbeille efface le dossier après son délai : jamais avant la décision (R3)
+    if (now) assertNotHeld(now);
     await putInTrash(tx, { targetType: 'listing', targetId: id, rubric: before.rubric, title: before.title, previousStatus: before.status, reason, snapshot: before, actorId });
     const [u] = await tx.update(listings).set({ status: 'archived' }).where(eq(listings.id, id)).returning();
     await closeAllAccess(tx, u!, actorId);
@@ -400,7 +429,8 @@ export async function restoreListing(db: Db, id: string, actorId: string, ip?: s
     if (!t) throw AppError.conflict('NOT_IN_TRASH', 'Cette annonce n’est pas dans la corbeille.');
     const prev = t.previousStatus as Listing['status'];
     // Une annonce publiée revient en ligne pour une durée complète ; sinon elle retrouve son statut
-    const values: Partial<Listing> = prev === 'published' ? publishValues() : { status: prev };
+    // En attente d'une décision : elle sort de la corbeille mais reste retirée (T1)
+    const values: Partial<Listing> = before.heldAt ? { status: 'archived' } : prev === 'published' ? publishValues() : { status: prev };
     await tx.delete(contentTrash).where(eq(contentTrash.id, t.id));
     const [u] = await tx.update(listings).set(values).where(eq(listings.id, id)).returning();
     await closeAllAccess(tx, u!, actorId);
@@ -417,6 +447,8 @@ async function purgeListing(db: Db, t: typeof contentTrash.$inferSelect, actorId
     const [l] = await tx.select().from(listings).where(eq(listings.id, t.targetId)).for('update');
     // Restaurée par l'équipe depuis la lecture de la corbeille
     if (!(await trashOf(tx, 'listing', t.targetId))) throw AppError.conflict('NOT_IN_TRASH', 'Cette annonce n’est pas dans la corbeille.');
+    // Le dossier d'une annonce en attente n'est jamais effacé : elle reste dans la corbeille jusqu'à la décision (T1)
+    if (l) assertNotHeld(l);
     if (l && l.status !== 'archived') throw AppError.conflict('NOT_ARCHIVED', 'Cette annonce n’est plus archivée : elle n’est pas supprimée. Restaurez-la depuis la corbeille.');
     const impact = await listingImpact(tx, t.targetId);
     if (impact.paidOrders > 0) throw AppError.conflict('HAS_PAYMENTS', 'Annonce liée à un paiement « À la une » : elle reste archivée pour la comptabilité.');
