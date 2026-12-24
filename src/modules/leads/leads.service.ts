@@ -492,10 +492,11 @@ export async function autoAssignLead(db: Db, leadId: string): Promise<string | n
 }
 
 /** Activité (note, appel, email, WhatsApp, transmission). Un échange avec le praticien arrête le chrono SLA. */
-export async function addActivity(db: Db, input: { leadId: string; type: 'note' | 'call' | 'email' | 'whatsapp' | 'transferred_to_partner'; body: string; partnerId?: string | undefined; actorId: string }) {
+export async function addActivity(db: Db, input: { leadId: string; type: 'note' | 'call' | 'email' | 'whatsapp' | 'transferred_to_partner'; body: string; partnerId?: string | undefined; actorId: string; assignedOnly?: boolean }) {
   return db.transaction(async (tx) => {
     const [lead] = await tx.select().from(leads).where(eq(leads.id, input.leadId)).for('update');
     if (!lead) throw AppError.notFound('Lead introuvable.');
+    if (input.assignedOnly && lead.assigneeId !== input.actorId) throw AppError.forbidden();
     const partner = input.type === 'transferred_to_partner' ? await assertConsented(tx, lead.id, input.partnerId) : null;
     const [event] = await tx.insert(leadEvents).values({ leadId: lead.id, type: input.type, actorId: input.actorId, body: input.body, ...(partner ? { meta: { partnerId: partner.partnerId, partnerName: partner.partnerName } } : {}) }).returning();
     if (input.type !== 'note' && !lead.firstContactAt) {

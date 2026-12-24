@@ -2,6 +2,8 @@ import { sql } from 'drizzle-orm';
 import type { RequestHandler } from 'express';
 import type { DbOrTx } from '../../db/client.js';
 import { outbox } from '../../db/schema.js';
+import { isTest } from '../../config/env.js';
+import { transactionEnvoi } from '../../shared/envoi-contexte.js';
 import { AppError, indisponible } from '../../shared/utils/AppError.js';
 import { db } from '../../db/client.js';
 import { getSetting } from '../settings/settings.service.js';
@@ -14,11 +16,23 @@ export const userRef = (id: string) => `user:${id}`;
 export const orgRef = (id: string) => `organization:${id}`;
 
 /**
+ * Dans une écriture à clé d'envoi, un droit se contrôle AVANT la transaction : OpenFGA figé, elle garderait sa connexion et dix envois
+ * bloqueraient toute l'API (B8-1). La transaction relit seulement ce qui est en base (accès, statut). Vu en test ; journalisé en production.
+ */
+function horsEnvoi(): void {
+  if (!transactionEnvoi()) return;
+  const err = new Error('Droit contrôlé dans la transaction d’une écriture à clé d’envoi');
+  if (isTest) throw err;
+  logger.error({ err }, 'À corriger : contrôler le droit avant envoiUnique');
+}
+
+/**
  * Point d'entrée unique des contrôles de droits.
  * Refus par défaut : si OpenFGA ne répond pas, 503 (et l'incident est journalisé). Jamais 403 ni 404 : la personne croirait avoir perdu ses
  * droits. Page publique qui montre seulement plus à l'équipe : `peut`.
  */
 export async function check(userId: string, relation: string, object: string): Promise<boolean> {
+  horsEnvoi();
   if (await staffWithoutMfa(userId)) return false;
   try {
     const res = await fga().check({ user: userRef(userId), relation, object });
@@ -34,6 +48,7 @@ export const peut = (userId: string, relation: string, object: string): Promise<
 
 /** Liste les objets d'un type sur lesquels l'utilisateur a une relation (filtrer une liste). */
 export async function listObjects(userId: string, relation: string, type: string): Promise<string[]> {
+  horsEnvoi();
   if (await staffWithoutMfa(userId)) return [];
   try {
     return (await fga().listObjects({ user: userRef(userId), relation, type })).objects ?? [];

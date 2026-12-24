@@ -92,9 +92,11 @@ crmRouter.use(requireAuth, requireRelation('can_access_admin', () => PLATFORM));
 
 const canManageAll = (userId: string) => check(userId, 'can_manage_leads', PLATFORM);
 
-async function assertLeadAccess(userId: string, leadId: string) {
-  if (await canManageAll(userId)) return;
+/** Vrai : accès seulement parce que la demande lui est confiée, donc à relire au moment d'écrire. */
+async function assertLeadAccess(userId: string, leadId: string): Promise<boolean> {
+  if (await canManageAll(userId)) return false;
   if (!(await check(userId, 'can_manage', `lead:${leadId}`))) throw AppError.forbidden();
+  return true;
 }
 
 crmRouter.get('/leads', validate({ query: adminListQuery }), async (req, res) => {
@@ -119,8 +121,8 @@ crmRouter.post('/leads/:id/stage', validate({ params: idParams, body: stageChang
 });
 
 crmRouter.post('/leads/:id/activities', validate({ params: idParams, body: activitySchema }), cleEnvoi, async (req, res) => {
-  await assertLeadAccess(req.auth!.userId, String(req.params.id));
-  await envoiUnique(req, res, async (db) => ({ status: 201, body: await svc.addActivity(db, { leadId: String(req.params.id), ...req.body, actorId: req.auth!.userId }) }));
+  const assignedOnly = await assertLeadAccess(req.auth!.userId, String(req.params.id));
+  await envoiUnique(req, res, async (db) => ({ status: 201, body: await svc.addActivity(db, { leadId: String(req.params.id), ...req.body, actorId: req.auth!.userId, assignedOnly }) }));
 });
 
 /** Demande au client son accord pour un partenaire nommé (notification et e-mail, une fois par jour). */

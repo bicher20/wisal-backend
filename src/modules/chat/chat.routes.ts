@@ -42,8 +42,9 @@ const canSeeAll = (userId: string) => check(userId, 'can_manage_leads', PLATFORM
 
 async function loadForStaff(id: string, staffId: string) {
   const c = await svc.getOr404(db, id);
-  if (!(await canSeeAll(staffId)) && c.assigneeId !== staffId) throw AppError.forbidden();
-  return c;
+  const assignedOnly = !(await canSeeAll(staffId));
+  if (assignedOnly && c.assigneeId !== staffId) throw AppError.forbidden();
+  return { c, assignedOnly };
 }
 
 const listQuery = z.object({
@@ -59,12 +60,12 @@ adminChatRouter.get('/', validate({ query: listQuery }), async (req, res) => {
   res.json({ items: await svc.listForStaff(db, req.validatedQuery as z.infer<typeof listQuery>, req.auth!.userId, !all) });
 });
 adminChatRouter.get('/:id', validate({ params: idParams, query: sinceQuery }), async (req, res) => {
-  const c = await loadForStaff(String(req.params.id), req.auth!.userId);
+  const { c } = await loadForStaff(String(req.params.id), req.auth!.userId);
   res.json(await svc.readConversation(db, c, 'staff', (req.validatedQuery as { since?: Date }).since));
 });
 adminChatRouter.post('/:id/messages', validate({ params: idParams, body: z.strictObject({ body }) }), cleEnvoi, async (req, res) => {
-  const c = await loadForStaff(String(req.params.id), req.auth!.userId);
-  await envoiUnique(req, res, async (db) => ({ status: 201, body: await svc.postMessage(db, c, req.auth!.userId, true, req.body.body) }));
+  const { c, assignedOnly } = await loadForStaff(String(req.params.id), req.auth!.userId);
+  await envoiUnique(req, res, async (db) => ({ status: 201, body: await svc.postMessage(db, c, req.auth!.userId, true, req.body.body, assignedOnly) }));
 });
 adminChatRouter.post('/:id/assign', validate({ params: idParams, body: z.strictObject({ assigneeId: z.uuid().nullable() }) }), async (req, res) => {
   if (!(await canSeeAll(req.auth!.userId))) throw AppError.forbidden();
@@ -72,7 +73,7 @@ adminChatRouter.post('/:id/assign', validate({ params: idParams, body: z.strictO
   res.status(204).end();
 });
 adminChatRouter.post('/:id/close', validate({ params: idParams }), async (req, res) => {
-  const c = await loadForStaff(String(req.params.id), req.auth!.userId);
+  const { c } = await loadForStaff(String(req.params.id), req.auth!.userId);
   await svc.closeConversation(db, c, req.auth!.userId);
   res.status(204).end();
 });

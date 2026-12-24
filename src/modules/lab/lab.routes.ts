@@ -140,7 +140,10 @@ labRouter.get('/orders/:id/messages', requireAuth, validate({ params: id }), asy
   res.json(await listMessages(db, req.auth!.userId, String(req.params.id)));
 });
 
-labRouter.post('/orders/:id/messages', requireAuth, validate({ params: id, body: messageSchema }), cleEnvoi, (req, res) => envoiUnique(req, res, async (db) => ({ status: 201, body: await postMessage(db, req.auth!.userId, String(req.params.id), req.body.body) })));
+labRouter.post('/orders/:id/messages', requireAuth, validate({ params: id, body: messageSchema }), cleEnvoi, async (req, res) => {
+  const found = await loadOrderAsParty(db, req.auth!.userId, String(req.params.id));
+  await envoiUnique(req, res, async (db) => ({ status: 201, body: await postMessage(db, req.auth!.userId, found, req.body.body) }));
+});
 
 /** Pièces jointes : empreintes 3D (STL/PLY), photos, PDF. Déposées par le praticien ou le laboratoire, analysées par l'antivirus. */
 labRouter.post('/orders/:id/files', requireAuth, validate({ params: id }), fileUpload.single('file'), async (req, res) => {

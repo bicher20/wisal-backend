@@ -57,16 +57,20 @@ export async function startConversation(db: Db, userId: string, input: { subject
   return c;
 }
 
-export async function postMessage(db: Db, c: Conversation, authorId: string, fromStaff: boolean, body: string) {
-  if (c.status === 'closed' && fromStaff) throw AppError.conflict('CLOSED', 'Conversation clôturée.');
+/** `assignedOnly` : membre de l'équipe qui n'accède qu'aux conversations confiées à lui. Accès en base et statut relus sous verrou. */
+export async function postMessage(db: Db, c: Conversation, authorId: string, fromStaff: boolean, body: string, assignedOnly = false) {
   const [m] = await db.transaction(async (tx) => {
+    const [now] = await tx.select({ status: conversations.status, assigneeId: conversations.assigneeId }).from(conversations).where(eq(conversations.id, c.id)).for('update');
+    if (!now) throw AppError.notFound('Conversation introuvable.');
+    if (assignedOnly && now.assigneeId !== authorId) throw AppError.forbidden();
+    if (now.status === 'closed' && fromStaff) throw AppError.conflict('CLOSED', 'Conversation clôturée.');
     const inserted = await tx.insert(messages).values({ conversationId: c.id, authorId, fromStaff, body }).returning();
     await tx
       .update(conversations)
       .set({
         lastMessageAt: new Date(),
         status: 'open', // un message de l'utilisateur rouvre la conversation
-        ...(fromStaff ? { userUnread: sql`${conversations.userUnread} + 1`, staffUnread: 0, assigneeId: c.assigneeId ?? authorId } : { staffUnread: sql`${conversations.staffUnread} + 1` }),
+        ...(fromStaff ? { userUnread: sql`${conversations.userUnread} + 1`, staffUnread: 0, assigneeId: now.assigneeId ?? authorId } : { staffUnread: sql`${conversations.staffUnread} + 1` }),
       })
       .where(eq(conversations.id, c.id));
     return inserted;
