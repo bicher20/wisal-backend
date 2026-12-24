@@ -25,7 +25,8 @@ export async function parcours({ navigateur, equipe, etape }) {
   etape('brouillon enregistré');
 
   await (await page.$('input[type="file"]')).uploadFile(await fichier('facade.jpg'));
-  await element(page, 'ul[aria-label="Photos de l’annonce"] li img');
+  // Photo enregistrée, pas son aperçu : pendant l'envoi, « Continuer » répond « Ajoutez au moins une photo », puis efface ce message
+  await element(page, 'ul[aria-label="Photos de l’annonce"] img[alt="Photo 1"]');
   await appuyer(page, 'Continuer');
   await remplir(page, 'Prix', '15000');
   await appuyer(page, 'Continuer');

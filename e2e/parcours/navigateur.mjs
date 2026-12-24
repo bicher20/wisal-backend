@@ -68,6 +68,7 @@ export async function ouvrirNavigateur({ captures, noter }) {
 export async function aller(page, url) {
   const suivi = suivis.get(page);
   Object.assign(suivi, { saisies: [], refus: null });
+  await page.bringToFront();
   await page.goto(url, { waitUntil: 'load', timeout: 60_000 });
   await hydrated(page, { timeout: 60_000 });
 }
@@ -118,12 +119,22 @@ export async function verifierSaisies(page) {
   }
 }
 
+/**
+ * Vrai clic sur un élément immobile. La page passe d'abord devant les autres : en arrière-plan, Chrome fige ses animations, et une
+ * bulle ou une fenêtre qui s'ouvre n'est jamais immobile.
+ */
+async function toucher(page, element, nom) {
+  await page.bringToFront();
+  await element.asLocator().setTimeout(DELAI).click().catch((e) => {
+    throw new Error(`« ${nom} » ne se laisse pas cliquer sur ${page.url()} : ${e.message}`);
+  });
+}
 /** Clic d'une personne, après relecture de ses saisies. */
-async function clic(page, element) {
+async function clic(page, element, nom) {
   await verifierSaisies(page);
   // Nouveau geste : un refus déjà vu ne compte plus
   suivis.get(page).refus = null;
-  await element.asLocator().setTimeout(DELAI).click();
+  await toucher(page, element, nom);
 }
 
 /** Premier élément visible et activé du sélecteur, attendu s'il le faut. */
@@ -132,14 +143,14 @@ export const element = (page, selecteur) =>
     for (const e of await page.$$(selecteur)) if (await e.evaluate((x) => x.checkVisibility({ visibilityProperty: true }) && !x.disabled && x.getAttribute('aria-disabled') !== 'true')) return e;
     return null;
   });
-export const cliquer = async (page, selecteur) => clic(page, await element(page, selecteur));
+export const cliquer = async (page, selecteur) => clic(page, await element(page, selecteur), selecteur);
 
 /**
  * Remplace tout le contenu d'un champ par de vraies frappes. Pas `fill()` de Puppeteer : il écrit `value` sans passer par le clavier,
  * React ne le voit pas, et la valeur disparaît au rendu suivant (ou s'ajoute à celle qui était préremplie).
  */
 async function taper(page, champ, valeur, nom) {
-  await champ.asLocator().setTimeout(DELAI).click();
+  await toucher(page, champ, nom);
   await champ.evaluate((e) => e.select());
   if (valeur) await page.keyboard.type(valeur);
   else await page.keyboard.press('Delete');
@@ -176,7 +187,7 @@ export async function trouver(page, selecteur, texte, { debut = false, dans } = 
 }
 /** Clic sur un bouton, un lien ou une option d'après son texte. */
 export async function appuyer(page, texte, { sur = 'button, a, [role="radio"]', ...options } = {}) {
-  await clic(page, await trouver(page, sur, texte, options));
+  await clic(page, await trouver(page, sur, texte, options), texte);
 }
 /** Champ de texte d'après le début de son libellé visible (`dans` : voir `trouver`). */
 export async function remplir(page, libelle, valeur, { dans } = {}) {
@@ -188,7 +199,7 @@ export async function remplir(page, libelle, valeur, { dans } = {}) {
 /** Liste déroulante du site : ouvre la liste au libellé donné, choisit l'option qui commence par `option`. */
 export async function choisir(page, libelle, option) {
   const liste = await trouver(page, '[data-slot="select"]', libelle, { debut: true });
-  await clic(page, await liste.$('button'));
+  await clic(page, await liste.$('button'), libelle);
   await appuyer(page, option, { sur: '[role="option"]', debut: true });
   await attendreEtat(page, 'liste refermée', () => !document.querySelector('[role="listbox"]'));
 }
@@ -211,6 +222,7 @@ export const attendreChemin = (page, chemin) =>
 /** Code à 6 chiffres : l'envoi part tout seul au sixième chiffre. */
 export async function saisirCode(page, code) {
   const champ = await element(page, 'input[autocomplete="one-time-code"]');
+  await page.bringToFront();
   await champ.focus();
   await page.keyboard.type(code);
 }
@@ -224,6 +236,6 @@ export async function cocher(page, formulaire, i) {
   const cochee = () => libelle.$eval('input', (x) => x.checked);
   if (await cochee()) throw new Error('Case déjà cochée : l’accord doit être un geste de la personne');
   // La case elle-même : au milieu du libellé, il peut y avoir un lien (conditions générales)
-  await ((await libelle.$('[data-slot="checkbox-control"]')) ?? libelle).click();
+  await toucher(page, (await libelle.$('[data-slot="checkbox-control"]')) ?? libelle, await libelle.evaluate((l) => l.innerText.trim()));
   await attendreEtat(page, 'case cochée', (l) => l.querySelector('input').checked, libelle);
 }
