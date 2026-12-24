@@ -15,7 +15,7 @@ import { EMAIL_FOOTER_DEFAULTS, footerFallback, withPublisher, type EmailFooterT
 import { frameText } from './design/text.js';
 import { masquerLiens } from './liens.js';
 import { redirectMail } from './redirect.js';
-import { audienceFor, isBulk, isCodeTag, journalSubject, normalizePriority, priorityFor, type EmailAudience, type EmailPriority } from './policy.js';
+import { audienceFor, CODE_VALIDITE_MIN, contenuGarde, isBulk, isCodeTag, journalSubject, normalizePriority, priorityFor, type EmailAudience, type EmailPriority } from './policy.js';
 
 export { EMAIL_PRIORITIES, type EmailPriority } from './policy.js';
 
@@ -42,6 +42,8 @@ export type Mail = {
   headers?: Record<string, string>;
   /** Pièces jointes en ligne (logo en repli). */
   attachments?: InlineAttachment[];
+  /** Date de la demande (ms), pour ne pas envoyer un code périmé. Le journal fait foi quand la ligne existe. */
+  creeLe?: number;
   /** Vrai une fois le pied de page et la version texte finalisés (évite de les refaire au renvoi). */
   prepared?: boolean;
 };
@@ -176,18 +178,34 @@ const jitter = (maxMinutes: number) => Math.floor(Math.random() * maxMinutes * 6
  * Un report (plafond, 429) ne consomme pas de tentative : le worker remet le travail en attente jusqu'à la date indiquée.
  */
 export async function deliverMail(input: Mail, attempt = { attempt: 1, maxAttempts: 1 }): Promise<DeliverResult> {
-  const mail = await prepareMail(input);
+  let mail = await prepareMail(input);
   const priority = mail.priority!;
   const quota = await import('../../modules/emails/emails.service.js');
   const { db, emailDeliveries } = await dbModules();
 
-  // Compte supprimé pendant l'attente (report, panne) : le journal est anonymisé, mais la tâche garde l'ancien contenu
-  if (mail.deliveryId) {
-    const [ligne] = await db.select({ recipients: emailDeliveries.recipients }).from(emailDeliveries).where(eq(emailDeliveries.id, mail.deliveryId));
-    if (ligne?.recipients.length && ligne.recipients.every(isDeletedEmail)) {
-      await recordAttempt(mail.deliveryId, { suppressed: 'Compte supprimé avant l’envoi' });
-      return { status: 'suppressed' };
+  // Pendant l'attente (report, panne), le journal a pu changer : compte supprimé, adresse modifiée, envoi annulé. Il fait foi
+  const [ligne] = mail.deliveryId
+    ? await db.select({ recipients: emailDeliveries.recipients, status: emailDeliveries.status, createdAt: emailDeliveries.createdAt }).from(emailDeliveries).where(eq(emailDeliveries.id, mail.deliveryId))
+    : [];
+  if (ligne?.recipients.length && ligne.recipients.every(isDeletedEmail)) {
+    await recordAttempt(mail.deliveryId!, { suppressed: 'Compte supprimé avant l’envoi' });
+    return { status: 'suppressed' };
+  }
+  if (ligne?.status === 'suppressed') return { status: 'suppressed' };
+  const adresse = ligne?.recipients[0];
+  if (adresse && adresse.toLowerCase() !== mail.to.toLowerCase()) mail = { ...mail, to: adresse };
+
+  const creeLe = ligne?.createdAt.getTime() ?? mail.creeLe;
+  // Une demi-minute de marge : le code est créé juste avant la ligne du journal, et doit encore être lu
+  if (isCodeTag(mail.tag) && creeLe && Date.now() - creeLe > CODE_VALIDITE_MIN * 60_000 - 30_000) {
+    if (mail.deliveryId) await recordAttempt(mail.deliveryId, { ok: false, error: 'Code périmé avant l’envoi : non envoyé', final: true });
+    logger.warn({ tag: mail.tag, deliveryId: mail.deliveryId }, 'Code périmé : non envoyé');
+    // Une invitation annonce aussi le compte : personne ne la redemandera, l'équipe doit le savoir
+    if (mail.tag === 'staff_invite' || mail.tag === 'account_invite') {
+      const { signalerInvitation } = await import('../../modules/emails/emails.invitations.js');
+      await signalerInvitation(db, mail.to).catch((err: unknown) => logger.error({ err, deliveryId: mail.deliveryId }, 'Invitation périmée non signalée'));
     }
+    return { status: 'failed' };
   }
 
   const blocked = await quota.suppressionFor(db, mail.to, priority);
@@ -242,10 +260,8 @@ export async function deliverMail(input: Mail, attempt = { attempt: 1, maxAttemp
 /** Nombre de tentatives d'un email en file (doit correspondre à la file BullMQ). */
 export const EMAIL_MAX_ATTEMPTS = 5;
 
-/** Lien à usage unique qui agit au nom du destinataire, sans être un code : jamais recopié non plus. */
-const SANS_COPIE = new Set(['newsletter_confirm']);
 /** Contenu conservé pour le renvoi depuis l'admin (jamais pour un code à usage unique ; liens signés masqués, U3). */
-const payloadOf = (m: Mail) => (isCodeTag(m.tag) || SANS_COPIE.has(m.tag ?? '') ? null : { ...masquerLiens({ subject: m.subject, html: m.html, text: m.text }), ...(m.headers && Object.keys(m.headers).length ? { headers: m.headers } : {}) });
+const payloadOf = (m: Mail) => (!contenuGarde(m.tag) ? null : { ...masquerLiens({ subject: m.subject, html: m.html, text: m.text }), ...(m.headers && Object.keys(m.headers).length ? { headers: m.headers } : {}) });
 
 /**
  * Ordre de passage dans la file (A09-6). Une seule file : deux files doubleraient la cadence autorisée par Resend. Pour
@@ -328,7 +344,7 @@ export async function sendMail(input: Mail): Promise<DeliverResult | void> {
   const mail = await prepareMail(input);
   const { id: deliveryId, conserve, deja } = await journal(mail);
   if (deja) return;
-  const ready = { ...mail, ...(deliveryId ? { deliveryId } : {}) };
+  const ready = { ...mail, creeLe: Date.now(), ...(deliveryId ? { deliveryId } : {}) };
   if (isTest) return deliverMail(ready);
   try {
     await fileEmails.ajouter('send', ready, optionsEnvoi(ready.priority, deliveryId));

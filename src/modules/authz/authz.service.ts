@@ -7,7 +7,7 @@ import { db } from '../../db/client.js';
 import { getSetting } from '../settings/settings.service.js';
 import { logger } from '../../shared/utils/logger.js';
 import { requestContext } from '../../shared/utils/requestContext.js';
-import { fga, tupleKey, type Tuple } from './fga.js';
+import { fga, lots, MAX_TUPLES, normalizeTuples, tupleKey, type Tuple } from './fga.js';
 
 export const PLATFORM = 'platform:wisal';
 export const userRef = (id: string) => `user:${id}`;
@@ -57,15 +57,17 @@ export async function enqueueTuples(
   tx: DbOrTx,
   change: { writes?: Tuple[]; deletes?: Tuple[] },
 ): Promise<void> {
-  const payload = { writes: change.writes ?? [], deletes: change.deletes ?? [] };
-  const keys = [...payload.writes, ...payload.deletes].map(tupleKey);
+  const { writes, deletes } = normalizeTuples(change.writes ?? [], change.deletes ?? []);
+  const keys = [...writes, ...deletes].map(tupleKey);
+  // Un message par requête possible d'OpenFGA (100 droits) ; en une seule tant que cela tient, pour un changement d'un bloc
+  const messages = keys.length <= MAX_TUPLES ? [{ writes, deletes }] : [...lots(deletes).map((d) => ({ writes: [] as Tuple[], deletes: d })), ...lots(writes).map((w) => ({ writes: w, deletes: [] as Tuple[] }))];
   await tx.execute(sql`
     with verrous as materialized (
       select pg_advisory_xact_lock(h.cle)
       from (select distinct hashtextextended(k, 0) as cle from jsonb_array_elements_text(${JSON.stringify(keys)}::jsonb) as k order by cle) h
     )
     insert into ${outbox} (topic, payload)
-    select 'authz.tuples', ${JSON.stringify(payload)}::jsonb from (select count(*) from verrous) v`);
+    select 'authz.tuples', m.payload from (select count(*) from verrous) v, jsonb_array_elements(${JSON.stringify(messages)}::jsonb) with ordinality as m(payload, rang) order by m.rang`);
 }
 
 /** Droit exigé par un middleware `requireRelation`, lu par le générateur du contrat d'API (scripts/api-contrat.ts). */

@@ -44,10 +44,24 @@ const handlers: Record<string, (tx: DbOrTx, m: Message) => Promise<void>> = {
     const p = tuplesPayload.parse(m.payload);
     const { writes, deletes } = normalizeTuples(p.writes, p.deletes);
     const depasse = await tuplesDepasses(tx, m.id, [...writes, ...deletes]);
-    await writeTuples(
-      writes.filter((t) => !depasse(t)),
-      deletes.filter((t) => !depasse(t)),
-    );
+    const [octrois, retraits] = [writes.filter((t) => !depasse(t)), deletes.filter((t) => !depasse(t))];
+    try {
+      await writeTuples(octrois, retraits);
+    } catch (err) {
+      // Requête refusée en entier pour un seul droit : chacun est appliqué à part, les retraits d'abord. Un droit invalide ne
+      // garde donc ni un accès ouvert (F3), ni un accès valide fermé (S4) ; le message reste en échec tant qu'il en contient un
+      if (!refuse(err) || octrois.length + retraits.length < 2) throw err;
+      let refus: unknown;
+      for (const [w, d] of [...retraits.map((t) => [[], [t]] as const), ...octrois.map((t) => [[t], []] as const)]) {
+        try {
+          await writeTuples([...w], [...d]);
+        } catch (e) {
+          if (!refuse(e)) throw e;
+          refus ??= e;
+        }
+      }
+      if (refus) throw refus;
+    }
   },
 };
 

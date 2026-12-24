@@ -6,7 +6,8 @@ import { listingPromotions, listings, payments, promotionOrders, staffNotificati
 import { computeHash } from '../src/modules/payments/cmi.js';
 import { expireAbandonedPayments } from '../src/modules/payments/payments.service.js';
 import { setSetting } from '../src/modules/settings/settings.service.js';
-import { app, registeredAgent, resetDb } from './helpers.js';
+import { setListingStatus, trashListing } from '../src/modules/admin-content/admin-content.service.js';
+import { app, registeredAgent, resetDb, staffAgent } from './helpers.js';
 
 /** « À la une » : la banque ne débite que si l'annonce peut encore être mise en avant (C-2, controles/B2.md E3). */
 beforeEach(async () => {
@@ -72,6 +73,56 @@ describe('capture d’une « À la une »', () => {
     const [p] = await db.select().from(payments);
     expect(await alertes()).toEqual([expect.objectContaining({ title: expect.stringContaining(p!.reference), summary: expect.stringContaining('Plateau médical') })]);
     expect(p!.status).toBe('paid'); // jamais de remboursement automatique
+  });
+
+  it('refusée, remise en ligne, puis refusée de nouveau : une alerte par refus (F6)', async () => {
+    const boss = await staffAgent('sara@wisal.ma', 'super_admin');
+    const a = await achat();
+    expect((await a.rappel()).text).toBe('ACTION=POSTAUTH');
+    const alertes = async () => (await db.select().from(staffNotifications)).filter((n) => n.link === '/paiements').length;
+    const balayer = async () => {
+      for (let i = 0; i < 2; i++) await expireAbandonedPayments(db);
+      return alertes();
+    };
+    await setListingStatus(db, a.id, 'request_changes', 'Photos floues', boss.id);
+    expect(await balayer()).toBe(1);
+    // Le temps passe entre deux décisions de l'équipe
+    await db.update(staffNotifications).set({ createdAt: sql`created_at - interval '1 hour'` });
+    await db.update(listings).set({ status: 'published', publishedAt: new Date(), expiresAt: new Date(Date.now() + 60 * 86_400_000) }).where(eq(listings.id, a.id));
+    expect(await balayer()).toBe(1);
+    await setListingStatus(db, a.id, 'request_changes', 'Prix absent', boss.id);
+    expect(await balayer()).toBe(2);
+  });
+
+  it.each(['corbeille', 'unpublish', 'archive'] as const)('payée, puis annonce retirée par l’équipe (%s) : remboursement à examiner (F6)', async (retrait) => {
+    const boss = await staffAgent('sara@wisal.ma', 'super_admin');
+    const a = await achat();
+    expect((await a.rappel()).text).toBe('ACTION=POSTAUTH');
+    if (retrait === 'corbeille') await trashListing(db, a.id, 'Contenu trompeur', boss.id);
+    else await setListingStatus(db, a.id, retrait, undefined, boss.id);
+    for (let i = 0; i < 2; i++) await expireAbandonedPayments(db);
+    expect((await db.select().from(staffNotifications)).filter((n) => n.link === '/paiements')).toHaveLength(1);
+  });
+
+  it('refusée, puis mise à la corbeille sans remise en ligne : une seule alerte (S7)', async () => {
+    const boss = await staffAgent('sara@wisal.ma', 'super_admin');
+    const a = await achat();
+    expect((await a.rappel()).text).toBe('ACTION=POSTAUTH');
+    await setListingStatus(db, a.id, 'request_changes', 'Photos floues', boss.id);
+    await expireAbandonedPayments(db);
+    await db.update(staffNotifications).set({ createdAt: sql`created_at - interval '2 hours'` });
+    await db.update(listings).set({ publishedAt: new Date(Date.now() - 5 * 3600_000) }).where(eq(listings.id, a.id));
+    await trashListing(db, a.id, 'Contenu trompeur', boss.id);
+    await expireAbandonedPayments(db);
+    expect((await db.select().from(staffNotifications)).filter((n) => n.link === '/paiements')).toHaveLength(1);
+  });
+
+  it('retirée par l’annonceur lui-même : pas d’alerte (F6)', async () => {
+    const a = await achat();
+    expect((await a.rappel()).text).toBe('ACTION=POSTAUTH');
+    await db.update(listings).set({ status: 'archived' }).where(eq(listings.id, a.id));
+    await expireAbandonedPayments(db);
+    expect((await db.select().from(staffNotifications)).filter((n) => n.link === '/paiements')).toHaveLength(0);
   });
 
   it('retrait simultané : le rappel attend la fin du retrait, puis refuse', async () => {

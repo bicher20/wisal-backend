@@ -7,6 +7,7 @@ import { logger } from '../../shared/utils/logger.js';
 import { masquerLiens } from '../../shared/email/liens.js';
 import { normalizePriority, type EmailPriority } from '../../shared/email/policy.js';
 import { audit } from '../audit/audit.service.js';
+import { adresseDeRenvoi } from './emails.adresse.js';
 import { getSetting } from '../settings/settings.service.js';
 
 /**
@@ -256,7 +257,7 @@ export async function resendDelivery(db: Db, id: string, actorId: string, ip?: s
   const [row] = await db.select().from(emailDeliveries).where(eq(emailDeliveries.id, id));
   if (!row) throw AppError.notFound('Envoi introuvable.');
   if (!row.payload) throw AppError.conflict('NOT_RESENDABLE', 'Renvoi impossible : les codes à usage unique ne sont pas conservés (l’utilisateur doit en demander un nouveau), et le contenu est effacé après 30 jours.');
-  const to = row.recipients[0]!;
+  const to = await adresseDeRenvoi(db, row);
   const { sendMail } = await import('../../shared/email/mailer.js');
   const { retablirLiens } = await import('./emails.liens.js');
   const masked = masquerLiens(row.payload);
@@ -265,7 +266,7 @@ export async function resendDelivery(db: Db, id: string, actorId: string, ip?: s
     .insert(emailDeliveries)
     .values({ template: row.template, category: row.category, recipients: [to], subject: row.subject, maxAttempts: row.maxAttempts, priority: row.priority, audience: row.audience, payload: masked, resentFromId: row.id })
     .returning({ id: emailDeliveries.id });
-  await audit(db, { actorId, action: 'emails.resent', targetType: 'email_delivery', targetId: row.id, meta: { newId: created!.id }, ip });
+  await audit(db, { actorId, action: 'emails.resent', targetType: 'email_delivery', targetId: row.id, meta: { newId: created!.id, ...(to === row.recipients[0] ? {} : { currentAddress: true }) }, ip });
   try {
     await sendMail({
       to,

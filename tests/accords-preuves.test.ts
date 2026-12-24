@@ -6,7 +6,8 @@ import type { Queue } from 'bullmq';
 import { reconcilierEmails } from '../src/modules/emails/emails.reprise.js';
 import { repairDepartedMembers } from '../src/modules/organizations/organizations.members.js';
 import { setSetting } from '../src/modules/settings/settings.service.js';
-import { devOutbox, type Mail } from '../src/shared/email/mailer.js';
+import { deliverMail, devOutbox, type Mail } from '../src/shared/email/mailer.js';
+import { contenuGarde, priorityFor } from '../src/shared/email/policy.js';
 import { makeListing } from './annonces.helpers.js';
 import { acceptPros, agent, flushOutbox, joinOrg, registeredAgent, resetDb, staffAgent, verrouTenu } from './helpers.js';
 import { during } from './simultane.js';
@@ -185,6 +186,14 @@ describe('liens signés illisibles dans l’admin (U3)', () => {
     devOutbox.length = 0;
     await boss.post(`/api/admin/emails/deliveries/${lignes[0]!.id}/resend`);
     expect(jeton(devOutbox[0]!.html)).toBeUndefined();
+  });
+
+  it('invitation dans une structure : envoyée même en retard (7 jours), prioritaire, contenu jamais gardé', async () => {
+    await registeredAgent();
+    const [l] = await db.insert(emailDeliveries).values({ template: 'organization_invite', recipients: ['salma@example.ma'], subject: 's', status: 'queued', createdAt: new Date(Date.now() - 3 * 3600_000) }).returning();
+    const mail = { to: 'salma@example.ma', subject: 's', html: '<p>lien</p>', text: 'lien', tag: 'organization_invite' };
+    expect((await deliverMail({ ...mail, deliveryId: l!.id })).status).toBe('sent');
+    expect([contenuGarde(mail.tag), priorityFor(mail.tag)]).toEqual([false, 'critical']);
   });
 
   it('confirmation de la newsletter : contenu jamais gardé', async () => {

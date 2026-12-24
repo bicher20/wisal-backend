@@ -166,9 +166,11 @@ export async function searchCatalog(
   return { items: rows.map((p) => card(p, ctx, photos.get(p.id), cats)), total, page: f.page, perPage: f.perPage, pages: Math.ceil(total / f.perPage), brands };
 }
 
-export async function getProduct(db: Db, slug: string, viewer?: { id: string; canManage: boolean }) {
+export async function getProduct(db: Db, slug: string, viewer?: { id: string; canManage: boolean; canReview?: boolean }) {
   const [p] = await db.select().from(products).where(eq(products.slug, slug));
-  const visible = p && (p.status === 'published' || viewer?.canManage || (viewer && p.sellerId === viewer.id));
+  // Modération : la revente d'un praticien qui lui a été soumise ; ni brouillon, ni revente retirée, ni produit Wisal
+  const review = p?.sellerType === 'practitioner' && viewer?.canReview === true && (p.status === 'pending_review' || p.status === 'rejected');
+  const visible = p && (p.status === 'published' || viewer?.canManage || review || (viewer && p.sellerId === viewer.id));
   if (!p || !visible) throw AppError.notFound('Produit introuvable.');
   if (p.status === 'published' && p.source === 'all_medical_dental' && !(await getSetting(db, 'equip.allMedicalDental')).enabled) throw AppError.notFound('Produit introuvable.');
   const ctx = await pricingCtx(db);
@@ -191,7 +193,8 @@ export async function getProduct(db: Db, slug: string, viewer?: { id: string; ca
     photos,
     breadcrumb: [parent, cat].filter(Boolean).map((c) => ({ slug: c!.slug, name: c!.name })),
     related: related.map((r) => card(r, ctx, relPhotos.get(r.id), cats)),
-    ...(viewer?.canManage ? { status: p.status, basePrice: p.basePrice, coefficient: p.coefficient, sku: p.sku, source: p.source } : {}),
+    ...(viewer?.canManage || review ? { status: p.status, updatedAt: p.updatedAt } : {}),
+    ...(viewer?.canManage ? { basePrice: p.basePrice, coefficient: p.coefficient, sku: p.sku, source: p.source } : {}),
   };
 }
 
@@ -281,12 +284,18 @@ export async function getProductOr404(db: DbOrTx, id: string): Promise<Product> 
 
 /**
  * Photos d'une revente changées par son vendeur (`sellerId`) : si elle est en ligne, elle repasse en vérification dans la même
- * transaction, donc aucune photo non vérifiée n'est visible, même un instant. Équipe Wisal (pas de `sellerId`) : rien.
+ * transaction, donc aucune photo non vérifiée n'est visible, même un instant. Équipe Wisal (pas de `sellerId`) : le statut ne
+ * change pas. Le produit est verrouillé avant ses photos, comme dans `verifyResale`.
  */
 async function reviewResalePhotos(tx: DbOrTx, productId: string, sellerId: string | undefined) {
-  if (!sellerId) return;
   const [p] = await tx.select().from(products).where(eq(products.id, productId)).for('update');
-  if (p?.status === 'published') await updateResale(tx, p, {}, sellerId);
+  if (sellerId && p?.status === 'published') await updateResale(tx, p, {}, sellerId);
+  else await touchProduct(tx, productId);
+}
+
+/** Photos changées : nouvelle version du produit, pour qu'une vérification faite sur l'ancienne soit refusée (E17). */
+async function touchProduct(tx: DbOrTx, productId: string) {
+  await tx.update(products).set({ updatedAt: new Date() }).where(eq(products.id, productId));
 }
 
 export async function addProductPhotos(db: Db, product: Product, files: Buffer[], sellerId?: string) {
@@ -387,6 +396,7 @@ export async function deleteProductPhoto(db: Db, p: Product, photoId: string, se
 
 export async function reorderProductPhotos(db: Db, p: Product, ids: string[]) {
   await db.transaction(async (tx) => {
+    await touchProduct(tx, p.id);
     for (const [i, id] of ids.entries()) await tx.update(productPhotos).set({ position: i }).where(and(eq(productPhotos.id, id), eq(productPhotos.productId, p.id)));
   });
 }
@@ -401,30 +411,37 @@ export async function submitResale(db: Db, product: Product, actorId: string) {
 }
 
 /** Vérification de la qualité par l'équipe Wisal : publié avec le tag « Vérifié par Wisal », ou refusé avec motif. */
-export async function verifyResale(db: Db, productId: string, decision: 'approve' | 'reject', reason: string | undefined, actorId: string) {
-  const p = await getProductOr404(db, productId);
-  if (p.sellerType !== 'practitioner' || p.status !== 'pending_review') throw AppError.conflict('INVALID_STATUS', 'Ce produit n’est pas en attente de vérification.');
-  if (decision === 'reject' && !reason) throw AppError.badRequest('REASON_REQUIRED', 'Indiquez la raison du refus.');
-  const [u] = await db
-    .update(products)
-    .set(decision === 'approve' ? { status: 'published', verifiedByWisal: true, rejectionReason: null } : { status: 'rejected', rejectionReason: reason })
-    .where(eq(products.id, p.id))
-    .returning();
-  await notify(db, {
-    userId: p.sellerId!,
-    type: decision === 'approve' ? 'equip.resale_published' : 'equip.resale_rejected',
-    title: (await notifText(db, decision === 'approve' ? 'revente_publiee' : 'revente_a_completer')).title,
-    body: decision === 'approve' ? p.name : reason,
-    link: `/espace/reventes?annonce=${p.id}`,
+export async function verifyResale(db: Db, productId: string, decision: 'approve' | 'reject', reason: string | undefined, actorId: string, seen?: Date) {
+  return db.transaction(async (tx) => {
+    // Comparaison et décision sous le même verrou : un changement simultané attend, ou est déjà visible ici
+    const [p] = await tx.select().from(products).where(eq(products.id, productId)).for('update');
+    if (!p) throw AppError.notFound('Produit introuvable.');
+    if (p.sellerType !== 'practitioner' || p.status !== 'pending_review') throw AppError.conflict('INVALID_STATUS', 'Ce produit n’est pas en attente de vérification.');
+    if (decision === 'reject' && !reason) throw AppError.badRequest('REASON_REQUIRED', 'Indiquez la raison du refus.');
+    if (seen && seen.getTime() !== p.updatedAt.getTime()) throw AppError.conflict('RESALE_CHANGED', 'Le vendeur a modifié cette revente depuis son ouverture : rechargez-la avant de décider.');
+    const [u] = await tx
+      .update(products)
+      .set(decision === 'approve' ? { status: 'published', verifiedByWisal: true, rejectionReason: null } : { status: 'rejected', rejectionReason: reason })
+      .where(eq(products.id, p.id))
+      .returning();
+    await notify(tx, {
+      userId: p.sellerId!,
+      type: decision === 'approve' ? 'equip.resale_published' : 'equip.resale_rejected',
+      title: (await notifText(tx, decision === 'approve' ? 'revente_publiee' : 'revente_a_completer')).title,
+      body: decision === 'approve' ? p.name : reason,
+      link: `/espace/reventes?annonce=${p.id}`,
+    });
+    await audit(tx, { actorId, action: `equip.resale_${decision === 'approve' ? 'verified' : 'rejected'}`, targetType: 'product', targetId: p.id });
+    return u!;
   });
-  await audit(db, { actorId, action: `equip.resale_${decision === 'approve' ? 'verified' : 'rejected'}`, targetType: 'product', targetId: p.id });
-  return u!;
 }
 
-export async function adminListProducts(db: Db, f: { status?: string | undefined; seller?: string | undefined; q?: string | undefined; trash?: 'exclude' | 'only' | undefined; limit: number; offset: number }) {
+/** `soumises` : vue de la modération, sans les brouillons ni les reventes retirées. */
+export async function adminListProducts(db: Db, f: { soumises?: boolean; status?: string | undefined; seller?: string | undefined; q?: string | undefined; trash?: 'exclude' | 'only' | undefined; limit: number; offset: number }) {
   // Corbeille commune (ADMIN-CRUD-2) : les produits supprimés n'apparaissent que dans la vue « Corbeille »
   const inTrash = sql`exists (select 1 from content_trash t where t.target_type = 'product' and t.target_id = ${products.id})`;
   const where: (SQL | undefined)[] = [f.trash === 'only' ? inTrash : sql`not ${inTrash}`];
+  if (f.soumises) where.push(eq(products.sellerType, 'practitioner'), inArray(products.status, ['pending_review', 'rejected', 'published']));
   if (f.status) where.push(eq(products.status, f.status as Product['status']));
   if (f.seller) where.push(eq(products.sellerType, f.seller as Product['sellerType']));
   if (f.q) where.push(or(ilike(products.name, `%${f.q}%`), ilike(products.sku, `%${f.q}%`)));
@@ -437,6 +454,7 @@ export async function adminListProducts(db: Db, f: { status?: string | undefined
     .orderBy(desc(products.updatedAt))
     .limit(f.limit)
     .offset(f.offset);
-  return rows.map((r) => ({ ...card(r.p, ctx), sku: r.p.sku, status: r.p.status, basePrice: r.p.basePrice, coefficient: r.p.coefficient, source: r.p.source, sellerName: r.sellerName, sellerType: r.p.sellerType, sellerId: r.p.sellerId }));
+  const photos = await photosFor(db, rows.map((r) => r.p.id));
+  return rows.map((r) => ({ ...card(r.p, ctx, photos.get(r.p.id)), sku: r.p.sku, status: r.p.status, basePrice: r.p.basePrice, coefficient: r.p.coefficient, source: r.p.source, sellerName: r.sellerName, sellerType: r.p.sellerType, sellerId: r.p.sellerId }));
 }
 

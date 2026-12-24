@@ -8,6 +8,7 @@ import { enableTotp, setupTotp } from '../mfa/mfa.service.js';
 import { dureeUniforme } from './duree.js';
 import { signGoogleSignup, verifyGoogleCredential, verifyGoogleSignup } from './google.js';
 import { revokeAllSessions, revokeSession, revokeSessionByRefresh, rotateSession } from './session.service.js';
+import { sessionUnavailable } from '../../shared/middlewares/auth.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
 
@@ -114,7 +115,8 @@ export async function refresh(req: Request, res: Response) {
     res.json({ ok: true });
   } catch (err) {
     // Session finie : cookies effacés, le visiteur continue sans jeton expiré. Panne : gardés, la session est peut-être bonne
-    if (err instanceof AppError && err.status === 401) clearAuthCookies(res);
+    if (!(err instanceof AppError)) throw sessionUnavailable(err);
+    if (err.status === 401) clearAuthCookies(res);
     throw err;
   }
 }

@@ -1,5 +1,5 @@
 import type { Queue } from 'bullmq';
-import { and, asc, eq, gt, inArray, lt, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNotNull, lt, or, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { emailDeliveries } from '../../db/schema.js';
 import { optionsEnvoi, type DeliverResult, type Mail } from '../../shared/email/mailer.js';
@@ -31,6 +31,34 @@ const mailDe = (l: Ligne): Mail => ({
 });
 
 /**
+ * Comptes supprimés (journal déjà anonymisé) : leurs e-mails en attente quittent la file avec leur contenu, sans attendre la
+ * date d'envoi prévue (jusqu'au mois suivant). Même chose pour un envoi annulé qui attendait encore (`deferred_until` renseigné,
+ * vidé une fois la tâche retirée). Une tâche en cours ne se retire pas : l'envoi la refuse (deliverMail).
+ */
+export async function retirerAnnules(db: Db, queue: Queue): Promise<number> {
+  const lignes = await db
+    .select({ id: emailDeliveries.id })
+    .from(emailDeliveries)
+    .where(
+      or(
+        and(inArray(emailDeliveries.status, ['queued', 'deferred']), sql`cardinality(${emailDeliveries.recipients}) > 0`, sql`not exists (select 1 from unnest(${emailDeliveries.recipients}) r where r not like '%.invalid')`),
+        and(eq(emailDeliveries.status, 'suppressed'), isNotNull(emailDeliveries.deferredUntil)),
+      ),
+    );
+  for (const { id } of lignes) {
+    try {
+      await (await queue.getJob(id))?.remove();
+    } catch (err) {
+      logger.warn({ err, deliveryId: id }, 'E-mail annulé encore dans la file');
+      continue;
+    }
+    await db.update(emailDeliveries).set({ deferredUntil: null }).where(and(eq(emailDeliveries.id, id), eq(emailDeliveries.status, 'suppressed')));
+    await db.update(emailDeliveries).set({ status: 'suppressed', lastError: 'Compte supprimé avant l’envoi' }).where(and(eq(emailDeliveries.id, id), inArray(emailDeliveries.status, ['queued', 'deferred'])));
+  }
+  return lignes.length;
+}
+
+/**
  * Rapproche le journal de la file (A09-9) : lignes « En file » ou « Reporté » depuis plus de quinze minutes.
  * - tâche encore dans la file : rien à faire ;
  * - tâche finie, journal non mis à jour : le journal prend le vrai résultat ;
@@ -39,6 +67,7 @@ const mailDe = (l: Ligne): Mail => ({
  * Aucun doublon : la tâche garde l'identifiant de la ligne, transmis aussi à Resend comme clé d'idempotence.
  */
 export async function reconcilierEmails(db: Db, queue: Queue, now = new Date()): Promise<{ remis: number; repares: number; echecs: number }> {
+  await retirerAnnules(db, queue);
   const bilan = { remis: 0, repares: 0, echecs: 0 };
   const limite = new Date(now.getTime() - DELAI_MS);
   const enSuspens = or(
