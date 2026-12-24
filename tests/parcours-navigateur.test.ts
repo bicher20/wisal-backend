@@ -148,36 +148,139 @@ describe('clic sur un élément (N1)', () => {
   });
 });
 
-describe('effet d’un clic qui écrit', () => {
-  let attendreEnvoi: Fonction;
+describe('écritures d’une page (P2b, P3b)', () => {
+  let attendreEnvoi: Fonction, suivreRequetes: Fonction, resteOccupe: Fonction;
   beforeAll(async () => {
-    attendreEnvoi = (await charger('gestes.mjs')).attendreEnvoi!;
+    ({ attendreEnvoi, suivreRequetes, resteOccupe } = (await charger('gestes.mjs')) as { attendreEnvoi: Fonction; suivreRequetes: Fonction; resteOccupe: Fonction });
   });
   const ID = '40e3fdc1-f41f-4518-828e-acb04626a72d';
-  const envoie = 'POST /api/admin/cms/pages/*/draft/publish';
-  const essai = (requetes: string[], messages: string[][] = [], depuis = 0) =>
-    attendreEnvoi({ nom: 'Publier', envoie, requetes, depuis, delai: 60, pas: 5, lireEcran: async () => ({ messages: messages.shift() ?? [], fenetres: [] }) });
+  const envoie = 'POST /api/admin/cms/pages/*/draft/publish', PUBLIER = `/api/admin/cms/pages/${ID}/draft/publish`;
+  const page = () => {
+    let n = 0;
+    const suivi = suivreRequetes();
+    /** Requête partie, et sa réponse si elle est donnée. */
+    const requete = (methode: string, chemin: string, statut?: number, message?: string) => {
+      const id = (n += 1);
+      suivi.partie(id, methode, chemin);
+      if (statut !== undefined) suivi.repondue(id, statut, message);
+      return id;
+    };
+    const effet = (clic: unknown, messages: string[][] = []) => attendreEnvoi({ clic, suivi, delai: 60, reponse: 60, pas: 5, lireEcran: async () => ({ messages: messages.shift() ?? [], fenetres: [] }) });
+    return { suivi, requete, effet };
+  };
 
-  it('réussit dès que la requête attendue est partie', async () => {
-    const requetes = [`PUT /api/admin/cms/pages/${ID}/draft`];
-    setTimeout(() => requetes.push(`POST /api/admin/cms/pages/${ID}/draft/publish`), 20);
-    await expect(essai(requetes)).resolves.toBeUndefined();
+  it('réussit quand la requête attendue est partie et acceptée', async () => {
+    const { suivi, requete, effet } = page();
+    const clic = suivi.clic('Publier', envoie);
+    requete('PUT', `/api/admin/cms/pages/${ID}/draft`, 200);
+    setTimeout(() => requete('POST', PUBLIER, 200), 20);
+    await expect(effet(clic)).resolves.toBeUndefined();
+    expect(() => suivi.verifier({ fin: true })).not.toThrow();
   });
-  it('échoue sinon, avec les autres écritures et un message déjà effacé', async () => {
-    await expect(essai([`PUT /api/admin/cms/pages/${ID}/draft`, 'GET /api/auth/me'], [['Corrigez les champs signalés.']])).rejects.toThrow(
+  it('sans effet : dit les autres écritures et un message déjà effacé', async () => {
+    const { suivi, requete, effet } = page();
+    const clic = suivi.clic('Publier', envoie);
+    requete('PUT', `/api/admin/cms/pages/${ID}/draft`, 200);
+    requete('GET', '/api/auth/me', 200);
+    await expect(effet(clic, [['Corrigez les champs signalés.']])).rejects.toThrow(
       `Clic sur « Publier » sans effet : « ${envoie} » n'est pas partie en 0 s. Autres écritures : « PUT /api/admin/cms/pages/${ID}/draft ». Messages vus : « Corrigez les champs signalés. ». Fenêtre ouverte : aucun`,
     );
   });
   it('une requête d’avant le clic, ou d’une route voisine, ne compte pas', async () => {
-    await expect(essai([`POST /api/admin/cms/pages/${ID}/draft/publish`], [], 1)).rejects.toThrow('sans effet');
-    await expect(essai([`POST /api/admin/cms/pages/${ID}/draft/publish/autre`, `POST /api/admin/cms/pages/a/b/draft/publish`])).rejects.toThrow('sans effet');
+    const { suivi, requete, effet } = page();
+    requete('POST', PUBLIER, 200);
+    const clic = suivi.clic('Publier', envoie);
+    requete('POST', `${PUBLIER}/autre`, 200);
+    await expect(effet(clic)).rejects.toThrow('sans effet');
   });
+  it('partie mais sans réponse, ou page quittée avant : échec', async () => {
+    const a = page(), b = page();
+    const clicA = a.suivi.clic('Publier', envoie), clicB = b.suivi.clic('Publier', envoie);
+    a.requete('POST', PUBLIER);
+    await expect(a.effet(clicA)).rejects.toThrow('est partie, sans réponse');
+    b.requete('POST', PUBLIER, -1);
+    await expect(b.effet(clicB)).rejects.toThrow('page quittée avant la réponse');
+  });
+
+  it('refusée : échec, même longtemps après, et même si un autre clic a réussi depuis', async () => {
+    const { suivi, requete, effet } = page();
+    const clic = suivi.clic('Publier', envoie);
+    requete('POST', PUBLIER, 500, 'INTERNAL Une erreur est survenue.');
+    await expect(effet(clic)).rejects.toThrow(`L'API a refusé une écriture : 500 INTERNAL Une erreur est survenue. (POST ${PUBLIER})`);
+    suivi.clic('Autre', 'POST /api/autre');
+    requete('POST', '/api/autre', 201);
+    expect(() => suivi.verifier()).toThrow('500 INTERNAL');
+  });
+  it('refusée sans clic déclaré, ou sans réponse du tout : échec', () => {
+    const a = page(), b = page();
+    a.requete('PATCH', '/api/x', 409, 'CONFLIT');
+    expect(() => a.suivi.verifier()).toThrow('409 CONFLIT');
+    b.requete('POST', '/api/x', 0, 'net::ERR_CONNECTION_REFUSED');
+    expect(() => b.suivi.verifier()).toThrow('aucune réponse net::ERR_CONNECTION_REFUSED');
+  });
+  it('refus annoncé par le parcours, au départ de la requête : pas un échec ; la suivante en est un', async () => {
+    const { suivi, requete, effet } = page();
+    suivi.attendu = true;
+    const clic = suivi.clic('Publier', envoie);
+    const id = requete('POST', PUBLIER);
+    suivi.attendu = false;
+    suivi.repondue(id, 400, 'REFUS');
+    await expect(effet(clic)).resolves.toBeUndefined();
+    requete('POST', '/api/x', 400, 'AUTRE');
+    expect(() => suivi.verifier()).toThrow('400 AUTRE');
+  });
+  it('jeton périmé puis renvoi accepté : normal ; jamais renvoyé : échec', async () => {
+    const { suivi, requete, effet } = page();
+    const clic = suivi.clic('Publier', envoie);
+    requete('POST', PUBLIER, 401);
+    setTimeout(() => requete('POST', PUBLIER, 200), 20);
+    await expect(effet(clic)).resolves.toBeUndefined();
+    expect(() => suivi.verifier({ fin: true })).not.toThrow();
+    requete('POST', '/api/x', 401);
+    expect(() => suivi.verifier()).not.toThrow();
+    expect(() => suivi.verifier({ fin: true })).toThrow('401');
+    // Visiteur sans session : le renouvellement est refusé, c'est normal
+    const b = page();
+    b.requete('POST', '/api/auth/refresh', 401);
+    expect(() => b.suivi.verifier({ fin: true })).not.toThrow();
+  });
+
+  it('double envoi : signalé, même s’il arrive après la première réponse', async () => {
+    const { suivi, requete, effet } = page();
+    const clic = suivi.clic('Valider la commande', 'POST /api/supply/checkout');
+    requete('POST', '/api/supply/checkout', 201);
+    await expect(effet(clic)).resolves.toBeUndefined();
+    requete('POST', '/api/supply/checkout', 201);
+    expect(() => suivi.verifier()).toThrow('Clic sur « Valider la commande » envoyé 2 fois : « POST /api/supply/checkout »');
+  });
+  it('deux clics, deux envois : normal', () => {
+    const { suivi, requete } = page();
+    for (const _ of [1, 2]) {
+      suivi.clic('Valider la commande', 'POST /api/supply/checkout');
+      requete('POST', '/api/supply/checkout', 201);
+    }
+    expect(suivi.doubles()).toEqual([]);
+  });
+
+  it('bouton resté occupé après la réponse : vu ; libéré ou parti : non', async () => {
+    const bouton = (occupe: () => boolean, isConnected = true) => {
+      const e = { closest: () => e, isConnected, checkVisibility: () => true, matches: occupe };
+      return { evaluate: async (f: Fonction) => f(e) };
+    };
+    const debut = Date.now();
+    expect(await resteOccupe(bouton(() => true), { delai: 40, pas: 5 })).toBe(true);
+    expect(await resteOccupe(bouton(() => Date.now() - debut < 60), { delai: 1000, pas: 5 })).toBe(false);
+    expect(await resteOccupe(bouton(() => true, false), { delai: 40, pas: 5 })).toBe(false);
+  });
+
   it('chaque requête attendue existe dans le contrat de l’API', () => {
     const { paths } = JSON.parse(texte('api.contrat.json')) as { paths: Record<string, Record<string, unknown>> };
     const routes = new Set(Object.entries(paths).flatMap(([p, ops]) => Object.keys(ops).map((m) => `${m.toUpperCase()} ${p.replace(/\{[^}]+\}/g, '*')}`)));
+    // Parties écrites d'avance : elles attendent les accords nommés et les invitations de l'API
+    const enAttente = routes.has('POST /api/invitations/accept') ? [] : ['POST /api/projects/mine/*/professionals/*/consent', 'POST /api/invitations/accept', 'DELETE /api/leads/mine/*/consents/*'];
     const attendues = readdirSync(DOSSIER).filter((f) => /^\d/.test(f)).flatMap((f) => [...texte(`${DOSSIER}/${f}`).matchAll(/'((?:GET|POST|PUT|PATCH|DELETE) \/api\/[^']+)'/g)].map((m) => m[1]!));
     expect(attendues.length).toBeGreaterThan(25);
-    expect(attendues.filter((a) => !routes.has(a))).toEqual([]);
+    expect([...new Set(attendues.filter((a) => !routes.has(a)))].sort()).toEqual(enAttente.sort());
   });
 });
 
@@ -239,10 +342,36 @@ describe('accords nommés (N2)', () => {
 
   it('lus dans le contrat de l’API et le code du site', async () => {
     const { accordsNommes } = await charger('accords.mjs');
-    expect(accordsNommes!(depots([], 'partnerConsent: true'))).toEqual({ partenaires: { api: false, site: false }, professionnels: { api: false, site: false } });
-    expect(accordsNommes!(depots(ROUTES, 'partnerConsent: true', "'/api/consents/partners'"))).toEqual({ partenaires: { api: true, site: false }, professionnels: { api: true, site: false } });
-    expect(accordsNommes!(depots(ROUTES, "get('/api/consents/partners')"))).toEqual({ partenaires: { api: true, site: true }, professionnels: { api: true, site: false } });
+    expect(accordsNommes!(depots([], 'partnerConsent: true'))).toEqual({ partenaires: { api: false, site: false }, professionnels: { api: false, site: false }, invitations: { api: false, site: false } });
+    expect(accordsNommes!(depots(ROUTES, 'partnerConsent: true', "'/api/consents/partners'"))).toEqual({ partenaires: { api: true, site: false }, professionnels: { api: true, site: false }, invitations: { api: false, site: false } });
+    expect(accordsNommes!(depots(ROUTES, "get('/api/consents/partners')"))).toEqual({ partenaires: { api: true, site: true }, professionnels: { api: true, site: false }, invitations: { api: false, site: false } });
     expect(() => accordsNommes!({ ...depots(ROUTES, ''), site: dossierTemporaire() })).toThrow('Code du site introuvable');
+  });
+
+  it('correction du focus lue dans le code du site : l’avertissement de Fournitures devient alors un échec', async () => {
+    const { correctionsDuSite } = await charger('accords.mjs');
+    expect(correctionsDuSite!(depots([], '', 'focusFirstError(form)').site)).toEqual({ focus: false });
+    expect(correctionsDuSite!(depots([], 'useEffect(() => focusFirstError(ref.current))').site)).toEqual({ focus: true });
+    expect(texte(`${DOSSIER}/5-fournitures.mjs`)).toContain('if (corrections.focus) throw new Error(');
+  });
+  it('partie stricte : obligatoire dès que l’API et le site ont l’accord nommé, en attente sinon', async () => {
+    const { suivreEtapes } = await charger('attendus.mjs');
+    const jouer = (partenaires: object, faites: string[]) => {
+      const dits: string[] = [];
+      const s = suivreEtapes!({ etapes: ['a', { nom: 'b', si: 'partenaires' }] }, { accords: { partenaires }, dire: (l: string) => dits.push(l), avertir: () => undefined });
+      faites.forEach((e) => s.etape(e));
+      return [s.terminer(), dits[0]];
+    };
+    expect(jouer({ api: true, site: false }, ['a'])).toEqual([1, expect.stringContaining('en attente de l\'API et du site : b')]);
+    expect(() => jouer({ api: true, site: false }, ['a', 'b'])).toThrow('Étape inattendue');
+    expect(jouer({ api: true, site: true }, ['a', 'b'])).toEqual([2, '  ✔ a']);
+    expect(() => jouer({ api: true, site: true }, ['a'])).toThrow('« b » jamais atteinte');
+  });
+  it('une étape ne se valide pas si une écriture a été refusée', async () => {
+    const { suivreEtapes } = await charger('attendus.mjs');
+    const s = suivreEtapes!({ etapes: ['a'] }, { dire: () => undefined, avertir: () => undefined, verifier: () => { throw new Error('refusée'); } });
+    expect(() => s.etape('a')).toThrow('refusée');
+    expect(texte(`${DOSSIER}/lancer.mjs`)).toMatch(/await navigateur\.verifier\(\);\s+const faites = terminer\(\);/);
   });
 
   it('étape tolérée seulement si l’API exige l’accord nommé et que le site ne le propose pas', async () => {
@@ -267,7 +396,7 @@ describe('accords nommés (N2)', () => {
 });
 
 describe('parcours attendus (N4)', () => {
-  type Attendus = Record<string, { etapes: string[]; tolerables?: Record<string, string> }>;
+  type Attendus = Record<string, { si?: string; etapes: (string | { nom: string; si: string })[]; tolerables?: Record<string, string> }>;
   let ATTENDUS: Attendus, fichiersAttendus: Fonction, suivreEtapes: Fonction;
   beforeAll(async () => {
     const m = await charger('attendus.mjs');
@@ -276,13 +405,16 @@ describe('parcours attendus (N4)', () => {
     suivreEtapes = m.suivreEtapes!;
   });
 
-  it('les onze parcours sont là, avec leurs étapes dans l’ordre', () => {
-    expect(fichiersAttendus(DOSSIER)).toHaveLength(11);
+  it('les douze parcours sont là, avec leurs étapes dans l’ordre', () => {
+    expect(fichiersAttendus(DOSSIER)).toHaveLength(12);
+    // Un parcours ou une étape sous condition l'est pour une fonction que accords.mjs sait lire
+    const conditions = Object.values(ATTENDUS).flatMap((a) => [a.si, ...a.etapes.map((e) => (typeof e === 'string' ? undefined : e.si))]).filter(Boolean);
+    expect([...new Set(conditions)].sort()).toEqual(['invitations', 'partenaires', 'professionnels']);
     for (const [f, { etapes, tolerables = {} }] of Object.entries(ATTENDUS)) {
       const source = texte(`${DOSSIER}/${f}`);
       const constantes = Object.fromEntries([...source.matchAll(/const (\w+) = '([^']+)';/g)].map((m) => [m[1]!, m[2]!]));
       const ecrites = [...source.matchAll(/\betape\((?:'([^']+)'|(\w+))/g)].map((m) => m[1] ?? constantes[m[2]!]);
-      expect(ecrites, f).toEqual(etapes);
+      expect(ecrites, f).toEqual(etapes.map((e) => (typeof e === 'string' ? e : e.nom)));
       const tolerees = [...source.matchAll(/\btolerer\((?:'([^']+)'|(\w+))/g)].map((m) => m[1] ?? constantes[m[2]!]);
       expect(tolerees, f).toEqual(Object.keys(tolerables));
     }
@@ -341,6 +473,54 @@ describe('adresses locales seulement (N6)', () => {
     expect(readdirSync(path.dirname(sortie))).toEqual([]);
   });
 
+  const ecouter = async (serveur: http.Server) => {
+    await new Promise<void>((ok) => serveur.listen(0, '127.0.0.1', ok));
+    return `http://127.0.0.1:${(serveur.address() as AddressInfo).port}`;
+  };
+  it('port déjà pris : refusé avant de rien lancer (P1b)', async () => {
+    const { verifierPorts } = await charger('pile.mjs');
+    const autre = http.createServer((_q, r) => r.end('ok'));
+    const api = await ecouter(autre);
+    await expect(verifierPorts!({ API: api })).rejects.toThrow(/^API : le port \d+ est déjà pris/);
+    await new Promise((ok) => autre.close(ok));
+    await expect(verifierPorts!({ API: api })).resolves.toBeUndefined();
+    expect(texte(`${DOSSIER}/pile.mjs`)).toMatch(/async demarrer\(\) \{\s+await verifierPorts\(/);
+  });
+  it('API d’un autre programme : reconnue, même si elle répond à tout (P1b)', async () => {
+    const { verifierIdentite } = await charger('pile.mjs');
+    const jeton = 'j'.repeat(64);
+    const essai = async (limite: (donne: string | undefined) => boolean) => {
+      const s = http.createServer((q, r) => {
+        if (limite(q.headers['x-wisal-internal'] as string | undefined)) r.setHeader('RateLimit', '"600"; r=599');
+        r.end('{}');
+      });
+      const api = await ecouter(s);
+      return verifierIdentite!(api, jeton).finally(() => s.close());
+    };
+    await expect(essai((donne) => donne !== jeton)).resolves.toBeUndefined();
+    await expect(essai(() => true)).rejects.toThrow('n\'est pas l\'API lancée'); // autre Wisal : ne connaît pas le jeton
+    await expect(essai(() => false)).rejects.toThrow('n\'est pas l\'API lancée'); // programme quelconque
+    await expect(essai((donne) => !donne)).rejects.toThrow('n\'est pas l\'API lancée'); // accepte n'importe quel jeton
+  });
+  it('renvoi vers une autre adresse refusé : ni mot de passe ni compte n’y partent (P1b)', async () => {
+    const recus: string[] = [];
+    const ailleurs = http.createServer((q, r) => {
+      recus.push(q.url!);
+      r.end('{"csrfToken":"x"}');
+    });
+    const cible = await ecouter(ailleurs);
+    const faux = http.createServer((q, r) => r.writeHead(307, { Location: cible + q.url }).end());
+    const api = await ecouter(faux);
+    const d = dossierTemporaire();
+    Object.assign(process.env, { E2E_STATE: d, E2E_SHOTS: d });
+    const env = '../e2e/e2e-env.mjs';
+    const { apiClient } = (await import(env)) as { apiClient: Fonction };
+    await expect(apiClient(api)('/api/auth/login', { body: { email: 'a@b.test', password: 'secret' } })).rejects.toThrow();
+    ailleurs.close();
+    faux.close();
+    expect(recus).toEqual([]);
+  });
+
   it('Chrome : seuls les services nommés échappent au relais fermé, port compris', async () => {
     const { argumentsReseau } = await charger('pile.mjs');
     expect(argumentsReseau!(['http://localhost:3000', 'http://localhost:4000/', 'http://localhost:3200'])).toEqual([
@@ -362,6 +542,8 @@ describe('journaux masqués (N7)', () => {
     ['adresse otpauth', 'otpauth://totp/Wisal:a?secret=JBSWY3DPEHPK3PXP&issuer=Wisal', ['JBSWY3DP', 'issuer']],
     ['mot de passe généré', 'saisi Parcours-0123456789abcdef017 ici', ['0123456789abcdef']],
     ['mot de passe en JSON', '{"password":"Autre-Secret9"}', ['Autre-Secret9']],
+    ['lien d’invitation', 'http://localhost:3000/invitation#abcDEF123_-xyz', ['abcDEF123']],
+    ['lien d’accord', 'http://localhost:3000/accords#eyJpZCI6MX0.c2ln', ['eyJpZCI6MX0', 'c2ln']],
     ['signature', '/api/files/x?exp=9&sig=a1b2c3d4', ['a1b2c3d4']],
     ['code espacé', 'Votre code : 123 456', ['123 456']],
     ['code, espace insécable', 'Votre code : 123\u00a0456', ['456']],

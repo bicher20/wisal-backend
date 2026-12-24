@@ -1,12 +1,14 @@
 // Ce que le job doit jouer : chaque parcours et ses étapes, dans l'ordre. Un parcours absent, en trop, vide ou arrêté trop tôt est un
 // échec. Ajouter ou retirer un parcours ou une étape se décide donc ici aussi (tests/parcours-navigateur.test.ts compare avec les fichiers).
+// `si` : étape, ou parcours entier, joué seulement quand l'API et le site ont tous les deux ce qu'il vérifie (accords.mjs) ; il est alors obligatoire.
 // `tolerables` : étape remplacée par un avertissement tant que le site ne propose pas l'accord nommé indiqué (accords.mjs).
 import { readdirSync } from 'node:fs';
 
 export const ATTENDUS = {
   '1-compte.mjs': { etapes: ['inscription envoyée', 'code accepté, espace ouvert', 'déconnexion', 'connexion par mot de passe', 'seconde déconnexion'] },
   '2-demande.mjs': {
-    etapes: ['annonce publiée par l’API', 'sans accord : demande reçue, transmission refusée et expliquée à l’équipe', 'demande envoyée avec accord', 'avec accord : demande transmise au partenaire'],
+    etapes: ['annonce publiée par l’API', 'sans accord : demande reçue, transmission refusée et expliquée à l’équipe', 'demande envoyée avec accord', 'avec accord : demande transmise au partenaire',
+      { nom: 'autre partenaire : transmission refusée', si: 'partenaires' }, { nom: 'accord retiré dans l’espace : transmission refusée ensuite', si: 'partenaires' }],
     tolerables: { 'avec accord : demande transmise au partenaire': 'partenaires' },
   },
   '3-immobilier.mjs': { etapes: ['brouillon enregistré', 'annonce envoyée avec sa photo', 'annonce approuvée dans l’admin', 'annonce en ligne : espace, recherche et fiche'] },
@@ -28,9 +30,10 @@ export const ATTENDUS = {
     etapes: ['inscription, après information sur les coordonnées', 'inscrit et coordonnées vus par l’organisme', 'inscription annulée : coordonnées retirées à l’organisme', 'sur téléphone : stage et événement ouverts depuis Campus'],
   },
   '11-amenagement-travaux.mjs': {
-    etapes: ['projet envoyé depuis la fiche du professionnel, transmis par l’équipe', 'avec accord : coordonnées lues par le professionnel', 'devis du professionnel lu par le praticien', 'travaux sans accord : le professionnel voit la ville, ni coordonnées ni message'],
+    etapes: ['projet envoyé depuis la fiche du professionnel, transmis par l’équipe', { nom: 'avant l’accord : le professionnel ne voit ni coordonnées ni message', si: 'professionnels' }, 'avec accord : coordonnées lues par le professionnel', 'devis du professionnel lu par le praticien', 'travaux sans accord : le professionnel voit la ville, ni coordonnées ni message'],
     tolerables: { 'avec accord : coordonnées lues par le professionnel': 'professionnels' },
   },
+  '12-structure.mjs': { si: 'invitations', etapes: ['invitation envoyée depuis l’espace, en attente', 'lien refusé à un autre compte', 'lien ouvert sans compte connecté, connexion, invitation acceptée', 'nouveau membre vu par le responsable, plus rien en attente'] },
 };
 
 /** Fichiers de parcours présents ; refuse tout écart avec la liste. */
@@ -42,8 +45,14 @@ export function fichiersAttendus(dossier, attendus = ATTENDUS) {
   return Object.keys(attendus);
 }
 
+/** L'API et le site ont-ils tous les deux `quoi` ? Toujours vrai sans condition. */
+export const applicable = (quoi, accords) => !quoi || !!(accords?.[quoi]?.api && accords[quoi].site);
+
 /** Suit les étapes d'un parcours : chacune à sa place, et toutes faites à la fin. */
-export function suivreEtapes({ etapes, tolerables = {} }, { accords, dire, avertir }) {
+export function suivreEtapes({ etapes: toutes, tolerables = {} }, { accords, dire, avertir, verifier = () => undefined }) {
+  const etapes = toutes.filter((e) => applicable(e.si, accords)).map((e) => e.nom ?? e);
+  const attente = toutes.filter((e) => !applicable(e.si, accords)).map((e) => e.nom);
+  if (attente.length) dire(`  … en attente de l'API et du site : ${attente.join(' ; ')}`);
   let faites = 0;
   const avancer = (nom) => {
     if (etapes[faites] !== nom) throw new Error(`Étape inattendue : « ${nom} » au lieu de « ${etapes[faites] ?? 'la fin'} » (attendus.mjs)`);
@@ -51,6 +60,8 @@ export function suivreEtapes({ etapes, tolerables = {} }, { accords, dire, avert
   };
   return {
     etape(nom, detail) {
+      // Une écriture refusée ou envoyée deux fois l'emporte sur ce que l'écran annonce
+      verifier();
       avancer(nom);
       dire(`  ✔ ${nom}${detail ? ` (${detail})` : ''}`);
     },

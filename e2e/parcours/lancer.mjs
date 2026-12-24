@@ -7,7 +7,7 @@ import { appendFileSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fichiersAttendus, suivreEtapes, ATTENDUS } from './attendus.mjs';
+import { applicable, ATTENDUS, fichiersAttendus, suivreEtapes } from './attendus.mjs';
 import { creerPile, masquer, verifierAdresses } from './pile.mjs';
 
 const ICI = path.dirname(fileURLToPath(import.meta.url));
@@ -58,19 +58,24 @@ try {
       for (const [quoi, chemin] of Object.entries(publics)) {
         await viderLimites();
         const { slug } = await donnees[quoi](equipe);
-        const r = await fetch(`${API}/api/${chemin}/${slug}`);
+        const r = await fetch(`${API}/api/${chemin}/${slug}`, { redirect: 'error' });
         if (!r.ok) throw new Error(`${quoi} : ${chemin}/${slug} invisible (${r.status})`);
       }
       dire(`✔ données créées, passage ${passage}`);
     }
   } else {
-    const fichiers = fichiersAttendus(ICI).filter((f) => !choisis.length || choisis.includes(f.split('-')[0]));
-    prevus = fichiers.length;
-    if (!fichiers.length) throw new Error(`Aucun parcours pour : ${choisis.join(' ')}`);
     const { ouvrirNavigateur } = await import('./navigateur.mjs');
-    const { accordsNommes } = await import('./accords.mjs');
-    const accords = accordsNommes({ api, site: dossier('SITE_DIR') });
+    const { accordsNommes, correctionsDuSite } = await import('./accords.mjs');
+    const accords = accordsNommes({ api, site: dossier('SITE_DIR') }), corrections = correctionsDuSite(dossier('SITE_DIR'));
     dire(`Accords nommés : ${Object.entries(accords).map(([quoi, a]) => `${quoi}, API ${a.api ? 'oui' : 'non'}, site ${a.site ? 'oui' : 'non'}`).join(' ; ')}`);
+    const demandes = fichiersAttendus(ICI).filter((f) => !choisis.length || choisis.includes(f.split('-')[0]));
+    const fichiers = demandes.filter((f) => applicable(ATTENDUS[f].si, accords));
+    for (const f of demandes.filter((x) => !fichiers.includes(x))) {
+      dire(`… ${f} en attente : l'API et le site n'ont pas encore tous les deux « ${ATTENDUS[f].si} »`);
+      annoter('notice', `${f} non joué : en attente de l'API et du site`);
+    }
+    prevus = fichiers.length;
+    if (!fichiers.length) throw new Error(`Aucun parcours à jouer pour : ${choisis.join(' ')}`);
     const equipe = await creerEquipe(pile);
     dire('✔ équipe prête');
     navigateur = await ouvrirNavigateur({ captures: sortie, noter, services: [SITE, API, ADMIN], interdite: new URL('/healthz', process.env.OPENFGA_API_URL).href });
@@ -83,7 +88,8 @@ try {
         dire(`  ! ${l}`);
         annoter('warning', `${nom} : ${l}`);
       };
-      const { etape, tolerer, terminer } = suivreEtapes(ATTENDUS[f], { accords, dire, avertir });
+      const { etape, tolerer, terminer } = suivreEtapes(ATTENDUS[f], { accords, dire, avertir, verifier: navigateur.verifierMaintenant });
+      navigateur.signalerA(avertir);
       try {
         // Chaque parcours est un visiteur différent, mais tous viennent de la même adresse
         await viderLimites();
@@ -91,10 +97,12 @@ try {
           navigateur,
           equipe,
           accords,
+          corrections,
           etape,
           tolerer,
           avertir,
         });
+        await navigateur.verifier();
         const faites = terminer();
         joues += 1;
         dire(`  OK, ${faites} étapes en ${Math.round((Date.now() - debut) / 1000)} s`);
