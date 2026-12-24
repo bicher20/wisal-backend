@@ -1390,6 +1390,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   ventes flash. Une connexion, un affichage ou un clic ne changent plus la date de modification.
 - **Conservation à 3 ans** : purge écrite et DÉSACTIVÉE (`privacy.retention`). L'activer demande la référence d'un avis juridique et un essai à blanc de moins de 7 jours. [juriste] : point
   de départ, bons de laboratoire, preuve d'accord effacée avec la demande.
+- **CRM**. L'étape « Transmise » est refusée en lot (400 `TRANSFER_ONE_BY_ONE`) : une transmission nomme son partenaire. Un membre à qui une demande est confiée lit les étapes et les
+  motifs de perte ; les modifier reste réservé au droit commercial.
 - **Champs vidés** : `null` vide un champ facultatif d'une offre d'emploi. Une modification sans aucun champ répond 400.
 
 ## Liens et ressources du projet

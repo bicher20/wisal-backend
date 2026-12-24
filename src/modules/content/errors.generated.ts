@@ -126,6 +126,7 @@ export const ERROR_MESSAGES: GeneratedError[] = [
   {"key":"erreur.840bc48f80","codes":["UNKNOWN_TYPE"],"message":"Type de contenu inconnu.","vars":[],"modules":["admin-content"]},
   {"key":"erreur.44c0dd7955","codes":["INVALID_TRANSACTION"],"message":"Un praticien publie une cession, un repreneur publie une recherche.","vars":[],"modules":["admin-content","transfer"]},
   {"key":"erreur.6d96216348","codes":["LEGAL_PAGE"],"message":"Une page légale ne se supprime pas : dépubliez-la ou archivez-la.","vars":[],"modules":["admin-content"]},
+  {"key":"erreur.19321a03ed","codes":["TRANSFER_ONE_BY_ONE"],"message":"Une transmission se fait demande par demande : ouvrez chacune et choisissez le partenaire que le client a accepté.","vars":[],"modules":["admin-content"]},
   {"key":"erreur.6e36c3fa4b","codes":["NOT_FOUND"],"message":"Ressource introuvable.","vars":[],"modules":["ads","automations","finance","leads","moderation","transfer"]},
   {"key":"erreur.b347c56518","codes":["CAMPAIGN_CHANGED"],"message":"Une autre personne a modifié cette publicité : relisez-la avant d’enregistrer.","vars":[],"modules":["ads"]},
   {"key":"erreur.28715dfe4c","codes":["TOO_MANY_ALERTS"],"message":"{max} alertes maximum.","vars":["max"],"modules":["alerts"]},

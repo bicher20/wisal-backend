@@ -13695,8 +13695,7 @@
     ],
     "x-wisal-acces": "equipe",
     "x-wisal-droits": [
-     "can_access_admin",
-     "can_manage_leads"
+     "can_access_admin"
     ],
     "responses": {
      "default": {
@@ -13994,8 +13993,7 @@
     ],
     "x-wisal-acces": "equipe",
     "x-wisal-droits": [
-     "can_access_admin",
-     "can_manage_leads"
+     "can_access_admin"
     ],
     "responses": {
      "default": {

@@ -4,7 +4,7 @@ import { Router } from 'express';
 import { asc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../../db/client.js';
-import { leadLostReasons, leadRoutingRules, leadStages } from '../../db/schema.js';
+import { leadLostReasons, leadRoutingRules, leads, leadStages } from '../../db/schema.js';
 import { optionalAuth, requireAuth } from '../../shared/middlewares/auth.js';
 import { guestContactEmailLimiter, guestContactIpLimiter } from '../../shared/middlewares/rateLimit.js';
 import { validate } from '../../shared/middlewares/validate.js';
@@ -152,19 +152,28 @@ crmRouter.get('/stats', requireRelation('can_manage_leads', () => PLATFORM), val
 });
 
 // ------------------------------------------------------------ Configuration du CRM (étapes, motifs, attribution)
+/** Étapes et motifs de perte : lisibles aussi par le membre à qui une demande est confiée, puisqu'il en change l'étape. */
+async function assertReadsStages(userId: string) {
+  if (await canManageAll(userId)) return;
+  const [mine] = await db.select({ id: leads.id }).from(leads).where(eq(leads.assigneeId, userId)).limit(1);
+  if (!mine) throw AppError.forbidden();
+}
+crmRouter.get('/config/stages', async (req, res) => {
+  await assertReadsStages(req.auth!.userId);
+  res.json({ items: await db.select().from(leadStages).orderBy(asc(leadStages.position)) });
+});
+crmRouter.get('/config/lost-reasons', async (req, res) => {
+  await assertReadsStages(req.auth!.userId);
+  res.json({ items: await db.select().from(leadLostReasons).orderBy(asc(leadLostReasons.label)) });
+});
+
 const config = Router();
 config.use(requireRelation('can_manage_leads', () => PLATFORM));
 
-config.get('/stages', async (_req, res) => {
-  res.json({ items: await db.select().from(leadStages).orderBy(asc(leadStages.position)) });
-});
 config.post('/stages', validate({ body: stageUpsertSchema }), async (req, res) => {
   res.json(await svc.upsertStage(db, req.body, req.auth!.userId));
 });
 
-config.get('/lost-reasons', async (_req, res) => {
-  res.json({ items: await db.select().from(leadLostReasons).orderBy(asc(leadLostReasons.label)) });
-});
 config.post('/lost-reasons', validate({ body: lostReasonUpsertSchema }), async (req, res) => {
   const [row] = await db
     .insert(leadLostReasons)
