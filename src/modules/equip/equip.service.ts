@@ -168,8 +168,8 @@ export async function searchCatalog(
 
 export async function getProduct(db: Db, slug: string, viewer?: { id: string; canManage: boolean; canReview?: boolean }) {
   const [p] = await db.select().from(products).where(eq(products.slug, slug));
-  // Modération : la revente d'un praticien qu'elle doit vérifier, jamais un produit Wisal
-  const review = p?.sellerType === 'practitioner' && viewer?.canReview === true;
+  // Modération : la revente d'un praticien qui lui a été soumise ; ni brouillon, ni revente retirée, ni produit Wisal
+  const review = p?.sellerType === 'practitioner' && viewer?.canReview === true && (p.status === 'pending_review' || p.status === 'rejected');
   const visible = p && (p.status === 'published' || viewer?.canManage || review || (viewer && p.sellerId === viewer.id));
   if (!p || !visible) throw AppError.notFound('Produit introuvable.');
   if (p.status === 'published' && p.source === 'all_medical_dental' && !(await getSetting(db, 'equip.allMedicalDental')).enabled) throw AppError.notFound('Produit introuvable.');
@@ -435,10 +435,12 @@ export async function verifyResale(db: Db, productId: string, decision: 'approve
   });
 }
 
-export async function adminListProducts(db: Db, f: { status?: string | undefined; seller?: string | undefined; q?: string | undefined; trash?: 'exclude' | 'only' | undefined; limit: number; offset: number }) {
+/** `soumises` : vue de la modération, sans les brouillons ni les reventes retirées. */
+export async function adminListProducts(db: Db, f: { soumises?: boolean; status?: string | undefined; seller?: string | undefined; q?: string | undefined; trash?: 'exclude' | 'only' | undefined; limit: number; offset: number }) {
   // Corbeille commune (ADMIN-CRUD-2) : les produits supprimés n'apparaissent que dans la vue « Corbeille »
   const inTrash = sql`exists (select 1 from content_trash t where t.target_type = 'product' and t.target_id = ${products.id})`;
   const where: (SQL | undefined)[] = [f.trash === 'only' ? inTrash : sql`not ${inTrash}`];
+  if (f.soumises) where.push(eq(products.sellerType, 'practitioner'), inArray(products.status, ['pending_review', 'rejected', 'published']));
   if (f.status) where.push(eq(products.status, f.status as Product['status']));
   if (f.seller) where.push(eq(products.sellerType, f.seller as Product['sellerType']));
   if (f.q) where.push(or(ilike(products.name, `%${f.q}%`), ilike(products.sku, `%${f.q}%`)));

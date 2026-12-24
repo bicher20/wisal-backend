@@ -218,6 +218,21 @@ describe('vérification d’une revente par la modération (E17)', () => {
     expect((await sales.get(url)).body.updatedAt).toBe(vue.body.updatedAt);
   });
 
+  it('lue en vérification ou refusée, jamais en brouillon ni retirée, dans la fiche comme dans la liste (S8)', async () => {
+    const { mod, url, id } = await soumise();
+    const sales = await staffAgent('karim@wisal.ma', 'sales');
+    const liste = async (qui: typeof mod, suite = '') => ((await qui.get(`/api/admin/equip/products?seller=practitioner${suite}`)).body.items as { id: string }[]).some((x) => x.id === id);
+    const vu: Record<string, [number, boolean]> = {};
+    for (const status of ['draft', 'archived', 'rejected', 'pending_review'] as const) {
+      await db.update(products).set({ status }).where(eq(products.id, id));
+      vu[status] = [(await mod.get(url)).status, await liste(mod)];
+      expect([(await sales.get(url)).status, await liste(sales)]).toEqual([200, true]); // droit catalogue inchangé
+    }
+    expect(vu).toEqual({ draft: [404, false], archived: [404, false], rejected: [200, true], pending_review: [200, true] });
+    await db.update(products).set({ status: 'draft' }).where(eq(products.id, id));
+    expect(await liste(mod, '&status=draft')).toBe(false);
+  });
+
   it('version relue exigée : texte, photo ajoutée, retirée ou déplacée → 409, rien n’est publié', async () => {
     const s = await soumise();
     const changements: [string, () => Promise<unknown>][] = [

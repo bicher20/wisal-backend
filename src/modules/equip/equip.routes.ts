@@ -186,13 +186,14 @@ const adminList = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),
   offset: z.coerce.number().int().min(0).default(0),
 });
-/** Catalogue : liste entière. Modération, qui vérifie les reventes : les produits des praticiens seulement (A10-4). */
+/** Catalogue : liste entière. Modération, qui vérifie les reventes : les produits des praticiens seulement (A10-4), jamais un brouillon
+ * ni une revente retirée (S8). */
 adminEquipRouter.get('/products', requireRelation('can_access_admin', () => PLATFORM), validate({ query: adminList }), async (req, res) => {
   const [all, review] = await Promise.all((['can_manage_catalog', 'can_moderate'] as const).map((r) => check(req.auth!.userId, r, PLATFORM)));
   if (!all && !review) throw AppError.forbidden();
   const query = req.validatedQuery as z.infer<typeof adminList>;
   if (!all && query.seller === 'wisal') throw AppError.forbidden();
-  res.json({ items: await svc.adminListProducts(db, all ? query : { ...query, seller: 'practitioner' }) });
+  res.json({ items: await svc.adminListProducts(db, all ? query : { ...query, soumises: true }) });
 });
 adminEquipRouter.post('/products', catalog, validate({ body: createProductSchema }), async (req, res) => {
   const p = await svc.createProduct(db, { ...req.body, sellerType: 'wisal', status: 'draft' }, req.auth!.userId);
