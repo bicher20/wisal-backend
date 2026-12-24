@@ -40,3 +40,6 @@ export class AppError extends Error {
     return new AppError(429, 'TOO_MANY_REQUESTS', message);
   }
 }
+
+/** Dépendance arrêtée (base, droits) : l'accès reste refusé, la session et la saisie restent en place. */
+export const indisponible = () => new AppError(503, 'SERVICE_UNAVAILABLE', 'Service momentanément indisponible. Réessayez dans quelques instants.');

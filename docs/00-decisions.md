@@ -1361,8 +1361,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   (décision du 17/12/2026) ; elle lui reste quand ses autres accès changent.
 - **Partenaire déjà accepté** (U1). Dès le premier accord, même retiré, son nom et sa structure ne changent plus : 409 `PARTNER_ACCEPTED`, créer un autre partenaire et
   désactiver l'ancien. Seconde barrière : les coordonnées ne s'ouvrent que si la structure actuelle est celle gardée dans l'événement de l'accord. Un professionnel jamais
-  accepté suit le nom de sa structure ; ensuite, le nom accepté reste affiché. Limite : une structure n'a qu'un partenaire (index unique), donc une structure qui change de
-  nom garde l'ancien nom dans ses accords ; en ouvrir un second demande une migration.
+  accepté suit le nom de sa structure ; ensuite, le nom accepté reste affiché. Une structure qui change de
+  nom ouvre un second partenaire : voir « Structure renommée » (lot B8, migration 0061).
 - **Liens signés** (U3). Le journal des e-mails garde la demande concernée, jamais le jeton. Reprise ou renvoi : lien recalculé, seulement vers l'adresse actuelle de la
   demande. Invitation dans une structure et confirmation de la newsletter : contenu jamais gardé, donc non renvoyable depuis le journal. Ce ne sont pas des codes de
   10 minutes : elles partent même en retard, et ne suivent pas un changement d'adresse.
@@ -1393,6 +1393,22 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   - Ne sont jamais gardés : le contenu envoyé (seulement son empreinte), ni une réponse qui aurait un champ jeton, secret ou mot de passe (refusée).
   - Achats par carte (packs, « À la une » en ligne) : non couverts, leur réponse contient le formulaire signé de la banque ; un second envoi ne fait qu'une commande non payée.
   - Nouvelle route : `cleEnvoi` puis `envoiUnique` ; le service n'écrit qu'avec la base reçue, et remet à `apresValidation` ce qui sort de la base ou dont l'échec est toléré.
+
+## Pannes de la base et d'OpenFGA, structure renommée — 24/12/2026 (lot B8, seconde partie)
+
+- **Base coupée ou figée** (T4) : 503 `SERVICE_UNAVAILABLE` sur toute route, jamais 500 ni silence. L'API borne chaque connexion et chaque requête par
+  `DATABASE_TIMEOUT_MS` (10 s par défaut) ; une connexion sans réponse est fermée, pas rendue au pool. Ni le worker ni les migrations ne sont bornés.
+- **Déconnexion, base coupée** : cookies effacés et 503. Ce navigateur est déconnecté ; la session n'est pas fermée côté serveur, et expire à son terme (30 jours) ou par « déconnecter partout ».
+- **OpenFGA arrêté** : une action protégée répond 503, plus 403 ni 404 (la personne croyait avoir perdu ses droits). L'accès reste refusé. Les pages publiques qui montrent
+  seulement plus à l'équipe (produit, formation) sont servies comme à un visiteur (`peut`).
+- **`/health/ready`** : `checks.openfga`, `ok` ou `ko` (arrêté, figé, clé refusée, magasin absent), sans effet sur `status` ni sur le code HTTP.
+- **Droits refusés par OpenFGA** (T2) : la demande est coupée en deux jusqu'à isoler le droit invalide. Cent droits dont un refusé : quinze appels au plus, au lieu de 101. Un arrêt
+  demandé pendant un message rend la main tout de suite, sans compter d'échec.
+- **Adresse corrigée alors qu'une invitation attend** (T3) : l'invitation repart à la nouvelle adresse avec un code neuf ; si c'est impossible, l'équipe est prévenue.
+- **Structure renommée après un accord** : quand le nouveau nom est vérifié (décision de l'équipe, ou correction faite par elle), l'ancien partenaire est désactivé et un nouveau s'ouvre au
+  nom actuel, dans les mêmes rubriques. Les accords donnés ne changent pas et valent toujours pour leur demande, car la structure est la même : coordonnées ouvertes, rien n'est
+  redemandé, et le retrait les referme quel que soit le nom. Jamais accepté : renommé sur place. Nom commercial choisi par l'équipe : inchangé. Désactivé par l'équipe : le reste.
+  Retour à l'ancien nom : le premier partenaire est rouvert. Second partenaire actif pour une structure : 409 `ORGANIZATION_HAS_PARTNER`.
 
 ## Liens et ressources du projet
 

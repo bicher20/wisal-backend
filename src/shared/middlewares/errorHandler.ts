@@ -3,7 +3,8 @@ import multer from 'multer';
 import { ZodError } from 'zod';
 import { isProd } from '../../config/env.js';
 import { errorMessage } from '../../modules/content/content.service.js';
-import { AppError } from '../utils/AppError.js';
+import { panneBase } from '../../db/panne.js';
+import { AppError, indisponible } from '../utils/AppError.js';
 import { logger } from '../utils/logger.js';
 import { vmsg } from '../validation/zod-fr.js';
 
@@ -59,6 +60,12 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
   const status: unknown = err?.status;
   if ((err?.expose === true || err instanceof URIError) && typeof status === 'number' && status >= 400 && status < 500) {
     res.status(status).json({ code: 'BAD_REQUEST', message: 'Requête invalide.' });
+    return;
+  }
+  if (panneBase(err)) {
+    logger.error({ err, reqId: req.id }, 'Base indisponible');
+    const e = indisponible();
+    res.status(e.status).json({ code: e.code, message: shownMessage(e, req.headers['accept-language']) });
     return;
   }
   logger.error({ err, reqId: req.id }, 'Erreur non gérée');
