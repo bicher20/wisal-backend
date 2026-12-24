@@ -356,7 +356,7 @@ export async function sendMail(input: Mail): Promise<DeliverResult | void> {
       const mail = await prepareMail(input, sp);
       return { mail, ...(await journal(mail, sp)) };
     });
-    if (!inscrit.deja) apresEnvoi(() => mettreEnFile(inscrit.mail, inscrit), !inscrit.conserve);
+    if (!inscrit.deja) apresEnvoi(() => mettreEnFile(inscrit.mail, inscrit), inscrit.conserve ? 'journal' : 'obligatoire');
     return;
   }
   const mail = await prepareMail(input);

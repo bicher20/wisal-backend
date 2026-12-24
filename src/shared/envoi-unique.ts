@@ -14,8 +14,9 @@ import { logger } from './utils/logger.js';
  *  - même contenu : la première réponse, sans rien refaire (en-tête `Idempotent-Replayed: true`) ;
  *  - autre contenu : 422 ; premier envoi encore en cours : 409.
  * La clé et l'effet sont dans UNE transaction : un arrêt laisse les deux, ou aucun. Un refus (4xx, 5xx) ne garde pas la clé.
- * Reste après la validation, donc perdu si le processus s'arrête à cet instant : la mise en file. Un e-mail dont le contenu est au
- * journal est repris (emails.reprise.ts) ; un code ou un lien personnel, jamais gardé, est à renvoyer avec une nouvelle clé.
+ * Reste après la validation : la mise en file. Un e-mail dont le contenu est au journal est repris (emails.reprise.ts). Un code ou un lien
+ * personnel n'est jamais gardé : tant qu'il n'est pas parti, un second envoi de la même clé refait le geste (B8-3).
+ * Aucun appel réseau dans la transaction : les droits se contrôlent avant (B8-1).
  */
 export const ENTETE_CLE = 'Idempotency-Key';
 export const ENTETE_REJOUE = 'Idempotent-Replayed';
@@ -23,6 +24,8 @@ const FORMAT = /^[A-Za-z0-9_-]{16,128}$/;
 /** Description de l'en-tête dans le contrat d'API. */
 export const enteteCle = z.object({ [ENTETE_CLE]: z.string().regex(FORMAT).optional() });
 const DUREE_MS = 24 * 3600_000;
+/** Au-delà, un envoi « en cours de fin » est tenu pour interrompu : l'API borne chaque suite à quelques secondes. */
+const FIN_MAX_MS = 60_000;
 
 /** À placer après `requireAuth` et `validate`, sur chaque route qui appelle `envoiUnique` (lu aussi par le contrat d'API). */
 export const cleEnvoi: RequestHandler = (req, _res, next) => {
@@ -58,20 +61,22 @@ export async function envoiUnique(req: Request, res: Response, faire: (db: Db) =
   const contentHash = hashToken(`envoi:${JSON.stringify([req.params, req.validatedQuery ?? null, req.body ?? null])}`);
   const suites: Suite[] = [];
 
-  const { reponse, rejouee } = await racine.transaction(async (tx) => {
+  const enCours = () => {
+    res.set('Retry-After', '1');
+    return AppError.conflict('IDEMPOTENCY_IN_PROGRESS', 'Cet envoi est déjà en cours. Patientez quelques secondes.');
+  };
+  const { reponse, rejouee, creeLe } = await racine.transaction(async (tx) => {
     // Verrou rendu par PostgreSQL à la fin de la transaction, même si l'API s'arrête : jamais de clé « en cours » oubliée
     const { rows } = await tx.execute<{ libre: boolean }>(sql`select pg_try_advisory_xact_lock(hashtextextended(${`wisal.envoi:${id.userId}:${id.route}:${id.key}`}, 0)) as libre`);
-    if (!rows[0]!.libre) {
-      res.set('Retry-After', '1');
-      throw AppError.conflict('IDEMPOTENCY_IN_PROGRESS', 'Cet envoi est déjà en cours. Patientez quelques secondes.');
-    }
+    if (!rows[0]!.libre) throw enCours();
     const [avant] = await tx.select().from(idempotencyKeys).where(ligne);
     if (avant && avant.createdAt.getTime() > Date.now() - DUREE_MS) {
       if (avant.contentHash !== contentHash) throw new AppError(422, 'IDEMPOTENCY_KEY_REUSED', 'Cet envoi a déjà été fait avec un autre contenu. Vérifiez le résultat, puis recommencez.');
-      return { reponse: { status: avant.status, body: avant.response }, rejouee: true };
+      if (avant.state === 'done') return { reponse: { status: avant.status, body: avant.response }, rejouee: true };
+      if (avant.state === 'finishing' && avant.createdAt.getTime() > Date.now() - FIN_MAX_MS) throw enCours();
     }
     if (avant) await tx.delete(idempotencyKeys).where(ligne);
-    const c: Courante = { tx, suites, ouverte: true };
+    const c: Courante = { tx, suites, ouverte: true, reprise: avant !== undefined && avant.state !== 'done' };
     let r: Reponse;
     try {
       r = await contexte.run(c, () => faire(tx as unknown as Db));
@@ -80,8 +85,9 @@ export async function envoiUnique(req: Request, res: Response, faire: (db: Db) =
     }
     const body: unknown = r.body === undefined ? null : JSON.parse(JSON.stringify(r.body));
     sansSecret(body);
-    await tx.insert(idempotencyKeys).values({ ...id, contentHash, status: r.status, response: body });
-    return { reponse: { status: r.status, body }, rejouee: false };
+    const creeLe = new Date();
+    await tx.insert(idempotencyKeys).values({ ...id, contentHash, status: r.status, response: body, createdAt: creeLe, state: suites.some((s) => s.echec !== 'journal') ? 'finishing' : 'done' });
+    return { reponse: { status: r.status, body }, rejouee: false, creeLe };
   });
 
   if (rejouee) {
@@ -89,18 +95,21 @@ export async function envoiUnique(req: Request, res: Response, faire: (db: Db) =
     res.set(ENTETE_REJOUE, 'true');
   }
   let echec: unknown;
+  let aRefaire = false;
   for (const s of suites) {
     try {
       await s.faire(racine);
     } catch (err) {
       logger.error({ err, route: id.route }, 'Suite d’un envoi à clé');
-      if (s.obligatoire) echec ??= err;
+      if (s.echec !== 'journal') aRefaire = true;
+      if (s.echec === 'obligatoire') echec ??= err;
     }
   }
-  if (echec) {
-    await racine.delete(idempotencyKeys).where(ligne);
-    throw echec;
+  if (creeLe && suites.some((s) => s.echec !== 'journal')) {
+    // Non écrit (base coupée à cet instant) : reste « en cours de fin », donc refait au plus tôt une minute après, jamais annoncé fait
+    await racine.update(idempotencyKeys).set({ state: aRefaire ? 'failed' : 'done' }).where(and(ligne, eq(idempotencyKeys.createdAt, creeLe))).catch((err: unknown) => logger.error({ err, route: id.route }, 'Fin d’un envoi à clé non enregistrée'));
   }
+  if (echec) throw echec;
   rendre(res, reponse);
 }
 

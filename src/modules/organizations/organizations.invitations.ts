@@ -86,14 +86,14 @@ async function issue(tx: DbOrTx, orgId: string, email: string, role: InviteRole,
 
 async function deliver(db: Db, m: Outgoing): Promise<void> {
   if (!m) return;
-  // Échec toléré : après la validation, pour ne rien annuler d'une écriture à clé d'envoi
-  await apresValidation(db, (d) => send(d, m));
+  // Après la validation. Échec jamais dit à la personne (il révélerait qu'un e-mail devait partir) ; avec une clé d'envoi, le même geste renvoyé le refait
+  await apresValidation(db, (d) => send(d, m), 'refaire').catch((err: unknown) => logger.error({ err }, 'E-mail d’invitation non envoyé : à renvoyer depuis la liste'));
 }
 
 async function send(db: Db, m: NonNullable<Outgoing>): Promise<void> {
   // Après « # » : le jeton n'arrive ni au serveur du site, ni dans ses journaux
   const link = `${env.WEB_URL}/invitation#${m.token}`;
-  await sendMail({ to: m.email, ...(await renderMail(db, 'organization_invite', { organization: m.organization, days: INVITATION_DAYS, link })), tag: 'organization_invite', userId: null }).catch((err: unknown) => logger.error({ err }, 'E-mail d’invitation non envoyé : à renvoyer depuis la liste'));
+  await sendMail({ to: m.email, ...(await renderMail(db, 'organization_invite', { organization: m.organization, days: INVITATION_DAYS, link })), tag: 'organization_invite', userId: null });
 }
 
 /** Invitation par un responsable de la structure, ou par l'équipe Wisal (`byStaff`). */

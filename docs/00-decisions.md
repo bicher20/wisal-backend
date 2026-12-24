@@ -1408,7 +1408,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **12 contraintes CHECK** (A08-6), posées directement : toutes les migrations en attente passent dans une seule transaction, donc `NOT VALID` puis `VALIDATE` garderait
   les mêmes verrous. La même règle sert au schéma, au contrôle et à la base (`src/db/durcissement.ts`). Une ligne fautive arrête la mise à jour **avant** la première
   instruction, avec sa table, sa règle et son identifiant ; rien n'est modifié, l'API en place continue. Mesuré sur 50 000 annonces, 200 000 e-mails et 20 000 comptes :
-  2,3 s ; annonces bloquées 0,3 s, comptes en écriture et journal des e-mails 1,3 s. À lancer hors sauvegarde.
+  2,3 s ; annonces bloquées 0,3 s, comptes en écriture et journal des e-mails 1,3 s. À lancer hors sauvegarde. Un verrou occupé plus de 5 s (`lock_timeout` dans la 0061) ou un
+  interblocage annule tout ; `migrate` attend et recommence, cinq fois au plus, puis s'arrête en le disant (B8-7).
 - **Compte de chaque e-mail** : `email_deliveries.user_id`. Chaque appel de `sendMail` ou `inscrireMail` fournit `userId`, ou `null` (visiteur, équipe, invité) ; un test
   le vérifie. L'ancienne déduction (modèle, journal d'audit) ne sert plus qu'aux lignes d'avant la 0061. Commande : compte seulement si elle part à son adresse. L'avis de
   changement d'adresse reste à l'ancienne adresse, et s'efface avec le compte.
@@ -1419,8 +1420,10 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   - `GET /api/auth/csrf` rend `idempotency: true` : l'écran n'envoie l'en-tête que sur ce signe, une API plus ancienne le refuserait (CORS).
   - La clé et l'effet sont écrits dans **une seule transaction** (`src/shared/envoi-unique.ts`) ; la clé en cours est un verrou de PostgreSQL, rendu même si l'API
     s'arrête. Un refus (4xx, 5xx) ne garde pas la clé.
-  - Après la validation, il ne reste que la mise en file. Arrêt à cet instant : un e-mail dont le contenu est au journal est repris ; un code ou un lien d'invitation,
-    jamais gardé, est à renvoyer par un nouveau geste.
+  - Après la validation, il ne reste que la mise en file. Arrêt à cet instant : un e-mail dont le contenu est au journal est repris. Un code ou un lien d'invitation n'est
+    jamais gardé : tant qu'il n'est pas parti, la clé reste « à terminer » (`idempotency_keys.state`). Un second envoi reçoit 409, puis refait le geste avec un code neuf,
+    sans attendre le délai entre deux codes ; il ne répond jamais « fait » à tort (B8-3). Une invitation perdue est aussi signalée à l'équipe après 15 minutes.
+  - Aucun appel réseau dans la transaction : le droit se contrôle avant `envoiUnique`, la transaction relit l'accès et le statut en base (B8-1). Un oubli fait échouer les tests.
   - Ne sont jamais gardés : le contenu envoyé (seulement son empreinte), ni une réponse qui aurait un champ jeton, secret ou mot de passe (refusée).
   - Achats par carte (packs, « À la une » en ligne) : non couverts, leur réponse contient le formulaire signé de la banque ; un second envoi ne fait qu'une commande non payée.
   - Nouvelle route : `cleEnvoi` puis `envoiUnique` ; le service n'écrit qu'avec la base reçue, et remet à `apresValidation` ce qui sort de la base ou dont l'échec est toléré.
@@ -1432,6 +1435,7 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Déconnexion, base coupée** : cookies effacés et 503. Ce navigateur est déconnecté ; la session n'est pas fermée côté serveur, et expire à son terme (30 jours) ou par « déconnecter partout ».
 - **OpenFGA arrêté** : une action protégée répond 503, plus 403 ni 404 (la personne croyait avoir perdu ses droits). L'accès reste refusé. Les pages publiques qui montrent
   seulement plus à l'équipe (produit, formation) sont servies comme à un visiteur (`peut`).
+  Un client s'inscrit à une formation sans OpenFGA : « vous gérez cette formation » se lit en base (B8-6).
   `GET /api/auth/me` d'un membre de l'équipe répond aussi 503, jamais une liste de droits vide ; un client n'en dépend pas.
 - **`/health/ready`** : `checks.openfga`, `ok` ou `ko` (arrêté, figé, clé refusée, magasin absent), sans effet sur `status` ni sur le code HTTP.
 - **Droits refusés par OpenFGA** (T2) : la demande est coupée en deux jusqu'à isoler le droit invalide. Cent droits dont un refusé : quinze appels au plus, au lieu de 101. Un arrêt
@@ -1441,6 +1445,7 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   nom actuel, dans les mêmes rubriques. Les accords donnés ne changent pas et valent toujours pour leur demande, car la structure est la même : coordonnées ouvertes, rien n'est
   redemandé, et le retrait les referme quel que soit le nom. Jamais accepté : renommé sur place. Nom commercial choisi par l'équipe : inchangé. Désactivé par l'équipe : le reste.
   Structure approuvée renommée par son responsable : à vérifier de nouveau (H1) ; jusqu'à la décision, le client lit les deux noms. Autre écriture du même nom (accents) : suivie tout de suite.
+  Demande renvoyée sous le nouveau nom : l'ancien accord est daté, sans annonce ni fermeture (B8-4). Retrait d'un nom : il vaut pour la structure, sous tous ses noms.
   Retour à l'ancien nom : le premier partenaire est rouvert. Second partenaire actif pour une structure : 409 `ORGANIZATION_HAS_PARTNER`.
 
 ## Liens et ressources du projet

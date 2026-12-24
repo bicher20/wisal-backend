@@ -49,6 +49,10 @@ describe('crédits', () => {
     expect([await d.solde(), await d.audits(), await nombre(notifications)]).toEqual([10, 1, 1]);
     const encore = await envoyer(d.ventes, d.url, AJOUT, cle(1));
     expect([encore.status, encore.body, encore.headers['idempotent-replayed']]).toEqual([201, { balance: 10 }, 'true']);
+    // Lisible par le navigateur de l'admin
+    const admin = await envoyer(d.ventes, d.url, AJOUT, cle(1)).set('Origin', env.ADMIN_URL);
+    expect(admin.headers['access-control-allow-origin']).toBe(env.ADMIN_URL);
+    expect(admin.headers['access-control-expose-headers']!.split(',')).toEqual(expect.arrayContaining(['Idempotent-Replayed', 'Retry-After']));
     expect(await d.solde()).toBe(10);
   });
 
@@ -187,7 +191,7 @@ describe('chaque route', () => {
     for (const g of gardees) for (const c of codes) expect(JSON.stringify(g)).not.toContain(c);
   }, 240_000);
 
-  it('invitation dont l’e-mail ne part pas : erreur rendue et clé libérée, le même geste peut recommencer', async () => {
+  it('invitation dont l’e-mail ne part pas : erreur rendue, le même geste peut recommencer', async () => {
     const boss = await staffAgent('sara@wisal.ma', 'super_admin');
     await staffAgent('lina@wisal.ma', 'editor');
     const url = `/api/admin/staff/${(await compte('lina@wisal.ma')).id}/invite`;
@@ -195,8 +199,6 @@ describe('chaque route', () => {
     setMailTransport(() => Promise.reject(new Error('Resend injoignable')));
     expect((await envoyer(boss, url, {}, cle(1))).status).toBe(500);
     setMailTransport();
-    expect(await nombre(idempotencyKeys)).toBe(0);
-    await db.execute(sql`update otp_codes set consumed_at = now()`);
     await envoyer(boss, url, {}, cle(1)).expect(204);
     expect(devOutbox.filter((m) => m.tag === 'staff_invite')).toHaveLength(1);
   });

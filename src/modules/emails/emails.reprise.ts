@@ -5,6 +5,7 @@ import { emailDeliveries } from '../../db/schema.js';
 import { optionsEnvoi, type DeliverResult, type Mail } from '../../shared/email/mailer.js';
 import { normalizePriority } from '../../shared/email/policy.js';
 import { logger } from '../../shared/utils/logger.js';
+import { signalerInvitation } from './emails.invitations.js';
 import { retablirLiens } from './emails.liens.js';
 
 const DELAI_MS = 15 * 60_000;
@@ -105,6 +106,8 @@ export async function reconcilierEmails(db: Db, queue: Queue, now = new Date()):
         } else {
           await marquer(l, { status: 'failed', lastError: l.payload ? 'Absent de la file depuis plus de 23 heures : à renvoyer si l’e-mail est encore utile' : 'Absent de la file, contenu non conservé : non envoyé' });
           bilan.echecs++;
+          // Code jamais parti : personne ne le redemandera, l'équipe doit le savoir (B8-3)
+          if (['staff_invite', 'account_invite'].includes(l.template)) await signalerInvitation(db, l.recipients[0]!).catch((err: unknown) => logger.error({ err, deliveryId: l.id }, 'Invitation non partie, non signalée'));
         }
       }
     }

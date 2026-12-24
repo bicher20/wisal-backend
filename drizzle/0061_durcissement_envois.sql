@@ -1,3 +1,6 @@
+-- Ajouté à la main (B8-7). Verrou occupé plus de 5 s : la migration s'annule entière au lieu de bloquer l'API en attendant ; `migrate` réessaie.
+-- Vaut jusqu'à la fin de la transaction, donc aussi pour les migrations qui suivent dans la même mise à jour.
+SET LOCAL lock_timeout = '5s';--> statement-breakpoint
 CREATE TABLE "idempotency_keys" (
 	"user_id" uuid NOT NULL,
 	"route" text NOT NULL,
@@ -5,8 +8,10 @@ CREATE TABLE "idempotency_keys" (
 	"content_hash" text NOT NULL,
 	"status" integer NOT NULL,
 	"response" json,
+	"state" text DEFAULT 'done' NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
-	CONSTRAINT "idempotency_keys_user_id_route_key_pk" PRIMARY KEY("user_id","route","key")
+	CONSTRAINT "idempotency_keys_user_id_route_key_pk" PRIMARY KEY("user_id","route","key"),
+	CONSTRAINT "idempotency_keys_state_ck" CHECK ("idempotency_keys"."state" in ('done', 'finishing', 'failed'))
 );
 --> statement-breakpoint
 DROP INDEX "partners_organization_uq";--> statement-breakpoint

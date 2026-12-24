@@ -1,5 +1,5 @@
 {
-  "id": "898c9dad-8263-40bb-9464-5e85f6b1db7c",
+  "id": "ce64ed49-270e-4281-adfe-bb1cde908728",
   "prevId": "790796d4-a4a2-44df-ab42-3c7994d43968",
   "version": "7",
   "dialect": "postgresql",
@@ -14779,6 +14779,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'done'"
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -14831,7 +14838,12 @@
       },
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "idempotency_keys_state_ck": {
+          "name": "idempotency_keys_state_ck",
+          "value": "\"idempotency_keys\".\"state\" in ('done', 'finishing', 'failed')"
+        }
+      },
       "isRLSEnabled": false
     }
   },
