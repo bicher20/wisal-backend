@@ -1,13 +1,14 @@
 import { and, desc, eq, gt, isNull, sql } from 'drizzle-orm';
 import type { DbOrTx } from '../../db/client.js';
 import { otpCodes } from '../../db/schema.js';
+import { CODE_VALIDITE_MIN } from '../../shared/email/policy.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { generateOtp, hashToken, safeEqual } from '../../shared/utils/crypto.js';
 import { fmt } from '../../shared/utils/message.js';
 
 export type Purpose = 'verify_email' | 'reset_password' | 'login' | 'login_code';
 
-export const OTP_TTL_MIN = 10;
+export const OTP_TTL_MIN = CODE_VALIDITE_MIN;
 export const OTP_MAX_ATTEMPTS = 5;
 export const OTP_RESEND_COOLDOWN_SEC = 60;
 /**
