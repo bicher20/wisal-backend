@@ -53,10 +53,9 @@ describe('aucun appel réseau dans la transaction (B8-1)', () => {
     const envois = Array.from({ length: 10 }, (_, i) => envoyer(l.labo, l.url, { body: `Message ${i}` }, cle(i)).then((r) => r.status));
     try {
       while (ouvertes.size < 10) await attendre(50);
-      const debut = Date.now();
-      const r = await Promise.race([l.labo.get('/api/immo/listings').then((x) => x.status), attendre(8000).then(() => 'aucune réponse')]);
+      // Avant tout envoi : le contrôle du droit s'arrête seul après 6 s, une page servie seulement ensuite aurait attendu une connexion
+      const r = await Promise.race([l.labo.get('/api/immo/listings').then((x) => x.status), ...envois.map((e) => e.then((s) => `un envoi a fini avant (${s})`)), attendre(8000).then(() => 'aucune réponse')]);
       expect(r).toBe(200);
-      expect(Date.now() - debut).toBeLessThan(8000);
     } finally {
       muet.close();
       const fermer = setInterval(() => ouvertes.forEach((s) => s.destroy()), 100);
