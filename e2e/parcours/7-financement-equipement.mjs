@@ -2,7 +2,7 @@
 // compte et retrouvé dans le CRM.
 import { ADMIN, SITE } from '../e2e-env.mjs';
 import { adresse, compte, fichier, materiel, unique } from './donnees.mjs';
-import { aller, appuyer, attendreChemin, attendrePage, attendreTexte, choisir, joindre, saisir, trouver } from './navigateur.mjs';
+import { aller, appuyer, attendreChemin, attendreEtat, attendrePage, attendreTexte, choisir, joindre, saisir, trouver } from './navigateur.mjs';
 
 export const nom = 'Financement et Équipement : dossier avec pièce, devis de matériel';
 
@@ -38,6 +38,10 @@ export async function parcours({ navigateur, equipe, etape }) {
   const visiteur = await navigateur.page();
   await aller(visiteur, `${SITE}/equip/${m.slug}`);
   await attendreTexte(visiteur, m.name);
+  // Depuis le 27/12/2026, un bouton ouvre le formulaire ; avant, il était déjà là
+  const ouvrir = 'Demander un devis';
+  await attendreEtat(visiteur, 'formulaire de devis, ou le bouton qui l’ouvre', (t) => !!document.querySelector('#devis form input[name="name"]') || [...document.querySelectorAll('#devis button')].some((b) => b.innerText.trim() === t), ouvrir);
+  if (!(await visiteur.$('#devis form'))) await appuyer(visiteur, ouvrir, { sur: '#devis button' });
   const demandeur = `Nadia Exemple ${unique()}`, email = adresse('materiel');
   for (const [champ, valeur] of Object.entries({ name: demandeur, phone: '0655443322', email })) await saisir(visiteur, `#devis form input[name="${champ}"]`, valeur);
   await appuyer(visiteur, 'Recevoir mon devis', { envoie: 'POST /api/equip/requests' });

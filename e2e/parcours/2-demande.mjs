@@ -11,7 +11,9 @@ import { aller, appuyer, attendreCase, attendreChemin, attendreTexte, cases, cli
 export const nom = 'Demande : annonce, contact avec et sans accord, transmission dans le CRM';
 const FORMULAIRE = 'form:has(input[name="website"])';
 const TRANSMISE = 'Transmise au partenaire', AUCUN = 'Ce client n’a accepté aucun partenaire';
-const AJOUTER = 'form:has(#body) button[type="submit"]', ACTIVITE = 'POST /api/admin/crm/leads/*/activities';
+/** Champ du compte rendu dans la fiche du CRM. Depuis le 27/12/2026, le formulaire « Noter un échange » préfixe ses champs par son nom. */
+const champ = (nom) => `:is(#${nom}, #echange_${nom})`;
+const AJOUTER = `form:has(${champ('body')}) button[type="submit"]`, ACTIVITE = 'POST /api/admin/crm/leads/*/activities';
 
 /** Texte d'accord de chaque partenaire, rendu par l'API : la preuve gardée est celle de cette phrase, le site doit la montrer telle quelle. */
 async function lireTextes(equipe, ...partenaires) {
@@ -97,7 +99,7 @@ async function preparer(navigateur, equipe, { demandeur, email, id }) {
   await attendreChemin(page, /^\/crm\/[0-9a-f-]{36}$/); // la liste montre déjà le nom et l'e-mail
   await attendreTexte(page, 'Historique');
   await attendreTexte(page, email);
-  await cliquer(page, '.ant-select:has(#type)');
+  await cliquer(page, `.ant-select:has(${champ('type')})`);
   await cliquer(page, '.ant-select-item-option[title="Transmis au partenaire"]');
   return { page, id: new URL(page.url()).pathname.split('/').pop() };
 }
@@ -105,26 +107,26 @@ async function preparer(navigateur, equipe, { demandeur, email, id }) {
 async function exigerBlocage(navigateur, equipe, demande, partenaire, quand) {
   const { page, id } = await preparer(navigateur, equipe, demande);
   await attendreTexte(page, AUCUN);
-  await saisir(page, '#body', 'Essai de transmission fictif.');
+  await saisir(page, champ('body'), 'Essai de transmission fictif.');
   if (!(await page.$eval(AJOUTER, (b) => b.disabled))) throw new Error(`${quand} : l'admin laisse ajouter une transmission`);
   await exigerRefus(equipe, id, partenaire, quand);
   return id;
 }
 /** Ouvre « Transmettre à » : `refuse` y est visible avec la raison `motif`, et un clic dessus ne le choisit pas. */
 async function exigerNonChoisissable(page, refuse, motif) {
-  const champ = '.ant-select:has(#partnerId)', option = `.ant-select-item-option[title="${refuse.name} (${motif})"]`;
-  await cliquer(page, champ);
+  const liste = `.ant-select:has(${champ('partnerId')})`, option = `.ant-select-item-option[title="${refuse.name} (${motif})"]`;
+  await cliquer(page, liste);
   const bloque = await (await visible(page, option)).evaluate((o) => o.getAttribute('aria-disabled') === 'true');
   if (!bloque) throw new Error(`« ${refuse.name} » (${motif}) n'est pas bloqué dans la liste`);
   await forcer(page, option);
-  if (await page.$eval(champ, (c, nom) => c.innerText.includes(nom), refuse.name)) throw new Error(`« ${refuse.name} » (${motif}) a pu être choisi`);
+  if (await page.$eval(liste, (c, nom) => c.innerText.includes(nom), refuse.name)) throw new Error(`« ${refuse.name} » (${motif}) a pu être choisi`);
 }
 
 /** Ancien admin : l'équipe note la transmission sans choisir de partenaire. Rend la réponse de l'API et la demande relue. */
 async function transmettre(navigateur, equipe, demande, note) {
   const { page, id } = await preparer(navigateur, equipe, demande);
   erreurAttendue(page); // un refus est jugé par le parcours, pas une panne
-  await saisir(page, '#body', note);
+  await saisir(page, champ('body'), note);
   const [reponse] = await Promise.all([
     page.waitForResponse((r) => r.request().method() === 'POST' && /\/api\/admin\/crm\/leads\/[^/]+\/activities$/.test(r.url())),
     cliquer(page, AJOUTER, { envoie: ACTIVITE }),
@@ -175,7 +177,7 @@ export async function parcours({ navigateur, equipe, accords, etape, tolerer }) 
     r = await preparer(navigateur, equipe, avec);
     await exigerNonChoisissable(r.page, nomme.autre, 'accord pas encore demandé');
     await cliquer(r.page, `.ant-select-item-option[title="${nomme.choisi.name}"]`);
-    await saisir(r.page, '#body', note);
+    await saisir(r.page, champ('body'), note);
     await cliquer(r.page, AJOUTER, { envoie: ACTIVITE });
     await attendreTexte(r.page, `${TRANSMISE} : ${nomme.choisi.name}`);
   } else {
