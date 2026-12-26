@@ -1496,6 +1496,7 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
 ## Pannes jouées pour de vrai — 26/12/2026 (lot « pannes », sans migration)
 
 - **Fichiers reçus : 240 Mo au plus en même temps** pour toute l'API (`shared/middlewares/reception.ts`, `MEMOIRE_MO.envois`). Rien ne bornait les envois simultanés : quarante documents de 24 Mo montaient l'API à 1,7 Go pour 1 Go permis. Chaque envoi réserve la taille qu'il annonce ; budget plein, il attend 90 secondes au plus, puis 503 `SERVICE_BUSY`. Une route qui reçoit un fichier utilise `memoireBornee()`, jamais `multer.memoryStorage()` (vérifié par un test).
+- **Mémoire rendue après les photos :** `MALLOC_ARENA_MAX=2` dans l'image (API et worker). Quarante photos de 12 Mpx laissaient l'API à 800 Mo ; 430 Mo ensuite, à vitesse égale.
 
 ## Liens et ressources du projet
 
