@@ -118,7 +118,7 @@ export const REPONSES: Record<string, Record<number, z.ZodType>> = {
   'POST /api/admin/moderation/listings/{id}/decision': { 200: z.object({ id, slug: s, status: s, rejectionReason: nul(s), publishedAt: nul(date), updatedAt: date, ...attente }) },
 
   'POST /api/leads': { 201: z.object({ id: nul(id), reference: s }) },
-  'GET /api/leads/mine': { 200: liste(demande) },
+  'GET /api/leads/mine': { 200: liste(demande.extend({ consentAsked: b })) },
   'GET /api/leads/mine/{id}': { 200: demande.extend({ city: nul(s), message: nul(s), firstContactAt: nul(date), closedAt: nul(date), documents: z.array(z.unknown()), canAddDocuments: b, ...accords }) },
   'GET /api/admin/crm/leads': { 200: liste(lead).extend({ total: n }) },
   'GET /api/admin/crm/leads/{id}': {

@@ -241,7 +241,11 @@ export async function deliverMail(input: Mail, attempt = { attempt: 1, maxAttemp
     return { status: 'suppressed' };
   }
 
-  const { decision, rendre } = await quota.reserveSend(db, priority, mail.tag);
+  // Compteur en panne : l'e-mail part quand même (un code de connexion ne dépend pas d'une statistique), l'erreur est au journal
+  const { decision, rendre } = await quota.reserveSend(db, priority, mail.tag).catch((err: unknown) => {
+    logger.error({ err, deliveryId: mail.deliveryId }, 'Quota e-mails illisible : envoi sans le compter');
+    return { decision: { defer: false } as const, rendre: async () => undefined };
+  });
   if (decision.defer) {
     // Un report pour quota prévient l'équipe, même si aucun envoi n'a franchi le seuil (plafond abaissé : admin-18)
     await quota.checkQuotaThresholds(db).catch((err) => logger.error({ err }, 'alerte quota e-mails : vérification impossible'));

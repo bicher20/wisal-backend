@@ -1601,7 +1601,7 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
 ## Accords, limites et sessions — 27/12/2026 (lot sécurité, migration 0064)
 
 - **Accord coché par un visiteur à l'adresse d'un compte existant** : jamais enregistré. Il est proposé au titulaire dans son espace, qui le confirme lui-même. L'équipe lit les coordonnées
-  **saisies** (champ `contact` de la demande, `source: form`), jamais celles du compte. La réponse au visiteur ne change pas : elle ne révèle pas que le compte existe.
+  **saisies** (champ `contact` de la demande, `source: form`), jamais celles du compte. Un doublon se décide sur ce que le visiteur a envoyé, comme pour une adresse inconnue : la réponse ne révèle pas que le compte existe. Il ne retire jamais non plus un accord du titulaire.
 - **Envois d'e-mail sans connexion** (inscription, code renvoyé, mot de passe oublié, lettre d'information) : 30 par heure et par adresse IP, toutes routes réunies. Une limite par e-mail ne
   freine pas qui en invente. Connexion par mot de passe : 100 par heure et par IP. Signalement sans compte : 10 par heure, un seul ouvert par annonce et par adresse (empreinte, jamais l'adresse).
 - **Quota d'e-mails** : chaque envoi est compté avant de partir, donc plus de dépassement en simultané. Les e-mails ordinaires s'arrêtent à 90 % du plafond, les codes d'inscription à 95 % ; le
@@ -1614,7 +1614,7 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
   demi-seconde et répond 307. Le navigateur relit alors ses cookies : s'il a le jeton neuf, la session est déjà bonne et rien n'est rendu ni compté. Qui n'a que l'ancien (voleur, réponse perdue) le
   présente encore : compté, trois fois au plus, puis tout est révoqué, comme avant. Ni le site ni l'admin ne changent.
 - **Paiement CMI** : `CMI_ENABLED`, coupé par défaut, exigé en plus des clés. Mode test ou passerelle de test refusés avec `NODE_ENV=production` ; `CMI_TEST_AUTORISE=true` ne sert qu'à la recette. Paiement fermé
-  par erreur de réglage : dit au démarrage. Coupé, un rappel de la banque est refusé aussi : ne pas couper avec des paiements en cours.
+  par erreur de réglage : dit au démarrage. Coupé, un rappel de la banque est refusé aussi (résultat « closed » sur le paiement) : ne pas couper avec des paiements en cours.
 - **Repreneur et cédant** : le cédant ne lit le nom et le message qu'avec un accord daté, propre à cette demande, retirable. Sinon : « Repreneur (nom non communiqué) » et le type de compte. **Demandes antérieures :
   anonymes** tant que le repreneur n'a pas accepté, car on ne le lui a jamais demandé. Le journal des lectures du dossier suit la même règle et ne montre plus d'adresse IP au cédant.
 - **Contact immobilier** : le texte par défaut ne dit plus que les coordonnées vont à l'annonceur ; elles vont à l'équipe seule.

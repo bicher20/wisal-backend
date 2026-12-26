@@ -5,9 +5,11 @@ import { SignJWT } from 'jose';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/db/client.js';
-import { academyCourses, academyRegistrations, academySessions, accessRequests, consentTexts, emailUsage, jobApplications, leadConsents, leadEvents, leads, memberships, notifications, reports, staffNotifications, users } from '../src/db/schema.js';
+import { academyCourses, academyRegistrations, academySessions, accessRequests, consentTexts, emailUsage, jobApplications, leadConsents, leadEvents, leads, memberships, notifications, paymentEvents, payments, reports, staffNotifications, users } from '../src/db/schema.js';
 import { CONTENT_INDEX } from '../src/modules/content/content.registry.js';
-import { cmiClosed } from '../src/modules/payments/cmi.js';
+import { cmiClosed, computeHash } from '../src/modules/payments/cmi.js';
+import { env } from '../src/config/env.js';
+import { handleCallback, handleReturn } from '../src/modules/payments/payments.service.js';
 import { dayPeriod, monthPeriod } from '../src/modules/emails/emails.service.js';
 import { NDA_VERSION } from '../src/modules/transfer/transfer.nda.js';
 import { envSchema } from '../src/config/env.schema.js';
@@ -76,6 +78,53 @@ describe('E1 : accord coché par un visiteur à l’adresse d’un compte exista
     await dr.post('/api/leads', demande(coche)).expect(201);
     expect(await db.select().from(leadConsents)).toHaveLength(2);
   });
+});
+
+it('E1 : les réponses ne disent pas si l’adresse a un compte, quel que soit l’ordre des cases', async () => {
+  await registeredAgent();
+  const { partnerConsents } = await partnerShare();
+  const [oui, non] = [{ partnerConsents }, { partnerConsents: [] }];
+  const suites: object[][] = [
+    [{ partnerConsent: false }, { partnerConsent: true }, { partnerConsent: true }, { partnerConsent: false }, { partnerConsent: true }, { partnerConsent: true }],
+    [oui, non, oui, oui, non, oui],
+    [non, oui, {}, oui, { ...oui, partnerConsent: true }, non, { partnerConsent: true }, oui],
+  ];
+  const { createLead } = await import('../src/modules/leads/leads.service.js');
+  const v = await agent();
+  // Rang de la demande rendue à chaque envoi : 0, 0, 1… pour la même référence, la même, une autre
+  const rangs = async (email: string, suite: object[], i: number, envoyer: (corps: Record<string, unknown>) => Promise<string>) => {
+    const refs: string[] = [];
+    for (const s of suite) refs.push(await envoyer({ ...demande({ message: `Suite ${i}`, ...s }), ...visiteur, email }));
+    return refs.map((r) => [...new Set(refs)].indexOf(r));
+  };
+  const parRoute = async (corps: object) => { const r = await v.post('/api/leads', corps); expect(r.status).toBe(201); return r.body.reference as string; };
+  const deux = suites[0]!.slice(0, 2);
+  expect(await rangs(EMAIL, deux, 9, parRoute)).toEqual(await rangs('inconnu@example.ma', deux, 9, parRoute));
+  // Suites longues : sans la route, limitée à cinq envois par heure et par adresse
+  const direct = async ({ name, email, phone, ...input }: Record<string, unknown>) => (await createLead(db, { name, email, phone } as never, { partnerConsent: false, source: {}, ...input } as never)).reference;
+  for (const [i, suite] of suites.entries()) {
+    const inconnue = await rangs('inconnu@example.ma', suite, i, direct);
+    expect(new Set(inconnue).size, `suite ${i}`).toBeGreaterThan(1);
+    expect(await rangs(EMAIL, suite, i, direct), `suite ${i}`).toEqual(inconnue);
+  }
+  // Rien n'a été accordé au nom du titulaire
+  expect(await db.select().from(leadConsents).innerJoin(leads, eq(leads.id, leadConsents.leadId)).where(eq(leads.guestEmail, EMAIL))).toHaveLength(0);
+  expect(await db.select().from(leads).where(and(eq(leads.guestEmail, EMAIL), sql`${leads.partnerConsentAt} is not null`))).toHaveLength(0);
+}, 60_000);
+
+it('E1 : un visiteur ne retire pas l’accord confirmé par le titulaire', async () => {
+  // Adresse propre à cet essai : cinq envois par heure et par adresse, pour tout le fichier
+  const email = 'titulaire@example.ma';
+  const dr = await registeredAgent({ email });
+  const coche = await partnerShare();
+  const v = await agent();
+  await v.post('/api/leads', { ...demande(coche), ...visiteur, email }).expect(201);
+  const [lead] = await db.select().from(leads);
+  await dr.post(`/api/leads/mine/${lead!.id}/consents`, coche.partnerConsents[0]).expect(204);
+  const r = await v.post('/api/leads', { ...demande({ partnerConsents: [] }), ...visiteur, email });
+  expect(r.body.reference).toBe(lead!.reference);
+  expect(await db.select().from(leadConsents)).toMatchObject([{ origin: 'space', withdrawnAt: null }]);
+  expect(await db.select().from(notifications).where(eq(notifications.type, 'lead.consent_withdrawn'))).toHaveLength(0);
 });
 
 describe('limites', () => {
@@ -166,6 +215,23 @@ describe('paiement CMI : interrupteur et mode test', () => {
     ['recette autorisée', { CMI_TEST_MODE: true, CMI_TEST_AUTORISE: true }, null],
     ['poste de développement', { CMI_TEST_MODE: true, NODE_ENV: 'development' }, null],
   ] as const)('%s', (_nom, over, attendu) => expect(cmiClosed({ ...base, ...over })).toBe(attendu));
+
+  it('fermé : un vrai rappel signé est refusé et noté « closed » sur le paiement ; un faux reste « rejected_hash »', async () => {
+    const [p] = await db.insert(payments).values({ reference: 'WPTESTFERME0000000001', payableType: 'credit_pack', payableId: crypto.randomUUID(), payerEmail: EMAIL, amountCents: 10_000, expiresAt: new Date(Date.now() + 3600_000) }).returning();
+    const champs = { oid: p!.reference, amount: '100.00', ProcReturnCode: '00', Response: 'Approved' };
+    const HASH = computeHash(champs, process.env.CMI_STORE_KEY!);
+    env.CMI_ENABLED = false;
+    try {
+      expect(await handleCallback(db, { ...champs, HASH })).toBe(false);
+      expect((await handleReturn(db, 'fail', { ...champs, HASH })).valid).toBe(false);
+      expect(await handleCallback(db, { ...champs, HASH: 'faux' })).toBe(false);
+    } finally {
+      env.CMI_ENABLED = true;
+    }
+    const events = await db.select().from(paymentEvents).where(eq(paymentEvents.reference, p!.reference));
+    expect(events.map((e) => [e.source, e.outcome, e.hashValid, e.paymentId === p!.id]).sort()).toEqual([['callback', 'closed', true, true], ['callback', 'rejected_hash', false, false], ['return_fail', 'closed', true, true]]);
+    expect((await db.select().from(payments).where(eq(payments.id, p!.id)))[0]!.status).toBe('created');
+  });
 
   it('coupé par défaut', () => {
     const { CMI_ENABLED: _e, ...sans } = process.env;

@@ -243,7 +243,10 @@ describe('rattacher', () => {
     const [part] = await db.select().from(partners);
     await db.insert(leadEvents).values({ leadId: l!.id, type: 'note', meta: { kind: 'consent_requested', partnerId: part!.id } });
     expect((await lire(dr, p.id)).nextAction).toEqual({ key: 'repondre_accord', step: 'finance', href: `/espace/demandes/${l!.id}`, vars: {} });
+    const demandee = async () => (await dr.get('/api/leads/mine')).body.items[0].consentAsked;
+    expect(await demandee()).toBe(true);
     expect((await dr.post(`/api/leads/mine/${l!.id}/consents`, partnerConsents[0])).status).toBe(204);
+    expect(await demandee()).toBe(false);
     const donne = await lire(dr, p.id);
     expect(donne.partners).toMatchObject([{ leadId: l!.id, name: 'Partenaire Test', step: 'finance' }]);
     expect(donne.nextAction.key).not.toBe('repondre_accord');

@@ -19,7 +19,7 @@ import { getSetting } from '../settings/settings.service.js';
 import { scheduleSlaCheck } from './leads.jobs.js';
 import { LEAD_TYPE_LABELS, RUBRIC_LABELS, type CreateLeadInput, type LeadRubric as Rubric, type StageInput } from './leads.schema.js';
 import { listDocuments } from '../documents/documents.service.js';
-import { activeConsents, askHolder, assertConsented, consentLink, consentsOf, ensurePartner, grantConsents, pendingRequests, resolveShare, withdrawConsents, type Share } from '../consents/consents.service.js';
+import { activeConsents, askHolder, assertConsented, consentAskedSql, consentLink, consentsOf, ensurePartner, grantConsents, resolveShare, withdrawConsents, type Share } from '../consents/consents.service.js';
 import { attachLead, lockOpenProject } from '../projets/projets.attach.js';
 import { env } from '../../config/env.js';
 import { businessMinutesSql, firstResponses, partnerResponses, RESPONSE_MIN_SAMPLE, summarizeResponses, toDate } from './leads.response.js';
@@ -169,6 +169,16 @@ type LeadOptions = {
  * ouvertes la dernière est rejointe sans enregistrer l'accord, que le commercial confirme (S4).
  * La demande n'est verrouillée qu'une fois choisie : en créer une verrouille d'abord les commerciaux, comme une désactivation (S8).
  */
+type Envoye = { general: boolean; partners: string[] };
+/**
+ * Accords cochés par le visiteur dans ses envois pour cette demande, enregistrés ou non. À l'adresse d'un compte, rien n'est accordé : le
+ * doublon se décide quand même sur ce qu'il a ENVOYÉ, sinon une référence rendue ou non dirait que l'adresse a un compte.
+ */
+async function envoyes(tx: DbOrTx, l: Lead, held: boolean): Promise<Envoye> {
+  const [e] = held ? await tx.select({ envoye: sql<Envoye>`${leadEvents.meta}->'sent'` }).from(leadEvents).where(and(eq(leadEvents.leadId, l.id), sql`${leadEvents.meta} ? 'sent'`)).orderBy(desc(leadEvents.createdAt)).limit(1) : [];
+  return e?.envoye ?? { general: !!l.partnerConsentAt, partners: (await activeConsents(tx, l.id)).map((c) => c.partnerId) };
+}
+
 async function joinRepeated(tx: DbOrTx, who: string | GuestContact, input: LeadInput, share: Share, held: boolean, hours: number, accept?: (tx: DbOrTx, previous: Lead) => Promise<boolean>): Promise<Lead | null> {
   // Deux envois simultanés : le second attend la validation du premier, puis le retrouve
   const key = JSON.stringify([who, input.rubric, input.type, input.subjectType, input.subjectId]);
@@ -200,8 +210,8 @@ async function joinRepeated(tx: DbOrTx, who: string | GuestContact, input: LeadI
   const covered = new Set<string>();
   if (unverified)
     for (const l of open) {
-      const given = [...(await activeConsents(tx, l.id)), ...(held ? await pendingRequests(tx, l.id) : [])];
-      if ((!input.partnerConsent || l.partnerConsentAt) && wanted.every((p) => given.some((c) => c.partnerId === p.id))) covered.add(l.id);
+      const given = await envoyes(tx, l, held);
+      if ((!input.partnerConsent || given.general) && wanted.every((p) => given.partners.includes(p.id))) covered.add(l.id);
     }
   const chosen = (unverified && open.find((l) => covered.has(l.id))) || open[0];
   const toConfirm = unverified && !!chosen && !covered.has(chosen.id);
@@ -209,12 +219,20 @@ async function joinRepeated(tx: DbOrTx, who: string | GuestContact, input: LeadI
   const [previous] = await tx.select().from(leads).where(and(eq(leads.id, chosen.id), isNull(leads.closedAt))).for('update');
   // Relu : `accept` retient aussi le dossier lié à la demande choisie
   if (!previous || (accept && !(await accept(tx, previous)))) return null;
+  if (held) {
+    // Adresse d'un compte : un visiteur n'y ajoute ni n'y retire aucun accord, seul ce qu'il a coché est noté
+    const avant = await envoyes(tx, previous, held);
+    const sent: Envoye = { general: input.partnerConsent && !toConfirm, partners: !share ? avant.partners : wanted.map((p) => p.id).filter((id) => !toConfirm || avant.partners.includes(id)) };
+    await tx.insert(leadEvents).values({ leadId: previous.id, type: 'note', body: input.message ?? null, meta: { kind: 'repeated_request', sent }, createdAt: sql`clock_timestamp()` });
+    if (previous.assigneeId) await notify(tx, { userId: previous.assigneeId, type: 'lead.repeated', ...(await notifText(tx, 'lead_repete', { reference: previous.reference })), link: `/crm/leads/${previous.id}` });
+    return previous;
+  }
   const consentAt = input.partnerConsent && !toConfirm ? (previous.partnerConsentAt ?? new Date()) : null;
   const withdrawn = input.partnerConsent ? null : previous.partnerConsentAt;
   if (consentAt !== previous.partnerConsentAt) await tx.update(leads).set({ partnerConsentAt: consentAt }).where(eq(leads.id, previous.id));
   const by = { origin: 'form' as const, userId: typeof who === 'string' ? who : null };
   // Accords nommés : ceux du dernier envoi. Formulaire qui n'en parle pas (ancien site) : inchangés
-  const granted = share && !toConfirm && !held ? await grantConsents(tx, previous, share, by) : [];
+  const granted = share && !toConfirm ? await grantConsents(tx, previous, share, by) : [];
   const dropped = share ? (await activeConsents(tx, previous.id)).filter((c) => !wanted.some((p) => p.id === c.partnerId)).map((c) => c.partnerId) : [];
   const named = await withdrawConsents(tx, { ...previous, assigneeId: null }, by, dropped);
   await tx.insert(leadEvents).values({ leadId: previous.id, type: 'note', actorId: typeof who === 'string' ? who : null, body: input.message ?? null, meta: { kind: 'repeated_request', partnerConsent: input.partnerConsent, ...(withdrawn ? { consentWithdrawn: withdrawn.toISOString() } : {}), ...(toConfirm ? { consentToConfirm: true } : {}) } });
@@ -257,8 +275,6 @@ export async function createLead(db: Db, who: string | GuestContact, input: Lead
     // Adresse non confirmée : la demande sera rattachée à la confirmation (`attachGuestLeads`), pas avant (S7)
     if (u && u.status === 'active' && u.id !== opts.ownerId) requester = u;
     held = Boolean(u);
-    // Ancien accord général : jamais au nom du titulaire
-    if (held) input = { ...input, partnerConsent: false };
   }
   const requesterId = requester?.id ?? null;
   const displayName = guest?.name ?? `${requester!.firstName} ${requester!.lastName}`.trim();
@@ -303,12 +319,12 @@ export async function createLead(db: Db, who: string | GuestContact, input: Lead
         source: input.source,
         stageId: stage.id,
         assigneeId,
-        partnerConsentAt: input.partnerConsent ? new Date() : null,
+        partnerConsentAt: input.partnerConsent && !held ? new Date() : null,
         slaDueAt,
       })
       .returning();
     const l = created!;
-    await tx.insert(leadEvents).values({ leadId: l.id, type: 'created', actorId: guest ? null : requesterId, meta: guest ? { guest: true } : {} });
+    await tx.insert(leadEvents).values({ leadId: l.id, type: 'created', actorId: guest ? null : requesterId, meta: guest ? { guest: true, ...(held ? { sent: { general: input.partnerConsent, partners: share?.partners.map((p) => p.id) ?? [] } satisfies Envoye } : {}) } : {} });
     if (assigneeId) {
       await tx.insert(leadEvents).values({ leadId: l.id, type: 'assigned', meta: { assigneeId, auto: true } });
       await notify(tx, {
@@ -751,7 +767,7 @@ export function clientLeadData(sent: Record<string, unknown>): Record<string, un
 
 export async function listMyLeads(db: Db, requesterId: string) {
   const rows = await db
-    .select({ id: leads.id, reference: leads.reference, rubric: leads.rubric, type: leads.type, data: leads.data, stage: leadStages.key, kind: leadStages.kind, firstContactAt: leads.firstContactAt, transmitted: transmittedSql, requestClosed: requestClosedSql, createdAt: leads.createdAt })
+    .select({ id: leads.id, reference: leads.reference, rubric: leads.rubric, type: leads.type, data: leads.data, stage: leadStages.key, kind: leadStages.kind, firstContactAt: leads.firstContactAt, transmitted: transmittedSql, requestClosed: requestClosedSql, consentAsked: consentAskedSql(leads.id), createdAt: leads.createdAt })
     .from(leads)
     .innerJoin(leadStages, eq(leadStages.id, leads.stageId))
     .where(eq(leads.requesterId, requesterId))
@@ -765,6 +781,8 @@ export async function listMyLeads(db: Db, requesterId: string) {
     title: leadTitle(r),
     createdAt: r.createdAt,
     status: myStatus(r),
+    /** L'équipe attend sa réponse pour transmettre la demande à un partenaire. */
+    consentAsked: r.consentAsked,
   }));
 }
 

@@ -41968,6 +41968,9 @@
              "createdAt": {
               "type": "string",
               "format": "date-time"
+             },
+             "consentAsked": {
+              "type": "boolean"
              }
             },
             "required": [
@@ -41978,7 +41981,8 @@
              "type",
              "title",
              "status",
-             "createdAt"
+             "createdAt",
+             "consentAsked"
             ]
            }
           }
