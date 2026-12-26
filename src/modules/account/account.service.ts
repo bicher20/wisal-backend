@@ -28,6 +28,7 @@ import {
   organizationInvitations,
   organizations,
   projectRequests,
+  products,
   proProfiles,
   sessions,
   supplyOrders,
@@ -496,6 +497,7 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
     await tx.delete(savedSearches).where(eq(savedSearches.userId, userId));
     await tx.delete(newsletterSubscribers).where(sql`lower(${newsletterSubscribers.email}) = ${u.email.toLowerCase()}`);
     // Pièces de ses dossiers, candidatures et coordonnées saisies : rien ne reste sans durée légale (A11-4, décision du 23/12/2026)
+    const resales = await tx.select({ id: products.id }).from(products).where(and(eq(products.sellerId, userId), eq(products.status, 'published')));
     const files = await eraseAccountData(tx, userId, actorId, u.email);
     // Journal des e-mails (tech-07) : l'adresse est remplacée par celle du compte anonymisé (ligne gardée pour les
     // statistiques d'envoi) et le contenu conservé pour le renvoi est effacé.
@@ -523,7 +525,7 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
         .set({ verificationStatus: 'rejected', rejectionReason: 'Compte supprimé : structure retirée de la file de validation.' })
         .where(inArray(organizations.id, alone.map((o) => o.id)));
     await audit(tx, { actorId, action: actorId === null ? 'account.anonymized_inactive' : 'account.deleted', targetType: 'user', targetId: userId, ...(actorId !== null && actorId !== userId ? { meta: { byStaff: true, ...(meta ?? {}) } } : {}) });
-    return { live, files, tags: [...(labs.length ? RUBRIC_WRITE_TAGS.lab : []), ...(pros.length ? RUBRIC_WRITE_TAGS.designbuild : [])] };
+    return { live, files, tags: [...(labs.length ? RUBRIC_WRITE_TAGS.lab : []), ...(pros.length ? RUBRIC_WRITE_TAGS.designbuild : []), ...(resales.length ? RUBRIC_WRITE_TAGS.equip : [])] };
   });
   if (!removed) return;
   // Fichiers effacés seulement une fois la suppression validée (R9). Un échec ne l'annule pas : reprise la nuit

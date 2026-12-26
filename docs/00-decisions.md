@@ -1553,6 +1553,19 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
 - **Engagements** : seulement ce que l'API et l'équipe tiennent déjà. Ni témoignage, ni partenaire, ni chiffre inventé.
 - **Listes sur téléphone** : filtres et tri sur une ligne. Cession sans photo : plus de grand cadre vide.
 
+## Avant la production : trois points de sécurité tranchés — 26/12/2026 (demande de Marouane, sans migration)
+
+- **Pièces privées, toutes** : le droit est relu à chaque ouverture d'une adresse signée (`documents.access.ts`), avec la règle qui délivre le lien. Accès fermé, accord retiré, départ :
+  refusé tout de suite. Fin du risque de cinq minutes (R9). Un type de dossier nouveau est refusé tant qu'il n'y est pas décrit.
+- **Compte supprimé : ses photos publiques aussi.** Annonces, reventes, fiches de laboratoire et de professionnel d'une structure laissée sans personne : lignes et fichiers, toutes tailles, avec
+  la reprise de nuit déjà en place. Gardées : ce qui passe à une structure qui a encore quelqu'un, et une annonce en attente de décision. La nuit reprend aussi les comptes déjà supprimés.
+  Une annonce ou une revente restaurée de la corbeille ne revient pas en ligne si son auteur a supprimé son compte.
+  Reste : une copie réduite peut vivre quelques heures dans le cache d'images du site, puis disparaît.
+- **Compte supprimé : ses reventes de matériel quittent le site.** Elles restaient en ligne, sans vendeur pour répondre.
+- **Fournisseur de cartes et plafonds Google** : `can_manage_settings` (super administrateur), car ils engagent une dépense. Toute l'équipe garde la lecture de l'usage.
+- **Connexions inactives** : l'API les garde 95 s, plus longtemps que Traefik (90 s). Avec les 5 s de Node, un formulaire envoyé au mauvais instant recevait une erreur 502.
+- **Charge** : workflow « Mesures », `montee` (50 à 400 utilisateurs) et `endurance` (une heure), API à 1 Go comme en production.
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.

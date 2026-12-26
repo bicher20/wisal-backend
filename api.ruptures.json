@@ -1,0 +1,3 @@
+{
+ "PUT /api/admin/geo/settings : accès restreint (droit can_manage_settings)": "26/12/2026 : le mode et les plafonds Google engagent une dépense, réservés au super administrateur (D-09) ; l'admin passe par PUT /api/admin/settings/geo.providers, déjà réservé"
+}

@@ -52,7 +52,7 @@ import { resumeErasures } from '../account/account.erasure.js';
 import { auditChange } from './admin-content.audit.js';
 import { MORE_TRASH_TYPES } from './admin-content.trash-types.js';
 import { closeAllAccess } from '../transfer/transfer.access.js';
-import { putInTrash, trashDays, trashOf } from './admin-content.trash.js';
+import { compteSupprime, putInTrash, trashDays, trashOf } from './admin-content.trash.js';
 
 export { trashDays };
 import { LISTING_RUBRICS, type ListingRubric, type ListingQuery, type CourseQuery, rubricSchemas } from './admin-content.schema.js';
@@ -423,7 +423,8 @@ export async function restoreListing(db: Db, id: string, actorId: string, ip?: s
     const prev = t.previousStatus as Listing['status'];
     // Une annonce publiée revient en ligne pour une durée complète ; sinon elle retrouve son statut
     // En attente d'une décision : elle sort de la corbeille mais reste retirée (T1)
-    const values: Partial<Listing> = before.heldAt ? { status: 'archived' } : prev === 'published' ? publishValues() : { status: prev };
+    // Annonceur parti entre-temps : pareil, plus personne n'y répondrait
+    const values: Partial<Listing> = before.heldAt || (await compteSupprime(tx, before.ownerId)) ? { status: 'archived' } : prev === 'published' ? publishValues() : { status: prev };
     await tx.delete(contentTrash).where(eq(contentTrash.id, t.id));
     const [u] = await tx.update(listings).set(values).where(eq(listings.id, id)).returning();
     await closeAllAccess(tx, u!, actorId);

@@ -98,7 +98,8 @@ const settingsBody = z.strictObject({
     .optional(),
 });
 
-adminGeocodingRouter.put('/settings', validate({ body: settingsBody }), async (req, res) => {
+/** Mode et plafonds Google engagent une dépense : même droit que les autres réglages (super administrateur). */
+adminGeocodingRouter.put('/settings', requireRelation('can_manage_settings', () => PLATFORM), validate({ body: settingsBody }), async (req, res) => {
   const body = req.body as z.infer<typeof settingsBody>;
   const current = await getSetting(db, 'geo.providers');
   const next = { ...current, ...(body.mode ? { mode: body.mode } : {}), ...(body.thresholdPct ? { thresholdPct: body.thresholdPct } : {}), caps: { ...current.caps, ...(body.caps ?? {}) } };

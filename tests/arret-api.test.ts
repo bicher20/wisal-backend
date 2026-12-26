@@ -6,6 +6,25 @@ import { attendre, jusqua, lancerApi } from './tools/processus.js';
 let api: Awaited<ReturnType<typeof lancerApi>> | undefined;
 afterAll(() => api?.arreter());
 
+it('connexion inactive : gardée plus longtemps que par Traefik (90 s), un envoi qui la réutilise n’est pas coupé', async () => {
+  api = await lancerApi();
+  const { port } = new URL(api.base);
+  const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+  const appeler = (method: 'GET' | 'POST') =>
+    new Promise<{ statut: number; reprise: boolean; garde: string }>((ok, ko) => {
+      const req = http.request({ host: '127.0.0.1', port, path: '/health/live', method, agent }, (res) => {
+        res.resume().on('end', () => ok({ statut: res.statusCode!, reprise: req.reusedSocket, garde: String(res.headers['keep-alive']) }));
+      });
+      req.on('error', ko).end();
+    });
+  const premier = await appeler('GET');
+  expect(Number(/timeout=(\d+)/.exec(premier.garde)?.[1])).toBeGreaterThan(90);
+  await attendre(7000); // au-delà des 5 s de Node par défaut
+  expect(await appeler('POST')).toMatchObject({ reprise: true });
+  agent.destroy();
+  await api.arreter();
+}, 60_000);
+
 // Windows n'a pas de SIGTERM
 it.skipIf(process.platform === 'win32')('SIGTERM : sortie propre en quelques secondes, aucune requête acceptée puis coupée', async () => {
   api = await lancerApi();
