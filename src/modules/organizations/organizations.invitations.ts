@@ -1,4 +1,4 @@
-import { and, asc, count, eq, gt, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, asc, count, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import { env } from '../../config/env.js';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { auditLogs, memberships, organizationInvitations, organizations, users, type OrganizationInvitation } from '../../db/schema.js';
@@ -167,14 +167,15 @@ export async function acceptInvitation(db: Db, userId: string, token: string) {
   return db.transaction(async (tx) => {
     const [found] = await tx.select().from(organizationInvitations).where(eq(organizationInvitations.tokenHash, hashToken(token)));
     if (!found) throw invalid();
-    // Membres avant l'invitation, comme pour un départ (detachMember)
+    // Personnes, puis membres, puis l'invitation : l'ordre d'une suppression de compte (anonymizeAccount), sinon les deux s'attendraient sans fin
+    await tx.select({ id: users.id }).from(users).where(inArray(users.id, [userId, ...(found.invitedById ? [found.invitedById] : [])])).orderBy(users.id).for('key share');
     await lockMembers(tx, found.organizationId);
     const [i] = await tx.select().from(organizationInvitations).where(and(eq(organizationInvitations.id, found.id), eq(organizationInvitations.tokenHash, found.tokenHash))).for('update');
     const [u] = await tx.select().from(users).where(eq(users.id, userId));
     if (!i || !u) throw invalid();
     if (u.email.toLowerCase() !== i.email || !u.emailVerifiedAt || u.kind !== 'customer') throw new AppError(403, 'INVITATION_OTHER_ADDRESS', 'Cette invitation est liée à une autre adresse : connectez-vous avec le compte de l’adresse qui a reçu l’e-mail.');
     const result = { organizationId: i.organizationId };
-    // Lu une fois les verrous obtenus : la liste rendue par `lockMembers` date d'avant l'attente, sans l'adhésion du premier de deux clics simultanés
+    // Lu une fois les verrous obtenus : l'adhésion du premier de deux clics simultanés est visible
     const [already] = await tx.select({ userId: memberships.userId }).from(memberships).where(and(eq(memberships.organizationId, i.organizationId), eq(memberships.userId, userId)));
     if (i.acceptedAt && already) return result;
     if (i.acceptedAt || i.cancelledAt || i.expiresAt <= new Date() || !(await stillBacked(tx, i))) throw invalid();

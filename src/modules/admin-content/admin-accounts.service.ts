@@ -5,12 +5,12 @@
  * (anonymisation existante, super admin), structures (nom, ville, type, membres, transfert de propriété), export CSV.
  * Les comptes de l'équipe restent gérés par le super admin (écran Équipe) : ils sont exclus d'ici.
  */
-import { and, asc, count, desc, eq, ilike, inArray, ne, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, ilike, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { checkedPerson, checkedStructure, nameEdit, personName, structureName } from '../../shared/validation/noms.js';
 import { env } from '../../config/env.js';
 import type { Db, DbOrTx } from '../../db/client.js';
-import { auditLogs, listings, memberships, organizations, organizationType, users } from '../../db/schema.js';
+import { auditLogs, listings, memberships, organizations, organizationType, otpCodes, users } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
 import { logger } from '../../shared/utils/logger.js';
 import { likeEscape } from '../search/search.sql.js';
@@ -20,6 +20,7 @@ import { anonymizeAccount } from '../account/account.service.js';
 import { email, moroccanPhone, ORG_FOR_ACCOUNT, PUBLIC_ACCOUNT_TYPES } from '../auth/auth.schema.js';
 import { issueOtp } from '../auth/otp.service.js';
 import { hashPassword } from '../auth/password.js';
+import { forgetDevices } from '../auth/devices.service.js';
 import { revokeAllSessions } from '../auth/session.service.js';
 import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
 import { followRename, lockPartnersOf } from '../consents/consents.service.js';
@@ -261,15 +262,19 @@ export async function updateUser(db: Db, id: string, sent: z.infer<typeof update
       .set({ ...data, ...(emailChanged ? { googleSub: null } : {}), ...((['email', 'firstName', 'lastName', 'phone'] as const).every((k) => data[k] === undefined || data[k] === before[k]) ? KEEP_VERSION : {}) })
       .where(eq(users.id, id))
       .returning();
-    if (emailChanged) invitationAnnulee = await suivreAdresse(tx, id, before.email, u!.email);
+    if (emailChanged) {
+      invitationAnnulee = await suivreAdresse(tx, id, before.email, u!.email);
+      // Avec l'adresse : ce que l'ancienne boîte a reçu ou approuvé ne sert plus (codes, appareils), sessions fermées
+      await tx.update(otpCodes).set({ consumedAt: new Date() }).where(and(eq(otpCodes.userId, id), isNull(otpCodes.consumedAt)));
+      await forgetDevices(tx, id);
+      await revokeAllSessions(tx, id);
+    }
     if (u!.firstName !== before.firstName || u!.lastName !== before.lastName) await touchPending(tx, 'userId', id);
     return u!;
   });
   const pick = (u: typeof before) => ({ email: u.email, firstName: u.firstName, lastName: u.lastName, phone: u.phone, accountType: u.accountType });
   await auditChange(db, { actorId, action: 'user.updated_by_staff', targetType: 'user', targetId: id, before: pick(before), after: pick(after!), ip });
-  // Changement d'adresse : sessions fermées (la connexion se refait avec la nouvelle adresse), client prévenu dans son espace
   if (emailChanged) {
-    await revokeAllSessions(db, id);
     // L'ancienne adresse est prévenue : seul moyen pour le titulaire de découvrir une prise de contrôle. Le changement est déjà fait : un échec d'envoi ne l'annule pas
     await warnFormerAddress(db, before, after!.email).catch((err: unknown) => logger.error({ err, userId: id }, 'Ancienne adresse non prévenue du changement'));
     // Adresse mal saisie à la création : l'invitation qui attendait repart à la bonne. Impossible tout de suite : l'équipe est prévenue
