@@ -2,7 +2,7 @@ import { courseDeletability } from '../listings/listings.delete.js';
 import { listLabels, textOf } from '../content/content.service.js';
 import { tagFilterConditions } from '../tags/tags.service.js';
 import { and, asc, desc, eq, gt, inArray, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
-import type { Db, DbOrTx } from '../../db/client.js';
+import { db as base, type Db, type DbOrTx } from '../../db/client.js';
 import {
   academyCourses,
   academyRegistrations,
@@ -26,6 +26,7 @@ import { notifText, notify } from '../notifications/notifications.service.js';
 import { cancelPendingPayments, createPayment, isCardPaymentAvailable } from '../payments/payments.service.js';
 import { notifyRefundDue } from '../payments/payments.refunds.js';
 import { getSetting } from '../settings/settings.service.js';
+import { stillActsFor } from '../organizations/organizations.members.js';
 import * as mails from './academy.emails.js';
 import type { CatalogQuery } from './academy.schema.js';
 import { fmt } from '../../shared/utils/message.js';
@@ -37,7 +38,8 @@ type CourseInput = Partial<Omit<AcademyCourse, 'id' | 'slug' | 'status' | 'creat
 /** Peut gérer une formation : membre administrateur de l'organisme, ou équipe contenus pour une formation Wisal. */
 export async function canManageCourse(userId: string, course: Pick<AcademyCourse, 'organizationId'>): Promise<boolean> {
   // Formation de Wisal (sans organisme) : rédaction ou modération (admin-04) ; formation d'un organisme : ses administrateurs ou la modération
-  return course.organizationId ? check(userId, 'can_manage', orgRef(course.organizationId)) : check(userId, 'can_manage_wisal_content', PLATFORM);
+  if (!course.organizationId) return check(userId, 'can_manage_wisal_content', PLATFORM);
+  return (await check(userId, 'can_manage', orgRef(course.organizationId))) && (await stillActsFor(base, course.organizationId, userId));
 }
 
 async function courseOr404(db: DbOrTx, id: string): Promise<AcademyCourse> {
@@ -649,10 +651,19 @@ export async function payRegistration(db: Db, userId: string, registrationId: st
   });
 }
 
+/** Un seul e-mail par inscription, destinataire et état (attente, puis confirmée) : la reprise après un arrêt n'envoie que ce qui manque. */
+export const cleInscription = (r: { id: string; status: string }, qui: string) => `inscription:${r.id}:${r.status}:${qui}`;
+
 /** Après l'inscription (ou son paiement) : lead CRM Wisal, notifications et emails (organisateur et participant). */
 export async function afterRegistration(db: Db, userId: string, c: AcademyCourse, s: AcademySession | null, r: typeof academyRegistrations.$inferSelect, input: RegisterInput) {
-  try {
-    const lead = await createLead(db, userId, {
+  const managers = await courseManagers(db, c);
+  const prevenir = async (d: DbOrTx) => {
+    const nt = await notifText(d, r.status === 'waitlisted' ? 'formation_inscrit_attente' : 'formation_inscrit');
+    await notify(d, managers.map((m) => ({ userId: m.id, type: 'academy.registration', title: nt.title, body: c.title, link: `/espace/academy/organisateur/${c.id}` })));
+  };
+  // `r.leadId` : reprise après un arrêt, la demande existe déjà ; il ne manque que les messages
+  if (!r.leadId) try {
+    await createLead(db, userId, {
       rubric: 'academy',
       type: 'inscription_formation',
       subjectType: s ? 'academy_session' : 'academy_course',
@@ -662,26 +673,28 @@ export async function afterRegistration(db: Db, userId: string, c: AcademyCourse
       data: { courseTitle: c.title, courseSlug: c.slug, organizationId: c.organizationId, sessionStartsAt: s?.startsAt ?? null, registrationStatus: r.status, price: s ? s.price : c.elearningPrice, paidOnline: r.paidOnline },
       source: input.source,
       partnerConsent: input.partnerConsent,
-    }, { silentAck: true }); // le participant reçoit l'e-mail d'inscription ci-dessous (un seul e-mail, admin-13)
-    await db.update(academyRegistrations).set({ leadId: lead.id }).where(eq(academyRegistrations.id, r.id));
+    }, {
+      silentAck: true, // le participant reçoit l'e-mail d'inscription ci-dessous (un seul e-mail, admin-13)
+      // Dans la transaction de la demande : un arrêt juste après ne la fait pas créer une seconde fois
+      within: async (tx, lead) => {
+        await tx.update(academyRegistrations).set({ leadId: lead.id }).where(eq(academyRegistrations.id, r.id));
+        await prevenir(tx);
+      },
+    });
   } catch (err) {
     logger.error({ err, registrationId: r.id }, 'Lead d’inscription Academy');
+    // Payée en ligne : la reprise recrée la demande et prévient alors ; sinon, l'organisme est prévenu quand même
+    if (!r.paidOnline) await prevenir(db);
   }
   const [u] = await db.select().from(users).where(eq(users.id, userId));
-  if (u) await sendMail({ to: u.email, ...(await mails.registrationEmail(db, { firstName: u.firstName, course: c, session: s, status: r.status, paidOnline: r.paidOnline })), tag: 'academy_registration', userId: u.id });
-  const managers = await courseManagers(db, c);
-  const nt = await notifText(db, r.status === 'waitlisted' ? 'formation_inscrit_attente' : 'formation_inscrit');
-  await notify(
-    db,
-    managers.map((m) => ({ userId: m.id, type: 'academy.registration', title: nt.title, body: c.title, link: `/espace/academy/organisateur/${c.id}` })),
-  );
+  if (u) await sendMail({ to: u.email, ...(await mails.registrationEmail(db, { firstName: u.firstName, course: c, session: s, status: r.status, paidOnline: r.paidOnline })), tag: 'academy_registration', userId: u.id, cle: cleInscription(r, 'participant') });
   for (const m of managers) {
-    await sendMail({ to: m.email, ...(await mails.organizerNewRegistrationEmail(db, { firstName: m.firstName, course: c, session: s, status: r.status, attendee: u ? `${u.firstName} ${u.lastName}` : '', paidOnline: r.paidOnline })), tag: 'academy_organizer_registration', userId: m.id });
+    await sendMail({ to: m.email, ...(await mails.organizerNewRegistrationEmail(db, { firstName: m.firstName, course: c, session: s, status: r.status, attendee: u ? `${u.firstName} ${u.lastName}` : '', paidOnline: r.paidOnline })), tag: 'academy_organizer_registration', userId: m.id, cle: cleInscription(r, m.id) });
   }
 }
 
 /** Administrateurs de l'organisme (pas l'équipe Wisal entière, prévenue par le lead). */
-async function courseManagers(db: DbOrTx, c: Pick<AcademyCourse, 'organizationId'>) {
+export async function courseManagers(db: DbOrTx, c: Pick<AcademyCourse, 'organizationId'>) {
   if (!c.organizationId) return [];
   return db
     .select({ id: users.id, email: users.email, firstName: users.firstName })

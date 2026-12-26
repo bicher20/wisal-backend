@@ -310,12 +310,16 @@ export async function updateListingByStaff(db: Db, id: string, raw: Record<strin
   const { rest, location } = locationPatch(patch);
   // Base et droits dans la même transaction (A09-14)
   const { before, after } = await db.transaction(async (tx) => {
+    // Adhésion verrouillée avant l'annonce, ordre commun : un départ ou une suppression de compte simultanés ne s'attendent pas sans fin
+    const lue = await listingOr404(tx, id);
+    const rattache = organizationId && organizationId !== lue.organizationId ? organizationId : null;
+    if (rattache) await assertManagesForStaff(tx, lue.ownerId, rattache);
     // Relue sous verrou : un départ simultané a pu la mettre en attente, ou l'annonceur modifier d'autres détails (T5)
     const [before] = await tx.select().from(listings).where(eq(listings.id, id)).for('update');
     if (!before) throw AppError.notFound('Annonce introuvable.');
+    if (organizationId && (before.ownerId !== lue.ownerId || before.organizationId !== lue.organizationId)) throw AppError.conflict('LISTING_CHANGED', 'Cette annonce vient de changer de responsable ou de structure. Rechargez la page, puis recommencez.');
     const details = rest.details ? { details: fusionnerDetails(before.details, rest.details as Record<string, unknown>) } : {};
     if (organizationId !== undefined) assertNotHeld(before);
-    if (organizationId && organizationId !== before.organizationId) await assertManagesForStaff(tx, before.ownerId, organizationId);
     assertPriceUnit(before, rest as Partial<Listing>);
     const [row] = await tx
       .update(listings)

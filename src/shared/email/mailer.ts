@@ -309,7 +309,7 @@ export function optionsEnvoi(priority: string | undefined, deliveryId?: string):
 }
 
 /** Identifiant de ligne déduit de la clé d'unicité (forme UUID v8). */
-function idDeCle(cle: string): string {
+export function idDeCle(cle: string): string {
   const h = createHash('sha256').update(`wisal:mail:${cle}`).digest('hex');
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-8${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }

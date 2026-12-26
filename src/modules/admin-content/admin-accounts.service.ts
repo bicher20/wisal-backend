@@ -30,7 +30,7 @@ import { renderMail } from '../emails/emails.templates.js';
 import { revalidateListings } from '../listings/listings.revalidate.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { touchPending } from '../organizations/organizations.identity.js';
-import { followPracticeCity, KEEP_VERSION, LOCK_PERSON, lockPractitioners, ownersOf, practicesOf } from '../organizations/organizations.practice.js';
+import { assertNotErased, followPracticeCity, KEEP_VERSION, LOCK_PERSON, lockPractitioners, ownersOf, practicesOf } from '../organizations/organizations.practice.js';
 import { cancelAdminInvitationsBy, cancelInvitationsBy, cancelInvitationsFrom, invite, listInvitations } from '../organizations/organizations.invitations.js';
 import { detachMember, lockMembers } from '../organizations/organizations.members.js';
 import { auditChange } from './admin-content.audit.js';
@@ -257,6 +257,7 @@ export async function updateUser(db: Db, id: string, sent: z.infer<typeof update
   const emailChanged = !!data.email && data.email.toLowerCase() !== before.email.toLowerCase();
   let invitationAnnulee = false;
   const after = await db.transaction(async (tx) => {
+    await assertNotErased(tx, id);
     const [u] = await tx
       .update(users)
       .set({ ...data, ...(emailChanged ? { googleSub: null } : {}), ...((['email', 'firstName', 'lastName', 'phone'] as const).every((k) => data[k] === undefined || data[k] === before[k]) ? KEEP_VERSION : {}) })
@@ -293,6 +294,7 @@ export async function setUserStatus(db: Db, id: string, status: 'active' | 'disa
   const before = await customerOr404(db, id);
   if (before.deletionRequestedAt) throw AppError.conflict('ERASED', 'Ce compte a été anonymisé.');
   await db.transaction(async (tx) => {
+    await assertNotErased(tx, id);
     await tx.update(users).set({ status, ...KEEP_VERSION }).where(eq(users.id, id));
     if (status === 'disabled') {
       await revokeAllSessions(tx, id);
@@ -379,6 +381,7 @@ export async function createOrg(db: Db, input: z.infer<typeof createOrgBody>, ac
   const owner = await customerOr404(db, input.ownerId);
   if (owner.status === 'disabled' || owner.deletionRequestedAt) throw AppError.badRequest('OWNER_DISABLED', 'Ce compte est désactivé.');
   return db.transaction(async (tx) => {
+    await assertNotErased(tx, owner.id);
     // Premier cabinet d'un praticien en attente : la version lue par un collègue ne vaut plus (Z2)
     const doctors = await practicesOf(tx, await lockPractitioners(tx, eq(users.id, owner.id)));
     const [org] = await tx.insert(organizations).values({ type: input.type, name: input.name, city: input.city ?? null }).returning();

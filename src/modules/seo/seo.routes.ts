@@ -5,7 +5,8 @@ import { requireAuth } from '../../shared/middlewares/auth.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { audit } from '../audit/audit.service.js';
 import { PLATFORM, requireRelation } from '../authz/authz.service.js';
-import { setSetting } from '../settings/settings.service.js';
+import { retenirMedias } from '../mediatheque/mediatheque.service.js';
+import { getSetting, setSetting } from '../settings/settings.service.js';
 import { CATEGORY_RUBRICS, categoryPages, categoryRedirects, type CategoryRubric } from './seo.categories.js';
 import * as svc from './seo.service.js';
 import { requestSiteRevalidation } from '../../shared/revalidate.js';
@@ -63,7 +64,11 @@ adminSeoRouter.get('/rubrics', async (_req, res) => {
 });
 
 adminSeoRouter.put('/rubrics', validate({ body: z.strictObject({ value: z.unknown() }) }), async (req, res) => {
-  const value = await setSetting(db, 'seo.rubrics', req.body.value, req.auth!.userId);
+  const value = await db.transaction(async (tx) => {
+    // Image de partage choisie : retenue jusqu'à la validation, comme pour une page
+    await retenirMedias(tx, req.body.value, await getSetting(tx, 'seo.rubrics'));
+    return setSetting(tx, 'seo.rubrics', req.body.value, req.auth!.userId);
+  });
   await audit(db, { actorId: req.auth!.userId, action: 'seo.rubrics_updated', targetType: 'setting', targetId: 'seo.rubrics', ip: req.ip });
   // Site à jour tout de suite (admin-12) : sinon le nouveau titre n'apparaissait qu'à l'expiration du cache (~1 min)
   await requestSiteRevalidation(['seo-rubrics']);

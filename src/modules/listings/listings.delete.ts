@@ -160,8 +160,10 @@ async function removeFiles(keys: { bucket: 'public' | 'private'; key: string }[]
   }
 }
 
+const notOwner = () => AppError.forbidden('Seul le propriétaire peut supprimer définitivement.');
+
 async function assertCanDelete(userId: string, object: string) {
-  if (!(await check(userId, 'can_delete', object))) throw AppError.forbidden('Seul le propriétaire peut supprimer définitivement.');
+  if (!(await check(userId, 'can_delete', object))) throw notOwner();
 }
 
 /** Commande de mise en avant passée entre l'annulation des paiements et le verrou de l'annonce : tout est annulé et repris. */
@@ -192,6 +194,8 @@ async function deleteListingOnce(db: Db, listingId: string, actorId: string, ip?
     const [l] = await tx.select().from(listings).where(eq(listings.id, listingId)).for('update');
     if (!l) throw AppError.notFound('Annonce introuvable.');
     assertStillThere(l);
+    // Relu en base : l'annonce a pu passer au responsable de la structure sans que la file l'ait encore dit à OpenFGA
+    if (l.ownerId !== actorId) throw notOwner();
     // Commande passée entre-temps (l'achat verrouille aussi l'annonce : plus aucune ne peut arriver maintenant). Ses paiements ne
     // sont pas touchés ici, l'annonce étant déjà verrouillée : on relâche tout et on recommence dans le bon ordre.
     const [late] = await tx.select({ id: promotionOrders.id }).from(promotionOrders).where(and(eq(promotionOrders.listingId, l.id), eq(promotionOrders.status, 'pending'))).limit(1);

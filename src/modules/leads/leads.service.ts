@@ -260,6 +260,11 @@ export async function createLead(db: Db, who: string | GuestContact, input: Lead
 
   const contact = { name: displayName, email: requester?.email ?? guest!.email, phone: guest?.phone ?? null };
   const { lead, repeated, inscrites } = await db.transaction(async (tx) => {
+    // Compte supprimé depuis sa lecture : son nom et son adresse ne sont pas réécrits après l'effacement
+    if (!guest) {
+      const [u] = await tx.select({ supprime: users.deletionRequestedAt }).from(users).where(eq(users.id, requesterId!)).for('share');
+      if (!u || u.supprime) throw AppError.unauthorized();
+    }
     const share = await resolveShare(tx, input.rubric, input, opts.shareWith);
     const previous = repeatHours ? await joinRepeated(tx, guest ?? requesterId!, input, share, repeatHours, opts.repeat || undefined) : null;
     if (previous) return { lead: previous, repeated: true, inscrites: null };
@@ -818,7 +823,13 @@ export async function firstResponseStats(db: Db, from: Date, to: Date) {
     .where(and(gte(leads.createdAt, from), lte(leads.createdAt, to)));
   const group = <K extends string>(key: (r: (typeof rows)[number]) => K) => {
     const m = new Map<K, typeof rows>();
-    for (const r of rows) m.set(key(r), [...(m.get(key(r)) ?? []), r]);
+    // Ajout au tableau en place : le recopier à chaque demande figeait l'API plusieurs secondes sur une longue période
+    for (const r of rows) {
+      const k = key(r);
+      const deja = m.get(k);
+      if (deja) deja.push(r);
+      else m.set(k, [r]);
+    }
     return [...m.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
   };
   return {

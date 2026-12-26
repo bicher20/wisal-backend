@@ -5,23 +5,28 @@
  * - Une inscription annulée ou déjà réglée n'est jamais capturée (pas de double débit).
  * - Délai dépassé sans paiement : l'inscription est annulée, la place rendue et la liste d'attente avance (tâche du worker).
  */
-import { and, eq, gte, isNull, lt, notExists, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, lt, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
-import { academyCourses, academyRegistrations, academySessions, emailDeliveries, payments } from '../../db/schema.js';
+import { academyCourses, academyRegistrations, academySessions, emailDeliveries, payments, users } from '../../db/schema.js';
+import { idDeCle } from '../../shared/email/mailer.js';
+import { isDeletedEmail, isExampleEmail } from '../../shared/example-data.js';
 import { logger } from '../../shared/utils/logger.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { hasLivePayment, registerPayable, suitesDuPaiement } from '../payments/payments.service.js';
-import { afterRegistration, notifyPromoted, notifyRegistrationCancelled, promoteWaitlist } from './academy.service.js';
+import { afterRegistration, cleInscription, courseManagers, notifyPromoted, notifyRegistrationCancelled, promoteWaitlist } from './academy.service.js';
 
 /**
- * Inscriptions payées sans demande au CRM ni e-mail : API arrêtée entre la capture et ses suites. Reprises pendant 24 heures.
- * Un e-mail déjà au journal prouve que les suites ont commencé : elles ne sont pas refaites.
+ * Inscriptions payées dont les suites manquent, en tout ou partie : API arrêtée entre la capture et la demande au CRM, ou entre la
+ * demande et les e-mails. Reprises pendant 24 heures. Rien n'est refait deux fois : la demande est liée à l'inscription dans sa propre
+ * transaction, et chaque e-mail a sa clé d'unicité.
  */
 async function reprendreSuites(db: Db, now: Date): Promise<void> {
   const rows = await db
-    .select({ payableType: payments.payableType, payableId: payments.payableId, reference: payments.reference })
+    .select({ payableType: payments.payableType, payableId: payments.payableId, reference: payments.reference, r: { id: academyRegistrations.id, status: academyRegistrations.status, leadId: academyRegistrations.leadId }, email: users.email, organizationId: academyCourses.organizationId })
     .from(payments)
     .innerJoin(academyRegistrations, sql`${academyRegistrations.id}::text = ${payments.payableId}`)
+    .innerJoin(academyCourses, eq(academyCourses.id, academyRegistrations.courseId))
+    .innerJoin(users, eq(users.id, academyRegistrations.userId))
     .where(
       and(
         eq(payments.payableType, 'academy_registration'),
@@ -29,15 +34,25 @@ async function reprendreSuites(db: Db, now: Date): Promise<void> {
         gte(payments.paidAt, new Date(now.getTime() - 24 * 3600_000)),
         lt(payments.paidAt, new Date(now.getTime() - 5 * 60_000)),
         eq(academyRegistrations.status, 'confirmed'),
-        isNull(academyRegistrations.leadId),
-        notExists(db.select({ id: emailDeliveries.id }).from(emailDeliveries).where(and(eq(emailDeliveries.template, 'academy_registration'), eq(emailDeliveries.userId, academyRegistrations.userId), gte(emailDeliveries.createdAt, payments.paidAt)))),
       ),
     )
-    .limit(200);
-  for (const p of rows) {
+    .limit(1000);
+  for (const { r, email, organizationId, ...p } of rows) {
+    if (r.leadId && !(await messagesManquants(db, r, email, organizationId))) continue;
     logger.warn({ reference: p.reference }, 'Inscription payée dont les suites manquaient : reprises');
     await suitesDuPaiement(db, p);
   }
+}
+
+/** E-mail du participant absent du journal, ou aucun responsable de l'organisme prévenu. Adresses d'exemple et comptes supprimés : jamais écrits, donc jamais attendus. */
+async function messagesManquants(db: Db, r: { id: string; status: string }, email: string, organizationId: string | null): Promise<boolean> {
+  const ecrits = (e: string) => !isExampleEmail(e) && !isDeletedEmail(e);
+  const responsables = (await courseManagers(db, { organizationId })).filter((m) => ecrits(m.email)).map((m) => idDeCle(cleInscription(r, m.id)));
+  const participant = ecrits(email) ? idDeCle(cleInscription(r, 'participant')) : null;
+  const attendus = [...responsables, ...(participant ? [participant] : [])];
+  if (!attendus.length) return false;
+  const vus = new Set((await db.select({ id: emailDeliveries.id }).from(emailDeliveries).where(inArray(emailDeliveries.id, attendus))).map((x) => x.id));
+  return (participant !== null && !vus.has(participant)) || (responsables.length > 0 && !responsables.some((id) => vus.has(id)));
 }
 
 registerPayable('academy_registration', {

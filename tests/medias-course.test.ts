@@ -56,6 +56,16 @@ describe('course entre suppression et enregistrement', () => {
     expect(await s.present()).toEqual([1, true]);
   });
 
+  it('image de partage d’une rubrique : supprimée avant l’enregistrement, elle est refusée ; enregistrée, elle est gardée', async () => {
+    const s = await scene();
+    const choisir = () => s.ed.a.put('/api/admin/seo/rubrics').set('X-CSRF-Token', s.ed.csrf).send({ value: { immo: { ogImage: s.m.key } } });
+    await choisir().expect(200);
+    expect((await cleanupUnused(db, null, false)).count).toBe(0);
+    await s.ed.a.put('/api/admin/seo/rubrics').set('X-CSRF-Token', s.ed.csrf).send({ value: {} }).expect(200);
+    await deleteAsset(db, s.m.id, s.ed.id);
+    expect((await choisir()).body.code).toBe('MEDIA_GONE');
+  });
+
   it('même chose pour une suppression à la main : elle attend, puis est refusée', async () => {
     const s = await scene();
     const r = await during((tx) => saveDraft(tx as unknown as Db, s.page.id, { blocks: s.blocks }, s.ed.id), () => deleteAsset(db, s.m.id, s.ed.id).then(() => 'supprimé', (e: { code?: string }) => e.code));

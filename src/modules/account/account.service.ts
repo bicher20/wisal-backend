@@ -56,7 +56,7 @@ import { followRename, lockPartnersOf } from '../consents/consents.service.js';
 import { cancelInvitationsBy } from '../organizations/organizations.invitations.js';
 import { noticeIdentity, reportIdentityChange, touchPending, verifiedIdentities } from '../organizations/organizations.identity.js';
 import { assertNotImitating } from '../organizations/organizations.imitation.js';
-import { followPracticeCity, KEEP_VERSION, LOCK_PERSON, lockPractitioners, ownersOf, practiceCity, practiceCityOf, practicesOf, practitionerIdentity } from '../organizations/organizations.practice.js';
+import { assertNotErased, followPracticeCity, KEEP_VERSION, LOCK_PERSON, lockPractitioners, ownersOf, practiceCity, practiceCityOf, practicesOf, practitionerIdentity } from '../organizations/organizations.practice.js';
 import { detachMember, lockMembers } from '../organizations/organizations.members.js';
 import { closeAllAccess } from '../transfer/transfer.access.js';
 import { getMyProject } from '../designbuild/designbuild.service.js';
@@ -143,6 +143,7 @@ export async function createOrganization(db: Db, userId: string, input: { type: 
   if (!u || !(ORG_TYPES_BY_ACCOUNT[u.accountType] ?? []).includes(input.type)) throw AppError.forbidden('Type de structure non autorisé pour votre compte.');
   await assertNotImitating(db, input.name);
   return db.transaction(async (tx) => {
+    await assertNotErased(tx, userId);
     const doctors = input.type === 'cabinet' ? await practicesOf(tx, await lockPractitioners(tx, eq(users.id, userId))) : [];
     const [org] = await tx.insert(organizations).values({ type: input.type as 'cabinet', name: input.name, city: input.city ?? null }).returning();
     await tx.insert(memberships).values({ userId, organizationId: org!.id, role: 'owner' });
@@ -479,6 +480,8 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
     await tx.delete(notifications).where(eq(notifications.userId, userId));
     // Structures dont il était le seul membre : plus personne pour répondre, leurs fiches quittent les annuaires (A04-4)
     const orgIds = owned.map((o) => o.orgId);
+    // Structure avant ses fiches, ordre commun : l'équipe peut la renommer au même instant
+    if (orgIds.length) await tx.select({ id: organizations.id }).from(organizations).where(inArray(organizations.id, orgIds)).orderBy(organizations.id).for('update');
     for (const orgId of orgIds) await cancelInvitationsBy(tx, orgId);
     // Invitations reçues à son adresse confirmée
     if (u.emailVerifiedAt) await tx.delete(organizationInvitations).where(eq(organizationInvitations.email, u.email.toLowerCase()));
@@ -497,6 +500,8 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
     // Journal des e-mails (tech-07) : l'adresse est remplacée par celle du compte anonymisé (ligne gardée pour les
     // statistiques d'envoi) et le contenu conservé pour le renvoi est effacé.
     const erased = `supprime-${u.id}@wisal.invalid`;
+    // Une suppression à la fois sur le journal : deux personnes qui se sont écrit effacent chacune son nom des e-mails de l'autre
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('wisal.effacement.emails', 0))`);
     const mail = u.email.toLowerCase();
     await tx
       .update(emailDeliveries)

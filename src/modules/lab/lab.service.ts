@@ -6,6 +6,7 @@ import { documents, labOrderEvents, labOrderMessages, labOrders, labProfilePhoto
 import { sendMail } from '../../shared/email/mailer.js';
 import { storage } from '../../shared/storage/storage.js';
 import { likeEscape } from '../search/search.sql.js';
+import { stillActsFor } from '../organizations/organizations.members.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { slugify, uniqueSlug } from '../../shared/utils/slug.js';
 import { audit } from '../audit/audit.service.js';
@@ -40,7 +41,7 @@ export async function myLabs(db: DbOrTx, userId: string) {
 async function assertManageLab(db: DbOrTx, userId: string, orgId: string) {
   const [org] = await db.select().from(organizations).where(eq(organizations.id, orgId));
   if (!org || org.type !== 'lab') throw AppError.notFound('Laboratoire introuvable.');
-  if (!(await check(userId, 'can_manage', orgRef(orgId)))) throw AppError.forbidden();
+  if (!(await check(userId, 'can_manage', orgRef(orgId))) || !(await stillActsFor(db, orgId, userId))) throw AppError.forbidden();
   return org;
 }
 
@@ -285,7 +286,7 @@ export async function loadOrderFor(db: DbOrTx, userId: string, orderId: string) 
   const [order] = await db.select().from(labOrders).where(eq(labOrders.id, orderId));
   if (!order) throw AppError.notFound('Bon de travail introuvable.');
   const isDentist = order.dentistId === userId;
-  const isLab = !isDentist && (await check(userId, 'can_work', orderRef(order.id)));
+  const isLab = !isDentist && (await check(userId, 'can_work', orderRef(order.id))) && (await stillActsFor(db, order.labOrganizationId, userId, { member: true }));
   const isStaff = !isDentist && !isLab && (await check(userId, 'can_view', orderRef(order.id)));
   if (!isDentist && !isLab && !isStaff) throw AppError.notFound('Bon de travail introuvable.');
   return { order, role: { isDentist, isLab, isStaff } satisfies OrderRole };
