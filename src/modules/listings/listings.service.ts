@@ -1,6 +1,6 @@
 import { tagFilterConditions } from '../tags/tags.service.js';
 import { randomUUID } from 'node:crypto';
-import { and, asc, count, desc, eq, gt, gte, inArray, lt, lte, notInArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, gte, inArray, isNull, lt, lte, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import { db as base, type Db, type DbOrTx } from '../../db/client.js';
 import { favorites, listingPhotos, listings, organizations, reports, users, type Listing } from '../../db/schema.js';
 import { storage } from '../../shared/storage/storage.js';
@@ -728,8 +728,21 @@ export async function listFavorites(db: Db, userId: string) {
 
 export async function reportListing(db: Db, listingId: string, reporterId: string | null, reason: string, details?: string) {
   await getListingOr404(db, listingId);
-  const [r] = await db.insert(reports).values({ targetType: 'listing', targetId: listingId, reporterId, reason, details: details ?? null }).returning();
-  return r!;
+  const signaler = async (tx: DbOrTx) => {
+    const [r] = await tx.insert(reports).values({ targetType: 'listing', targetId: listingId, reporterId, reason, details: details ?? null }).returning();
+    return r!;
+  };
+  if (!reporterId) return signaler(db);
+  // Même personne, même annonce, même texte, encore à traiter : un seul signalement à la modération (double clic, réponse perdue)
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`wisal.signalement:${reporterId}:${listingId}`}, 0))`);
+    const [deja] = await tx
+      .select()
+      .from(reports)
+      .where(and(eq(reports.targetType, 'listing'), eq(reports.targetId, listingId), eq(reports.reporterId, reporterId), eq(reports.reason, reason), details ? eq(reports.details, details) : isNull(reports.details), eq(reports.status, 'open')))
+      .limit(1);
+    return deja ?? signaler(tx);
+  });
 }
 
 // ------------------------------------------------------------------ Baromètre et cycle de vie

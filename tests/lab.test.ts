@@ -153,6 +153,25 @@ describe('bons de travail', () => {
     await candidate.post('/api/lab/orders', order(lab.orgId)).expect(403);
   });
 
+  it('réponse perdue puis nouvel essai : un seul bon, un seul e-mail au laboratoire ; autre contenu refusé, sans clé comme avant', async () => {
+    const lab = await publishedVerifiedLab();
+    const dr = await registeredAgent();
+    devOutbox.length = 0;
+    const envoyer = (corps: object, cle?: string) => {
+      const r = dr.a.post('/api/lab/orders').set('X-CSRF-Token', dr.csrf);
+      return (cle ? r.set('Idempotency-Key', cle) : r).send(corps);
+    };
+    const premier = await envoyer(order(lab.orgId), 'essai-bon-laboratoire-1');
+    const second = await envoyer(order(lab.orgId), 'essai-bon-laboratoire-1');
+    expect([premier.status, second.status]).toEqual([201, 201]);
+    expect(second.body).toEqual(premier.body);
+    expect((await dr.get('/api/lab/orders')).body.items).toHaveLength(1);
+    expect(devOutbox.filter((m) => m.tag === 'lab_order_received')).toHaveLength(1);
+    await envoyer(order(lab.orgId, { teeth: [17] }), 'essai-bon-laboratoire-1').expect(422);
+    await envoyer(order(lab.orgId)).expect(201);
+    expect((await dr.get('/api/lab/orders')).body.items).toHaveLength(2);
+  });
+
   it('parcours complet : envoi, accès cloisonné, étapes par le laboratoire seulement, notifications et emails', async () => {
     const lab = await publishedVerifiedLab();
     const dr = await registeredAgent();

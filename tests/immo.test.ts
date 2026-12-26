@@ -210,12 +210,17 @@ describe('recherche, détail, contact', () => {
     await dr.post(`/api/immo/listings/${l.id}/favorite`).expect(204);
     await dr.post(`/api/immo/listings/${l.id}/favorite`).expect(204); // idempotent
     expect((await dr.get('/api/favorites')).body.items).toHaveLength(1);
-    await dr.post(`/api/immo/listings/${l.id}/report`, { reason: 'already_rented' }).expect(202);
+    // Double clic : la modération ne reçoit qu'un signalement
+    for (const r of await Promise.all([1, 2, 3].map(() => dr.post(`/api/immo/listings/${l.id}/report`, { reason: 'already_rented' })))) expect(r.status).toBe(202);
     const open = await mod.get('/api/admin/moderation/reports');
     expect(open.body.items).toHaveLength(1);
     await mod.post(`/api/admin/moderation/reports/${open.body.items[0].id}`, { status: 'resolved' }).expect(200);
     const [r] = await db.select().from(reports);
     expect(r?.status).toBe('resolved');
+    // Déjà traité, ou autre motif : un nouveau signalement
+    await dr.post(`/api/immo/listings/${l.id}/report`, { reason: 'already_rented' }).expect(202);
+    await dr.post(`/api/immo/listings/${l.id}/report`, { reason: 'fraud' }).expect(202);
+    expect(await db.select().from(reports)).toHaveLength(3);
   });
 });
 

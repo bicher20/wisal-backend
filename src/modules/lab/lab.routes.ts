@@ -115,10 +115,11 @@ labRouter.delete('/my-labs/:orgId/photos/:photoId', requireAuth, validate({ para
 
 // ------------------------------------------------------------------ Bons de travail
 
-labRouter.post('/orders', requireAuth, labOrderLimiter, validate({ body: createOrderSchema }), async (req, res) => {
+// Réponse perdue puis nouvel essai : le même bon, jamais une seconde fabrication (clé d'envoi)
+labRouter.post('/orders', requireAuth, labOrderLimiter, validate({ body: createOrderSchema }), cleEnvoi, (req, res) => envoiUnique(req, res, async (db) => {
   const order = await createOrder(db, req.auth!.userId, req.body);
-  res.status(201).json({ id: order.id, reference: order.reference });
-});
+  return { status: 201, body: { id: order.id, reference: order.reference } };
+}));
 
 labRouter.get('/orders', requireAuth, validate({ query: ordersQuery }), async (req, res) => {
   res.json(await listOrders(db, req.auth!.userId, req.validatedQuery as z.infer<typeof ordersQuery>));

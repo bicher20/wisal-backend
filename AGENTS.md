@@ -5,7 +5,7 @@ Instructions pour toute IA ou tout développeur qui travaille sur ce dépôt. À
 ## Le projet
 Wisal est une plateforme web pour les professionnels du dentaire au Maroc. Objectif business : **générer des leads**. Gratuite pour les cabinets et les candidats ; payée par les partenaires (fournisseurs, banques, agences, organismes…) qui reçoivent des demandes qualifiées.
 
-Quatre dépôts privés :
+Cinq dépôts, PUBLICS sur GitHub (aucun secret ni donnée réelle, même dans un essai ou un commentaire) :
 - `bicher20/wisal-backend` — API (ce dépôt) + **documentation de référence dans `docs/`**
 - `bicher20/wisal-front` — site public
 - `bicher20/wisal-admin` — back-office et CRM

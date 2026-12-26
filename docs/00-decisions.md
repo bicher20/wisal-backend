@@ -1533,6 +1533,18 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
 - **Redis arrêté :** une ligne de journal par minute et par connexion, au format structuré.
 - **Rejouer :** `e2e/pannes/` (mode d'emploi dans `e2e/README.md`).
 
+## Envois en double et volume — 26/12/2026 (réunion des lots, migration 0062)
+
+- **Bon de laboratoire et alerte de recherche** : la clé d'envoi (`Idempotency-Key`) est lue. Réponse perdue puis nouvel essai : le même bon, jamais une seconde fabrication.
+- **Signalement d'une annonce** : même personne, même annonce, même texte, encore à traiter : un seul à la modération. Un visiteur sans compte n'est pas reconnu.
+- **Statistiques du CRM** : regroupement sans recopie. Avant, 60 000 demandes sur la période figeaient l'API 4,7 s.
+- **Relecture indépendante de la réunion.** Annonce reprise par la structure : la personne partie ne peut plus la supprimer. Formation et bon de laboratoire : le droit tenu d'une structure
+  est relu en base, comme pour les annonces. Compte supprimé pendant un geste de l'équipe : refusé (`ERASED`), rien n'est rétabli. Inscription payée : la demande est liée dans sa propre
+  transaction et chaque e-mail a sa clé, donc la reprise après un arrêt n'envoie que ce qui manque.
+- **Ordre des verrous, partout** : personnes, partenaires, adhésions, structure, annonces et fiches, puis journal des e-mails (une suppression de compte à la fois).
+- **Migration 0062** : deux index de lecture (annonces en ligne par ville, membres par structure), aucune donnée modifiée. Mesuré à 50 000 annonces : 20 → 2,5 ms pour l'immobilier ;
+  export de 6 000 structures : 1 170 → 13 ms.
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.

@@ -24,8 +24,8 @@ import { arreterDans } from './worker.arret.js';
 import { BATTEMENT_JOB, garderPlanifications, traiterTache } from './worker.jobs.js';
 
 /**
- * Processus séparé du serveur web : emails, outbox (droits OpenFGA), et plus tard
- * relances, alertes, routage des leads, résumés quotidiens.
+ * Processus séparé du serveur web : emails, outbox (droits OpenFGA), relances, alertes,
+ * routage des leads et résumés quotidiens.
  */
 const MIN = 60_000;
 // Seuils du témoin de santé : durée sans aucune prise quand des tâches attendent, durée maximale d'une tâche

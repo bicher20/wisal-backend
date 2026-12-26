@@ -28458,6 +28458,17 @@
     ],
     "x-wisal-acces": "compte",
     "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{16,128}$"
+      }
+     }
+    ],
     "requestBody": {
      "required": true,
      "content": {
@@ -38360,6 +38371,17 @@
     ],
     "x-wisal-acces": "compte",
     "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{16,128}$"
+      }
+     }
+    ],
     "requestBody": {
      "required": true,
      "content": {
