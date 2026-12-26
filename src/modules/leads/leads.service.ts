@@ -241,7 +241,7 @@ export async function createLead(db: Db, who: string | GuestContact, input: Lead
     if (!u) throw AppError.unauthorized();
     requester = u;
   } else {
-    const [u] = await db.select().from(users).where(eq(users.email, guest!.email));
+    const [u] = await db.select().from(users).where(sql`lower(${users.email}) = ${guest!.email}`);
     // Compte existant (hors annonceur lui-même) : la demande apparaîtra dans son espace
     // Adresse non confirmée : la demande sera rattachée à la confirmation (`attachGuestLeads`), pas avant (S7)
     if (u && u.status === 'active' && u.id !== opts.ownerId) requester = u;

@@ -1,6 +1,6 @@
 import { tagFilterConditions } from '../tags/tags.service.js';
 import { randomUUID } from 'node:crypto';
-import { and, asc, count, desc, eq, gt, gte, inArray, lt, lte, notInArray, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, gte, inArray, lt, lte, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { favorites, listingPhotos, listings, organizations, reports, users, type Listing } from '../../db/schema.js';
 import { storage } from '../../shared/storage/storage.js';
@@ -23,7 +23,8 @@ import { assertNotHeld, assertStillThere, holdOf, notHeld, visibleTo } from './l
 import { defaultSeed, pickFeatured, type PromotionKind } from '../promotions/promotions.service.js';
 import { fmt } from '../../shared/utils/message.js';
 import { fusionnerDetails } from '../../shared/validation/effacable.js';
-import { textMatch, textRank } from '../search/search.sql.js';
+import { containsText, nearCandidates, SEUIL_PROCHE, textMatch, tsQuery, wholeWords } from '../search/search.sql.js';
+import { norm } from '../../db/search-types.js';
 
 export const LISTING_TTL_DAYS = 60;
 export const MAX_PHOTOS = 20;
@@ -481,8 +482,8 @@ function publicDetails(l: Listing) {
   return rest;
 }
 
-/** Conditions SQL d'une recherche (partagées par les résultats organiques et l'encart « À la une »). */
-async function searchConditions(db: Db, rubric: Rubric, f: SearchFilters): Promise<SQL[]> {
+/** Conditions SQL d'une recherche, texte cherché à part (partagées par les résultats organiques et l'encart « À la une »). */
+async function filterConditions(db: Db, rubric: Rubric, f: SearchFilters): Promise<SQL[]> {
   const where: SQL[] = [eq(listings.rubric, rubric), isLive()!];
   if (f.city) where.push(sql`lower(${listings.city}) = ${f.city.toLowerCase()}`);
   if (f.district) where.push(sql`lower(${listings.district}) = ${f.district.toLowerCase()}`);
@@ -497,8 +498,6 @@ async function searchConditions(db: Db, rubric: Rubric, f: SearchFilters): Promi
   for (const [key, value] of Object.entries(f.detailsEquals ?? {})) if (value !== undefined) where.push(sql`${listings.details}->>${key} = ${value}`);
   if (f.revenueRange) where.push(sql`${listings.details}->>'revenueRange' = ${f.revenueRange}`);
   if (f.minChairs !== undefined) where.push(sql`(case when jsonb_typeof(${listings.details}->'chairs') = 'number' then (${listings.details}->>'chairs')::int else null end) >= ${f.minChairs}`);
-  // Plein texte (titre, quartier, ville, description) ou trigrammes (sous-chaîne sans accents, faute de frappe) : index GIN
-  if (f.q) where.push(textMatch(listingSearchCols, f.q));
   if (f.geo) where.push(...(await geoConditions(db, f.geo, f.city)));
   if (f.tags?.length) where.push(...(await tagFilterConditions(db, 'listing', f.tags, sql`${listings.id}`)));
   return where;
@@ -514,12 +513,15 @@ export type FeaturedCard = ReturnType<typeof publicCard> & { featuredKind: Promo
  * - `withFeatured: false` (alertes) : résultats organiques seuls.
  */
 export async function searchListings(db: Db, rubric: Rubric, f: SearchFilters, opts: { withFeatured?: boolean; seed?: string | undefined } = {}) {
-  const where = await searchConditions(db, rubric, f);
+  const filters = await filterConditions(db, rubric, f);
+  // Plein texte (titre, quartier, ville, description) ou trigrammes (sous-chaîne sans accents, faute de frappe) : index GIN
+  const text = f.q ? [textMatch(listingSearchCols, f.q)] : [];
   const byDistance = f.geo ? distanceOrder(f.geo) : null;
   // Pertinence par défaut quand une recherche texte est fournie ; un tri explicite reste prioritaire
   const sort: ListingSort = f.sort ?? (f.q ? 'relevance' : 'recent');
   const order = {
-    relevance: f.q ? [sql`${textRank(listingSearchCols, f.q)} desc`, desc(listings.publishedAt), desc(listings.id)] : [desc(listings.publishedAt), desc(listings.id)],
+    // Avec `q`, la pertinence passe par `relevantPage`
+    relevance: [desc(listings.publishedAt), desc(listings.id)],
     distance: byDistance ? [byDistance, desc(listings.publishedAt), desc(listings.id)] : [desc(listings.publishedAt), desc(listings.id)],
     recent: [desc(listings.publishedAt), desc(listings.id)],
     price_asc: [sql`${publicPriceSql(rubric)} asc nulls last`, desc(listings.id)],
@@ -528,21 +530,31 @@ export async function searchListings(db: Db, rubric: Rubric, f: SearchFilters, o
   }[sort];
 
   const withFeatured = opts.withFeatured ?? true;
-  const picked = withFeatured ? await pickFeatured(db, where, await getSetting(db, 'promotions.maxFeatured'), opts.seed || defaultSeed()) : [];
+  const picked = withFeatured ? await pickFeatured(db, [...filters, ...text], await getSetting(db, 'promotions.maxFeatured'), opts.seed || defaultSeed()) : [];
   const featuredIds = picked.map((p) => p.listingId);
-  const organicWhere = featuredIds.length ? [...where, notInArray(listings.id, featuredIds)] : where;
+  const organic = featuredIds.length ? [...filters, notInArray(listings.id, featuredIds)] : filters;
+  const organicWhere = [...organic, ...text];
 
   const select = () =>
     db
       .select({ l: listings, orgName: organizations.name, orgVerified: organizations.verificationStatus })
       .from(listings)
       .leftJoin(organizations, eq(organizations.id, listings.organizationId));
-  const rows = await select()
-    .where(and(...organicWhere))
-    .orderBy(...order)
-    .limit(f.perPage)
-    .offset((f.page - 1) * f.perPage);
-  const [{ total }] = (await db.select({ total: count() }).from(listings).where(and(...organicWhere))) as [{ total: number }];
+  const { rows, total } = await (async () => {
+    if (f.q && sort === 'relevance') {
+      const { ids, total } = await relevantPage(db, f.q, organic, f);
+      const found = ids.length ? await select().where(inArray(listings.id, ids)) : [];
+      const rang = new Map(ids.map((id, i) => [id, i]));
+      return { rows: found.sort((a, b) => rang.get(a.l.id)! - rang.get(b.l.id)!), total };
+    }
+    const rows = await select()
+      .where(and(...organicWhere))
+      .orderBy(...order)
+      .limit(f.perPage)
+      .offset((f.page - 1) * f.perPage);
+    const [{ total }] = (await db.select({ total: count() }).from(listings).where(and(...organicWhere))) as [{ total: number }];
+    return { rows, total };
+  })();
 
   const showFeatured = withFeatured && f.page === 1 && picked.length > 0;
   const featuredRows = showFeatured ? await select().where(inArray(listings.id, featuredIds)) : [];
@@ -560,6 +572,34 @@ export async function searchListings(db: Db, rubric: Rubric, f: SearchFilters, o
     perPage: f.perPage,
     pages: Math.ceil(total / f.perPage),
   };
+}
+
+/**
+ * Une page triée par pertinence, et le nombre total de résultats, en lisant les annonces trouvées une seule fois. Mêmes annonces et même
+ * ordre que `textMatch` et `textRank`, mais la proximité (`word_similarity`), de loin le calcul le plus coûteux, n'est faite que si elle
+ * peut changer la page : une annonce dont le rang plein texte, augmenté de la plus grande proximité possible (1), reste sous le dernier
+ * score déjà certain ne peut pas y entrer.
+ */
+async function relevantPage(db: Db, q: string, filters: SQL[], f: { page: number; perPage: number }): Promise<{ ids: string[]; total: number }> {
+  const debut = (f.page - 1) * f.perPage;
+  const sure = sql`(${listings.searchVector} @@ ${tsQuery(q)} or ${containsText(listings.searchText, q)})`;
+  const candidates = nearCandidates(listings.searchText, q);
+  const { rows } = await db.execute<{ ids: string[]; total: number }>(sql`
+    with lues as materialized (
+      select ${listings.id} as id, ${listings.publishedAt} as date, ${listings.searchText} as texte, ts_rank_cd(${listings.searchVector}, ${tsQuery(q)}, 1) as rang,
+        ${wholeWords(listings.searchText, q)} as entier, ${candidates ? sure : sql`true`} as sure
+      from ${listings} where ${and(...filters, candidates ? or(sure, candidates) : textMatch(listingSearchCols, q))}
+    ),
+    mesurees as materialized (select *, case when not sure then word_similarity(${norm(q)}, texte) end as proximite from lues),
+    trouvees as materialized (select * from mesurees where sure or proximite::float8 >= ${SEUIL_PROCHE}::float8),
+    certain as materialized (select rang + 1::real as score from trouvees where entier order by rang desc offset ${debut + f.perPage - 1} limit 1),
+    page as (
+      select id, date, rang + case when entier then 1::real else coalesce(proximite, word_similarity(${norm(q)}, texte)) end as score
+      from trouvees where rang + 1::real >= coalesce((select score from certain), 0)
+      order by 3 desc, 2 desc, 1 desc offset ${debut} limit ${f.perPage}
+    )
+    select coalesce((select json_agg(id order by score desc, date desc, id desc) from page), '[]'::json) as ids, (select count(*)::int from trouvees) as total`);
+  return rows[0]!;
 }
 
 /** Détail public par slug (ou aperçu pour l'annonceur et l'équipe si non publiée). */

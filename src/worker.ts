@@ -1,5 +1,6 @@
 import './shared/validation/zod-fr.js'; // messages de validation en français (parcours-09, admin-07)
 import { Worker, type Job } from 'bullmq';
+import { env } from './config/env.js';
 import { db, pool } from './db/client.js';
 import { apresEchecEmail, traiterEmail } from './modules/emails/emails.worker.js';
 import { checkHealth } from './modules/health/health.service.js';
@@ -15,7 +16,7 @@ import { closeVisuelsQueue, VISUELS_QUEUE, visuelsQueue } from './modules/visuel
 import { executerGeneration } from './modules/visuels/visuels.service.js';
 import type { Mail } from './shared/email/mailer.js';
 import { borner } from './shared/jobs/producteur.js';
-import { closeQueues, getEmailQueue, QUEUES } from './shared/jobs/queues.js';
+import { cadenceEmails, closeQueues, getEmailQueue, QUEUES } from './shared/jobs/queues.js';
 import { bullConnection } from './shared/jobs/redis.js';
 import { closeSiteQueue, SITE_QUEUE, siteQueue, traiterOrdre } from './shared/revalidate.js';
 import { logger } from './shared/utils/logger.js';
@@ -32,7 +33,7 @@ const MIN = 60_000;
 const SITE_CONCURRENCE = 200;
 const suivi = new SuiviWorker([
   { nom: LEADS_QUEUE, concurrence: 5, seuilMs: 5 * MIN, tacheMaxMs: 60 * MIN, battement: true },
-  { nom: QUEUES.emails, concurrence: 2, seuilMs: 5 * MIN, tacheMaxMs: 10 * MIN },
+  { nom: QUEUES.emails, concurrence: env.EMAIL_RATE_PER_SECOND, seuilMs: 5 * MIN, tacheMaxMs: 10 * MIN },
   { nom: SITE_QUEUE, concurrence: SITE_CONCURRENCE, seuilMs: 5 * MIN, tacheMaxMs: 10 * MIN },
   { nom: VISUELS_QUEUE, concurrence: 1, seuilMs: 15 * MIN, tacheMaxMs: 20 * MIN },
 ]);
@@ -41,8 +42,7 @@ const nomTache = (job: Job) => job.name;
 const emailWorker = new Worker<Mail>(
   QUEUES.emails,
   suivi.suivre(QUEUES.emails, nomTache, traiterEmail),
-  // Cadence Resend (2 requêtes/s sur l'offre gratuite) : au plus 2 envois par seconde
-  { connection: bullConnection, concurrency: 2, limiter: { max: 2, duration: 1000 } },
+  { connection: bullConnection, ...cadenceEmails(env.EMAIL_RATE_PER_SECOND) },
 );
 emailWorker.on('failed', (job, err) => {
   logger.error({ err, jobId: job?.id }, 'Échec envoi email');

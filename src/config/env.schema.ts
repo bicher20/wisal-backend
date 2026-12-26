@@ -42,6 +42,12 @@ export const envObjet = z.object({
   EMAIL_ASSETS_URL: z.url().optional().or(z.literal('').transform(() => undefined)),
   /** Recette uniquement : tous les e-mails partent vers cette adresse (destinataire d'origine rappelé dans l'objet). Vide en production. */
   EMAIL_REDIRECT_TO: z.email().optional().or(z.literal('').transform(() => undefined)),
+  /**
+   * E-mails envoyés par seconde en moyenne au plus, toutes priorités réunies. Limite de Resend : 10 requêtes par seconde et par équipe,
+   * clés réunies (resend.com/docs/api-reference/introduction, lu le 24/12/2026). Une pointe peut atteindre le double moins un (`cadenceEmails`) :
+   * 9 pour 5, sous la limite ; à partir de 6, elle peut la dépasser. Un refus 429 est repris 2 à 10 secondes plus tard, sans perte.
+   */
+  EMAIL_RATE_PER_SECOND: z.coerce.number().int().min(1).max(10).or(z.literal('').transform(() => 5)).default(5),
   /** Secret de signature des webhooks Resend (whsec_…). Vide = webhook refusé. */
   RESEND_WEBHOOK_SECRET: z.string().optional().transform((v) => (v ? v : undefined)),
 
