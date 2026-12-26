@@ -170,16 +170,16 @@ export type AuthIdentity = (req: Request) => Promise<string | undefined> | strin
 /**
  * Clé de la limite renforcée : IP + identité du compte visé, pour qu'une IP partagée (réseau d'une faculté,
  * d'un centre dentaire, NAT d'opérateur) ne bloque pas tous ses utilisateurs à la fois.
- * Identité = email du corps, sinon utilisateur connecté (requireAuth avant le limiteur), sinon `identify`
- * (compte du défi de connexion). Sans identité : IP seule, comme avant.
+ * Identité = compte du défi de connexion signé (`identify`), sinon email du corps, sinon utilisateur connecté (requireAuth avant le
+ * limiteur). Le défi passe avant le corps, libre : un email différent à chaque envoi donnerait un compteur neuf. Sans identité : IP seule.
  */
 export async function authLimitKey(req: Request, identify?: AuthIdentity): Promise<string> {
   const ip = ipKeyGenerator(req.ip ?? '');
+  const id = identify ? await Promise.resolve(identify(req)).catch(() => undefined) : undefined;
+  if (id) return `${ip}|u:${id}`;
   const email = typeof req.body?.email === 'string' ? req.body.email.toLowerCase().trim() : '';
   if (email) return `${ip}|${email}`;
-  if (req.auth?.userId) return `${ip}|u:${req.auth.userId}`;
-  const id = identify ? await Promise.resolve(identify(req)).catch(() => undefined) : undefined;
-  return id ? `${ip}|u:${id}` : `${ip}|`;
+  return req.auth?.userId ? `${ip}|u:${req.auth.userId}` : `${ip}|`;
 }
 
 /** Limite renforcée : connexion, inscription, OTP, mot de passe oublié, actions sensibles. 10 / 15 min par IP et par compte. */
