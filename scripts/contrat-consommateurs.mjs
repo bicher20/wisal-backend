@@ -142,9 +142,24 @@ export function relever(racine) {
   };
   /** Fichier qui a sa propre fonction, ou constante, de ce nom : ses appels ne visent pas celle d'un autre fichier. */
   const aLaSienne = (s, nom) => s.statements.some((st) => (ts.isFunctionDeclaration(st) && st.name?.text === nom) || (ts.isVariableStatement(st) && st.declarationList.declarations.some((d) => ts.isIdentifier(d.name) && d.name.text === nom)));
+  /** Fonction de ce nom déclarée dans un bloc autour de l'appel (`const post = …` dans un composant) : elle cache toutes les autres. */
+  function fonctionLocale(appel, nom) {
+    for (let p = appel.parent; p && !ts.isSourceFile(p); p = p.parent) {
+      if (!ts.isBlock(p)) continue;
+      for (const st of p.statements) {
+        if (ts.isFunctionDeclaration(st) && st.name?.text === nom) return st;
+        const d = ts.isVariableStatement(st) ? st.declarationList.declarations.find((x) => ts.isIdentifier(x.name) && x.name.text === nom) : undefined;
+        if (d?.initializer && (ts.isArrowFunction(d.initializer) || ts.isFunctionExpression(d.initializer))) return d.initializer;
+      }
+    }
+    return undefined;
+  }
   /** Appels qui visent vraiment cette fonction : deux fichiers peuvent en avoir chacun une du même nom (`post`). */
   function appelants(fn, nom) {
-    return (appelsDe.get(nom) ?? []).filter((c) => c.getSourceFile() === fn.getSourceFile() || !aLaSienne(c.getSourceFile(), nom));
+    return (appelsDe.get(nom) ?? []).filter((c) => {
+      const locale = fonctionLocale(c, nom);
+      return locale ? locale === fn : c.getSourceFile() === fn.getSourceFile() || !aLaSienne(c.getSourceFile(), nom);
+    });
   }
   /** Expressions passées par les appelants pour un paramètre (ou un champ de son objet, attributs JSX compris). */
   function arguments_({ fn, i, champ }) {

@@ -81,6 +81,20 @@ describe('appels d’API relevés dans le site et l’admin', () => {
     }
   });
 
+  it('fonction déclarée dans un composant : ses appels ne passent pas à celle d’un autre fichier, ses erreurs restent vues', () => {
+    const autre = path.join(racine, 'src', 'autre.tsx');
+    writeFileSync(autre, "const post = (action: string) => clientFetch(`/api/jobs/1/${action}`, { body: {} });\nexport const g = () => post('archive');");
+    try {
+      const code = (route: string) => `export function Formulaire() { const envoyer = () => { const post = (b: object) => clientFetch('${route}', { body: b }); return post({ a: 1 }); }; return envoyer; }`;
+      expect(raisons(code('/api/jobs'))).toEqual([]);
+      expect(raisons(code('/api/emplois'))).toEqual(['/api/emplois chemin inconnu']);
+      // Sans fonction à elle, la page appelle bien celle de l'autre fichier
+      expect(raisons("import { post } from './autre';\nexport const f = () => post('oublie');")).toEqual(['/api/jobs/1/oublie chemin inconnu']);
+    } finally {
+      rmSync(autre);
+    }
+  });
+
   it.each([
     ['exportée à part', `const envoyer = (action: string) => clientFetch(\`/api/jobs/1/\${action}\`, { body: {} });\nexport const g = () => envoyer('archive');\nexport default envoyer;`, `import envoyer from './autre';\nexport const f = () => envoyer('oublie');`],
     ['rendue par un hook', `export function useEnvoi() { const envoyer = (action: string) => clientFetch(\`/api/jobs/1/\${action}\`, { body: {} }); void envoyer('archive'); return { envoyer }; }`, `const { envoyer } = useEnvoi();\nexport const f = () => envoyer('oublie');`],
