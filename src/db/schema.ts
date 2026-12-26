@@ -311,7 +311,11 @@ export const outbox = pgTable(
     acknowledgedAt: timestamp('acknowledged_at', { withTimezone: true }),
     acknowledgedById: uuid('acknowledged_by_id').references(() => users.id, { onDelete: 'set null' }),
   },
-  (t) => [index('outbox_pending_idx').on(t.status, t.availableAt)],
+  (t) => [
+    index('outbox_pending_idx').on(t.status, t.availableAt),
+    // « Ce droit est-il changé par un message plus récent ? » (outbox.processor.ts) ; sans liste d'attente : elle serait relue à chaque message
+    index('outbox_payload_gin').using('gin', t.payload.op('jsonb_path_ops')).with({ fastupdate: false }),
+  ],
 );
 
 export type User = typeof users.$inferSelect;

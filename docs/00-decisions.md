@@ -1542,7 +1542,7 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
   est relu en base, comme pour les annonces. Compte supprimé pendant un geste de l'équipe : refusé (`ERASED`), rien n'est rétabli. Inscription payée : la demande est liée dans sa propre
   transaction et chaque e-mail a sa clé, donc la reprise après un arrêt n'envoie que ce qui manque.
 - **Ordre des verrous, partout** : personnes, partenaires, adhésions, structure, annonces et fiches, puis journal des e-mails (une suppression de compte à la fois).
-- **Migration 0062** : deux index de lecture (annonces en ligne par ville, membres par structure), aucune donnée modifiée. Mesuré à 50 000 annonces : 20 → 2,5 ms pour l'immobilier ;
+- **Migration 0062** : trois index de lecture (annonces en ligne par ville, membres par structure, contenu de la file des droits), aucune donnée modifiée. Mesuré à 50 000 annonces : 20 → 2,5 ms pour l'immobilier ;
   export de 6 000 structures : 1 170 → 13 ms.
 
 ## Liens et ressources du projet

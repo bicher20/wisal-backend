@@ -1,5 +1,5 @@
 {
-  "id": "ca0e0005-b3fe-4483-8709-bf965b82007e",
+  "id": "44a3318a-b0c0-481f-b944-e7477968ee7e",
   "prevId": "ce64ed49-270e-4281-adfe-bb1cde908728",
   "version": "7",
   "dialect": "postgresql",
@@ -4047,6 +4047,24 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "outbox_payload_gin": {
+          "name": "outbox_payload_gin",
+          "columns": [
+            {
+              "expression": "payload",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last",
+              "opclass": "jsonb_path_ops"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "gin",
+          "with": {
+            "fastupdate": false
+          }
         }
       },
       "foreignKeys": {

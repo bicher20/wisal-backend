@@ -1,4 +1,4 @@
--- Retour arrière de 0062_index_structure_ville : retire deux index de lecture. Aucune donnée perdue.
+-- Retour arrière de 0062_index_structure_ville : retire trois index de lecture. Aucune donnée perdue.
 -- L'API précédente fonctionne aussi avec cette base : ce script ne sert qu'à annuler un essai.
 -- Drizzle n'a pas de migration « down » : script à lancer à la main, API et worker arrêtés, APRÈS une sauvegarde vérifiée.
 --   W62=$(node -e "console.log(require('./drizzle/meta/_journal.json').entries.find(e=>e.tag.endsWith('_index_structure_ville')).when)")
@@ -13,6 +13,7 @@ DO $garde$ BEGIN
   END IF;
 END $garde$;
 
+DROP INDEX "outbox_payload_gin";
 DROP INDEX "listings_ville_idx";
 DROP INDEX "memberships_organization_idx";
 
