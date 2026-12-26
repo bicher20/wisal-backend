@@ -17,6 +17,8 @@ const tupleSchema = z.object({ user: z.string(), relation: z.string(), object: z
 export const tuplesPayload = z.object({ writes: z.array(tupleSchema), deletes: z.array(tupleSchema) });
 
 class SujetInconnu extends Error {}
+/** Arrêt du worker demandé pendant un message : il reste en attente, repris au démarrage (les écritures sont idempotentes). */
+class ArretDemande extends Error {}
 
 /**
  * Droits de `tuples` changés aussi par un message plus récent. L'ordre des numéros est celui des validations pour un même
@@ -38,30 +40,37 @@ export async function tuplesDepasses(tx: DbOrTx, id: number, tuples: Tuple[]): P
 
 type Message = typeof outbox.$inferSelect;
 
+/**
+ * Applique des droits et rend le refus rencontré, s'il y en a un. OpenFGA refuse la requête entière pour un seul droit invalide : elle est
+ * coupée en deux, retraits d'abord, jusqu'à l'isoler. Un droit invalide sur cent coûte une quinzaine d'appels au lieu de cent (T2), et
+ * ne garde ni un accès ouvert (F3), ni un accès valide fermé (S4).
+ */
+async function appliquer(octrois: Tuple[], retraits: Tuple[], arreter: () => boolean): Promise<unknown> {
+  if (arreter()) throw new ArretDemande();
+  try {
+    await writeTuples(octrois, retraits);
+    return undefined;
+  } catch (err) {
+    if (!refuse(err)) throw err;
+    const n = octrois.length + retraits.length;
+    if (n < 2) return err;
+    const milieu = Math.floor(n / 2);
+    const surOctrois = Math.max(0, milieu - retraits.length);
+    const avant = await appliquer(octrois.slice(0, surOctrois), retraits.slice(0, milieu), arreter);
+    return (await appliquer(octrois.slice(surOctrois), retraits.slice(milieu), arreter)) ?? avant;
+  }
+}
+
 /** Chaque traitement ignore ce qu'un message plus récent a déjà remplacé : une reprise ne ramène jamais un ancien état. */
-const handlers: Record<string, (tx: DbOrTx, m: Message) => Promise<void>> = {
-  'authz.tuples': async (tx, m) => {
+const handlers: Record<string, (tx: DbOrTx, m: Message, arreter: () => boolean) => Promise<void>> = {
+  'authz.tuples': async (tx, m, arreter) => {
     const p = tuplesPayload.parse(m.payload);
     const { writes, deletes } = normalizeTuples(p.writes, p.deletes);
     const depasse = await tuplesDepasses(tx, m.id, [...writes, ...deletes]);
     const [octrois, retraits] = [writes.filter((t) => !depasse(t)), deletes.filter((t) => !depasse(t))];
-    try {
-      await writeTuples(octrois, retraits);
-    } catch (err) {
-      // Requête refusée en entier pour un seul droit : chacun est appliqué à part, les retraits d'abord. Un droit invalide ne
-      // garde donc ni un accès ouvert (F3), ni un accès valide fermé (S4) ; le message reste en échec tant qu'il en contient un
-      if (!refuse(err) || octrois.length + retraits.length < 2) throw err;
-      let refus: unknown;
-      for (const [w, d] of [...retraits.map((t) => [[], [t]] as const), ...octrois.map((t) => [[t], []] as const)]) {
-        try {
-          await writeTuples([...w], [...d]);
-        } catch (e) {
-          if (!refuse(e)) throw e;
-          refus ??= e;
-        }
-      }
-      if (refus) throw refus;
-    }
+    // Le message reste en échec tant qu'il contient un droit refusé ; les autres sont appliqués
+    const refus = await appliquer(octrois, retraits, arreter);
+    if (refus) throw refus;
   },
 };
 
@@ -75,7 +84,7 @@ function refuse(err: unknown): boolean {
 type Issue = 'vide' | 'fait' | 'refuse' | 'panne';
 
 /** Un message par transaction : une erreur ou un arrêt ne remet pas en cause les précédents. */
-async function traiterSuivant(db: Db): Promise<Issue> {
+async function traiterSuivant(db: Db, arreter: () => boolean): Promise<Issue> {
   return db.transaction(async (tx): Promise<Issue> => {
     const verrou = await tx.execute<{ ok: boolean }>(sql`select pg_try_advisory_xact_lock(hashtextextended(${VERROU_PASSE}, 0)) as ok`);
     if (!verrou.rows[0]?.ok) return 'vide';
@@ -90,8 +99,9 @@ async function traiterSuivant(db: Db): Promise<Issue> {
     try {
       const handler = handlers[m.topic];
       if (!handler) throw new SujetInconnu(`Sujet inconnu : ${m.topic}`);
-      await handler(tx, m);
+      await handler(tx, m, arreter);
     } catch (err) {
+      if (err instanceof ArretDemande) return 'vide';
       const definitif = refuse(err);
       const attempts = m.attempts + (definitif ? 1 : 0);
       const outages = m.outages + (definitif ? 0 : 1);
@@ -124,7 +134,7 @@ export async function processOutboxBatch(db: Db, limit = 50, arreter: () => bool
   const fin = Date.now() + PASSE_MAX_MS;
   let ok = 0;
   for (let i = 0; i < limit && Date.now() < fin && !arreter(); i++) {
-    const issue = await traiterSuivant(db);
+    const issue = await traiterSuivant(db, arreter);
     if (issue === 'fait') ok++;
     if (issue === 'vide' || issue === 'panne') break;
   }

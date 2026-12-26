@@ -496,7 +496,7 @@ export async function sendNewsletterDraft(db: Db, id: string) {
   for (const s of subs) {
     const body = `${d.body}<p style="font-size:13px;color:#666"><a href="${escape(newsletterUnsubscribeLink(s.email))}">Se désinscrire de la newsletter</a></p>`;
     const mail = renderEmail({ subject: d.subject, body }, {});
-    await sendMail({ to: s.email, ...mail, tag: 'newsletter_issue', priority: 'marketing', audience: 'user', cle: `newsletter:${id}:${s.email}` }).catch((err: unknown) => {
+    await sendMail({ to: s.email, ...mail, tag: 'newsletter_issue', priority: 'marketing', audience: 'user', userId: null, cle: `newsletter:${id}:${s.email}` }).catch((err: unknown) => {
       complet = false;
       logger.error({ err, draftId: id }, 'Newsletter : envoi en échec, repris au passage suivant');
     });

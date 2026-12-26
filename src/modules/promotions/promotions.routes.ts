@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { db } from '../../db/client.js';
 import { isTest } from '../../config/env.js';
 import { requireAuth } from '../../shared/middlewares/auth.js';
+import { cleEnvoi, envoiUnique } from '../../shared/envoi-unique.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { PLATFORM, requireRelation } from '../authz/authz.service.js';
@@ -55,9 +56,7 @@ const createBody = z.strictObject({
   endsAt: z.coerce.date(),
   note: z.string().trim().max(500).optional(),
 });
-adminPromotionsRouter.post('/', validate({ body: createBody }), async (req, res) => {
-  res.status(201).json(await svc.createPromotion(db, req.body, req.auth!.userId, req.ip));
-});
+adminPromotionsRouter.post('/', validate({ body: createBody }), cleEnvoi, (req, res) => envoiUnique(req, res, async (db) => ({ status: 201, body: await svc.createPromotion(db, req.body, req.auth!.userId, req.ip) })));
 
 const patchBody = z
   .strictObject({

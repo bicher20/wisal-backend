@@ -22,7 +22,7 @@ export const ownersOf = (orgId: string) => sql`exists (select 1 from memberships
 type Practitioner = typeof users.$inferSelect;
 /**
  * Praticiens vérifiés ou en cours de vérification, verrouillés avant un changement de cabinet : une décision attend. Ordre des verrous,
- * partout : personnes, puis structure, puis fiches. Verrou « no key » : un avis écrit à cette personne par une décision en cours sur une de
+ * partout : personnes, puis partenaires de la structure (`lockPartnersOf`), puis structure, puis fiches. Verrou « no key » : un avis écrit à cette personne par une décision en cours sur une de
  * ses fiches n'attend pas, donc aucun interblocage (Y1).
  */
 export const lockPractitioners = (tx: DbOrTx, who: SQL): Promise<Practitioner[]> => tx.select().from(users).where(and(who, inArray(users.professionalVerification, ['approved', 'pending']))).orderBy(users.id).for(LOCK_PERSON);

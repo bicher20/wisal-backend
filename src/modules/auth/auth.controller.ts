@@ -17,7 +17,8 @@ const ctx = (req: Request) => ({ ip: req.ip, userAgent: req.get('user-agent') })
 export async function csrf(_req: Request, res: Response) {
   const token = generateToken(24);
   setCsrfCookie(res, token);
-  res.json({ csrfToken: token });
+  // `idempotency` : cette API accepte l'en-tête Idempotency-Key. Une version plus ancienne le refuse (CORS) : l'écran ne l'envoie que sur ce signe
+  res.json({ csrfToken: token, idempotency: true });
 }
 
 export async function register(req: Request, res: Response) {
@@ -123,9 +124,10 @@ export async function refresh(req: Request, res: Response) {
 
 export async function logout(req: Request, res: Response) {
   const token = req.cookies?.[REFRESH_COOKIE];
+  // Effacés d'abord : base coupée, la réponse est 503 (session pas encore fermée côté serveur), mais ce navigateur est déconnecté (T4)
+  clearAuthCookies(res);
   if (typeof token === 'string' && token) await revokeSessionByRefresh(db, token);
   if (req.auth) await revokeSession(db, req.auth.sessionId);
-  clearAuthCookies(res);
   res.status(204).end();
 }
 

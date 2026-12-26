@@ -47,7 +47,7 @@ describe('santé : services réels (base et Redis de la CI)', () => {
   it('/health/ready répond 200 quand base, Redis et outbox vont bien', async () => {
     const res = await request(app).get('/health/ready');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ status: 'ok', checks: { database: 'ok', redis: 'ok', outbox: 'ok', outbox_echecs: 'ok', worker: 'ko' } });
+    expect(res.body).toEqual({ status: 'ok', checks: { database: 'ok', redis: 'ok', outbox: 'ok', outbox_echecs: 'ok', worker: 'ko', openfga: 'ok' } });
     expectNoLeak(res);
   });
 
@@ -72,7 +72,7 @@ describe('santé : services réels (base et Redis de la CI)', () => {
     await db.insert(outbox).values({ topic: 'authz.tuples', payload: { writes: [], deletes: [] }, createdAt: sql`now() - interval '2 hours'` });
     const ready = await request(app).get('/health/ready');
     expect(ready.status).toBe(503);
-    expect(ready.body).toEqual({ status: 'degraded', checks: { database: 'ok', redis: 'ok', outbox: 'en_retard', outbox_echecs: 'ok', worker: 'ko' } });
+    expect(ready.body).toEqual({ status: 'degraded', checks: { database: 'ok', redis: 'ok', outbox: 'en_retard', outbox_echecs: 'ok', worker: 'ko', openfga: 'ok' } });
     expectNoLeak(ready);
     expect((await request(app).get('/health')).status).toBe(200);
     expect((await request(app).get('/health/live')).status).toBe(200);

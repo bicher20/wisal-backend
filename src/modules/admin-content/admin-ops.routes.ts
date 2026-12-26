@@ -2,6 +2,7 @@ import { Router, type Response } from 'express';
 import { z } from 'zod';
 import { db } from '../../db/client.js';
 import { requireAuth } from '../../shared/middlewares/auth.js';
+import { cleEnvoi, envoiUnique } from '../../shared/envoi-unique.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { setRegistrationStatus } from '../academy/academy.service.js';
@@ -89,10 +90,10 @@ adminAccountsRouter.post('/users/:id/status', validate({ params: idParams, body:
   await acc.setUserStatus(db, String(req.params.id), req.body.status, req.body.reason, req.auth!.userId, req.ip);
   res.status(204).end();
 });
-adminAccountsRouter.post('/users/:id/invite', validate({ params: idParams, body: z.strictObject({}) }), async (req, res) => {
+adminAccountsRouter.post('/users/:id/invite', validate({ params: idParams, body: z.strictObject({}) }), cleEnvoi, (req, res) => envoiUnique(req, res, async (db) => {
   await acc.sendInvite(db, String(req.params.id), req.auth!.userId, req.ip);
-  res.status(204).end();
-});
+  return { status: 204 };
+}));
 /** Droit à l'effacement (loi 09-08) : irréversible, super admin uniquement. */
 adminAccountsRouter.post('/users/:id/erase', requireRelation('can_erase_accounts', () => PLATFORM), validate({ params: idParams, body: acc.eraseBody }), async (req, res) => {
   res.json(await acc.eraseUser(db, String(req.params.id), req.body, req.auth!.userId, req.ip));
@@ -117,26 +118,25 @@ adminAccountsRouter.get('/organizations/export.csv', validate({ query: acc.orgsQ
 adminAccountsRouter.get('/organizations/:id', validate({ params: idParams }), async (req, res) => {
   res.json(await acc.getOrg(db, String(req.params.id)));
 });
-adminAccountsRouter.post('/organizations', validate({ body: acc.createOrgBody }), async (req, res) => {
+adminAccountsRouter.post('/organizations', validate({ body: acc.createOrgBody }), cleEnvoi, (req, res) => envoiUnique(req, res, async (db) => {
   const o = await acc.createOrg(db, req.body, req.auth!.userId, req.ip);
-  res.status(201).json({ id: o.id, name: o.name });
-});
+  return { status: 201, body: { id: o.id, name: o.name } };
+}));
 adminAccountsRouter.patch('/organizations/:id', validate({ params: idParams, body: acc.updateOrgBody }), async (req, res) => {
   const o = await acc.updateOrg(db, String(req.params.id), req.body, req.auth!.userId, req.ip);
   res.json({ id: o.id, name: o.name });
 });
-adminAccountsRouter.put('/organizations/:id/members', validate({ params: idParams, body: acc.memberBody }), async (req, res) => {
+adminAccountsRouter.put('/organizations/:id/members', validate({ params: idParams, body: acc.memberBody }), cleEnvoi, (req, res) => envoiUnique(req, res, async (db) => {
   const { invited } = await acc.setMember(db, String(req.params.id), req.body, req.auth!.userId, req.ip);
   // 202 : la personne a reçu une invitation, elle n'est pas encore membre
-  if (invited) return void res.status(202).json({ invited });
-  res.status(204).end();
-});
+  return invited ? { status: 202, body: { invited } } : { status: 204 };
+}));
 /** Invitation ouverte d'une structure, renvoyée ou annulée par l'équipe. La réponse ne dit ni si l'e-mail est parti, ni si l'adresse a un compte. */
 const invitationParams = z.object({ id: z.uuid(), invitationId: z.uuid() });
-adminAccountsRouter.post('/organizations/:id/invitations/:invitationId/resend', validate({ params: invitationParams }), async (req, res) => {
+adminAccountsRouter.post('/organizations/:id/invitations/:invitationId/resend', validate({ params: invitationParams }), cleEnvoi, (req, res) => envoiUnique(req, res, async (db) => {
   await resendInvitation(db, req.auth!.userId, String(req.params.id), String(req.params.invitationId), { byStaff: true, ip: req.ip });
-  res.status(202).json({ invited: true });
-});
+  return { status: 202, body: { invited: true } };
+}));
 adminAccountsRouter.delete('/organizations/:id/invitations/:invitationId', validate({ params: invitationParams }), async (req, res) => {
   await cancelInvitation(db, req.auth!.userId, String(req.params.id), String(req.params.invitationId), { byStaff: true, ip: req.ip });
   res.status(204).end();

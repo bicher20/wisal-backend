@@ -89,6 +89,7 @@ async function mailStaffInvite(db: Db, user: typeof users.$inferSelect) {
     to: user.email,
     ...(await renderMail(db, 'staff_invite', { firstName: user.firstName, code, link, adminUrl: env.ADMIN_URL })),
     tag: 'staff_invite',
+    userId: user.id,
   });
 }
 

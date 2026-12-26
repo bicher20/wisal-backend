@@ -269,6 +269,7 @@ export async function createOrder(
       to: m.email,
       ...(await renderMail(db, 'lab_order_received', { firstName: m.firstName, reference: order.reference, workType: WORK_TYPES[input.workType]!.label, link: orderLink(order.id) })),
       tag: 'lab_order_received',
+      userId: m.id,
     }).catch(() => undefined);
   }
   return order;
@@ -414,6 +415,7 @@ export async function changeStatus(db: Db, userId: string, orderId: string, next
       to: dentist.email,
       ...(await renderMail(db, 'lab_order_status', { firstName: dentist.firstName, status: statusLabels()[next], reference: order.reference, workType: WORK_TYPES[order.workType]?.label ?? order.workType, link: orderLink(order.id) })),
       tag: 'lab_order_status',
+      userId: order.dentistId,
     }).catch(() => undefined);
   }
   return publicOrder(updated);
@@ -469,10 +471,14 @@ export async function listMessages(db: Db, userId: string, orderId: string) {
   return { items: rows.map((r) => ({ ...r, mine: role.isLab ? r.fromLab : !r.fromLab })) };
 }
 
-export async function postMessage(db: Db, userId: string, orderId: string, body: string) {
-  const { order, role } = await loadOrderAsParty(db, userId, orderId);
+/** `found` : accès contrôlé par `loadOrderAsParty`, avant la transaction (B8-1) ; ce qui est en base est relu dedans. */
+export async function postMessage(db: Db, userId: string, found: Awaited<ReturnType<typeof loadOrderAsParty>>, body: string) {
+  const { order, role } = found;
   const recipients = role.isLab ? [order.dentistId] : (await labMemberIds(db, order.labOrganizationId)).map((m) => m.id);
   return db.transaction(async (tx) => {
+    const [now] = await tx.select({ dentistId: labOrders.dentistId }).from(labOrders).where(eq(labOrders.id, order.id)).for('update');
+    const [member] = role.isLab ? await tx.select({ userId: memberships.userId }).from(memberships).where(and(eq(memberships.organizationId, order.labOrganizationId), eq(memberships.userId, userId))) : [];
+    if (!now || (role.isLab ? !member : now.dentistId !== userId)) throw AppError.notFound('Bon de travail introuvable.');
     const [msg] = await tx.insert(labOrderMessages).values({ orderId: order.id, authorId: userId, fromLab: role.isLab, body }).returning();
     await tx.update(labOrders).set({ updatedAt: new Date() }).where(eq(labOrders.id, order.id));
     const nt = await notifText(tx, 'lab_bon_message', { reference: order.reference });

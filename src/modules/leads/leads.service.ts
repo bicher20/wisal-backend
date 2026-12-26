@@ -333,15 +333,15 @@ async function afterLeadCreated(...args: Parameters<typeof acknowledgeLead>): Pr
   for (const [suite, run] of Object.entries(suites)) await run().catch((err: unknown) => logger.error({ err, leadId: lead.id, suite }, 'Suites de création du lead'));
 }
 
-async function acknowledgeLead(db: Db, lead: Lead, requester: { email: string; firstName: string } | null, contact: { name: string; email: string; phone: string | null }, silentAck: boolean) {
+async function acknowledgeLead(db: Db, lead: Lead, requester: { id: string; email: string; firstName: string } | null, contact: { name: string; email: string; phone: string | null }, silentAck: boolean) {
   // Sans accusé : le parcours d'origine a déjà confirmé par e-mail (commande, inscription)
   if (silentAck) return;
   if (requester) {
-    await sendMail({ to: requester.email, ...(await leadAckEmail(db, { firstName: requester.firstName, reference: lead.reference, rubric: lead.rubric })), tag: 'lead_ack' });
+    await sendMail({ to: requester.email, ...(await leadAckEmail(db, { firstName: requester.firstName, reference: lead.reference, rubric: lead.rubric })), tag: 'lead_ack', userId: requester.id });
   } else {
     // Visiteur sans compte : accusé de réception + invitation à créer un compte pour suivre la demande
     const link = `${env.WEB_URL}/inscription`;
-    await sendMail({ to: contact.email, ...(await guestLeadAckEmail(db, { name: contact.name, reference: lead.reference, rubric: lead.rubric, link, consentLink: consentLink(lead) ?? '' })), tag: 'guest_lead_ack' });
+    await sendMail({ to: contact.email, ...(await guestLeadAckEmail(db, { name: contact.name, reference: lead.reference, rubric: lead.rubric, link, consentLink: consentLink(lead) ?? '' })), tag: 'guest_lead_ack', userId: null });
   }
 }
 
@@ -496,10 +496,11 @@ export async function autoAssignLead(db: Db, leadId: string): Promise<string | n
 }
 
 /** Activité (note, appel, email, WhatsApp, transmission). Un échange avec le praticien arrête le chrono SLA. */
-export async function addActivity(db: Db, input: { leadId: string; type: 'note' | 'call' | 'email' | 'whatsapp' | 'transferred_to_partner'; body: string; partnerId?: string | undefined; actorId: string }) {
+export async function addActivity(db: Db, input: { leadId: string; type: 'note' | 'call' | 'email' | 'whatsapp' | 'transferred_to_partner'; body: string; partnerId?: string | undefined; actorId: string; assignedOnly?: boolean }) {
   return db.transaction(async (tx) => {
     const [lead] = await tx.select().from(leads).where(eq(leads.id, input.leadId)).for('update');
     if (!lead) throw AppError.notFound('Lead introuvable.');
+    if (input.assignedOnly && lead.assigneeId !== input.actorId) throw AppError.forbidden();
     const partner = input.type === 'transferred_to_partner' ? await assertConsented(tx, lead.id, input.partnerId) : null;
     const [event] = await tx.insert(leadEvents).values({ leadId: lead.id, type: input.type, actorId: input.actorId, body: input.body, ...(partner ? { meta: { partnerId: partner.partnerId, partnerName: partner.partnerName } } : {}) }).returning();
     if (input.type !== 'note' && !lead.firstContactAt) {

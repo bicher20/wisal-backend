@@ -22,7 +22,9 @@ import { issueOtp } from '../auth/otp.service.js';
 import { hashPassword } from '../auth/password.js';
 import { revokeAllSessions } from '../auth/session.service.js';
 import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
+import { followRename, lockPartnersOf } from '../consents/consents.service.js';
 import { suivreAdresse } from '../emails/emails.adresse.js';
+import { signalerInvitation } from '../emails/emails.invitations.js';
 import { renderMail } from '../emails/emails.templates.js';
 import { revalidateListings } from '../listings/listings.revalidate.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
@@ -186,6 +188,7 @@ export async function sendInvite(db: Db, userId: string, actorId: string, ip?: s
     to: u.email,
     ...(await renderMail(db, 'account_invite', { firstName: u.firstName, code, link })),
     tag: 'account_invite',
+    userId: u.id,
     priority: 'critical',
   });
   await auditChange(db, { actorId, action: 'user.invited_by_staff', targetType: 'user', targetId: u.id, ip });
@@ -235,11 +238,12 @@ export async function createUser(db: Db, input: z.infer<typeof createUserBody>, 
 /** « d•••@exemple.ma » : assez pour reconnaître sa propre adresse, sans livrer celle d'une autre personne. */
 const maskEmail = (value: string) => value.replace(/^(.)[^@]*/, '$1•••');
 
-async function warnFormerAddress(db: Db, former: { email: string; firstName: string }, newEmail: string) {
+async function warnFormerAddress(db: Db, former: { id: string; email: string; firstName: string }, newEmail: string) {
   await sendMail({
     to: former.email,
     ...(await renderMail(db, 'account_email_changed', { firstName: former.firstName, newEmail: maskEmail(newEmail), link: `${env.WEB_URL}/contact` })),
     tag: 'account_email_changed',
+    userId: former.id,
     priority: 'critical',
   });
 }
@@ -250,13 +254,14 @@ export async function updateUser(db: Db, id: string, sent: z.infer<typeof update
   if (before.deletionRequestedAt) throw AppError.conflict('ERASED', 'Ce compte a été anonymisé : il ne se modifie plus.');
   if (data.email && data.email.toLowerCase() !== before.email.toLowerCase() && (await emailTaken(db, data.email, id))) throw AppError.conflict('EMAIL_TAKEN', 'Un compte existe déjà avec cette adresse.');
   const emailChanged = !!data.email && data.email.toLowerCase() !== before.email.toLowerCase();
+  let invitationAnnulee = false;
   const after = await db.transaction(async (tx) => {
     const [u] = await tx
       .update(users)
       .set({ ...data, ...(emailChanged ? { googleSub: null } : {}), ...((['email', 'firstName', 'lastName', 'phone'] as const).every((k) => data[k] === undefined || data[k] === before[k]) ? KEEP_VERSION : {}) })
       .where(eq(users.id, id))
       .returning();
-    if (emailChanged) await suivreAdresse(tx, id, before.email, u!.email);
+    if (emailChanged) invitationAnnulee = await suivreAdresse(tx, id, before.email, u!.email);
     if (u!.firstName !== before.firstName || u!.lastName !== before.lastName) await touchPending(tx, 'userId', id);
     return u!;
   });
@@ -267,6 +272,12 @@ export async function updateUser(db: Db, id: string, sent: z.infer<typeof update
     await revokeAllSessions(db, id);
     // L'ancienne adresse est prévenue : seul moyen pour le titulaire de découvrir une prise de contrôle. Le changement est déjà fait : un échec d'envoi ne l'annule pas
     await warnFormerAddress(db, before, after!.email).catch((err: unknown) => logger.error({ err, userId: id }, 'Ancienne adresse non prévenue du changement'));
+    // Adresse mal saisie à la création : l'invitation qui attendait repart à la bonne. Impossible tout de suite : l'équipe est prévenue
+    if (invitationAnnulee)
+      await sendInvite(db, id, actorId, ip).catch(async (err: unknown) => {
+        logger.warn({ err, userId: id }, 'Invitation non renvoyée à la nouvelle adresse');
+        await signalerInvitation(db, after!.email);
+      });
   }
   await notify(db, { userId: id, type: 'account.updated_by_staff', ...(await notifText(db, emailChanged ? 'compte_modifie_email' : 'compte_modifie', { email: after!.email })), link: '/espace/profil' });
   return after!;
@@ -382,6 +393,7 @@ export async function updateOrg(db: Db, id: string, sent: z.infer<typeof updateO
   await orgOr404(db, id);
   return db.transaction(async (tx) => {
     const people = sent.city !== undefined || sent.type !== undefined ? await lockPractitioners(tx, ownersOf(id)) : [];
+    await lockPartnersOf(tx, id);
     const [before] = await tx.select().from(organizations).where(eq(organizations.id, id)).for('update');
     if (!before) throw AppError.notFound('Structure introuvable.');
     const data = checkedStructure(sent, before);
@@ -389,10 +401,14 @@ export async function updateOrg(db: Db, id: string, sent: z.infer<typeof updateO
     if ((['name', 'city', 'type'] as const).every((k) => data[k] === undefined || data[k] === before[k])) return before;
     const doctors = await practicesOf(tx, people);
     const [after] = await tx.update(organizations).set(data).where(eq(organizations.id, id)).returning();
+    await auditChange(tx, { actorId, action: 'organization.updated_by_staff', targetType: 'organization', targetId: id, before: before as unknown as Record<string, unknown>, after: after as unknown as Record<string, unknown>, ip });
     // Correction de l'équipe : rien n'est relancé, mais une décision en cours porte sur une version périmée (Y3)
     await followPracticeCity(tx, doctors, true);
-    if (after!.name !== before.name) await touchPending(tx, 'organizationId', id);
-    await auditChange(tx, { actorId, action: 'organization.updated_by_staff', targetType: 'organization', targetId: id, before: before as unknown as Record<string, unknown>, after: after as unknown as Record<string, unknown>, ip });
+    // Nom corrigé par l'équipe : vérifié. Les prochains clients lisent le nom actuel
+    if (after!.name !== before.name) {
+      await followRename(tx, id, actorId, before);
+      await touchPending(tx, 'organizationId', id);
+    }
     return after!;
   });
 }

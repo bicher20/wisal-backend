@@ -55,7 +55,7 @@ async function mailCode(db: Db, user: Pick<User, 'id' | 'email' | 'firstName'>, 
   const template = purpose === 'login' ? 'login_otp' : purpose;
   const key = (await otpBlocked(db, user.id, purpose)) ? 'otp_blocked' : template;
   const mail = await renderMail(db, key, { firstName: user.firstName, ...(key === 'otp_blocked' ? { link: `${env.WEB_URL}/contact` } : { code }) });
-  await sendMail({ to: user.email, ...mail, tag: key, ...(key === 'otp_blocked' ? { priority: 'critical' as const } : {}) });
+  await sendMail({ to: user.email, ...mail, tag: key, userId: user.id, ...(key === 'otp_blocked' ? { priority: 'critical' as const } : {}) });
 }
 
 type NewAccount = {
@@ -389,8 +389,9 @@ export const STAFF_PERMISSIONS = [
   'can_erase_accounts', 'can_view_audit', 'can_view_stats',
 ] as const;
 
+/** OpenFGA arrêté : 503, jamais une liste vide que l'admin lirait comme « aucun droit ». La session reste en place. */
 export async function staffPermissions(userId: string): Promise<string[]> {
-  const ok = await Promise.all(STAFF_PERMISSIONS.map((r) => check(userId, r, PLATFORM).catch(() => false)));
+  const ok = await Promise.all(STAFF_PERMISSIONS.map((r) => check(userId, r, PLATFORM)));
   return STAFF_PERMISSIONS.filter((_r, i) => ok[i]);
 }
 

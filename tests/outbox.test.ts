@@ -1,4 +1,6 @@
 import { execFile } from 'node:child_process';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { promisify } from 'node:util';
 import { asc, desc, eq, sql } from 'drizzle-orm';
 import request from 'supertest';
@@ -299,6 +301,58 @@ describe('échec définitif : visible, signalé, rejouable, acquittable (A09-1)'
     await rejouer(db, m!.id, await membre());
     await flushOutbox();
     expect([await existe(ok1), await existe(ok2)]).toEqual([false, true]);
+  });
+
+  /** Mandataire devant OpenFGA : compte les écritures. */
+  async function compter<T>(action: (n: () => number) => Promise<T>): Promise<T> {
+    let ecritures = 0;
+    const serveur = http.createServer((req, res) => {
+      if (req.url!.endsWith('/write')) ecritures++;
+      const morceaux: Buffer[] = [];
+      req.on('data', (d: Buffer) => morceaux.push(d)).on('end', () => {
+        void fetch(`${adresse}${req.url}`, { method: req.method!, headers: { 'content-type': 'application/json' }, ...(morceaux.length ? { body: Buffer.concat(morceaux) } : {}) })
+          .then(async (r) => res.writeHead(r.status, { 'content-type': 'application/json' }).end(await r.text()));
+      });
+    });
+    await new Promise<void>((r) => serveur.listen(0, '127.0.0.1', r));
+    (env as { OPENFGA_API_URL: string }).OPENFGA_API_URL = `http://127.0.0.1:${(serveur.address() as AddressInfo).port}`;
+    resetFgaClient();
+    try {
+      return await action(() => ecritures);
+    } finally {
+      panne(false);
+      serveur.closeAllConnections();
+      serveur.close();
+    }
+  }
+
+  it('cent droits dont un refusé : quinze appels au plus, tous les autres appliqués (T2)', async () => {
+    const [retraits, octrois, invalide] = [Array.from({ length: 40 }, () => droit()), Array.from({ length: 59 }, () => droit()), droit('relation_absente_du_modele')];
+    await writeTuples(retraits, []);
+    await enqueueTuples(db, { deletes: retraits, writes: [...octrois.slice(0, 30), invalide, ...octrois.slice(30)] });
+    const appels = await compter(async (n) => {
+      await processOutboxBatch(db);
+      return n();
+    });
+    expect(appels).toBeLessThanOrEqual(15);
+    expect(await Promise.all(retraits.map(existe))).toEqual(retraits.map(() => false));
+    expect(await Promise.all(octrois.map(existe))).toEqual(octrois.map(() => true));
+    const [m] = await db.select().from(outbox).orderBy(desc(outbox.id)).limit(1);
+    expect(m).toMatchObject({ status: 'pending', attempts: 1, lastError: expect.stringContaining('relation_absente_du_modele') });
+  });
+
+  it('arrêt demandé pendant un message : il rend la main, sans compter d’échec, et reprend au démarrage (T2)', async () => {
+    const [octrois, invalide] = [Array.from({ length: 20 }, () => droit()), droit('relation_absente_du_modele')];
+    await enqueueTuples(db, { writes: [invalide, ...octrois] });
+    const [m] = await db.select().from(outbox).orderBy(desc(outbox.id)).limit(1);
+    const appels = await compter(async (n) => {
+      expect(await processOutboxBatch(db, 50, () => n() >= 3)).toBe(0);
+      return n();
+    });
+    expect(appels).toBe(3);
+    expect(await lire(m!.id)).toMatchObject({ status: 'pending', attempts: 0, outages: 0, lastError: null });
+    await processOutboxBatch(db);
+    expect(await Promise.all(octrois.map(existe))).toEqual(octrois.map(() => true));
   });
 
   it('même droit retiré et redonné dans un message : c’est un octroi, donc acquittable (F3)', async () => {

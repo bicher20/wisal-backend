@@ -10,7 +10,7 @@ import { redisBacked } from '../../shared/middlewares/rateLimit.js';
 import { optionalAuth, requireAuth } from '../../shared/middlewares/auth.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
-import { check, PLATFORM, requireRelation } from '../authz/authz.service.js';
+import { peut, PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { MAX_IMAGE_BYTES } from '../uploads/images.js';
 import * as admin from './supply.admin.js';
@@ -82,7 +82,7 @@ supplyRouter.get('/products', validate({ query: catalogQuery }), async (req, res
 });
 
 supplyRouter.get('/products/:slug', optionalAuth, validate({ params: productSlug }), async (req, res) => {
-  const v = req.auth ? { userId: req.auth.userId, canManage: await check(req.auth.userId, 'can_manage_catalog', PLATFORM) } : undefined;
+  const v = req.auth ? { userId: req.auth.userId, canManage: await peut(req.auth.userId, 'can_manage_catalog', PLATFORM) } : undefined;
   const p = await svc.getProduct(db, String(req.params.slug), v);
   res.json({ ...p, tagItems: await tagsSvc.tagsOfOne(db, 'product', p.id) });
 });

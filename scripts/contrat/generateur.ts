@@ -94,12 +94,13 @@ export function releverRoutes(racine: unknown): { routes: RouteLue[]; masquees: 
 
 export async function genererContrat(): Promise<Json> {
   // Import tardif : après la pose du relevé des fichiers, et après les variables d'environnement du script
-  const [{ createApp }, { schemasDe }, auth, { droitDe }, { csrfProtection }, { COMPLEMENTS }, { REPONSES }] = await Promise.all([
+  const [{ createApp }, { schemasDe }, auth, { droitDe }, { csrfProtection }, { cleEnvoi, enteteCle }, { COMPLEMENTS }, { REPONSES }] = await Promise.all([
     import('../../src/app.js'),
     import('../../src/shared/middlewares/validate.js'),
     import('../../src/shared/middlewares/auth.js'),
     import('../../src/modules/authz/authz.service.js'),
     import('../../src/shared/middlewares/csrf.js'),
+    import('../../src/shared/envoi-unique.js'),
     import('./complements.js'),
     import('./reponses.js'),
   ]);
@@ -134,7 +135,10 @@ export async function genererContrat(): Promise<Json> {
 
     const noms = [...chemin.matchAll(/\{(\w+)\}/g)].map((m) => m[1]!);
     const deChemin = parametres('path', schemas.params, noms).map((p) => (brut.includes(`*${p.name as string}`) ? { ...p, 'x-wisal-plusieurs-segments': true } : p));
-    const params = [...deChemin, ...parametres('query', schemas.query ?? extra?.requete), ...parametres('header', extra?.entetes)];
+    // Clé d'envoi : route qui rend la première réponse à un second envoi
+    const unique = chaine.includes(cleEnvoi as Fonction);
+    if (/\benvoiUnique\b/.test(code) !== unique) erreurs.push(`${cle} : envoiUnique et le middleware cleEnvoi vont ensemble`);
+    const params = [...deChemin, ...parametres('query', schemas.query ?? extra?.requete), ...parametres('header', extra?.entetes), ...parametres('header', unique ? enteteCle : undefined)];
     if (params.length) op.parameters = params;
 
     let corps = schemas.body ? schemaJson(schemas.body) : extra?.corps ? schemaJson(extra.corps) : undefined;

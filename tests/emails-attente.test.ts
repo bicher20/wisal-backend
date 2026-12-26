@@ -225,6 +225,17 @@ describe('ancienne adresse du compte dans le journal (S5)', () => {
 });
 
 describe('invitation non partie à temps (S6)', () => {
+  it('jamais arrivée dans la file (arrêt juste après l’écriture) : l’équipe est prévenue une fois ; un code de connexion ne prévient personne (B8-3)', async () => {
+    await invite();
+    const u = await compteDe('client@example.ma');
+    const vieux = { recipients: ['client@example.ma'], subject: 'S', audience: 'user', userId: u.id, createdAt: new Date(Date.now() - 20 * MIN) };
+    await db.insert(emailDeliveries).values([{ template: 'account_invite', ...vieux }, { template: 'login_code', ...vieux }]);
+    await reconcilierEmails(db, queue);
+    await reconcilierEmails(db, queue);
+    const alertes = (await db.select().from(staffNotifications)).filter((n) => n.title.startsWith('Invitation'));
+    expect(alertes.map((a) => a.payload)).toEqual([{ userId: u.id }]);
+  });
+
   it('client : l’équipe est prévenue une fois, et la renvoie avec un code neuf', async () => {
     const boss = await invite();
     const u = await compteDe('client@example.ma');

@@ -87,7 +87,7 @@ const bon = z.object({
 const personne = z.object({ id, firstName: s, lastName: s });
 
 export const REPONSES: Record<string, Record<number, z.ZodType>> = {
-  'GET /api/auth/csrf': { 200: z.object({ csrfToken: s }) },
+  'GET /api/auth/csrf': { 200: z.object({ csrfToken: s, idempotency: z.literal(true) }) },
   'POST /api/auth/register': { 202: message },
   'POST /api/auth/verify-email': { 200: connecte },
   'GET /api/auth/me': { 200: profil },

@@ -3,7 +3,7 @@ import { errors } from 'jose';
 import { db } from '../../db/client.js';
 import { ACCESS_COOKIE } from '../../modules/auth/cookies.js';
 import { getActiveSession, verifyAccess } from '../../modules/auth/session.service.js';
-import { AppError } from '../utils/AppError.js';
+import { AppError, indisponible } from '../utils/AppError.js';
 import { logger } from '../utils/logger.js';
 import { requestContext } from '../utils/requestContext.js';
 
@@ -13,7 +13,7 @@ import { requestContext } from '../utils/requestContext.js';
  */
 export function sessionUnavailable(err: unknown): AppError {
   logger.error({ err }, 'Session non vérifiée : service indisponible');
-  return new AppError(503, 'SERVICE_UNAVAILABLE', 'Service momentanément indisponible. Réessayez dans quelques instants.');
+  return indisponible();
 }
 
 /**

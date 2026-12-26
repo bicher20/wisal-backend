@@ -33,6 +33,7 @@ newsletterRouter.post('/subscribe', authLimiter, validate({ body: z.strictObject
       to: addr,
       ...(await renderMail(db, 'newsletter_confirm', { link })),
       tag: 'newsletter_confirm',
+      userId: null,
     });
   }
   // Même réponse dans tous les cas (pas d'énumération des adresses)

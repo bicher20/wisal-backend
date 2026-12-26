@@ -18,6 +18,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 
+import { reglesDe } from './durcissement.js';
 import { geographyPoint } from './geo-types.js';
 import { searchText, searchVector } from './search-types.js';
 import { taxonomyTerms } from './schema/taxonomy.js';
@@ -587,6 +588,7 @@ export const listings = pgTable(
     index('listings_location_gist').using('gist', t.location),
     index('listings_location_public_gist').using('gist', t.locationPublic),
     index('listings_neighborhood_idx').on(t.neighborhoodId),
+    ...reglesDe('listings'),
   ],
 );
 
@@ -1072,7 +1074,8 @@ export const partners = pgTable(
       .defaultNow()
       .$onUpdate(() => new Date()),
   },
-  (t) => [uniqueIndex('partners_organization_uq').on(t.organizationId), uniqueIndex('partners_name_uq').on(sql`lower(${t.name})`)],
+  // Un seul partenaire ACTIF par structure : renommée, elle en ouvre un autre et l'ancien garde ses accords (24/12/2026)
+  (t) => [uniqueIndex('partners_organization_active_uq').on(t.organizationId).where(sql`${t.active}`), uniqueIndex('partners_name_uq').on(sql`lower(${t.name})`)],
 );
 
 /** Accord d'un demandeur pour UN partenaire. Le retrait date la ligne ; un nouvel accord en ajoute une autre. */
@@ -1187,3 +1190,4 @@ export * from './schema/emails.js';
 export * from './schema/contenu.js';
 export * from './schema/automations.js';
 export * from './schema/visuels.js';
+export * from './schema/envois.js';

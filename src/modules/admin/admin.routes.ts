@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { db } from '../../db/client.js';
 import { requireAuth } from '../../shared/middlewares/auth.js';
+import { cleEnvoi, envoiUnique } from '../../shared/envoi-unique.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { email, moroccanPhone } from '../auth/auth.schema.js';
@@ -25,10 +26,10 @@ adminRouter.post('/staff', superAdmin, validate({ body: z.strictObject({ email, 
   const u = await svc.inviteStaff(db, req.body, req.auth!.userId);
   res.status(201).json({ id: u.id, email: u.email });
 });
-adminRouter.post('/staff/:id/invite', superAdmin, validate({ params: idParams }), async (req, res) => {
+adminRouter.post('/staff/:id/invite', superAdmin, validate({ params: idParams }), cleEnvoi, (req, res) => envoiUnique(req, res, async (db) => {
   await svc.resendStaffInvite(db, String(req.params.id), req.auth!.userId);
-  res.status(204).end();
-});
+  return { status: 204 };
+}));
 adminRouter.put('/staff/:id/access', superAdmin, validate({ params: idParams, body: z.strictObject({ relations, roleIds: z.array(z.uuid()).max(20).default([]) }) }), async (req, res) => {
   await svc.updateStaffAccess(db, String(req.params.id), req.body, req.auth!.userId);
   res.status(204).end();

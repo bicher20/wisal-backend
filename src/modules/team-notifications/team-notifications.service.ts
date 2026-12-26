@@ -85,7 +85,7 @@ async function sendLogged(db: DbOrTx, category: TeamCategory | null, mail: Omit<
     .values({ category, template: mail.tag, recipients: [mail.to], subject: mail.subject, maxAttempts: isTest ? 1 : EMAIL_MAX_ATTEMPTS, isTest: isTestMail, audience: 'team' })
     .returning({ id: emailDeliveries.id });
   try {
-    await sendMail({ ...mail, deliveryId: row!.id });
+    await sendMail({ ...mail, deliveryId: row!.id, userId: null });
   } catch (err) {
     // Échec déjà inscrit au journal ; un destinataire en erreur ne bloque pas les autres
     logger.error({ err, deliveryId: row!.id }, 'Échec email équipe');

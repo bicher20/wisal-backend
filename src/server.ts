@@ -1,6 +1,6 @@
 import { env } from './config/env.js';
 import { createApp } from './app.js';
-import { db, pool } from './db/client.js';
+import { bornerRequetes, db, pool } from './db/client.js';
 import { startCacheRefresh } from './modules/taxonomy/taxonomy.service.js';
 import { closeQueues, fermerProducteur } from './shared/jobs/queues.js';
 import { closeLeadsQueue } from './modules/leads/leads.jobs.js';
@@ -8,6 +8,8 @@ import { closeVisuelsQueue } from './modules/visuels/visuels.jobs.js';
 import { redis } from './shared/jobs/redis.js';
 import { closeSiteQueue } from './shared/revalidate.js';
 import { logger } from './shared/utils/logger.js';
+
+bornerRequetes();
 
 const pret = (err?: Error) => {
   // Express 5 remet ici l'échec d'écoute (port pris, HOST inconnu) au lieu de l'émettre

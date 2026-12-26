@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { db } from '../../db/client.js';
 import { requireAuth } from '../../shared/middlewares/auth.js';
 import { authLimiter } from '../../shared/middlewares/rateLimit.js';
+import { cleEnvoi, envoiUnique } from '../../shared/envoi-unique.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { nameEdit, structureName } from '../../shared/validation/noms.js';
 import { auMoinsUnChamp } from '../../shared/validation/au-moins-un-champ.js';
@@ -35,9 +36,7 @@ accountRouter.delete('/sessions/:id', validate({ params: idParams }), async (req
   res.status(204).end();
 });
 
-accountRouter.post('/organizations', validate({ body: z.strictObject({ type: z.enum(['cabinet', 'agency', 'supplier', 'lab', 'training_org', 'advertiser']), name: structureName, city: z.string().trim().min(2).max(80).optional() }) }), async (req, res) => {
-  res.status(201).json(await svc.createOrganization(db, req.auth!.userId, req.body));
-});
+accountRouter.post('/organizations', validate({ body: z.strictObject({ type: z.enum(['cabinet', 'agency', 'supplier', 'lab', 'training_org', 'advertiser']), name: structureName, city: z.string().trim().min(2).max(80).optional() }) }), cleEnvoi, (req, res) => envoiUnique(req, res, async (db) => ({ status: 201, body: await svc.createOrganization(db, req.auth!.userId, req.body) })));
 accountRouter.patch('/organizations/:id', validate({ params: idParams, body: z.strictObject({ name: nameEdit, city: z.string().trim().min(2).max(80) }).partial() }), async (req, res) => {
   res.json(await svc.updateOrganization(db, req.auth!.userId, String(req.params.id), req.body));
 });
@@ -45,18 +44,18 @@ accountRouter.get('/organizations/:id/members', validate({ params: idParams }), 
   res.json({ items: await svc.listMembers(db, req.auth!.userId, String(req.params.id)) });
 });
 /** Invitation par e-mail, à accepter (A07-7). La réponse ne dit jamais si l'adresse a un compte. */
-accountRouter.post('/organizations/:id/members', validate({ params: idParams, body: z.strictObject({ email, role: z.enum(['admin', 'member']) }) }), async (req, res) => {
+accountRouter.post('/organizations/:id/members', validate({ params: idParams, body: z.strictObject({ email, role: z.enum(['admin', 'member']) }) }), cleEnvoi, (req, res) => envoiUnique(req, res, async (db) => {
   await invitations.invite(db, req.auth!.userId, String(req.params.id), req.body.email, req.body.role);
-  res.status(202).json({ ok: true, message: textOf('api.compte.invitation_envoyee') });
-});
+  return { status: 202, body: { ok: true, message: textOf('api.compte.invitation_envoyee') } };
+}));
 accountRouter.get('/organizations/:id/invitations', validate({ params: idParams }), async (req, res) => {
   res.json({ items: await invitations.listInvitations(db, String(req.params.id), req.auth!.userId) });
 });
 const invitationParams = z.object({ id: z.uuid(), invitationId: z.uuid() });
-accountRouter.post('/organizations/:id/invitations/:invitationId/resend', validate({ params: invitationParams }), async (req, res) => {
+accountRouter.post('/organizations/:id/invitations/:invitationId/resend', validate({ params: invitationParams }), cleEnvoi, (req, res) => envoiUnique(req, res, async (db) => {
   await invitations.resendInvitation(db, req.auth!.userId, String(req.params.id), String(req.params.invitationId));
-  res.status(202).json({ ok: true, message: textOf('api.compte.invitation_envoyee') });
-});
+  return { status: 202, body: { ok: true, message: textOf('api.compte.invitation_envoyee') } };
+}));
 accountRouter.delete('/organizations/:id/invitations/:invitationId', validate({ params: invitationParams }), async (req, res) => {
   await invitations.cancelInvitation(db, req.auth!.userId, String(req.params.id), String(req.params.invitationId));
   res.status(204).end();

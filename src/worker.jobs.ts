@@ -21,12 +21,13 @@ import { reassignNeighborhoods } from './modules/geo/geo.service.js';
 import { LEADS_RECONTACT_JOB, leadsQueue, registerRecurringJobs, sendDailyDigest } from './modules/leads/leads.jobs.js';
 import { checkSla, overdueLeadIds, runDueRecontacts } from './modules/leads/leads.service.js';
 import { runListingLifecycle } from './modules/listings/listings.service.js';
-import { AUDIT_RETENTION_JOB, DB_VACUUM_JOB, registerMaintenanceJobs } from './modules/maintenance/maintenance.jobs.js';
+import { AUDIT_RETENTION_JOB, CLES_ENVOI_JOB, DB_VACUUM_JOB, registerMaintenanceJobs } from './modules/maintenance/maintenance.jobs.js';
 import { purgeExpiredAudit, vacuumAnalyze } from './modules/maintenance/maintenance.service.js';
 import { expireAbandonedPayments } from './modules/payments/payments.service.js';
 import { endStalePromotions } from './modules/promotions/promotions.service.js';
 import { purgeAudience, registerStatsJobs, STATS_RETENTION_JOB } from './modules/stats/stats.jobs.js';
 import { balayerGenerations, registerVisuelsJobs, VISUELS_BALAYAGE_JOB } from './modules/visuels/visuels.reprise.js';
+import { purgerClesEnvoi } from './shared/envoi-unique.js';
 import { getEmailQueue } from './shared/jobs/queues.js';
 import { logger } from './shared/utils/logger.js';
 
@@ -71,6 +72,7 @@ export const TACHES: Record<string, Traitement> = {
   [EMAILS_RECONCILE_JOB]: (db) => reconcilierEmails(db, getEmailQueue()),
   [AUDIT_RETENTION_JOB]: (db) => purgeExpiredAudit(db),
   [DB_VACUUM_JOB]: (db) => vacuumAnalyze(db),
+  [CLES_ENVOI_JOB]: (db) => purgerClesEnvoi(db),
   [STATS_RETENTION_JOB]: () => purgeAudience(),
   [VISUELS_BALAYAGE_JOB]: (db) => balayerGenerations(db),
   // Paiements abandonnés d'abord, puis inscriptions Academy restées sans paiement après leur délai : une erreur sur les

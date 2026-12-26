@@ -1,7 +1,7 @@
 import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/db/client.js';
-import { auditLogs, memberships, organizationInvitations, organizations, users } from '../src/db/schema.js';
+import { auditLogs, memberships, organizationInvitations, organizations, partners, staffNotifications, users } from '../src/db/schema.js';
 import { account } from './annonces.helpers.js';
 import { rattachee, type Ag } from './cession.helpers.js';
 import { agent, resetDb, staffAgent, validUser, verrouTenu } from './helpers.js';
@@ -23,6 +23,43 @@ it('annonce attribuée pendant la suppression du compte de son auteur : aucun in
     (k) => k.query('update listings set address_private = null where owner_id = $1', [c.karimId]),
   );
   expect(code(r)).toEqual([409, 'MEMBER_INACTIVE']);
+});
+
+describe('structure et partenaire changés ensemble : personnes, partenaires, structure, dans cet ordre (Z1, B8)', () => {
+  async function decor() {
+    const dr = await account('dr.amal@example.ma', { organizationName: 'Cabinet Agdal', city: 'Rabat' });
+    const boss = (await staffAgent('sara@wisal.ma', 'super_admin')) as Ag;
+    const id = await orgDe(dr.id);
+    await db.update(users).set({ professionalVerification: 'approved', professionalNumber: 'ORD-1' }).where(eq(users.id, dr.id));
+    await db.update(organizations).set({ verificationStatus: 'approved', verifiedAt: new Date() }).where(eq(organizations.id, id));
+    const [p] = await db.insert(partners).values({ name: 'Cabinet Agdal', organizationId: id, rubrics: [] }).returning();
+    const nom = async () => (await db.select().from(partners).where(eq(partners.id, p!.id)))[0]!.name;
+    return { dr, boss, id, nom };
+  }
+  const personne = (id: string) => ({ sql: 'select 1 from users where id = $1 for no key update', id });
+  const accord = (id: string) => ({ sql: 'select 1 from partners where organization_id = $1 for share', id });
+  const fiche = (id: string) => ({ sql: 'select 1 from organizations where id = $1 for share', id });
+
+  it.each(['équipe', 'responsable'])('%s : ni une décision sur la personne, ni un accord en cours ne s’y bloquent', async (qui) => {
+    const d = await decor();
+    const changer = (name: string, city: string) => () => (qui === 'équipe' ? send(d.boss, 'patch', `/api/admin/accounts/organizations/${d.id}`, { name, city }) : send(d.dr, 'patch', `/api/account/organizations/${d.id}`, { name, city })).then((x) => x.status);
+    // La première transaction tient l'un, puis demande le suivant : l'ordre inverse donnerait un interblocage
+    const essais = [[personne(d.dr.id), accord(d.id), 'Cabinet Àgdal', 'Fès'], [accord(d.id), fiche(d.id), 'Cabinet Agdâl', 'Oujda']] as const;
+    for (const [tenu, suivant, name, city] of essais) {
+      await db.update(users).set({ professionalVerification: 'approved' }).where(eq(users.id, d.dr.id));
+      expect(await verrouTenu((k) => k.query(tenu.sql, [tenu.id]), changer(name, city), (k) => k.query(suivant.sql, [suivant.id]))).toBe(200);
+    }
+    if (qui === 'équipe') expect(await d.nom()).toBe('Cabinet Agdâl');
+  });
+
+  it('un accent changé par le responsable : badge gardé, équipe avisée et partenaire au nom actuel', async () => {
+    const d = await decor();
+    await db.delete(staffNotifications);
+    await send(d.dr, 'patch', `/api/account/organizations/${d.id}`, { name: 'Cabinet Àgdal' }).expect(200);
+    expect((await db.select().from(organizations).where(eq(organizations.id, d.id)))[0]!.verificationStatus).toBe('approved');
+    expect(await d.nom()).toBe('Cabinet Àgdal');
+    expect(await db.select().from(staffNotifications)).not.toEqual([]);
+  });
 });
 
 describe('écrans de l’équipe (Z2, Z3)', () => {

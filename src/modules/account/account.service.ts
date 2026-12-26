@@ -52,6 +52,7 @@ import { effacerAnciennesAdresses } from '../emails/emails.adresse.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { setRegistrationStatus } from '../academy/academy.service.js';
 import { myUnlocks } from '../career/career.service.js';
+import { followRename, lockPartnersOf } from '../consents/consents.service.js';
 import { cancelInvitationsBy } from '../organizations/organizations.invitations.js';
 import { noticeIdentity, reportIdentityChange, touchPending, verifiedIdentities } from '../organizations/organizations.identity.js';
 import { assertNotImitating } from '../organizations/organizations.imitation.js';
@@ -157,6 +158,7 @@ export async function updateOrganization(db: Db, userId: string, orgId: string, 
   await assertOrgAdmin(db, userId, orgId);
   const { org, relaunched } = await db.transaction(async (tx) => {
     const people = sent.city !== undefined ? await lockPractitioners(tx, ownersOf(orgId)) : [];
+    await lockPartnersOf(tx, orgId);
     const [before] = await tx.select().from(organizations).where(eq(organizations.id, orgId)).for('update');
     if (!before) throw AppError.notFound('Structure introuvable.');
     const data = checkedStructure(sent, before);
@@ -175,6 +177,8 @@ export async function updateOrganization(db: Db, userId: string, orgId: string, 
     if (relaunched) await reportIdentityChange(tx, 'organizationId', orgId, { name: before.name, type: before.type, city: before.city });
     else if (verified && (moved || accentOnly(org!.name, before.name))) await noticeIdentity(tx, 'organizationId', orgId);
     if (relaunched || org!.name !== before.name) await touchPending(tx, 'organizationId', orgId);
+    // Nouvelle écriture du même nom vérifié (accents) : rien à décider, les prochains clients la lisent. Autre nom : à la décision de l'équipe
+    if (verified && !relaunched && org!.name !== before.name) await followRename(tx, orgId, userId, before);
     return { org: org!, relaunched };
   });
   // Badge retiré tout de suite du site : annonces, annuaires et formations de la structure

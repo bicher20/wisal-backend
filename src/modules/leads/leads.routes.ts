@@ -7,6 +7,7 @@ import { db } from '../../db/client.js';
 import { leadLostReasons, leadRoutingRules, leads, leadStages } from '../../db/schema.js';
 import { optionalAuth, requireAuth } from '../../shared/middlewares/auth.js';
 import { guestContactEmailLimiter, guestContactIpLimiter } from '../../shared/middlewares/rateLimit.js';
+import { cleEnvoi, envoiUnique } from '../../shared/envoi-unique.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
@@ -92,9 +93,11 @@ crmRouter.use(requireAuth, requireRelation('can_access_admin', () => PLATFORM));
 
 const canManageAll = (userId: string) => check(userId, 'can_manage_leads', PLATFORM);
 
-async function assertLeadAccess(userId: string, leadId: string) {
-  if (await canManageAll(userId)) return;
+/** Vrai : accès seulement parce que la demande lui est confiée, donc à relire au moment d'écrire. */
+async function assertLeadAccess(userId: string, leadId: string): Promise<boolean> {
+  if (await canManageAll(userId)) return false;
   if (!(await check(userId, 'can_manage', `lead:${leadId}`))) throw AppError.forbidden();
+  return true;
 }
 
 crmRouter.get('/leads', validate({ query: adminListQuery }), async (req, res) => {
@@ -118,9 +121,9 @@ crmRouter.post('/leads/:id/stage', validate({ params: idParams, body: stageChang
   res.json(await svc.changeStage(db, { leadId: String(req.params.id), ...req.body, actorId: req.auth!.userId }));
 });
 
-crmRouter.post('/leads/:id/activities', validate({ params: idParams, body: activitySchema }), async (req, res) => {
-  await assertLeadAccess(req.auth!.userId, String(req.params.id));
-  res.status(201).json(await svc.addActivity(db, { leadId: String(req.params.id), ...req.body, actorId: req.auth!.userId }));
+crmRouter.post('/leads/:id/activities', validate({ params: idParams, body: activitySchema }), cleEnvoi, async (req, res) => {
+  const assignedOnly = await assertLeadAccess(req.auth!.userId, String(req.params.id));
+  await envoiUnique(req, res, async (db) => ({ status: 201, body: await svc.addActivity(db, { leadId: String(req.params.id), ...req.body, actorId: req.auth!.userId, assignedOnly }) }));
 });
 
 /** Demande au client son accord pour un partenaire nommé (notification et e-mail, une fois par jour). */

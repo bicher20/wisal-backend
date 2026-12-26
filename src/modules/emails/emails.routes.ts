@@ -8,6 +8,7 @@ import { LOGO_FILE, logoBuffer } from '../../shared/email/design/assets.js';
 import { EMAIL_COLORS as C, EMAIL_IDENTITY as ID, FONT_STACK } from '../../shared/email/design/theme.js';
 import { escapeHtml } from '../../shared/email/design/components.js';
 import { requireAuth } from '../../shared/middlewares/auth.js';
+import { cleEnvoi, envoiUnique } from '../../shared/envoi-unique.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { logger } from '../../shared/utils/logger.js';
@@ -141,9 +142,7 @@ const resendLimiter = rateLimit({
   message: () => ({ code: 'TOO_MANY_REQUESTS', message: textOf('api.limite.renvois') }),
   keyGenerator: (req) => `email-resend:${req.auth?.userId ?? 'anonyme'}`,
 });
-adminEmailsRouter.post('/deliveries/:id/resend', manage, resendLimiter, validate({ params: idParams }), async (req, res) => {
-  res.status(202).json(await svc.resendDelivery(db, String(req.params.id), req.auth!.userId, req.ip));
-});
+adminEmailsRouter.post('/deliveries/:id/resend', manage, resendLimiter, validate({ params: idParams }), cleEnvoi, (req, res) => envoiUnique(req, res, async (db) => ({ status: 202, body: await svc.resendDelivery(db, String(req.params.id), req.auth!.userId, req.ip) })));
 
 const suppressionsQuery = z.object({ q: z.string().trim().max(120).optional(), limit: z.coerce.number().int().min(1).max(100).default(30), offset: z.coerce.number().int().min(0).default(0) });
 adminEmailsRouter.get('/suppressions', manage, validate({ query: suppressionsQuery }), async (req, res) => {
