@@ -3,16 +3,7 @@ import { listLabels, textOf } from '../content/content.service.js';
 import { tagFilterConditions } from '../tags/tags.service.js';
 import { and, asc, desc, eq, gt, inArray, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import { db as base, type Db, type DbOrTx } from '../../db/client.js';
-import {
-  academyCourses,
-  academyRegistrations,
-  academySessions,
-  memberships,
-  organizations,
-  users,
-  type AcademyCourse,
-  type AcademySession,
-} from '../../db/schema.js';
+import { academyCourses, academyRegistrations, academySessions, leads, memberships, organizations, type AcademyCourse, type AcademySession, users } from '../../db/schema.js';
 import { envoyerInscrits, inscrireMail, sendMail, type Mail } from '../../shared/email/mailer.js';
 import { likeEscape } from '../search/search.sql.js';
 import { AppError } from '../../shared/utils/AppError.js';
@@ -661,8 +652,19 @@ export async function afterRegistration(db: Db, userId: string, c: AcademyCourse
     const nt = await notifText(d, r.status === 'waitlisted' ? 'formation_inscrit_attente' : 'formation_inscrit');
     await notify(d, managers.map((m) => ({ userId: m.id, type: 'academy.registration', title: nt.title, body: c.title, link: `/espace/academy/organisateur/${c.id}` })));
   };
-  // `r.leadId` : reprise après un arrêt, la demande existe déjà ; il ne manque que les messages
-  if (!r.leadId) try {
+  if (r.leadId) {
+    // Demande déjà liée. Même état : reprise après un arrêt, il ne manque que des e-mails. Autre état (place obtenue depuis la liste d'attente,
+    // puis payée) : la demande suit, et l'organisme est prévenu dans la même transaction, donc une seule fois
+    const leadId = r.leadId;
+    await db.transaction(async (tx) => {
+      const suivie = await tx
+        .update(leads)
+        .set({ data: sql`${leads.data} || ${JSON.stringify({ registrationStatus: r.status, paidOnline: r.paidOnline })}::jsonb` })
+        .where(and(eq(leads.id, leadId), sql`${leads.data}->>'registrationStatus' is distinct from ${r.status}`))
+        .returning({ id: leads.id });
+      if (suivie.length) await prevenir(tx);
+    });
+  } else try {
     await createLead(db, userId, {
       rubric: 'academy',
       type: 'inscription_formation',

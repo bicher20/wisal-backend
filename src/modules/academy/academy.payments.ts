@@ -22,7 +22,7 @@ import { afterRegistration, cleInscription, courseManagers, notifyPromoted, noti
  */
 async function reprendreSuites(db: Db, now: Date): Promise<void> {
   const rows = await db
-    .select({ payableType: payments.payableType, payableId: payments.payableId, reference: payments.reference, r: { id: academyRegistrations.id, status: academyRegistrations.status, leadId: academyRegistrations.leadId }, email: users.email, organizationId: academyCourses.organizationId })
+    .select({ payableType: payments.payableType, payableId: payments.payableId, reference: payments.reference, paidAt: payments.paidAt, r: { id: academyRegistrations.id, status: academyRegistrations.status, leadId: academyRegistrations.leadId, userId: academyRegistrations.userId }, email: users.email, organizationId: academyCourses.organizationId })
     .from(payments)
     .innerJoin(academyRegistrations, sql`${academyRegistrations.id}::text = ${payments.payableId}`)
     .innerJoin(academyCourses, eq(academyCourses.id, academyRegistrations.courseId))
@@ -37,11 +37,24 @@ async function reprendreSuites(db: Db, now: Date): Promise<void> {
       ),
     )
     .limit(1000);
-  for (const { r, email, organizationId, ...p } of rows) {
-    if (r.leadId && !(await messagesManquants(db, r, email, organizationId))) continue;
+  for (const { r, email, organizationId, paidAt, ...p } of rows) {
+    if (r.leadId && ((await dejaPrevenue(db, r.userId, paidAt!)) || !(await messagesManquants(db, r, email, organizationId)))) continue;
     logger.warn({ reference: p.reference }, 'Inscription payée dont les suites manquaient : reprises');
     await suitesDuPaiement(db, p);
   }
+}
+
+/**
+ * E-mail parti d'une version sans clé d'unicité (identifiant au hasard, UUID v4 ; une clé donne un v8) : à la mise en ligne, les inscriptions
+ * payées la veille ne sont pas annoncées une seconde fois.
+ */
+async function dejaPrevenue(db: Db, userId: string, paidAt: Date): Promise<boolean> {
+  const [m] = await db
+    .select({ id: emailDeliveries.id })
+    .from(emailDeliveries)
+    .where(and(eq(emailDeliveries.template, 'academy_registration'), eq(emailDeliveries.userId, userId), gte(emailDeliveries.createdAt, paidAt), sql`substr(${emailDeliveries.id}::text, 15, 1) = '4'`))
+    .limit(1);
+  return !!m;
 }
 
 /** E-mail du participant absent du journal, ou aucun responsable de l'organisme prévenu. Adresses d'exemple et comptes supprimés : jamais écrits, donc jamais attendus. */

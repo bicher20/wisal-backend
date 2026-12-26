@@ -70,6 +70,31 @@ describe('Academy : arrêt au milieu des suites', () => {
   });
 });
 
+describe('Academy : mise en ligne et liste d’attente', () => {
+  it('payée et annoncée par la version précédente (e-mails sans clé) : rien n’est renvoyé', async () => {
+    await inscriptionPayee();
+    await expireAbandonedPayments(db);
+    await db.execute(sql`update email_deliveries set id = gen_random_uuid()`);
+    devOutbox.length = 0;
+    await expireAbandonedPayments(db);
+    expect(devOutbox).toHaveLength(0);
+  });
+
+  it('place obtenue depuis la liste d’attente puis payée : la demande suit, l’organisme est prévenu une fois, aucune seconde demande', async () => {
+    await inscriptionPayee();
+    await expireAbandonedPayments(db);
+    // État d'avant le paiement : demande créée à l'entrée en liste d'attente, sans e-mail de confirmation
+    await db.execute(sql`update leads set data = data || '{"registrationStatus":"waitlisted","paidOnline":false}'::jsonb`);
+    await db.execute(sql`delete from email_deliveries`);
+    await db.delete(notifications);
+    for (let i = 0; i < 2; i++) await expireAbandonedPayments(db);
+    const demandes = await db.select().from(leads).where(eq(leads.type, 'inscription_formation'));
+    expect(demandes).toHaveLength(1);
+    expect(demandes[0]!.data).toMatchObject({ registrationStatus: 'confirmed', paidOnline: true });
+    expect((await db.select().from(notifications)).filter((n) => n.type === 'academy.registration')).toHaveLength(1);
+  });
+});
+
 describe('Départ, file en retard', () => {
   it('la personne partie ne supprime pas l’annonce reprise par la structure', async () => {
     const amal = await account('amal@example.ma');
