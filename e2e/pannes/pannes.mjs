@@ -310,8 +310,12 @@ const SCENARIOS = {
       const lot = await arreter();
       noter('réponses', compterStatuts(lot));
       if (signal === 'SIGTERM') {
-        const coupees = lot.flatMap((e) => e.reponses).filter((r) => r.status === 0 && !/ECONNREFUSED/.test(r.texte));
-        verifier('SIGTERM : aucune requête acceptée puis coupée', coupees.length === 0, coupees.map((r) => r.texte));
+        // Une connexion libre se ferme parfois à l'instant où une requête y part (HTTP/1.1) : elle n'est alors pas exécutée. Ce qui serait grave :
+        // une écriture faite dont la réponse est coupée, que la personne refait
+        const coupees = lot.filter((e) => e.reponses.at(-1).status === 0 && !/ECONNREFUSED/.test(e.reponses.at(-1).texte) && e.sorte === 'demande').map((e) => e.marque);
+        noter('SIGTERM : connexions fermées sous une requête', lot.flatMap((e) => e.reponses).filter((r) => r.status === 0 && !/ECONNREFUSED/.test(r.texte)).length);
+        const [{ n: faites }] = await sql('select count(*)::int n from leads where guest_email = any($1)', [coupees]);
+        verifier('SIGTERM : aucune écriture faite puis coupée', faites === 0, { coupees: coupees.length, faites });
       }
       await retour(signal);
       await coherence();
