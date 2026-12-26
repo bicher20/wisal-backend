@@ -48,7 +48,7 @@ import { publicLeadData } from '../leads/leads.service.js';
 import { getEmailQueue } from '../../shared/jobs/queues.js';
 import { borner } from '../../shared/jobs/producteur.js';
 import { retirerAnnules } from '../emails/emails.reprise.js';
-import { effacerAnciennesAdresses } from '../emails/emails.adresse.js';
+import { effacerAnciennesAdresses, effacerContenusCitant } from '../emails/emails.adresse.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { setRegistrationStatus } from '../academy/academy.service.js';
 import { myUnlocks } from '../career/career.service.js';
@@ -436,6 +436,9 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
     if ((others[0]?.n ?? 0) > 0) throw AppError.conflict('TRANSFER_OWNERSHIP', 'Transférez d’abord la propriété de vos structures aux autres membres.');
   }
   const removed = await db.transaction(async (tx) => {
+    // Double envoi, ou équipe et titulaire en même temps : la seconde demande attend la première, puis ne refait rien
+    const [now] = await tx.select({ deletedAt: users.deletionRequestedAt }).from(users).where(eq(users.id, userId)).for(LOCK_PERSON);
+    if (!now || now.deletedAt) return null;
     await tx
       .update(users)
       .set({
@@ -489,6 +492,8 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
       .set({ recipients: sql`(select array_agg(case when lower(r) = ${mail} then ${erased} else r end) from unnest(${emailDeliveries.recipients}) r)`, payload: null })
       .where(sql`exists (select 1 from unnest(${emailDeliveries.recipients}) r where lower(r) = ${mail})`);
     await effacerAnciennesAdresses(tx, userId, erased);
+    // Adresse jamais confirmée : rien ne prouve que ces messages parlent de lui (S7)
+    if (u.emailVerifiedAt) await effacerContenusCitant(tx, u);
     // Structures dont ce compte était le seul membre (admin-19) : retirées de la file « à valider » (plus personne pour
     // répondre à la vérification) ; elles restent rattachées aux demandes et commandes passées.
     const alone = await tx
@@ -504,6 +509,7 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
     await audit(tx, { actorId, action: actorId === null ? 'account.anonymized_inactive' : 'account.deleted', targetType: 'user', targetId: userId, ...(actorId !== null && actorId !== userId ? { meta: { byStaff: true, ...(meta ?? {}) } } : {}) });
     return { live, files, tags: [...(labs.length ? RUBRIC_WRITE_TAGS.lab : []), ...(pros.length ? RUBRIC_WRITE_TAGS.designbuild : [])] };
   });
+  if (!removed) return;
   // Fichiers effacés seulement une fois la suppression validée (R9). Un échec ne l'annule pas : reprise la nuit
   if (removed.files) await eraseFiles(db, removed.files).catch((err: unknown) => logger.error({ err, userId }, 'Compte supprimé : fichiers à reprendre'));
   await cancelCommitments(db, userId, actorId);

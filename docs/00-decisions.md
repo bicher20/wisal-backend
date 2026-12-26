@@ -1501,6 +1501,8 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
   cela remplace le risque accepté le 24/12/2026 (R9, cinq minutes). Il reste accepté pour les autres pièces (dossier de cession, projet, financement, laboratoire).
 - **Départ et rôle changé** : les droits tenus d'une structure (annonces, dossier de cession, candidatures) sont confirmés en base après OpenFGA. Le retrait compte tout de suite, même si
   la file qui prévient OpenFGA est en retard ou arrêtée.
+- **Compte supprimé, e-mails partis chez d'autres** (recruteur, équipe) : le contenu gardé 30 jours pour un renvoi est effacé s'il porte son nom ou son adresse. Deux suppressions
+  simultanées du même compte n'en font qu'une.
 
 ## Liens et ressources du projet
 

@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, inArray, isNull, lte, ne, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNotNull, isNull, lte, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { auditLogs, emailDeliveries, users } from '../../db/schema.js';
 import { CODE_TAGS, isBulk, normalizePriority } from '../../shared/email/policy.js';
@@ -105,6 +105,17 @@ export async function effacerAnciennesAdresses(tx: DbOrTx, userId: string, anony
       .set({ recipients: [anonyme], payload: null })
       .where(and(pourClient, aAdresse(a.adresse), duCompteAvant(userId), a.du ? gte(emailDeliveries.createdAt, a.du) : undefined, lte(emailDeliveries.createdAt, a.au)));
   }
+}
+
+/**
+ * Suppression d'un compte : e-mails partis chez d'autres (recruteur, équipe) qui portent son nom ou son adresse. Leur contenu, gardé 30 jours
+ * pour un renvoi, est effacé ; la ligne reste. Encore en attente d'envoi : gardé, puis effacé par la purge. Un homonyme y perd au plus un renvoi.
+ */
+export async function effacerContenusCitant(tx: DbOrTx, u: { email: string; firstName: string; lastName: string }): Promise<void> {
+  const contenu = sql`lower(concat_ws(' ', ${emailDeliveries.payload}->>'subject', ${emailDeliveries.payload}->>'text', ${emailDeliveries.payload}->>'html'))`;
+  const cherches = [u.email, `${u.firstName} ${u.lastName}`.trim()].filter((x) => x.length >= 5).map((x) => sql`position(lower(${x}) in ${contenu}) > 0`);
+  if (!cherches.length) return;
+  await tx.update(emailDeliveries).set({ payload: null }).where(and(isNotNull(emailDeliveries.payload), notInArray(emailDeliveries.status, ['queued', 'deferred']), or(...cherches)));
 }
 
 /** Compte d'une ligne d'avant la 0061 : le premier changement qui a quitté cette adresse après l'envoi désigne qui la portait alors. */
