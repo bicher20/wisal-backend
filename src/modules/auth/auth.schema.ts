@@ -106,3 +106,6 @@ export const googleCompleteSchema = z
   .superRefine((v, ctx) => {
     if (organizationRequired(v.accountType) && !v.organizationName) ctx.addIssue({ code: 'custom', path: ['organizationName'], message: 'Nom de la structure obligatoire.' });
   });
+
+/** `reprise` : ajouté par l'API elle-même quand elle fait recommencer un renouvellement croisé (307). */
+export const refreshQuery = z.object({ reprise: z.string().max(10).optional() });

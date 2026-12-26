@@ -241,12 +241,18 @@ export async function deliverMail(input: Mail, attempt = { attempt: 1, maxAttemp
     return { status: 'suppressed' };
   }
 
-  const decision = await quota.quotaDecision(db, priority);
+  const { decision, rendre } = await quota.reserveSend(db, priority, mail.tag);
   if (decision.defer) {
-    const until = new Date(decision.until.getTime() + jitter(priority === 'business' ? 30 : 120));
-    if (mail.deliveryId) await recordAttempt(mail.deliveryId, { deferred: until, reason: decision.reason });
     // Un report pour quota prévient l'équipe, même si aucun envoi n'a franchi le seuil (plafond abaissé : admin-18)
     await quota.checkQuotaThresholds(db).catch((err) => logger.error({ err }, 'alerte quota e-mails : vérification impossible'));
+    // Un code reporté serait périmé : échec visible au journal
+    if (isCodeTag(mail.tag)) {
+      if (mail.deliveryId) await recordAttempt(mail.deliveryId, { ok: false, error: `${decision.reason} (code à usage unique non reporté)`, final: true });
+      logger.error({ tag: mail.tag }, 'Part du quota réservée aux connexions : code d’inscription non envoyé');
+      return { status: 'failed' };
+    }
+    const until = new Date(decision.until.getTime() + jitter(priority === 'business' ? 30 : 120));
+    if (mail.deliveryId) await recordAttempt(mail.deliveryId, { deferred: until, reason: decision.reason });
     return { status: 'deferred', deferredUntil: until };
   }
 
@@ -256,6 +262,7 @@ export async function deliverMail(input: Mail, attempt = { attempt: 1, maxAttemp
     // Recette : redirection de tous les envois vers EMAIL_REDIRECT_TO (src/shared/email/redirect.ts)
     ({ id: providerId } = await transport(redirectMail({ ...mail, html, attachments: [...(mail.attachments ?? []), ...attachments] })));
   } catch (err) {
+    await rendre().catch((e: unknown) => logger.error({ err: e, deliveryId: mail.deliveryId }, 'E-mail non envoyé, compteur non corrigé'));
     const code = err instanceof ProviderError ? err.code : undefined;
     const message = err instanceof Error ? err.message : String(err);
     // 429 : cadence dépassée → nouvel essai dans quelques secondes ; quota atteint → report, sauf les codes (périmés d'ici là)
@@ -286,7 +293,7 @@ export async function deliverMail(input: Mail, attempt = { attempt: 1, maxAttemp
   // L'e-mail est parti : une erreur du journal ou du compteur ne doit pas le faire renvoyer (A09-8). Le journal est corrigé
   // plus tard d'après le résultat de la tâche (emails.reprise.ts)
   if (mail.deliveryId) await recordAttempt(mail.deliveryId, { ok: true, providerId }).catch((err: unknown) => logger.error({ err, deliveryId: mail.deliveryId }, 'E-mail envoyé, journal non mis à jour'));
-  await quota.recordSent(db).catch((err: unknown) => logger.error({ err, deliveryId: mail.deliveryId }, 'E-mail envoyé, compteur non mis à jour'));
+  await quota.checkQuotaThresholds(db).catch((err: unknown) => logger.error({ err, deliveryId: mail.deliveryId }, 'E-mail envoyé, seuils du quota non vérifiés'));
   return { status: 'sent', providerId };
 }
 

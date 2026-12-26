@@ -1536,7 +1536,7 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
 ## Envois en double et volume — 26/12/2026 (réunion des lots, migration 0062)
 
 - **Bon de laboratoire et alerte de recherche** : la clé d'envoi (`Idempotency-Key`) est lue. Réponse perdue puis nouvel essai : le même bon, jamais une seconde fabrication.
-- **Signalement d'une annonce** : même personne, même annonce, même texte, encore à traiter : un seul à la modération. Un visiteur sans compte n'est pas reconnu.
+- **Signalement d'une annonce** : même personne, même annonce, même motif, encore à traiter : un seul à la modération. (Visiteur sans compte : voir le 27/12/2026.)
 - **Statistiques du CRM** : regroupement sans recopie. Avant, 60 000 demandes sur la période figeaient l'API 4,7 s.
 - **Relecture indépendante de la réunion.** Annonce reprise par la structure : la personne partie ne peut plus la supprimer. Formation et bon de laboratoire : le droit tenu d'une structure
   est relu en base, comme pour les annonces. Compte supprimé pendant un geste de l'équipe : refusé (`ERASED`), rien n'est rétabli. Inscription payée : la demande est liée dans sa propre
@@ -1593,6 +1593,31 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
 - **Fiche CRM** : les pièces et les PDF de devis demandent le droit CRM, comme sur l'écran Aménagement. Une personne à qui la demande est seulement confiée voit les montants, pas les fichiers.
 - **Mesures** : définitions exactes dans `docs/rubriques/statistiques.md` (section 3 bis). Le délai d'alerte (« en retard ») s'arrête toujours avec l'étape ; les taux, eux, ne comptent qu'un contact enregistré.
 - **Demandes d'avant cette version** : aucune reprise des données. Une demande déjà close d'un seul côté le reste jusqu'au prochain geste de l'équipe.
+
+## Accords, limites et sessions — 27/12/2026 (lot sécurité, migration 0064)
+
+- **Accord coché par un visiteur à l'adresse d'un compte existant** : jamais enregistré. Il est proposé au titulaire dans son espace, qui le confirme lui-même. L'équipe lit les coordonnées
+  **saisies** (champ `contact` de la demande, `source: form`), jamais celles du compte. La réponse au visiteur ne change pas : elle ne révèle pas que le compte existe.
+- **Envois d'e-mail sans connexion** (inscription, code renvoyé, mot de passe oublié, lettre d'information) : 30 par heure et par adresse IP, toutes routes réunies. Une limite par e-mail ne
+  freine pas qui en invente. Connexion par mot de passe : 100 par heure et par IP. Signalement sans compte : 10 par heure, un seul ouvert par annonce et par adresse (empreinte, jamais l'adresse).
+- **Quota d'e-mails** : chaque envoi est compté avant de partir, donc plus de dépassement en simultané. Les e-mails ordinaires s'arrêtent à 90 % du plafond, les codes d'inscription à 95 % ; le
+  reste est gardé pour les connexions, les mots de passe et les reçus. Un code d'inscription refusé ainsi est en échec au journal, pas reporté : il serait périmé.
+- **Limite globale par quart d'heure** : 3 000 lectures et 600 écritures, comptées à part, par compte connecté, sinon par adresse IP. Hypothèse : une visite fait une trentaine de lectures ; 3 000 laissent
+  donc passer une centaine de visites derrière une même adresse, là où une vingtaine suffisait à tout bloquer. C'est aussi 200 lectures par minute au plus pour un aspirateur ; les limites propres à la recherche,
+  aux tags et aux cartes restent. Les 600 écritures ne changent pas. À revoir avec des mesures réelles.
+- **Site et admin ouverts ensemble** : les deux renouvellent la session au même instant avec le même jeton. Avant, le second était compté comme un rejeu et le quatrième en 24 h déconnectait tout. Augmenter ce
+  plafond, ou ignorer les rejeux d'une même adresse IP, aurait laissé un voleur du même réseau suivre la session. À la place, le premier essai avec un jeton tout juste remplacé ne reçoit **aucun jeton** : l'API attend une
+  demi-seconde et répond 307. Le navigateur relit alors ses cookies : s'il a le jeton neuf, la session est déjà bonne et rien n'est rendu ni compté. Qui n'a que l'ancien (voleur, réponse perdue) le
+  présente encore : compté, trois fois au plus, puis tout est révoqué, comme avant. Ni le site ni l'admin ne changent.
+- **Paiement CMI** : `CMI_ENABLED`, coupé par défaut, exigé en plus des clés. Mode test ou passerelle de test refusés avec `NODE_ENV=production` ; `CMI_TEST_AUTORISE=true` ne sert qu'à la recette. Paiement fermé
+  par erreur de réglage : dit au démarrage. Coupé, un rappel de la banque est refusé aussi : ne pas couper avec des paiements en cours.
+- **Repreneur et cédant** : le cédant ne lit le nom et le message qu'avec un accord daté, propre à cette demande, retirable. Sinon : « Repreneur (nom non communiqué) » et le type de compte. **Demandes antérieures :
+  anonymes** tant que le repreneur n'a pas accepté, car on ne le lui a jamais demandé. Le journal des lectures du dossier suit la même règle et ne montre plus d'adresse IP au cédant.
+- **Contact immobilier** : le texte par défaut ne dit plus que les coordonnées vont à l'annonceur ; elles vont à l'équipe seule.
+- **Compte supprimé** : ses accords sont retirés par le même chemin qu'un retrait ; l'équipe est chargée de prévenir chaque partenaire déjà servi.
+- **Formation** : sans la preuve que la personne a lu à qui vont ses coordonnées (ancien site), l'inscription reste valable mais l'organisme ne voit que le nom.
+- **Compte suspendu** (recruteur, responsable de formation) : plus aucun e-mail qui nomme un candidat ou un inscrit. La candidature reste enregistrée.
+- **Gestes rejoués** : signalement déjà traité, étape ou responsable inchangés : la première décision reste, rien n'est ajouté à l'historique.
 
 ## Liens et ressources du projet
 

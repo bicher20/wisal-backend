@@ -11,7 +11,7 @@ import { memoireBornee } from '../../shared/middlewares/reception.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { PLATFORM, requireRelation } from '../authz/authz.service.js';
-import { accessLog, deleteDocument, getDocument, listDocuments, MAX_DOCUMENT_BYTES, signedLink, storeDocument } from '../documents/documents.service.js';
+import { deleteDocument, getDocument, listDocuments, MAX_DOCUMENT_BYTES, signedLink, storeDocument } from '../documents/documents.service.js';
 import * as listingsSvc from '../listings/listings.service.js';
 import { deleteListing, republishListing } from '../listings/listings.delete.js';
 import { MAX_IMAGE_BYTES } from '../uploads/images.js';
@@ -24,6 +24,7 @@ import {
   PRACTICE_TYPES,
   REVENUE_RANGES,
   searchTransferQuery,
+  shareConsentSchema,
   TRANSFER_TRANSACTIONS,
   updateTransferSchema,
   valuationSchema,
@@ -53,6 +54,12 @@ transferRouter.get('/nda', (_req, res) => {
   res.json({ version: NDA_VERSION, text: NDA_TEXT });
 });
 
+/** Accord facultatif « mon nom et mon message au cédant » : texte à montrer et version à renvoyer avec la demande. */
+transferRouter.get('/share-consent', async (_req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  res.json(await svc.shareConsent(db));
+});
+
 transferRouter.get('/pricing', async (_req, res) => {
   const fees = await getSetting(db, 'transfer.feeFormulas');
   res.json({ active: fees.formulas.find((f) => f.key === fees.active), formulas: fees.formulas });
@@ -78,8 +85,18 @@ transferRouter.get('/my-requests', requireAuth, async (req, res) => {
   res.json({ items: await svc.myRequests(db, req.auth!.userId) });
 });
 
+/** Donner ou retirer cet accord plus tard. Retiré : le cédant ne voit plus ni le nom ni le message. */
+transferRouter.post('/my-requests/:id/share', requireAuth, validate({ params: idParams, body: shareConsentSchema }), async (req, res) => {
+  await svc.setShareConsent(db, req.auth!.userId, String(req.params.id), req.body.consentVersion);
+  res.status(204).end();
+});
+transferRouter.delete('/my-requests/:id/share', requireAuth, validate({ params: idParams }), async (req, res) => {
+  await svc.setShareConsent(db, req.auth!.userId, String(req.params.id), null);
+  res.status(204).end();
+});
+
 transferRouter.post('/listings/:id/access', requireAuth, validate({ params: idParams, body: accessRequestSchema }), async (req, res) => {
-  const r = await svc.requestAccess(db, { listingId: String(req.params.id), buyerId: req.auth!.userId, message: req.body.message, ndaVersion: req.body.ndaVersion, cabinetProjectId: req.body.cabinetProjectId, ip: req.ip, userAgent: req.get('user-agent') });
+  const r = await svc.requestAccess(db, { listingId: String(req.params.id), buyerId: req.auth!.userId, message: req.body.message, ndaVersion: req.body.ndaVersion, shareConsentVersion: req.body.shareConsentVersion, cabinetProjectId: req.body.cabinetProjectId, ip: req.ip, userAgent: req.get('user-agent') });
   res.status(201).json({ id: r.id, status: r.status });
 });
 
@@ -94,7 +111,7 @@ transferRouter.get('/listings/:id/documents', requireAuth, validate({ params: id
   const role = await svc.assertRoomAccess(db, l, req.auth!.userId);
   const items = await listDocuments(db, 'data_room', l.id);
   // Motif de vente : ici seulement, une fois le dossier ouvert (confidentialité acceptée, accord du cédant)
-  res.json({ role, items, saleReason: (l.details as { reason?: string } | null)?.reason ?? null, ...(role === 'editor' ? { accessLog: await accessLog(db, items.map((i) => i.id)) } : {}) });
+  res.json({ role, items, saleReason: (l.details as { reason?: string } | null)?.reason ?? null, ...(role === 'editor' ? { accessLog: await svc.roomLog(db, l, items.map((i) => i.id), req.auth!.userId) } : {}) });
 });
 
 transferRouter.get('/documents/:id/link', requireAuth, validate({ params: idParams }), async (req, res) => {

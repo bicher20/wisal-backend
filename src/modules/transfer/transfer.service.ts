@@ -1,12 +1,14 @@
-import { and, desc, eq, isNotNull, ne, or, sql } from 'drizzle-orm';
-import { textOf } from '../content/content.service.js';
-import type { Db } from '../../db/client.js';
-import { accessRequests, auditLogs, listings, users, type Listing } from '../../db/schema.js';
+import { createHash } from 'node:crypto';
+import { and, desc, eq, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
+import { refreshContentCache, textOf } from '../content/content.service.js';
+import type { Db, DbOrTx } from '../../db/client.js';
+import { accessRequests, auditLogs, consentTexts, listings, users, type Listing } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
 import { check, enqueueTuples, userRef } from '../authz/authz.service.js';
 import { createLead } from '../leads/leads.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
+import { accessLog } from '../documents/documents.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { getListingOr404, mayEdit } from '../listings/listings.service.js';
 import { assertNotHeld, assertStillThere, holdOf, notHeld, visibleTo } from '../listings/listings.hold.js';
@@ -21,10 +23,39 @@ async function liveTransfer(db: Db, listingId: string): Promise<Listing> {
   return l;
 }
 
+/** Accord du repreneur pour que le cédant lise son nom et son message (E3) : texte montré et son empreinte. */
+export async function shareConsent(db: DbOrTx): Promise<{ version: string; text: string }> {
+  await refreshContentCache(db);
+  const text = textOf('consentement.partage_cedant');
+  return { version: createHash('sha256').update(JSON.stringify(['seller_share', 'fr', text])).digest('hex'), text };
+}
+
+/** Accord daté. Le texte exact est gardé avec les autres textes d'accord (`partner_share` : partage à un tiers, seul genre permis par la base). */
+async function acceptedShare(tx: DbOrTx, requestId: string, buyerId: string, seen: string) {
+  const { version, text } = await shareConsent(tx);
+  if (seen !== version) throw AppError.conflict('CONSENT_TEXT_CHANGED', 'Le texte de l’accord ou le nom du destinataire a changé : relisez-le avant de l’accepter.');
+  await tx.update(accessRequests).set({ shareConsentAt: new Date(), shareConsentVersion: version, shareWithdrawnAt: null }).where(eq(accessRequests.id, requestId));
+  await tx.insert(consentTexts).values({ version, kind: 'partner_share', body: text }).onConflictDoNothing();
+  await audit(tx, { actorId: buyerId, action: 'transfer.share_granted', targetType: 'access_request', targetId: requestId, meta: { version } });
+}
+
+/** Le repreneur donne (`seen` : version lue) ou retire (`null`) son accord pour ce cédant. Sans effet si rien ne change. */
+export async function setShareConsent(db: Db, buyerId: string, requestId: string, seen: string | null): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [req] = await tx.select().from(accessRequests).where(and(eq(accessRequests.id, requestId), eq(accessRequests.buyerId, buyerId))).for('update');
+    if (!req) throw AppError.notFound('Demande introuvable.');
+    const shared = Boolean(req.shareConsentAt && !req.shareWithdrawnAt);
+    if (shared === (seen !== null)) return;
+    if (seen !== null) return acceptedShare(tx, req.id, buyerId, seen);
+    await tx.update(accessRequests).set({ shareWithdrawnAt: new Date() }).where(eq(accessRequests.id, req.id));
+    await audit(tx, { actorId: buyerId, action: 'transfer.share_withdrawn', targetType: 'access_request', targetId: req.id });
+  });
+}
+
 /** Demande d'accès au dossier : NDA accepté (version, date, IP, navigateur), lead Transfer créé pour l'équipe Wisal. */
 export async function requestAccess(
   db: Db,
-  input: { listingId: string; buyerId: string; message: string; ndaVersion: string; cabinetProjectId?: string | undefined; ip?: string | undefined; userAgent?: string | undefined },
+  input: { listingId: string; buyerId: string; message: string; ndaVersion: string; shareConsentVersion?: string | undefined; cabinetProjectId?: string | undefined; ip?: string | undefined; userAgent?: string | undefined },
 ) {
   const l = await liveTransfer(db, input.listingId);
   if (l.transaction === 'wanted') throw AppError.badRequest('NOT_A_SALE', 'Cette annonce est une recherche : contactez l’équipe Wisal.');
@@ -68,6 +99,7 @@ export async function requestAccess(
           .onConflictDoNothing()
           .returning();
         if (!req) throw AppError.conflict('ALREADY_REQUESTED', 'Vous avez déjà demandé l’accès à ce dossier.');
+        if (input.shareConsentVersion) await acceptedShare(tx, req.id, input.buyerId, input.shareConsentVersion);
         await audit(tx, { actorId: input.buyerId, action: 'transfer.nda_accepted', targetType: 'listing', targetId: l.id, ip: input.ip, meta: { ndaVersion: NDA_VERSION } });
       },
     },
@@ -225,6 +257,8 @@ export async function myRequests(db: Db, buyerId: string) {
       status: requestStatusSql,
       resubmitted: resubmittedSql,
       ndaVersion: accessRequests.ndaVersion,
+      /** Accord en vigueur pour que le cédant lise nom et message ; vide : demande anonyme. */
+      shareConsentAt: sql<Date | null>`(case when ${accessRequests.shareWithdrawnAt} is null then ${accessRequests.shareConsentAt} end)`.mapWith(accessRequests.shareConsentAt),
       createdAt: accessRequests.createdAt,
       listingStatus: listings.status,
       expiresAt: listings.expiresAt,
@@ -255,7 +289,7 @@ const visibleToSeller = () =>
   );
 
 export async function listRequests(db: Db, viewerId: string, where: { listingId?: string; ownerId?: string; forSeller?: boolean; status?: 'requested' | 'prequalified' | 'approved' | 'declined' }) {
-  return db
+  const rows = await db
     .select({
       id: accessRequests.id,
       listingId: accessRequests.listingId,
@@ -271,6 +305,8 @@ export async function listRequests(db: Db, viewerId: string, where: { listingId?
       message: accessRequests.message,
       ndaVersion: accessRequests.ndaVersion,
       ndaAcceptedAt: accessRequests.ndaAcceptedAt,
+      shareConsentAt: accessRequests.shareConsentAt,
+      shareWithdrawnAt: accessRequests.shareWithdrawnAt,
       createdAt: accessRequests.createdAt,
       buyer: { id: users.id, firstName: users.firstName, lastName: users.lastName, accountType: users.accountType },
     })
@@ -286,6 +322,21 @@ export async function listRequests(db: Db, viewerId: string, where: { listingId?
       ),
     )
     .orderBy(desc(accessRequests.createdAt));
+  // `identityShared` : accord du repreneur en vigueur. Sans lui, le cédant ne lit que le type de compte
+  // (`buyer.id` est alors celui de la demande : l'ancien site attend une valeur, celle du compte le trahirait) ; l'équipe lit toujours tout
+  return rows.map((r) => {
+    const identityShared = Boolean(r.shareConsentAt && !r.shareWithdrawnAt);
+    if (!where.forSeller || identityShared) return { ...r, identityShared };
+    return { ...r, identityShared, message: null, buyer: { id: r.id, firstName: textOf('api.cession.repreneur_anonyme'), lastName: '', accountType: r.buyer.accountType } };
+  });
+}
+
+/** Ouvertures des documents du dossier. Le cédant ne sait qui a lu que si ce repreneur a accepté d'être nommé ; jamais son adresse IP. */
+export async function roomLog(db: Db, listing: Listing, documentIds: string[], viewerId: string) {
+  const rows = await accessLog(db, documentIds);
+  if (await actsForTeam(db, listing, viewerId)) return rows;
+  const named = await db.select({ id: accessRequests.buyerId }).from(accessRequests).where(and(eq(accessRequests.listingId, listing.id), isNotNull(accessRequests.shareConsentAt), isNull(accessRequests.shareWithdrawnAt)));
+  return rows.map((r) => ({ ...r, ip: null, userId: r.userId === viewerId || named.some((n) => n.id === r.userId) ? r.userId : null }));
 }
 
 /** Fourchette indicative, à confirmer par un expert. Coefficients réglables dans l'admin. */

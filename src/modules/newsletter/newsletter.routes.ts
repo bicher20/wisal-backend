@@ -8,7 +8,7 @@ import { db } from '../../db/client.js';
 import { newsletterSubscribers } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
 import { renderMail } from '../emails/emails.templates.js';
-import { authLimiter } from '../../shared/middlewares/rateLimit.js';
+import { authLimiter, emailIpLimiter } from '../../shared/middlewares/rateLimit.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { generateToken, hashToken, safeEqual } from '../../shared/utils/crypto.js';
@@ -21,7 +21,7 @@ export const newsletterRouter = Router();
 export const unsubscribeToken = (addr: string) => createHmac('sha256', env.TOKEN_PEPPER).update(`unsub:${addr.toLowerCase()}`).digest('base64url');
 export const unsubscribeLink = (addr: string) => `${env.WEB_URL}/newsletter/desinscription?email=${encodeURIComponent(addr)}&t=${unsubscribeToken(addr)}`;
 
-newsletterRouter.post('/subscribe', authLimiter, validate({ body: z.strictObject({ email, source: z.string().max(100).optional() }) }), async (req, res) => {
+newsletterRouter.post('/subscribe', emailIpLimiter, authLimiter, validate({ body: z.strictObject({ email, source: z.string().max(100).optional() }) }), async (req, res) => {
   const addr = req.body.email as string;
   const [existing] = await db.select().from(newsletterSubscribers).where(sql`lower(${newsletterSubscribers.email}) = ${addr}`);
   if (existing?.status !== 'confirmed') {

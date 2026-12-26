@@ -249,7 +249,7 @@ export const ERROR_MESSAGES: GeneratedError[] = [
   {"key":"erreur.61578f148d","codes":["ORGANIZATION_HAS_PARTNER"],"message":"Cette structure a déjà un partenaire actif : désactivez-le d’abord.","vars":[],"modules":["consents"]},
   {"key":"erreur.dce59597c8","codes":["PARTNER_REQUIRED"],"message":"Le praticien a accepté plusieurs partenaires : indiquez à qui vous transmettez.","vars":[],"modules":["consents"]},
   {"key":"erreur.85fa1fc535","codes":["NO_PARTNER_CONSENT"],"message":"Le praticien n’a pas donné son accord pour ce partenaire : demandez-le-lui avant de transmettre.","vars":[],"modules":["consents"]},
-  {"key":"erreur.710328bbfc","codes":["CONSENT_TEXT_CHANGED"],"message":"Le texte de l’accord ou le nom du destinataire a changé : relisez-le avant de l’accepter.","vars":[],"modules":["consents"]},
+  {"key":"erreur.710328bbfc","codes":["CONSENT_TEXT_CHANGED"],"message":"Le texte de l’accord ou le nom du destinataire a changé : relisez-le avant de l’accepter.","vars":[],"modules":["consents","transfer"]},
   {"key":"erreur.36e2f01d17","codes":["NOT_FOUND"],"message":"Partenaire introuvable.","vars":[],"modules":["consents"]},
   {"key":"erreur.6e2c06f6f3","codes":["PARTNER_ACCEPTED"],"message":"Un client a déjà accepté ce partenaire : son nom et sa structure ne changent plus. Créez un autre partenaire et désactivez celui-ci.","vars":[],"modules":["consents"]},
   {"key":"erreur.8b4af7a98d","codes":["NOT_FOUND"],"message":"Libellé inconnu.","vars":[],"modules":["content"]},

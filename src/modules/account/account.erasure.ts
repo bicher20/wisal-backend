@@ -1,10 +1,11 @@
 import { and, eq, inArray, isNotNull, isNull, ne, not, notInArray, or, sql } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
-import { auditLogs, cabinetProjects, documents, idempotencyKeys, jobApplications, labProfilePhotos, leadConsents, leads, listingPhotos, listings, memberships, notifications, productPhotos, products, proPhotos, proProfiles, staffNotifications, users } from '../../db/schema.js';
+import { accessRequests, auditLogs, cabinetProjects, documents, idempotencyKeys, jobApplications, labProfilePhotos, leadConsents, leads, listingPhotos, listings, memberships, notifications, productPhotos, products, proPhotos, proProfiles, staffNotifications, users } from '../../db/schema.js';
 import { storage } from '../../shared/storage/storage.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
 import { enqueueTuples, userRef } from '../authz/authz.service.js';
+import { withdrawConsents } from '../consents/consents.service.js';
 import { pourFichiersLibres, supprimerDocuments } from '../documents/documents.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { imageFileKeys } from '../uploads/images.js';
@@ -96,7 +97,10 @@ export async function eraseAccountData(tx: DbOrTx, userId: string, actorId: stri
   await eraseApplications(tx, userId);
   await tx.delete(idempotencyKeys).where(eq(idempotencyKeys.userId, userId));
   // Accords encore valables : retirés avec le compte, la preuve reste avec la demande
-  await tx.update(leadConsents).set({ withdrawnAt: sql`greatest(now(), ${leadConsents.grantedAt})` }).where(and(isNull(leadConsents.withdrawnAt), inArray(leadConsents.leadId, tx.select({ id: leads.id }).from(leads).where(eq(leads.requesterId, userId)))));
+  // Même chemin que le retrait par le client : l'équipe est chargée de prévenir chaque partenaire déjà servi (E5)
+  const shared = await tx.select().from(leads).where(and(eq(leads.requesterId, userId), sql`exists (select 1 from ${leadConsents} where ${leadConsents.leadId} = ${leads.id} and ${leadConsents.withdrawnAt} is null)`)).orderBy(leads.id).for('update');
+  for (const lead of shared) await withdrawConsents(tx, { ...lead, partnerConsentAt: null }, { origin: 'space', userId });
+  await tx.update(accessRequests).set({ shareWithdrawnAt: sql`now()` }).where(and(eq(accessRequests.buyerId, userId), isNotNull(accessRequests.shareConsentAt), isNull(accessRequests.shareWithdrawnAt)));
   const [account] = await tx.select({ verifiedAt: users.emailVerifiedAt }).from(users).where(eq(users.id, userId));
   if (!account?.verifiedAt) {
     const detached = await tx.update(leads).set({ requesterId: null }).where(and(eq(leads.requesterId, userId), isNotNull(leads.guestEmail))).returning({ id: leads.id });

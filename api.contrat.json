@@ -1597,6 +1597,9 @@
                }
               ]
              },
+             "contactShared": {
+              "type": "boolean"
+             },
              "message": {
               "type": [
                "string",
@@ -1628,6 +1631,7 @@
              "createdAt",
              "paidOnline",
              "paymentDueAt",
+             "contactShared",
              "message",
              "firstName",
              "lastName",
@@ -14632,6 +14636,49 @@
                }
               ]
              },
+             "contact": {
+              "anyOf": [
+               {
+                "type": "object",
+                "properties": {
+                 "name": {
+                  "type": [
+                   "string",
+                   "null"
+                  ]
+                 },
+                 "email": {
+                  "type": [
+                   "string",
+                   "null"
+                  ]
+                 },
+                 "phone": {
+                  "type": [
+                   "string",
+                   "null"
+                  ]
+                 },
+                 "source": {
+                  "type": "string",
+                  "enum": [
+                   "form",
+                   "account"
+                  ]
+                 }
+                },
+                "required": [
+                 "name",
+                 "email",
+                 "phone",
+                 "source"
+                ]
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
              "labels": {
               "type": "array",
               "items": {}
@@ -14661,6 +14708,7 @@
              "isExample",
              "requester",
              "guest",
+             "contact",
              "labels"
             ]
            }
@@ -14913,6 +14961,49 @@
               "name",
               "email",
               "phone"
+             ]
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "contact": {
+           "anyOf": [
+            {
+             "type": "object",
+             "properties": {
+              "name": {
+               "type": [
+                "string",
+                "null"
+               ]
+              },
+              "email": {
+               "type": [
+                "string",
+                "null"
+               ]
+              },
+              "phone": {
+               "type": [
+                "string",
+                "null"
+               ]
+              },
+              "source": {
+               "type": "string",
+               "enum": [
+                "form",
+                "account"
+               ]
+              }
+             },
+             "required": [
+              "name",
+              "email",
+              "phone",
+              "source"
              ]
             },
             {
@@ -15402,6 +15493,7 @@
           "isExample",
           "requester",
           "guest",
+          "contact",
           "labels",
           "message",
           "data",
@@ -28458,6 +28550,31 @@
                }
               ]
              },
+             "identityShared": {
+              "type": "boolean"
+             },
+             "shareConsentAt": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "date-time"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "shareWithdrawnAt": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "date-time"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
              "buyer": {
               "type": "object",
               "properties": {
@@ -28500,6 +28617,9 @@
              "closedBy",
              "prequalifiedAt",
              "revokedAt",
+             "identityShared",
+             "shareConsentAt",
+             "shareWithdrawnAt",
              "buyer"
             ]
            }
@@ -30336,6 +30456,17 @@
     "security": [],
     "x-wisal-acces": "public",
     "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "reprise",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 10
+      }
+     }
+    ],
     "responses": {
      "default": {
       "description": "Réponse sans schéma vérifié"
@@ -48220,6 +48351,10 @@
          "cabinetProjectId": {
           "type": "string",
           "format": "uuid"
+         },
+         "shareConsentVersion": {
+          "type": "string",
+          "maxLength": 100
          }
         },
         "required": [
@@ -48795,6 +48930,31 @@
                }
               ]
              },
+             "identityShared": {
+              "type": "boolean"
+             },
+             "shareConsentAt": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "date-time"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "shareWithdrawnAt": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "date-time"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
              "buyer": {
               "type": "object",
               "properties": {
@@ -48837,6 +48997,9 @@
              "closedBy",
              "prequalifiedAt",
              "revokedAt",
+             "identityShared",
+             "shareConsentAt",
+             "shareWithdrawnAt",
              "buyer"
             ]
            }
@@ -49890,6 +50053,17 @@
              },
              "suspended": {
               "type": "boolean"
+             },
+             "shareConsentAt": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "date-time"
+               },
+               {
+                "type": "null"
+               }
+              ]
              }
             },
             "required": [
@@ -49899,7 +50073,8 @@
              "listingTitle",
              "status",
              "createdAt",
-             "suspended"
+             "suspended",
+             "shareConsentAt"
             ]
            }
           }
@@ -49910,6 +50085,86 @@
         }
        }
       }
+     }
+    }
+   }
+  },
+  "/api/transfer/my-requests/{id}/share": {
+   "post": {
+    "operationId": "post_api_transfer_my_requests_id_share",
+    "tags": [
+     "transfer"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "consentVersion": {
+          "type": "string",
+          "maxLength": 100
+         }
+        },
+        "required": [
+         "consentVersion"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   },
+   "delete": {
+    "operationId": "delete_api_transfer_my_requests_id_share",
+    "tags": [
+     "transfer"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
      }
     }
    }
@@ -49932,6 +50187,21 @@
   "/api/transfer/pricing": {
    "get": {
     "operationId": "get_api_transfer_pricing",
+    "tags": [
+     "transfer"
+    ],
+    "security": [],
+    "x-wisal-acces": "public",
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/transfer/share-consent": {
+   "get": {
+    "operationId": "get_api_transfer_share_consent",
     "tags": [
      "transfer"
     ],

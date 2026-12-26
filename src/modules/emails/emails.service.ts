@@ -38,48 +38,63 @@ export type QuotaDecision = { defer: false } | { defer: true; until: Date; reaso
 const LABEL: Record<EmailPriority, string> = { critical: 'critique', business: 'business', engagement: 'engagement', marketing: 'marketing' };
 
 /**
+ * Part des plafonds gardée pour les codes de connexion (décision du 27/12/2026) : tout le reste s'arrête avant, l'inscription en dernier.
+ * Sans elle, des envois ordinaires, ou des inscriptions inventées, épuisaient le quota et plus personne ne pouvait se connecter.
+ */
+const PCT_BUSINESS = 90;
+const PCT_INSCRIPTION = 95;
+
+/**
  * Règles (voir src/shared/email/policy.ts) :
- * - critical : toujours envoyé ;
- * - business : reporté quand le plafond du jour (→ lendemain) ou du mois (→ mois suivant) est atteint ;
- * - engagement / marketing : reportés au-delà de engagementDeferPct / marketingDeferPct % du plafond du jour ou du mois.
+ * - critical : toujours envoyé, sauf un code d'inscription au-delà de 95 % (perdu s'il était reporté : l'appelant le dit en échec) ;
+ * - business : reporté à 90 % du plafond du jour (→ lendemain) ou du mois (→ mois suivant) ;
+ * - engagement / marketing : reportés au-delà de engagementDeferPct / marketingDeferPct %, 90 au plus.
  * Mode Pro (offre Pro de Resend, sans limite par jour) : seul le plafond du mois compte.
  */
-export async function quotaDecision(db: DbOrTx, priority: EmailPriority, now = new Date()): Promise<QuotaDecision> {
-  if (priority === 'critical') return { defer: false };
+type Quota = { dailyCap: number; monthlyCap: number; proMode: boolean; engagementDeferPct: number; marketingDeferPct: number };
+function pctFor(cfg: Quota, priority: EmailPriority, tag?: string): number | null {
+  if (tag === 'verify_email') return PCT_INSCRIPTION;
+  if (priority === 'critical') return null;
+  return Math.min(PCT_BUSINESS, priority === 'engagement' ? cfg.engagementDeferPct : priority === 'marketing' ? cfg.marketingDeferPct : 100);
+}
+
+export async function quotaDecision(db: DbOrTx, priority: EmailPriority, now = new Date(), tag?: string): Promise<QuotaDecision> {
   const cfg = await getSetting(db, 'emails.quota');
+  const pct = pctFor(cfg, priority, tag);
+  if (pct === null) return { defer: false };
   const { day, month } = await usageCounts(db, now);
-  const pctNum = priority === 'engagement' ? cfg.engagementDeferPct : priority === 'marketing' ? cfg.marketingDeferPct : 100;
-  const pct = pctNum / 100;
-  const share = pctNum < 100 ? `(${pctNum} % pour la priorité ${LABEL[priority]}) ` : '';
-  if (month >= cfg.monthlyCap * pct) return { defer: true, until: nextPeriodStart('month', now), reason: `Plafond mensuel ${share}atteint : ${month}/${cfg.monthlyCap}` };
-  if (!cfg.proMode && day >= cfg.dailyCap * pct) return { defer: true, until: nextPeriodStart('day', now), reason: `Plafond du jour ${share}atteint : ${day}/${cfg.dailyCap}` };
+  const share = `(${pct} % pour la priorité ${LABEL[priority]}) `;
+  if (month >= (cfg.monthlyCap * pct) / 100) return { defer: true, until: nextPeriodStart('month', now), reason: `Plafond mensuel ${share}atteint : ${month}/${cfg.monthlyCap}` };
+  if (!cfg.proMode && day >= (cfg.dailyCap * pct) / 100) return { defer: true, until: nextPeriodStart('day', now), reason: `Plafond du jour ${share}atteint : ${day}/${cfg.dailyCap}` };
   return { defer: false };
 }
 
 async function bump(db: DbOrTx, kind: 'day' | 'month', period: string, n: number) {
-  const [row] = await db
+  await db
     .insert(emailUsage)
-    .values({ kind, period, count: n })
-    .onConflictDoUpdate({ target: [emailUsage.kind, emailUsage.period], set: { count: sql`${emailUsage.count} + ${n}`, updatedAt: sql`now()` } })
-    .returning({ count: emailUsage.count });
-  return row?.count ?? n;
+    .values({ kind, period, count: Math.max(0, n) })
+    .onConflictDoUpdate({ target: [emailUsage.kind, emailUsage.period], set: { count: sql`greatest(0, ${emailUsage.count} + ${n})`, updatedAt: sql`now()` } });
 }
 
-/** Compte un e-mail accepté par Resend et prévient l'équipe au franchissement du seuil d'alerte (une fois par période). */
-export async function recordSent(db: Db, now = new Date()): Promise<{ day: number; month: number }> {
-  const day = await bump(db, 'day', dayPeriod(now), 1);
-  const month = await bump(db, 'month', monthPeriod(now), 1);
-  const cfg = await getSetting(db, 'emails.quota');
-  for (const [kind, value, cap] of [['day', day, cfg.dailyCap], ['month', month, cfg.monthlyCap]] as const) {
-    if (kind === 'day' && cfg.proMode) continue; // offre Pro : pas de limite par jour
-    if (value >= (cap * cfg.alertPct) / 100) await maybeAlert(db, kind, kind === 'day' ? dayPeriod(now) : monthPeriod(now), value, cap, cfg.alertPct);
-  }
-  return { day, month };
+/**
+ * Compte l'e-mail AVANT de l'envoyer, sous le verrou des compteurs : cinq envois simultanés ne lisent plus tous « 99 sur 100 ».
+ * `rendre` : l'envoi a échoué, l'unité est rendue à la même période.
+ */
+export async function reserveSend(db: Db, priority: EmailPriority, tag?: string, now = new Date()): Promise<{ decision: QuotaDecision; rendre: () => Promise<void> }> {
+  const periods = [['day', dayPeriod(now)], ['month', monthPeriod(now)]] as const;
+  const count = async (n: number) => db.transaction(async (tx) => {
+    // La mise à jour verrouille la ligne du jour jusqu'à la validation : la décision lit donc les comptes à jour
+    for (const [kind, period] of periods) await bump(tx, kind, period, 0);
+    const decision = n > 0 ? await quotaDecision(tx, priority, now, tag) : ({ defer: false } as const);
+    if (!decision.defer) for (const [kind, period] of periods) await bump(tx, kind, period, n);
+    return decision;
+  });
+  return { decision: await count(1), rendre: async () => void (await count(-1)) };
 }
 
 /**
  * Seuils d'alerte vérifiés sans nouvel envoi (admin-18) : après une modification du plafond (abaissé sous la
- * consommation du jour ou du mois) et à chaque report pour quota. L'alerte reste unique par période.
+ * consommation du jour ou du mois), à chaque envoi et à chaque report pour quota. L'alerte reste unique par période.
  */
 export async function checkQuotaThresholds(db: Db, now = new Date()) {
   const cfg = await getSetting(db, 'emails.quota');

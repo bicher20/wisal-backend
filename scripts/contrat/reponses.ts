@@ -38,6 +38,8 @@ const lead = z.object({
   id, reference: s, rubric: s, type: s, city: nul(s), subjectType: nul(s), subjectId: nul(s), stage: s, stageLabel: s, stageKind: s, assigneeId: nul(id), slaDueAt: nul(date), firstContactAt: nul(date),
   closedAt: nul(date), invoicedAt: nul(date), recontactAt: nul(date), followUpAt: nul(date), followUpNote: nul(s), priority: n, createdAt: date, isExample: b,
   requester: nul(z.object({ id, firstName: s, lastName: s, email: s, phone: nul(s) })), guest: nul(z.object({ name: nul(s), email: nul(s), phone: nul(s) })),
+  /** À afficher : coordonnées saisies (`form`), sinon celles du compte connecté (`account`). */
+  contact: nul(z.object({ name: nul(s), email: nul(s), phone: nul(s), source: z.enum(['form', 'account']) })),
   labels: z.array(z.unknown()),
 });
 const leadChange = z.object({ id, reference: s, stageId: id, assigneeId: nul(id) });
@@ -45,6 +47,8 @@ const leadChange = z.object({ id, reference: s, stageId: id, assigneeId: nul(id)
 // ---------------------------------------------------------------- Cession : dossier
 const acces = z.object({
   id, listingId: id, listingTitle: s, listingSlug: s, status: s, reopenable: b, message: nul(s), ndaVersion: s, ndaAcceptedAt: date, createdAt: date, closedBy: nul(s), prequalifiedAt: nul(date), revokedAt: nul(date),
+  /** Accord du repreneur en vigueur ; sinon, côté cédant : `message` vide, prénom remplacé par un libellé, `buyer.id` = celui de la demande. */
+  identityShared: b, shareConsentAt: nul(date), shareWithdrawnAt: nul(date),
   buyer: z.object({ id, firstName: s, lastName: s, accountType: nul(s) }),
 });
 
@@ -135,7 +139,7 @@ export const REPONSES: Record<string, Record<number, z.ZodType>> = {
   'POST /api/admin/transfer/access-requests/{id}': { 200: z.object({ id, listingId: id, status: s, prequalifiedAt: nul(date), revokedAt: nul(date) }) },
   'GET /api/transfer/my-access-requests': { 200: liste(acces) },
   'POST /api/transfer/my-listings/{id}/access-requests/{requestId}': { 200: z.object({ id, status: s }) },
-  'GET /api/transfer/my-requests': { 200: liste(z.object({ id, listingId: id, listingSlug: s, listingTitle: s, status: s, createdAt: date, suspended: b })) },
+  'GET /api/transfer/my-requests': { 200: liste(z.object({ id, listingId: id, listingSlug: s, listingTitle: s, status: s, createdAt: date, suspended: b, shareConsentAt: nul(date) })) },
   'GET /api/transfer/listings/{id}/documents': { 200: z.object({ role: s, saleReason: nul(s), items: z.array(z.object({ id, filename: s })) }) },
 
   'POST /api/projects': { 201: z.object({ id, reference: s }) },
@@ -165,7 +169,7 @@ export const REPONSES: Record<string, Record<number, z.ZodType>> = {
   'POST /api/academy/sessions/{id}/register': { 201: z.object({ id, status: s, paymentDueAt: nul(date), payment: nul(z.object({ reference: s })) }) },
   'GET /api/academy/my-registrations': { 200: liste(inscrit.extend({ canPay: b, priceMad: nul(n), course: z.object({ id, slug: s, title: s, format: s }), session: nul(z.object({ id, startsAt: date, endsAt: date, city: nul(s), venue: nul(s), status: s })) })) },
   'GET /api/academy/manage/sessions/{id}/registrations': {
-    200: z.object({ course: z.object({ id, title: s }), session: z.object({ id, startsAt: date, endsAt: date, capacity: nul(n), status: s }), items: z.array(inscrit.extend({ message: nul(s), firstName: s, lastName: s, email: nul(s), phone: nul(s) })) }),
+    200: z.object({ course: z.object({ id, title: s }), session: z.object({ id, startsAt: date, endsAt: date, capacity: nul(n), status: s }), items: z.array(inscrit.extend({ contactShared: b, message: nul(s), firstName: s, lastName: s, email: nul(s), phone: nul(s) })) }),
   },
   'POST /api/academy/registrations/{id}/cancel': { 200: z.object({ id, status: s }) },
 
