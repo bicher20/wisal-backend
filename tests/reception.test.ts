@@ -3,9 +3,12 @@ import { readdirSync, readFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import express from 'express';
 import multer from 'multer';
 import { afterEach, describe, expect, it } from 'vitest';
+import { serverEventsMiddleware } from '../src/modules/stats/stats.collect.js';
 import { errorHandler } from '../src/shared/middlewares/errorHandler.js';
 import { memoireBornee } from '../src/shared/middlewares/reception.js';
 import { FileAttente } from '../src/shared/utils/file-attente.js';
@@ -91,9 +94,31 @@ describe('réception des fichiers', () => {
     expect(etat.traites).toBe(1);
   });
 
+  it('réponse faite : la requête et ses fichiers sont libérés, même si une connexion ouverte pendant ce temps reste ouverte', async () => {
+    setFlagsFromString('--expose-gc');
+    const ramasser = runInNewContext('gc') as () => void;
+    const app = express();
+    let vue: WeakRef<express.Request> | undefined;
+    let ouverte: NodeJS.Timeout | undefined;
+    app.post('/', serverEventsMiddleware, (req, res) => {
+      vue = new WeakRef(req);
+      ouverte = setInterval(() => undefined, 60_000); // comme une connexion du pool : garde le contexte asynchrone de la requête
+      res.status(201).end();
+    });
+    serveur = app.listen(0, '127.0.0.1');
+    await new Promise((r) => serveur!.once('listening', r));
+    expect((await fetch(`http://127.0.0.1:${(serveur.address() as AddressInfo).port}/`, { method: 'POST', headers: { connection: 'close' } })).status).toBe(201);
+    try {
+      await jusqua('requête libérée', () => (ramasser(), vue!.deref() === undefined), 5000, 50);
+    } finally {
+      clearInterval(ouverte);
+    }
+  });
+
   it('aucune route ne reçoit de fichier hors de ce budget', () => {
     const src = path.resolve('src');
-    const hors = readdirSync(src, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts') && /multer\(/.test(readFileSync(path.join(src, f), 'utf8')) && !/multer\(\{ storage: memoireBornee\(\)/.test(readFileSync(path.join(src, f), 'utf8')));
+    // Chaque appel, pas seulement un par fichier de routes
+    const hors = readdirSync(src, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts') && /\bmulter\((?!\{ storage: memoireBornee\(\))/.test(readFileSync(path.join(src, f), 'utf8')));
     expect(hors).toEqual([]);
   });
 });

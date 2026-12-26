@@ -19,6 +19,10 @@ ENV NODE_ENV=production
 # Photos (sharp, libvips) : par défaut, glibc garde une réserve de mémoire par fil et ne la rend pas. Quarante photos d'annonces laissaient l'API à
 # 800 Mo pour 1 Go permis ; 430 Mo avec deux réserves, à vitesse égale (mesures du 26/12/2026, docs/00-decisions.md)
 ENV MALLOC_ARENA_MAX=2
+# Même motif : un bloc de plus de 256 Ko est rendu dès qu'il est libéré. Sans cela, glibc relève ce seuil toute seule jusqu'à 32 Mo et gardait
+# 400 Mo après quatre-vingts photos ; l'API seule dans 1 Go était alors tuée par une vidéo et des PDF (e2e/pannes, 26/12/2026)
+ENV MALLOC_MMAP_THRESHOLD_=262144
+ENV MALLOC_TRIM_THRESHOLD_=1048576
 WORKDIR /app
 # ffmpeg : compression des vidéos courtes de la médiathèque (H.264, affiche)
 # qpdf : optimisation sans perte des PDF envoyés (CV, data room, devis) — paquet Debian officiel, licence Apache 2.0
