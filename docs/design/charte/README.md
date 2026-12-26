@@ -9,5 +9,5 @@
   | Bleu royal | `#054A87` | le W, boutons, liens (blanc dessus 9,0:1) |
   | Sarcelle clair | `#06A8A2` | début du dégradé « .ma », trait du W — décoratif, jamais pour du texte |
   | Sarcelle foncé | `#027373` | fin du dégradé « .ma », badges « Vérifié », succès (blanc dessus 5,7:1) |
-- **Typographie** : Lexend (titres, proche du logo), Figtree (texte courant). Auto-hébergées.
+- **Typographie** : Lexend (titres, proche du logo), Inter (texte courant ; a remplacé Figtree le 20/12/2026). Auto-hébergées.
 - Les tokens du site sont dans `wisal-front/src/app/globals.css` ; l'admin reprend les mêmes couleurs.

@@ -26,7 +26,7 @@ const ROLES: Record<string, string[] | 'tout'> = {
 const SANS_CSRF = ['POST /api/emails/unsubscribe', 'POST /api/payments/cmi/callback', 'POST /api/payments/cmi/fail', 'POST /api/payments/cmi/ok', 'POST /api/promotions/events', 'POST /api/stats/collect', 'POST /api/webhooks/resend'];
 
 /** Routes ouvertes à toute l’équipe par leur garde, puis réservées dans la route (droit commercial, demande confiée, catalogue ou modération). */
-const FINS = ['GET /api/admin/crm/config/lost-reasons', 'GET /api/admin/crm/config/stages', 'GET /api/admin/crm/leads/{id}', 'POST /api/admin/crm/leads/{id}/invoiced', 'GET /api/admin/equip/products'];
+const FINS = ['GET /api/admin/crm/config/lost-reasons', 'GET /api/admin/crm/config/stages', 'GET /api/admin/crm/leads/{id}', 'POST /api/admin/crm/leads/{id}/invoiced', 'POST /api/admin/crm/leads/{id}/project-reopen', 'GET /api/admin/equip/products'];
 
 let n = 0;
 /** Une adresse IP par appel : la limite de débit globale n'est pas l'objet de l'essai. */
