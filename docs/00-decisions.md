@@ -1563,6 +1563,7 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
   Reste : une copie réduite peut vivre quelques heures dans le cache d'images du site, puis disparaît.
 - **Compte supprimé : ses reventes de matériel quittent le site.** Elles restaient en ligne, sans vendeur pour répondre.
 - **Fournisseur de cartes et plafonds Google** : `can_manage_settings` (super administrateur), car ils engagent une dépense. Toute l'équipe garde la lecture de l'usage.
+- **Connexions inactives** : l'API les garde 95 s, plus longtemps que Traefik (90 s). Avec les 5 s de Node, un formulaire envoyé au mauvais instant recevait une erreur 502.
 - **Charge** : workflow « Mesures », `montee` (50 à 400 utilisateurs) et `endurance` (une heure), API à 1 Go comme en production.
 
 ## Liens et ressources du projet

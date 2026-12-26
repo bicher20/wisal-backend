@@ -18,6 +18,9 @@ const pret = (err?: Error) => {
   logger.info(`API Wisal démarrée sur ${env.HOST ? `${env.HOST}, ` : ''}le port ${env.PORT}`);
 };
 const server = env.HOST ? createApp().listen(env.PORT, env.HOST, pret) : createApp().listen(env.PORT, pret);
+// Traefik garde une connexion inactive 90 s et y renvoie ensuite une requête ; Node la fermait après 5 s. Un envoi parti à cet instant
+// recevait une erreur 502, jamais rejouée (seules les lectures le sont). L'API ferme donc toujours après le proxy.
+server.keepAliveTimeout = 95_000;
 // Catégories gérées dans l'admin : cache des codes actifs (validation et listes /meta)
 startCacheRefresh(db);
 
