@@ -6,7 +6,7 @@ import { storage } from '../../shared/storage/storage.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
-import { mediaFor, uploadAsset } from '../mediatheque/mediatheque.service.js';
+import { mediaFor, retenirMedias, uploadAsset } from '../mediatheque/mediatheque.service.js';
 import { articlePath, listCategories as mediaCategories } from '../media/media.service.js';
 import { nouvelleAdresse, pageDeplacee } from './cms.adresses.js';
 import { RUBRIC_PAGE_PREFIX, type BasePage, type Locale } from './cms.schema.js';
@@ -50,6 +50,7 @@ export async function createPage(db: Db, data: Omit<typeof cmsPages.$inferInsert
   const [exists] = await db.select({ id: cmsPages.id }).from(cmsPages).where(and(eq(cmsPages.type, data.type), eq(cmsPages.slug, data.slug), eq(cmsPages.locale, data.locale ?? 'fr')));
   if (exists) throw AppError.conflict('SLUG_TAKEN', 'Cette adresse est déjà utilisée dans cette langue.');
   return db.transaction(async (tx) => {
+    await retenirMedias(tx, data);
     const [p] = await tx.insert(cmsPages).values({ ...data, authorId: actorId, updatedById: actorId }).returning();
     await saveVersion(tx, p!, actorId);
     await audit(tx, { actorId, action: 'cms.page_created', targetType: 'cms_page', targetId: p!.id });
@@ -86,6 +87,7 @@ async function appliquer(tx: DbOrTx, current: Page, data: Partial<typeof cmsPage
     const [exists] = await tx.select({ id: cmsPages.id }).from(cmsPages).where(and(eq(cmsPages.type, current.type), eq(cmsPages.slug, data.slug), eq(cmsPages.locale, current.locale)));
     if (exists) throw AppError.conflict('SLUG_TAKEN', 'Cette adresse est déjà utilisée dans cette langue.');
   }
+  await retenirMedias(tx, data, current);
   const [p] = await tx.update(cmsPages).set({ ...data, version: await nextVersion(tx, current), updatedById: actorId }).where(eq(cmsPages.id, current.id)).returning();
   await saveVersion(tx, p!, actorId);
   await audit(tx, { actorId, action: 'cms.page_updated', targetType: 'cms_page', targetId: current.id, meta: { version: p!.version } });
@@ -145,6 +147,7 @@ export async function saveDraft(db: Db, id: string, data: Partial<typeof cmsPage
       const [exists] = await tx.select({ id: cmsPages.id }).from(cmsPages).where(and(eq(cmsPages.type, current.type), eq(cmsPages.slug, draft.slug), eq(cmsPages.locale, current.locale)));
       if (exists) throw AppError.conflict('SLUG_TAKEN', 'Cette adresse est déjà utilisée dans cette langue.');
     }
+    await retenirMedias(tx, draft, current);
     const version = await nextVersion(tx, current);
     const [p] = await tx.update(cmsPages).set({ draft, draftUpdatedAt: new Date(), draftUpdatedById: actorId }).where(eq(cmsPages.id, id)).returning();
     await saveVersion(tx, p!, actorId, 'draft', draft, version);

@@ -1493,6 +1493,19 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
 - **Données.** Synthétiques et reproductibles, refusées hors d'une base locale dont le nom contient « mesures ». Aucune donnée réelle.
 - **Objectifs** (`e2e/mesures/objectifs.mjs`) : proposés, à valider par le client. Un objectif sans mesure est dit « non mesuré ».
 
+## Confidentialité avant préproduction — 26/12/2026 (lot confidentialité)
+
+- **Prix de cession masqué** : le prix joint à une demande de financement (`askingPrice`, `askingPriceVisible`) n'est écrit que par le serveur. Envoyé par le navigateur sur
+  `POST /api/leads`, il est ignoré : une demande recopiée avec un prix deviné rejoignait la vraie, donc rendait la même référence, seulement quand le prix était juste.
+- **CV, adresse signée** : le droit est relu à chaque téléchargement. Candidature retirée, départ, rôle changé, CV remplacé : l'adresse déjà reçue est refusée tout de suite. Pour les CV,
+  cela remplace le risque accepté le 24/12/2026 (R9, cinq minutes). Il reste accepté pour les autres pièces (dossier de cession, projet, financement, laboratoire).
+- **Départ et rôle changé** : les droits tenus d'une structure (annonces, dossier de cession, candidatures) sont confirmés en base après OpenFGA. Le retrait compte tout de suite, même si
+  la file qui prévient OpenFGA est en retard ou arrêtée.
+- **Compte supprimé, e-mails partis chez d'autres** (recruteur, équipe) : le contenu gardé 30 jours pour un renvoi est effacé s'il porte son nom ou son adresse. Deux suppressions
+  simultanées du même compte n'en font qu'une.
+- **Médiathèque** : enregistrer une page, un brouillon ou une publicité retient les médias cités ; le ménage et la suppression recomptent sous verrou. Média choisi puis supprimé avant
+  l'enregistrement : 409 `MEDIA_GONE`, rien n'est écrit.
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.

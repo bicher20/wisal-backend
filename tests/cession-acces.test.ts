@@ -5,8 +5,8 @@ import { accessRequests, auditLogs, documents, listingPhotos, listings, organiza
 import { setSetting } from '../src/modules/settings/settings.service.js';
 import { NDA_VERSION } from '../src/modules/transfer/transfer.nda.js';
 import { account, DAY, makeListing, reload } from './annonces.helpers.js';
-import { enqueueTuples, orgRef, PLATFORM, userRef } from '../src/modules/authz/authz.service.js';
-import { flushOutbox, resetDb, staffAgent } from './helpers.js';
+import { enqueueTuples, orgRef, PLATFORM } from '../src/modules/authz/authz.service.js';
+import { flushOutbox, joinOrg, resetDb, staffAgent } from './helpers.js';
 
 beforeEach(resetDb);
 
@@ -336,7 +336,8 @@ describe('qui rouvre quoi (R1)', () => {
     const colleague = await account('associe@example.ma');
     const [org] = await db.select().from(organizations).limit(1);
     await db.update(listings).set({ organizationId: org!.id }).where(eq(listings.id, l.id));
-    await enqueueTuples(db, { writes: [{ user: orgRef(org!.id), relation: 'organization', object: `listing:${l.id}` }, { user: userRef(colleague.id), relation: 'admin', object: orgRef(org!.id) }] });
+    await enqueueTuples(db, { writes: [{ user: orgRef(org!.id), relation: 'organization', object: `listing:${l.id}` }] });
+    await joinOrg(org!.id, 'associe@example.ma', 'admin');
     await flushOutbox();
     await by(colleague, 'revoke').expect(200);
     expect([await reopenableFor(seller), await reopenableFor(colleague)]).toEqual([true, true]);

@@ -31,7 +31,7 @@ import { getBalance, spendCredits } from '../credits/credits.service.js';
 import { deleteDocument, getDocument, signedLink, storeDocument } from '../documents/documents.service.js';
 import { getListingOr404, KEEP_UPDATED_AT } from '../listings/listings.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
-import { lockMembers } from '../organizations/organizations.members.js';
+import { lockMembers, stillActsFor } from '../organizations/organizations.members.js';
 import { getSetting } from '../settings/settings.service.js';
 import { APPLICATION_STATUSES, type campusEventPatch, PROFESSIONS, type ProfileInput } from './career.schema.js';
 
@@ -219,9 +219,12 @@ async function changeStatus(db: DbOrTx, a: typeof jobApplications.$inferSelect, 
 /** Droit de traiter les candidatures d'une offre : propriétaire, admin ou recruteur de la structure, équipe Wisal. */
 export async function assertCanManageApplications(db: Db, listing: Listing, userId: string) {
   if (listing.rubric !== 'career') throw AppError.notFound('Offre introuvable.');
-  if (listing.ownerId === userId) return;
-  if (await check(userId, 'can_manage_applications', listingRef(listing.id))) return;
-  throw AppError.forbidden();
+  if (!(await managesApplications(db, listing, userId))) throw AppError.forbidden();
+}
+
+/** Droit d'OpenFGA confirmé par la base : une personne partie ou un recruteur retiré ne lit plus aucun CV, même si la file est en retard. */
+async function managesApplications(db: Db, listing: Pick<Listing, 'id' | 'ownerId' | 'organizationId'>, userId: string): Promise<boolean> {
+  return listing.ownerId === userId || ((await check(userId, 'can_manage_applications', listingRef(listing.id))) && (await stillActsFor(db, listing.organizationId, userId, { recruiter: true })));
 }
 
 export async function jobApplicationsFor(db: Db, listing: Listing, userId: string, status?: AppStatus) {
@@ -326,6 +329,23 @@ export async function applicationCvLink(db: Db, applicationId: string, userId: s
   return signedLink(a.cvDocumentId, userId);
 }
 
+/**
+ * Téléchargement d'un CV par son adresse signée : le droit est relu à ce moment-là, l'adresse seule ne suffit pas. Le candidat ; qui
+ * traite une candidature non retirée qui porte ce CV ; un recruteur qui voit le profil complet, pour le CV qui s'y trouve aujourd'hui.
+ */
+export async function assertCanReadCv(db: Db, doc: { id: string; uploadedById: string | null }, userId: string): Promise<void> {
+  if (doc.uploadedById === userId) return;
+  const rows = await db
+    .select({ id: listings.id, ownerId: listings.ownerId, organizationId: listings.organizationId })
+    .from(jobApplications)
+    .innerJoin(listings, eq(listings.id, jobApplications.listingId))
+    .where(and(eq(jobApplications.cvDocumentId, doc.id), ne(jobApplications.status, 'withdrawn')));
+  for (const l of rows) if (await managesApplications(db, l, userId)) return;
+  const [p] = await db.select({ candidateId: candidateProfiles.userId, visibility: candidateProfiles.visibility }).from(candidateProfiles).where(eq(candidateProfiles.cvDocumentId, doc.id));
+  if (p && ((await isUnlocked(db, userId, p.candidateId)) || (p.visibility !== 'hidden' && (await isApplicantOf(db, p.candidateId, userId))))) return;
+  throw AppError.forbidden('Lien invalide ou expiré.');
+}
+
 // ------------------------------------------------------------------ CVthèque (crédits)
 
 export function anonymousProfile(p: Profile) {
@@ -357,14 +377,11 @@ function fullProfile(p: Profile) {
 /** Candidat ayant postulé à une offre que ce recruteur peut gérer (accès gratuit à son profil). */
 async function isApplicantOf(db: Db, candidateId: string, recruiterId: string): Promise<boolean> {
   const rows = await db
-    .select({ listingId: jobApplications.listingId, ownerId: listings.ownerId })
+    .select({ id: listings.id, ownerId: listings.ownerId, organizationId: listings.organizationId })
     .from(jobApplications)
     .innerJoin(listings, eq(listings.id, jobApplications.listingId))
     .where(and(eq(jobApplications.candidateId, candidateId), ne(jobApplications.status, 'withdrawn')));
-  for (const r of rows) {
-    if (r.ownerId === recruiterId) return true;
-    if (await check(recruiterId, 'can_manage_applications', listingRef(r.listingId))) return true;
-  }
+  for (const r of rows) if (await managesApplications(db, r, recruiterId)) return true;
   return false;
 }
 

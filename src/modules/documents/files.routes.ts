@@ -6,6 +6,7 @@ import { listings } from '../../db/schema.js';
 import { requireAuth } from '../../shared/middlewares/auth.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { logger } from '../../shared/utils/logger.js';
+import { assertCanReadCv } from '../career/career.service.js';
 import { visibleTo } from '../listings/listings.hold.js';
 import { getDocument, logAccess, openDocument, verifyLink } from './documents.service.js';
 
@@ -20,6 +21,8 @@ filesRouter.get('/:token', requireAuth, async (req, res) => {
     const [l] = await db.select({ heldAt: listings.heldAt, heldOrganizationId: listings.heldOrganizationId, ownerId: listings.ownerId }).from(listings).where(eq(listings.id, doc.contextId));
     if (l) await visibleTo(l, req.auth!.userId).catch(() => { throw AppError.notFound('Document introuvable.'); });
   }
+  // CV : droit relu à chaque téléchargement (candidature retirée, départ, rôle changé depuis l'envoi du lien)
+  if (doc.contextType === 'career_cv' || doc.contextType === 'career_application') await assertCanReadCv(db, doc, req.auth!.userId);
   const flux = await openDocument(doc);
   try {
     // Consultation journalisée seulement si le fichier est lisible, et avant d'envoyer le premier octet
