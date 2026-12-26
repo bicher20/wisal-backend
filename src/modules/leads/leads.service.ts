@@ -663,6 +663,16 @@ export function publicLeadData(data: unknown): Record<string, unknown> {
   return out;
 }
 
+/**
+ * Données d'une demande envoyées par le navigateur : le prix d'une cession n'y est jamais repris, seul le serveur l'écrit
+ * (« Financer cette reprise »). Sinon, une demande recopiée avec un prix deviné rejoindrait la vraie (`joinRepeated`, même
+ * référence) seulement quand le prix est juste : le prix masqué se devinerait par essais.
+ */
+export function clientLeadData(sent: Record<string, unknown>): Record<string, unknown> {
+  const { askingPrice: _p, askingPriceVisible: _v, ...data } = sent;
+  return data;
+}
+
 export async function listMyLeads(db: Db, requesterId: string) {
   const rows = await db
     .select({ id: leads.id, reference: leads.reference, rubric: leads.rubric, type: leads.type, data: leads.data, stage: leadStages.key, kind: leadStages.kind, firstContactAt: leads.firstContactAt, createdAt: leads.createdAt })
