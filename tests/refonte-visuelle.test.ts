@@ -1,7 +1,8 @@
+import { readFile } from 'node:fs/promises';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { db } from '../src/db/client.js';
-import { listings, users } from '../src/db/schema.js';
+import { cmsPages, listings, users } from '../src/db/schema.js';
 import { blockSchema } from '../src/modules/cms/cms.schema.js';
 import { agent, registeredAgent, resetDb } from './helpers.js';
 
@@ -46,5 +47,26 @@ describe('Refonte visuelle : nouveaux champs des blocs', () => {
     expect(blockSchema.parse({ type: 'listings', rubric: 'immo', featured: true, text: 'Relues par l’équipe' })).toMatchObject({ featured: true, limit: 6 });
     expect(blockSchema.parse({ type: 'listings', rubric: 'immo' })).toMatchObject({ featured: false });
     expect(blockSchema.parse({ type: 'rubric_grid', title: 'Par où commencer ?', text: '12 rubriques', items: [{ rubric: 'immo' }] })).toMatchObject({ text: '12 rubriques' });
+  });
+});
+
+describe('Accueil par projet (0063)', () => {
+  const blocsDe = async (fichier: string) => JSON.parse(/SET "blocks" = \$wisal\$(.*?)\$wisal\$/s.exec(await readFile(`drizzle/${fichier}.sql`, 'utf8'))![1]!) as unknown[];
+  const migrer = async () => {
+    for (const q of (await readFile('drizzle/0063_accueil_par_projet.sql', 'utf8')).split('--> statement-breakpoint')) await db.execute(sql.raw(q));
+  };
+  const accueil = async (blocks: unknown[]) => {
+    await db.delete(cmsPages);
+    await db.insert(cmsPages).values({ type: 'page', slug: 'accueil', locale: 'fr', title: 'Accueil', blocks, status: 'published' } as never);
+    await migrer();
+    return (await db.select().from(cmsPages))[0]!;
+  };
+
+  it('l’accueil livré est remplacé, chaque bloc reste modifiable dans l’admin ; un accueil retouché par l’équipe ne change pas', async () => {
+    const [avant, apres] = [await blocsDe('0052_refonte_accueil'), await blocsDe('0063_accueil_par_projet')];
+    for (const b of apres) expect(blockSchema.safeParse(b).success, JSON.stringify(b)).toBe(true);
+    expect((await accueil(avant)).blocks).toEqual(apres);
+    const retouche = [...avant.slice(0, -1), { type: 'cta', title: 'Texte de l’équipe', ctaLabel: 'Voir', ctaHref: '/transfer' }];
+    expect((await accueil(retouche)).blocks).toEqual(retouche);
   });
 });
