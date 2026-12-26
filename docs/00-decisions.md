@@ -1393,8 +1393,10 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
 ## Cadence des e-mails — 24/12/2026 (lot PERF)
 
 - **5 e-mails par seconde** au lieu de 2, réglable de 1 à 10 par `EMAIL_RATE_PER_SECOND` (5 si absente ou vide) ; annule « Worker limité à 2 envois/s » plus haut. Resend accepte 10 requêtes par seconde et par équipe, toutes
-  clés réunies ([documentation](https://resend.com/docs/api-reference/introduction), lue le 24/12/2026) ; la moitié reste libre pour la recette ou un autre outil de la même équipe.
+  clés réunies ([documentation](https://resend.com/docs/api-reference/introduction), lue le 24/12/2026) ; en moyenne, la moitié reste libre pour la recette ou un autre outil de la même équipe.
 - 5 000 e-mails partent en 17 minutes au lieu de 42. Les codes et reçus passent toujours avant. Un refus 429 est repris sans perte, comme avant.
+- **Moyenne, pas plafond glissant** (précisé le 26/12/2026) : BullMQ compte par seconde fixe, ouverte par le premier envoi. À cheval sur deux secondes, jusqu'à deux fois le réglage moins un
+  peuvent commencer en moins d'une seconde : 9 pour 5, sous la limite de Resend ; 19 pour 10. À partir de 6, un refus 429 est donc possible : l'e-mail repart 2 à 10 secondes plus tard.
 - **Autant d'envois à la fois que par seconde** : avec 2 à la fois, la cadence n'était tenue que pour un envoi de moins de 0,4 s.
 
 ## Suites des accords, vérifications et conservation — 24/12/2026 (lot B5, seconde remise, sans migration)
