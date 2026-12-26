@@ -5,15 +5,43 @@
  * - Une inscription annulée ou déjà réglée n'est jamais capturée (pas de double débit).
  * - Délai dépassé sans paiement : l'inscription est annulée, la place rendue et la liste d'attente avance (tâche du worker).
  */
-import { and, eq, lt, sql } from 'drizzle-orm';
+import { and, eq, gte, isNull, lt, notExists, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
-import { academyCourses, academyRegistrations, academySessions } from '../../db/schema.js';
+import { academyCourses, academyRegistrations, academySessions, emailDeliveries, payments } from '../../db/schema.js';
 import { logger } from '../../shared/utils/logger.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
-import { hasLivePayment, registerPayable } from '../payments/payments.service.js';
+import { hasLivePayment, registerPayable, suitesDuPaiement } from '../payments/payments.service.js';
 import { afterRegistration, notifyPromoted, notifyRegistrationCancelled, promoteWaitlist } from './academy.service.js';
 
+/**
+ * Inscriptions payées sans demande au CRM ni e-mail : API arrêtée entre la capture et ses suites. Reprises pendant 24 heures.
+ * Un e-mail déjà au journal prouve que les suites ont commencé : elles ne sont pas refaites.
+ */
+async function reprendreSuites(db: Db, now: Date): Promise<void> {
+  const rows = await db
+    .select({ payableType: payments.payableType, payableId: payments.payableId, reference: payments.reference })
+    .from(payments)
+    .innerJoin(academyRegistrations, sql`${academyRegistrations.id}::text = ${payments.payableId}`)
+    .where(
+      and(
+        eq(payments.payableType, 'academy_registration'),
+        eq(payments.status, 'paid'),
+        gte(payments.paidAt, new Date(now.getTime() - 24 * 3600_000)),
+        lt(payments.paidAt, new Date(now.getTime() - 5 * 60_000)),
+        eq(academyRegistrations.status, 'confirmed'),
+        isNull(academyRegistrations.leadId),
+        notExists(db.select({ id: emailDeliveries.id }).from(emailDeliveries).where(and(eq(emailDeliveries.template, 'academy_registration'), eq(emailDeliveries.userId, academyRegistrations.userId), gte(emailDeliveries.createdAt, payments.paidAt)))),
+      ),
+    )
+    .limit(200);
+  for (const p of rows) {
+    logger.warn({ reference: p.reference }, 'Inscription payée dont les suites manquaient : reprises');
+    await suitesDuPaiement(db, p);
+  }
+}
+
 registerPayable('academy_registration', {
+  sweep: reprendreSuites,
   async canCapture(tx, registrationId) {
     // Session d'abord (verrou partagé), puis inscription : une annulation de session simultanée attend, ou est déjà visible
     const [r0] = await tx.select({ sessionId: academyRegistrations.sessionId, courseId: academyRegistrations.courseId }).from(academyRegistrations).where(eq(academyRegistrations.id, registrationId));
