@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { db } from '../../db/client.js';
 import { optionalAuth, requireAuth } from '../../shared/middlewares/auth.js';
 import { guestContactEmailLimiter, guestContactIpLimiter } from '../../shared/middlewares/rateLimit.js';
+import { memoireBornee } from '../../shared/middlewares/reception.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { toGeoFilters } from '../geo/geo.schema.js';
@@ -29,7 +30,7 @@ import {
 
 export const immoRouter = Router();
 const idParams = z.object({ id: z.uuid() });
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_IMAGE_BYTES, files: 10, fields: 5 } });
+const upload = multer({ storage: memoireBornee(), limits: { fileSize: MAX_IMAGE_BYTES, files: 10, fields: 5 } });
 
 /** Comptes autorisés à publier une annonce Immo. */
 const PUBLISHER_TYPES = new Set(['practitioner', 'agency', 'owner']);

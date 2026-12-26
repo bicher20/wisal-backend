@@ -3,6 +3,8 @@ import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
 import { env } from '../../config/env.js';
+import { AppError } from '../utils/AppError.js';
+import { logger } from '../utils/logger.js';
 
 /**
  * Couche de stockage unique. Le code métier ne connaît que cette interface :
@@ -44,16 +46,18 @@ export class LocalStorageDriver implements StorageDriver {
 
   async put(visibility: Visibility, key: string, data: Buffer, _contentType: string): Promise<void> {
     const full = this.resolve(visibility, key);
-    await mkdir(path.dirname(full), { recursive: true });
     // Écriture atomique : fichier temporaire puis renommage
     const tmp = `${full}.tmp-${process.pid}-${Date.now()}${String(this.numero++ % 1000).padStart(3, '0')}`;
     try {
+      await mkdir(path.dirname(full), { recursive: true });
       await writeFile(tmp, data, { mode: 0o640 });
       await rename(tmp, full);
     } catch (err) {
       // Disque plein : le morceau déjà écrit ne doit pas aggraver la situation
       await rm(tmp, { force: true }).catch(() => undefined);
-      throw err;
+      // Plein, en lecture seule, non monté ou en erreur : la personne n'y est pour rien et peut réessayer. La vraie cause est au journal
+      logger.error({ err, key }, 'Stockage indisponible : fichier non enregistré');
+      throw new AppError(503, 'STORAGE_FULL', 'Les envois de fichiers sont momentanément suspendus. Réessayez plus tard.');
     }
   }
 

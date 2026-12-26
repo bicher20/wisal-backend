@@ -4,6 +4,7 @@ import multer from 'multer';
 import { z } from 'zod';
 import { db } from '../../db/client.js';
 import { requireAuth } from '../../shared/middlewares/auth.js';
+import { memoireBornee } from '../../shared/middlewares/reception.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { PLATFORM, requireRelation } from '../authz/authz.service.js';
@@ -15,9 +16,9 @@ import { VIDEO_LIMITS } from './video.js';
 export const adminMediathequeRouter = Router();
 adminMediathequeRouter.use(requireAuth, requireRelation('can_edit_content', () => PLATFORM));
 
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: VIDEO_LIMITS.maxInputBytes, files: 1, fields: 5 } });
+const upload = multer({ storage: memoireBornee(), limits: { fileSize: VIDEO_LIMITS.maxInputBytes, files: 1, fields: 5 } });
 // Sous-titres : multer coupe à 1 Mo ; la limite des sous-titres, plus basse, est vérifiée par parseVtt avec un message précis
-const captionsUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 1024 * 1024, files: 1, fields: 0 } });
+const captionsUpload = multer({ storage: memoireBornee(), limits: { fileSize: 1024 * 1024, files: 1, fields: 0 } });
 const idParams = z.object({ id: z.uuid() });
 const text = (max: number) => z.string().trim().max(max);
 

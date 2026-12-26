@@ -66,14 +66,15 @@ export class FileAttente {
 }
 
 /**
- * Partage de la mémoire du conteneur de l'API (768 Mo, `/tmp` compris : il est en mémoire), en Mo. Mesures du 23/12/2026 :
+ * Partage de la mémoire du conteneur de l'API (1 Go, `/tmp` compris : il est en mémoire), en Mo. Mesures du 23/12/2026 :
  * API au repos 214 ; photo jusqu'à 59 Mpx : 110 au plus ; ffmpeg sur une source 4K, deux fils : 196.
  * - `pdf` : processus borné à 300, fichier reçu 25, copies de travail dans /tmp 75 ;
  * - `video` : ffmpeg borné à 250, fichier reçu 80, sa copie dans /tmp 80, résultat 22, affiche 3 ;
- * - `reserve` : fichiers des autres envois en cours et variations.
- * 214 + 114 + 440 = 768 : un PDF ou une vidéo à la fois, ou deux images. Conteneur agrandi : augmenter `travaux` d'autant.
+ * - `envois` : fichiers reçus dont la réponse n'est pas encore partie (middlewares/reception.ts, 26/12/2026) ;
+ * - `reserve` : variations, mémoire libérée mais pas encore rendue au système.
+ * 214 + 114 + 440 + 240 = 1008 : un PDF ou une vidéo à la fois, ou deux images. Conteneur agrandi : augmenter `travaux` ou `envois` d'autant.
  */
-export const MEMOIRE_MO = { conteneur: 768, api: 214, reserve: 114, travaux: 440, pdf: 400, video: 435, image: 120 } as const;
+export const MEMOIRE_MO = { conteneur: 1024, api: 214, reserve: 114, travaux: 440, envois: 240, pdf: 400, video: 435, image: 120 } as const;
 
 /** Poids d'une image : au-delà de 100 Mo décodés, l'image entière est comptée en plus. */
 export function poidsImage(largeur: number, hauteur: number): number {

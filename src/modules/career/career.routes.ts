@@ -7,6 +7,7 @@ import { db } from '../../db/client.js';
 import { campusEvents, listings } from '../../db/schema.js';
 import { optionalAuth, requireAuth } from '../../shared/middlewares/auth.js';
 import { authLimiter } from '../../shared/middlewares/rateLimit.js';
+import { memoireBornee } from '../../shared/middlewares/reception.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { uniqueSlug } from '../../shared/utils/slug.js';
@@ -50,7 +51,7 @@ import { termLabels } from '../taxonomy/taxonomy.cache.js';
 
 export const careerRouter = Router();
 const idParams = z.object({ id: z.uuid() });
-const cvUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_DOCUMENT_BYTES, files: 1, fields: 5 } });
+const cvUpload = multer({ storage: memoireBornee(), limits: { fileSize: MAX_DOCUMENT_BYTES, files: 1, fields: 5 } });
 
 /** Multipart facultatif : JSON ou formulaire avec un fichier `cv`. */
 const optionalCv: ReturnType<typeof cvUpload.single> = (req, res, next) => (req.is('multipart/form-data') ? cvUpload.single('cv')(req, res, next) : next());

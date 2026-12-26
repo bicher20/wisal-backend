@@ -1521,6 +1521,18 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
 - **Journaux** : une erreur de base garde la requête, le code et la contrainte, jamais les valeurs.
 - **Route ajoutée** : essayée d'office par `tests/matrice-droits.test.ts` (rôles, CSRF) et `tests/acces-croise.test.ts` (données d'un autre compte).
 
+## Pannes jouées pour de vrai — 26/12/2026 (lot « pannes », sans migration)
+
+- **Fichiers reçus : 240 Mo au plus en même temps** pour toute l'API (`shared/middlewares/reception.ts`, `MEMOIRE_MO.envois`). Rien ne bornait les envois simultanés : quarante documents de 24 Mo montaient l'API à 1,7 Go pour 1 Go permis. Chaque envoi réserve la taille qu'il annonce ; budget plein, il attend 90 secondes au plus, puis 503 `SERVICE_BUSY`. Une route qui reçoit un fichier utilise `memoireBornee()`, jamais `multer.memoryStorage()` (vérifié par un test).
+- **Mémoire rendue après les photos :** `MALLOC_ARENA_MAX=2` dans l'image (API et worker). Quarante photos de 12 Mpx laissaient l'API à 800 Mo ; 430 Mo ensuite, à vitesse égale.
+- **Mémoire de l'API, contre-expertise :** API seule dans un vrai conteneur de 1 Go : tuée (code 137) quand des photos, des vidéos et des PDF arrivaient ensemble, malgré les deux points précédents. Deux causes. La mesure d'audience gardait la requête finie, avec ses fichiers, tant qu'une connexion ouverte pendant ce temps le restait (208 Mo gardés au repos) : elle l'oublie à la fin de la réponse. glibc gardait la mémoire des photos : `MALLOC_MMAP_THRESHOLD_` et `MALLOC_TRIM_THRESHOLD_` dans l'image. Même essai ensuite : 700 Mo au plus, 250 au repos, jamais tuée.
+- **Arrêt de l'API (mise en ligne) :** dès SIGTERM, chaque réponse porte `Connection: close`. Traefik et le site gardent leurs connexions ouvertes : l'arrêt durait quinze secondes, puis coupait des écritures.
+- **Stockage plein, en lecture seule ou absent :** 503 « envois momentanément suspendus » pour les photos comme pour les documents, au lieu d'une erreur interne.
+- **Panne de la base ou de la messagerie : aucun essai d'e-mail consommé.** Cinq essais ne duraient que deux minutes et demie : une panne plus longue perdait tout ce qui attendait. L'e-mail est reporté (dix secondes, puis jusqu'à cinq minutes) pendant 23 heures, durée de la clé d'unicité de Resend. Un refus (4xx) reste compté ; un code périmé n'est jamais envoyé. Messagerie muette : abandon de l'appel après 20 secondes.
+- **Demande enregistrée : son accusé et l'alerte de l'équipe le sont avec elle**, dans la même transaction. API arrêtée ou base coupée juste après la validation, ils étaient perdus ; l'accusé est maintenant repris depuis le journal des e-mails.
+- **Redis arrêté :** une ligne de journal par minute et par connexion, au format structuré.
+- **Rejouer :** `e2e/pannes/` (mode d'emploi dans `e2e/README.md`).
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.

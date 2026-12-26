@@ -68,6 +68,11 @@ export class ProviderError extends Error {
   }
 }
 
+/** Messagerie injoignable, muette ou en erreur de son côté : l'e-mail n'est pas en cause et partira plus tard. */
+const enPanne = (err: unknown): err is ProviderError => err instanceof ProviderError && (err.statusCode === null || err.statusCode >= 500);
+/** Le SDK n'a pas de délai : une messagerie muette occuperait tous les envois cinq minutes, codes de connexion compris. */
+const DELAI_TRANSPORT_MS = 20_000;
+
 /** Transport : renvoie l'identifiant du fournisseur, ou lève une erreur. Remplaçable en test. */
 export type MailTransport = (mail: Mail) => Promise<{ id: string | null }>;
 
@@ -80,7 +85,11 @@ const defaultTransport: MailTransport = async (mail) => {
     logger.info({ to: mail.to, subject: mail.subject, tag: mail.tag, ...(env.NODE_ENV === 'development' ? { text: mail.text } : {}) }, 'Email (mode développement, non envoyé)');
     return { id: null };
   }
-  const { data, error } = await resend.emails.send(
+  let minuterie: NodeJS.Timeout | undefined;
+  const muette = new Promise<never>((_r, reject) => {
+    minuterie = setTimeout(() => reject(new ProviderError('timeout', `pas de réponse en ${DELAI_TRANSPORT_MS / 1000} s`)), DELAI_TRANSPORT_MS);
+  });
+  const envoi = resend.emails.send(
     {
       from: env.EMAIL_FROM,
       to: mail.to,
@@ -94,6 +103,7 @@ const defaultTransport: MailTransport = async (mail) => {
     // Réponse perdue ou worker arrêté juste après l'envoi : la reprise ne crée pas de second e-mail (Resend, 24 heures)
     mail.deliveryId ? { idempotencyKey: mail.deliveryId } : {},
   );
+  const { data, error } = await Promise.race([envoi, muette]).finally(() => clearTimeout(minuterie));
   if (error) throw new ProviderError(error.name, error.message, error.statusCode ?? null);
   return { id: data?.id ?? null };
 };
@@ -179,9 +189,18 @@ export type DeliverResult = { status: 'sent' | 'deferred' | 'suppressed' | 'fail
 const jitter = (maxMinutes: number) => Math.floor(Math.random() * maxMinutes * 60_000);
 
 /**
+ * Reprise après une panne qui n'est pas celle de l'e-mail (base, messagerie) : dix secondes d'abord, cinq minutes au plus, selon l'âge de la
+ * demande. Sans compter d'essai : cinq essais ne duraient que deux minutes et demie, et une panne plus longue perdait tout ce qui attendait.
+ */
+export const repriseApresPanne = (creeLe: number | undefined, maintenant = Date.now()): Date =>
+  new Date(maintenant + Math.min(Math.max(10_000, (maintenant - (creeLe ?? maintenant)) / 5), 300_000) + Math.floor(Math.random() * 5000));
+/** Au-delà, Resend a presque oublié la clé d'unicité (24 heures) : échec visible, à renvoyer depuis l'admin. */
+export const REPRISE_MAX_MS = 23 * 3600_000;
+
+/**
  * Envoi effectif (appelé par le worker, ou directement en test) :
  * liste de suppression → plafonds et priorités → envoi → compteurs.
- * Un report (plafond, 429) ne consomme pas de tentative : le worker remet le travail en attente jusqu'à la date indiquée.
+ * Un report (plafond, 429, messagerie en panne) ne consomme pas de tentative : le worker remet le travail en attente jusqu'à la date indiquée.
  */
 export async function deliverMail(input: Mail, attempt = { attempt: 1, maxAttempts: 1 }): Promise<DeliverResult> {
   let mail = await prepareMail(input);
@@ -250,6 +269,13 @@ export async function deliverMail(input: Mail, attempt = { attempt: 1, maxAttemp
       const until =
         code === 'rate_limit_exceeded' ? new Date(Date.now() + 2000 + Math.floor(Math.random() * 8000)) : new Date(quota.nextPeriodStart(code === 'daily_quota_exceeded' ? 'day' : 'month').getTime() + jitter(60));
       if (mail.deliveryId) await recordAttempt(mail.deliveryId, { deferred: until, reason: message });
+      return { status: 'deferred', deferredUntil: until };
+    }
+    // Reprise sans second envoi : même clé d'unicité. Un code périmé d'ici là est arrêté plus haut
+    if (mail.deliveryId && enPanne(err) && Date.now() - (creeLe ?? 0) < REPRISE_MAX_MS) {
+      const until = repriseApresPanne(creeLe);
+      logger.warn({ err, tag: mail.tag, deliveryId: mail.deliveryId }, 'Messagerie en panne : envoi reporté');
+      await recordAttempt(mail.deliveryId, { deferred: until, reason: message }).catch((e: unknown) => logger.error({ err: e }, 'Journal des envois non mis à jour'));
       return { status: 'deferred', deferredUntil: until };
     }
     if (mail.deliveryId) {
