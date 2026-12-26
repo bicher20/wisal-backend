@@ -1581,7 +1581,11 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
 ## Suivi des demandes : une seule vérité entre la demande et le CRM — 27/12/2026 (lot suivi, migration 0065)
 
 - **Aménagement et travaux** : la demande du praticien et sa fiche CRM changent ensemble, dans la même transaction. Premier devis : étape « Devis / offre » si le CRM est en amont. Perdu = annulée, gagné =
-  terminée, dans les deux sens. Rouverte dans le CRM (à la main ou par la relance d'un motif) : la demande reprend où elle en était. Annulée par le praticien : perdue, sans relance, et l'équipe ne peut pas la rouvrir.
+  terminée, dans les deux sens. Rouverte à la main dans le CRM : la demande reprend où elle en était. Annulée par le praticien : perdue, sans relance, et l'équipe ne peut pas la rouvrir.
+- **Relance automatique d'un motif** : elle rouvre la fiche CRM pour l'équipe, rien d'autre. La demande du praticien reste close, ses coordonnées fermées, et ni lui ni les professionnels ne sont prévenus. La fiche le
+  dit : `clientRequestClosed: true` dans `GET /api/admin/crm/leads/:id`, et dans l'historique. L'équipe la rouvre par un geste : `POST /api/admin/crm/leads/:id/project-reopen`.
+- **Demande rouverte par l'équipe** (ce geste, ou une carte sortie de « Perdu » ou « Gagné ») : le praticien et les professionnels sollicités sont prévenus. Les accords d'avant la clôture prennent fin, sauf celui du
+  professionnel retenu ; le praticien accepte de nouveau les autres. Pas d'accord nouveau tant que la demande est close.
 - **Deux clôtures en même temps** : la première compte, la seconde est refusée (`CLOSED`, `ALREADY_CLOSED`). Verrous toujours dans cet ordre : demande (`leads`), projet, transmissions.
 - **Motif obligatoire** aussi pour annuler depuis l'écran Aménagement (`lostReason`, 400 `LOST_REASON_REQUIRED` sinon). Le praticien ne voit jamais ce motif ; il voit la note, si elle est écrite pour lui.
 - **Choix d'un devis** : `POST /api/projects/mine/:id/choose`. Le choix peut changer jusqu'à la clôture ; il n'ouvre pas les coordonnées, l'accord reste à part.

@@ -15329,6 +15329,9 @@
             }
            ]
           },
+          "clientRequestClosed": {
+           "type": "boolean"
+          },
           "cabinetProject": {
            "anyOf": [
             {
@@ -16079,6 +16082,260 @@
       }
      }
     },
+    "responses": {
+     "200": {
+      "description": "Vérifiée par tests/api-reponses.test.ts",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "id": {
+           "type": "string",
+           "format": "uuid"
+          },
+          "rubric": {
+           "type": "string"
+          },
+          "status": {
+           "type": "string"
+          },
+          "chosenAt": {
+           "anyOf": [
+            {
+             "type": "string",
+             "format": "date-time"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "quotes": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "forwardId": {
+              "type": "string",
+              "format": "uuid"
+             },
+             "proName": {
+              "type": "string"
+             },
+             "amountMad": {
+              "type": [
+               "number",
+               "null"
+              ]
+             },
+             "delayWeeks": {
+              "type": [
+               "number",
+               "null"
+              ]
+             },
+             "message": {
+              "type": "string"
+             },
+             "validUntil": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "date-time"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "documentId": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "uuid"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "quotedAt": {
+              "type": "string",
+              "format": "date-time"
+             },
+             "chosen": {
+              "type": "boolean"
+             },
+             "id": {
+              "type": "string",
+              "format": "uuid"
+             }
+            },
+            "required": [
+             "forwardId",
+             "proName",
+             "amountMad",
+             "delayWeeks",
+             "message",
+             "validUntil",
+             "documentId",
+             "quotedAt",
+             "chosen",
+             "id"
+            ]
+           }
+          },
+          "documents": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "id": {
+              "type": "string",
+              "format": "uuid"
+             },
+             "filename": {
+              "type": "string"
+             },
+             "mime": {
+              "type": "string"
+             },
+             "sizeBytes": {
+              "type": "number"
+             },
+             "createdAt": {
+              "type": "string",
+              "format": "date-time"
+             }
+            },
+            "required": [
+             "id",
+             "filename",
+             "mime",
+             "sizeBytes",
+             "createdAt"
+            ]
+           }
+          },
+          "forwards": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "id": {
+              "type": "string",
+              "format": "uuid"
+             },
+             "proName": {
+              "type": "string"
+             },
+             "profileSlug": {
+              "type": "string"
+             },
+             "verified": {
+              "type": "boolean"
+             },
+             "status": {
+              "type": "string"
+             },
+             "forwardedAt": {
+              "type": "string",
+              "format": "date-time"
+             },
+             "viewedAt": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "date-time"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "respondedAt": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "date-time"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "declineReason": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "consentAt": {
+              "type": [
+               "string",
+               "null"
+              ]
+             }
+            },
+            "required": [
+             "id",
+             "proName",
+             "profileSlug",
+             "verified",
+             "status",
+             "forwardedAt",
+             "viewedAt",
+             "respondedAt",
+             "declineReason",
+             "consentAt"
+            ]
+           }
+          }
+         },
+         "required": [
+          "id",
+          "rubric",
+          "status",
+          "chosenAt",
+          "quotes",
+          "documents",
+          "forwards"
+         ]
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/admin/crm/leads/{id}/project-reopen": {
+   "post": {
+    "operationId": "post_api_admin_crm_leads_id_project_reopen",
+    "tags": [
+     "admin/crm"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "equipe",
+    "x-wisal-droits": [
+     "can_access_admin"
+    ],
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
     "responses": {
      "200": {
       "description": "Vérifiée par tests/api-reponses.test.ts",

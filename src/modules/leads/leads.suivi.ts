@@ -189,6 +189,9 @@ export async function leadHistory(db: DbOrTx, lead: { id: string; requesterId: s
 export const transmittedSql = sql<boolean>`(exists (select 1 from lead_events te where te.lead_id = ${leads.id} and te.type = 'transferred_to_partner')
   or exists (select 1 from project_forwards tf join project_requests tp on tp.id = tf.request_id where tp.lead_id = ${leads.id} and tf.contact_shared))`;
 
+/** Demande d'aménagement ou de travaux close (annulée ou terminée). */
+export const requestClosedSql = sql<boolean>`exists (select 1 from project_requests cp where cp.lead_id = ${leads.id} and cp.status in ('cancelled', 'completed'))`;
+
 /**
  * Financement : les réponses du formulaire (`object`, `amount`, `financingType`…) aussi sous les clés que la page de la demande affiche
  * (`montant`, `objet`…), avec leurs libellés. Calculé à la lecture : vaut pour les demandes déjà envoyées.

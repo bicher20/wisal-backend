@@ -4,9 +4,10 @@
  */
 import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
-import { documents, leads, memberships, organizations, projectEvents, projectForwards, projectQuotes, projectRequests, proProfiles, users, type Lead } from '../../db/schema.js';
+import { documents, leadEvents, leads, memberships, organizations, projectEvents, projectForwards, projectQuotes, projectRequests, proProfiles, users, type Lead } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
-import { acceptedAtSql } from '../consents/consents.service.js';
+import { audit } from '../audit/audit.service.js';
+import { acceptedAtSql, expireProfessionalConsents } from '../consents/consents.service.js';
 import type { HistoryMessage } from '../content/content.registry.historiques.js';
 import { textOf } from '../content/content.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
@@ -28,8 +29,8 @@ export async function lockProject(tx: DbOrTx, requestId: string): Promise<{ lead
   return { lead, request };
 }
 
-/** Projet annulé, plus aucun devis attendu : les professionnels sollicités (sauf ceux qui ont décliné) et le commercial le savent (A04-11). */
-export async function notifyCancelled(tx: DbOrTx, lead: Lead, requestId: string, name: 'projet_annule' | 'projet_annule_equipe', actorId: string | null) {
+/** Professionnels sollicités, sauf ceux qui ont décliné et les fiches suspendues. */
+async function notifyPros(tx: DbOrTx, requestId: string, type: string, text: { title: string; body?: string }) {
   const pros = await tx
     .select({ userId: memberships.userId, forwardId: projectForwards.id })
     .from(projectForwards)
@@ -37,11 +38,14 @@ export async function notifyCancelled(tx: DbOrTx, lead: Lead, requestId: string,
     .innerJoin(memberships, eq(memberships.organizationId, proProfiles.organizationId))
     .innerJoin(users, eq(users.id, memberships.userId))
     .where(and(eq(projectForwards.requestId, requestId), ne(projectForwards.status, 'declined'), ne(proProfiles.status, 'suspended'), eq(users.status, 'active')));
+  await notify(tx, pros.map((p) => ({ userId: p.userId, type, ...text, link: `/espace/pro/demandes/${p.forwardId}` })));
+}
+
+/** Projet annulé, plus aucun devis attendu : les professionnels sollicités (sauf ceux qui ont décliné) et le commercial le savent (A04-11). */
+export async function notifyCancelled(tx: DbOrTx, lead: Lead, requestId: string, name: 'projet_annule' | 'projet_annule_equipe', actorId: string | null) {
   const text = await notifText(tx, name, { reference: lead.reference });
-  await notify(tx, [
-    ...pros.map((p) => ({ userId: p.userId, type: 'project.cancelled', ...text, link: `/espace/pro/demandes/${p.forwardId}` })),
-    ...(lead.assigneeId && lead.assigneeId !== actorId ? [{ userId: lead.assigneeId, type: 'project.cancelled', ...text, link: `/crm/leads/${lead.id}` }] : []),
-  ]);
+  await notifyPros(tx, requestId, 'project.cancelled', text);
+  if (lead.assigneeId && lead.assigneeId !== actorId) await notify(tx, { userId: lead.assigneeId, type: 'project.cancelled', ...text, link: `/crm/leads/${lead.id}` });
 }
 
 /** Dernière annulation faite par le demandeur lui-même. */
@@ -51,10 +55,11 @@ async function cancelledByClient(tx: DbOrTx, request: Request, lead: Lead): Prom
   return last?.actorId === lead.requesterId;
 }
 
-/** Demande que son auteur a annulée : ni relance, ni réouverture. */
-export async function closedByClient(tx: DbOrTx, lead: Lead): Promise<boolean> {
+/** Projet clos lié à cette demande, et par qui ; `null` sans projet ou s'il est ouvert. Annulé par son auteur : ni relance, ni réouverture. */
+export async function closedRequest(tx: DbOrTx, lead: Lead): Promise<'client' | 'team' | null> {
   const [request] = await tx.select().from(projectRequests).where(eq(projectRequests.leadId, lead.id)).for('update');
-  return request !== undefined && cancelledByClient(tx, request, lead);
+  if (!request || !isClosed(request.status)) return null;
+  return (await cancelledByClient(tx, request, lead)) ? 'client' : 'team';
 }
 
 /** Étape d'un projet rouvert, d'après ce qui existe déjà. */
@@ -65,21 +70,50 @@ async function resumedStatus(tx: DbOrTx, request: Request): Promise<Request['sta
 }
 
 /**
- * Le CRM change d'étape (demande déjà verrouillée, pas encore modifiée) : perdue = projet annulé, gagnée = projet terminé, rouverte = projet
- * rouvert. Refus plutôt que deux issues différentes. Sans projet : rien.
+ * Le CRM change d'étape (demande déjà verrouillée, pas encore modifiée) : perdue = projet annulé, gagnée = projet terminé, rouverte à la main =
+ * projet rouvert. Une relance automatique n'appelle pas cette fonction : la demande du praticien reste close jusqu'à un geste de l'équipe
+ * (`reopenRequest`). Refus plutôt que deux issues différentes. Sans projet : rien.
  */
 export async function syncProject(tx: DbOrTx, lead: Lead, kind: 'open' | 'won' | 'lost', actorId: string | null): Promise<void> {
   const [request] = await tx.select().from(projectRequests).where(eq(projectRequests.leadId, lead.id)).for('update');
   if (!request) return;
   const closed = isClosed(request.status);
-  // Déplacée entre deux étapes ouvertes : le projet suit son propre avancement
+  // Déplacée entre deux étapes ouvertes : le projet suit son propre avancement, clos compris après une relance
   if (kind === 'open' && !(closed && lead.closedAt)) return;
-  const status = kind === 'lost' ? 'cancelled' : kind === 'won' ? 'completed' : await resumedStatus(tx, request);
+  if (kind === 'open') return reopen(tx, lead, request, actorId);
+  const status = kind === 'lost' ? 'cancelled' : 'completed';
   if (status === request.status) return;
-  if (await cancelledByClient(tx, request, lead)) throw AppError.conflict('CLIENT_CANCELLED', 'Le praticien a annulé cette demande : elle ne peut pas être rouverte. Il peut en envoyer une nouvelle.');
-  if (closed && kind !== 'open') throw AppError.conflict('ALREADY_CLOSED', 'Cette demande est déjà clôturée : rouvrez-la avant de changer son issue.');
+  if (await cancelledByClient(tx, request, lead)) throw clientCancelled();
+  if (closed) throw AppError.conflict('ALREADY_CLOSED', 'Cette demande est déjà clôturée : rouvrez-la avant de changer son issue.');
   await tx.update(projectRequests).set({ status, completedAt: status === 'completed' ? new Date() : null }).where(eq(projectRequests.id, request.id));
-  await announceStatus(tx, lead, request.id, kind === 'open' ? 'reopened' : status === 'completed' ? 'completed' : 'cancelled', actorId);
+  await announceStatus(tx, lead, request.id, status, actorId);
+}
+
+const clientCancelled = () => AppError.conflict('CLIENT_CANCELLED', 'Le praticien a annulé cette demande : elle ne peut pas être rouverte. Il peut en envoyer une nouvelle.');
+
+/** Geste de l'équipe. Les accords d'avant la clôture ne valent plus, sauf pour le professionnel retenu : les autres sont à accepter de nouveau. */
+async function reopen(tx: DbOrTx, lead: Lead, request: Request, actorId: string | null): Promise<void> {
+  if (await cancelledByClient(tx, request, lead)) throw clientCancelled();
+  await expireProfessionalConsents(tx, lead.id, request.id, request.chosenForwardId, actorId);
+  await tx.update(projectRequests).set({ status: await resumedStatus(tx, request), completedAt: null }).where(eq(projectRequests.id, request.id));
+  await announceStatus(tx, lead, request.id, 'reopened', actorId);
+}
+
+/** « Rouvrir la demande » : fiche CRM déjà ouverte (relance automatique), demande du praticien encore close. */
+export async function reopenRequest(db: Db, input: { leadId: string; actorId: string; assignedOnly?: boolean }) {
+  const [found] = await db.select({ id: projectRequests.id }).from(projectRequests).where(eq(projectRequests.leadId, input.leadId));
+  if (!found) throw AppError.notFound('Demande introuvable.');
+  await db.transaction(async (tx) => {
+    const { lead, request } = await lockProject(tx, found.id);
+    if (input.assignedOnly && lead.assigneeId !== input.actorId) throw AppError.forbidden();
+    if (lead.closedAt) throw AppError.conflict('LEAD_CLOSED', 'Cette demande est clôturée.');
+    // Déjà rouverte (deux clics) : rien de plus
+    if (!isClosed(request.status)) return;
+    await reopen(tx, lead, request, input.actorId);
+    await tx.insert(leadEvents).values({ leadId: lead.id, type: 'note', actorId: input.actorId, body: textOf('historique.crm.rouverte'), meta: { kind: 'project_reopened', requestId: request.id } });
+    await audit(tx, { actorId: input.actorId, action: 'project.reopened', targetType: 'project_request', targetId: request.id });
+  });
+  return projectForLead(db, input.leadId, !input.assignedOnly);
 }
 
 /** Frise du praticien, ses notifications et celles des professionnels, pour un geste de l'équipe. La note, facultative, est lue par le praticien. */
@@ -88,6 +122,7 @@ export async function announceStatus(tx: DbOrTx, lead: Lead, requestId: string, 
   await addEvent(tx, requestId, status, actorId, note ? { note } : { key: texts[status] });
   if (lead.requesterId) await notify(tx, { userId: lead.requesterId, type: 'project.status', ...(await notifText(tx, `projet_${status}`)), link: `/espace/projets/demandes/${requestId}` });
   if (status === 'cancelled') await notifyCancelled(tx, lead, requestId, 'projet_annule_equipe', actorId);
+  if (status === 'reopened') await notifyPros(tx, requestId, 'project.reopened', await notifText(tx, 'projet_rouvert_pro', { reference: lead.reference }));
 }
 
 /** Montant lisible dans l'historique du CRM et les notifications. */

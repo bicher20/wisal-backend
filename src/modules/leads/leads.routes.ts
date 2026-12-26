@@ -29,6 +29,7 @@ import {
   statsQuery,
 } from './leads.schema.js';
 import * as svc from './leads.service.js';
+import { reopenRequest } from '../designbuild/designbuild.lien.js';
 import { recordChoice } from '../designbuild/designbuild.service.js';
 import { setFollowUp, setPriority } from './leads.suivi.js';
 import { consentRequestSchema, grantSchema } from '../consents/consents.schema.js';
@@ -140,6 +141,12 @@ crmRouter.patch('/leads/:id/priority', validate({ params: idParams, body: priori
 crmRouter.post('/leads/:id/project-choice', validate({ params: idParams, body: projectChoiceSchema }), async (req, res) => {
   const assignedOnly = await assertLeadAccess(req.auth!.userId, String(req.params.id));
   res.json(await recordChoice(db, { leadId: String(req.params.id), ...req.body, actorId: req.auth!.userId, assignedOnly, ip: req.ip }));
+});
+
+/** « Rouvrir la demande » du praticien, restée close après une relance automatique. */
+crmRouter.post('/leads/:id/project-reopen', validate({ params: idParams }), async (req, res) => {
+  const assignedOnly = await assertLeadAccess(req.auth!.userId, String(req.params.id));
+  res.json(await reopenRequest(db, { leadId: String(req.params.id), actorId: req.auth!.userId, assignedOnly }));
 });
 
 crmRouter.post('/leads/:id/activities', validate({ params: idParams, body: activitySchema }), cleEnvoi, async (req, res) => {
