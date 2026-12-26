@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { db } from '../../db/client.js';
 import { leads } from '../../db/schema.js';
 import { requireAuth } from '../../shared/middlewares/auth.js';
+import { memoireBornee } from '../../shared/middlewares/reception.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { check, PLATFORM } from '../authz/authz.service.js';
@@ -17,7 +18,7 @@ import { capacitySchema, FINANCE_OBJECTS, FINANCE_TYPES, financeRequestSchema, s
 import { capacity, simulate } from './finance.service.js';
 
 export const financeRouter = Router();
-const docUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_DOCUMENT_BYTES, files: 1, fields: 5 } });
+const docUpload = multer({ storage: memoireBornee(), limits: { fileSize: MAX_DOCUMENT_BYTES, files: 1, fields: 5 } });
 /** Avertissement des simulations : texte du dictionnaire (finance.avertissement), modifiable dans l'admin. */
 const disclaimer = () => textOf('finance.avertissement');
 

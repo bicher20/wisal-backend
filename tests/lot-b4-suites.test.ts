@@ -167,10 +167,10 @@ describe('E6 : PDF signé, quelle que soit la forme de la signature', () => {
 });
 
 describe('E7 : les travaux lourds tiennent ensemble dans la mémoire du conteneur', () => {
-  it('calcul : API, réserve et travaux ne dépassent pas 768 Mo ; chaque travail tient dans le budget', () => {
+  it('calcul : API, réserve, travaux et envois reçus ne dépassent pas 1 Go ; chaque travail tient dans le budget', () => {
     const m = files.MEMOIRE_MO;
-    expect(m.conteneur).toBe(768);
-    expect(m.api + m.reserve + m.travaux).toBeLessThanOrEqual(m.conteneur);
+    expect(m.conteneur).toBe(1024); // limite du compose (wisal-deploy, service api)
+    expect(m.api + m.reserve + m.travaux + m.envois).toBeLessThanOrEqual(m.conteneur);
     for (const p of [m.pdf, m.video, m.image, files.poidsImage(10_000, 8000)]) expect(p).toBeLessThanOrEqual(m.travaux);
   });
 

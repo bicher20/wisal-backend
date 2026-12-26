@@ -8,6 +8,7 @@ import { isTest } from '../../config/env.js';
 import { db } from '../../db/client.js';
 import { redisBacked } from '../../shared/middlewares/rateLimit.js';
 import { optionalAuth, requireAuth } from '../../shared/middlewares/auth.js';
+import { memoireBornee } from '../../shared/middlewares/reception.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { peut, PLATFORM, requireRelation } from '../authz/authz.service.js';
@@ -192,7 +193,7 @@ async function sendQuotePdf(res: Response, q: Awaited<ReturnType<typeof svc.getQ
 }
 
 // ------------------------------------------------------------ Administration
-const imageUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_IMAGE_BYTES, files: 10, fields: 5 } });
+const imageUpload = multer({ storage: memoireBornee(), limits: { fileSize: MAX_IMAGE_BYTES, files: 10, fields: 5 } });
 const id = z.object({ id: z.uuid() });
 
 /** Catalogue (produits, prix, stock, promos) : rôle « éditeur » ou « commercial ». */
