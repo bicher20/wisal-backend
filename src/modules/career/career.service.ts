@@ -149,7 +149,8 @@ export async function apply(db: Db, candidateId: string, listingId: string, inpu
   const candidate = await getUser(db, candidateId);
   const link = `${env.WEB_URL}/espace/career/offres/${job.id}`;
   const vars = { firstName: owner.firstName, jobTitle: job.title, candidateName: `${candidate.firstName} ${candidate.lastName}`, link };
-  await sendMail({
+  // Recruteur suspendu : plus aucun nom de candidat par e-mail. La candidature est enregistrée, il la lira s'il est rétabli
+  if (owner.status === 'active') await sendMail({
     to: owner.email,
     ...(await renderMail(db, 'career_application_new', vars)),
     tag: 'career_application_new',

@@ -250,6 +250,16 @@ export async function grantConsents(tx: DbOrTx, lead: LeadRef, share: NonNullabl
   return fresh;
 }
 
+/**
+ * Accords cochés par un visiteur à l'adresse d'un compte existant (E1) : proposés au titulaire dans son espace, comme une demande de
+ * l'équipe. Rien n'est accordé tant qu'il ne les a pas confirmés lui-même.
+ */
+export async function askHolder(tx: DbOrTx, lead: Pick<Lead, 'id' | 'reference' | 'requesterId'>, share: NonNullable<Share>): Promise<void> {
+  if (!share.partners.length) return;
+  await tx.insert(leadEvents).values(share.partners.map((p) => ({ leadId: lead.id, type: 'note' as const, meta: { kind: 'consent_requested', origin: 'form', partnerId: p.id, partnerName: p.name } })));
+  if (lead.requesterId) await notify(tx, { userId: lead.requesterId, type: 'lead.consent_requested', ...(await notifText(tx, 'accord_demande', { partenaires: share.partners.map((p) => p.name).join(', '), reference: lead.reference })), link: '/espace/demandes' });
+}
+
 /** Professionnels déjà sollicités : coordonnées ouvertes ou refermées avec l'accord, et ils le savent. */
 async function syncForwards(tx: DbOrTx, leadId: string, organizationIds: string[], open: boolean): Promise<void> {
   if (!organizationIds.length) return;
@@ -373,7 +383,7 @@ export async function requestConsents(tx: DbOrTx, lead: Lead, wanted: Partner[],
   const recent = await tx
     .select({ meta: leadEvents.meta })
     .from(leadEvents)
-    .where(and(eq(leadEvents.leadId, lead.id), sql`${leadEvents.meta}->>'kind' = 'consent_requested'`, gt(leadEvents.createdAt, new Date(Date.now() - DAY))));
+    .where(and(eq(leadEvents.leadId, lead.id), sql`${leadEvents.meta}->>'kind' = 'consent_requested'`, sql`${leadEvents.meta}->>'origin' is null`, gt(leadEvents.createdAt, new Date(Date.now() - DAY))));
   const asked = new Set(recent.map((r) => (r.meta as { partnerId?: string }).partnerId));
   // Structure déjà acceptée sous son ancien nom : rien à redemander pour cette demande
   const accepted = await acceptedOrganizations(tx, lead.id);

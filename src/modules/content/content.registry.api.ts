@@ -58,6 +58,7 @@ export const API_DEFS: ContentDef[] = [
   a('api.commande.paiement_carte_paye', 'Reçu PDF : mode de paiement (carte payée)', 'carte bancaire (CMI) — payé'),
   a('api.commande.paiement_carte_attente', 'Reçu PDF : mode de paiement (carte en attente)', 'carte bancaire (CMI) — en attente'),
   // Estimation de cession
+  a('api.cession.repreneur_anonyme', 'Demande d’accès à un dossier : nom affiché au cédant sans l’accord du repreneur', 'Repreneur (nom non communiqué)', { path: '/espace/cessions/demandes' }),
   a('api.estimation.murs', 'Estimation d’un cabinet : note si les murs sont en propriété', 'Les murs sont estimés séparément (voir la rubrique Immo).', { path: '/transfer/estimation' }),
   a('api.estimation.avertissement', 'Estimation d’un cabinet : avertissement', 'Fourchette indicative calculée à partir de ratios du marché. Elle ne remplace pas l’expertise d’un professionnel (expert-comptable, évaluateur).', { path: '/transfer/estimation' }),
   a('api.une.note_achat', 'À la une : note d’une mise en avant achetée en ligne', 'Achat en ligne : {formule} (paiement {reference})', { vars: ['formule', 'reference'] }),

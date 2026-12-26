@@ -76,7 +76,7 @@ export async function leadsCsv(db: Db, q: z.infer<typeof leadsExportQuery>) {
     .limit(MAX_EXPORT);
   return toCsv(
     ['Référence', 'Rubrique', 'Type', 'Étape', 'Ville', 'Demandeur', 'Email', 'Téléphone', 'Attribué à', 'Étiquettes', 'Créé le', 'Premier contact', 'Échéance SLA', 'Clôturé le', 'Facturé le'],
-    rows.map((r) => [r.l.reference, r.l.rubric, r.l.type, r.stage, r.l.city, r.requester ?? r.l.guestName, r.email ?? r.l.guestEmail, r.phone ?? r.l.guestPhone, r.assignee, r.labels, r.l.createdAt, r.l.firstContactAt, r.l.slaDueAt, r.l.closedAt, r.l.invoicedAt]),
+    rows.map((r) => [r.l.reference, r.l.rubric, r.l.type, r.stage, r.l.city, ...(r.l.guestEmail ? [r.l.guestName, r.l.guestEmail, r.l.guestPhone] : [r.requester, r.email, r.phone]), r.assignee, r.labels, r.l.createdAt, r.l.firstContactAt, r.l.slaDueAt, r.l.closedAt, r.l.invoicedAt]),
   );
 }
 

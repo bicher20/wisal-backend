@@ -19,7 +19,7 @@ import { getSetting } from '../settings/settings.service.js';
 import { scheduleSlaCheck } from './leads.jobs.js';
 import { LEAD_TYPE_LABELS, RUBRIC_LABELS, type CreateLeadInput, type LeadRubric as Rubric, type StageInput } from './leads.schema.js';
 import { listDocuments } from '../documents/documents.service.js';
-import { activeConsents, assertConsented, consentLink, consentsOf, ensurePartner, grantConsents, resolveShare, withdrawConsents, type Share } from '../consents/consents.service.js';
+import { activeConsents, askHolder, assertConsented, consentLink, consentsOf, ensurePartner, grantConsents, pendingRequests, resolveShare, withdrawConsents, type Share } from '../consents/consents.service.js';
 import { env } from '../../config/env.js';
 import { businessMinutesSql, firstResponses, RESPONSE_MIN_SAMPLE, summarizeResponses, toDate } from './leads.response.js';
 import { trackServerEventInScope } from '../stats/stats.collect.js';
@@ -163,7 +163,7 @@ type LeadOptions = {
  * ouvertes la dernière est rejointe sans enregistrer l'accord, que le commercial confirme (S4).
  * La demande n'est verrouillée qu'une fois choisie : en créer une verrouille d'abord les commerciaux, comme une désactivation (S8).
  */
-async function joinRepeated(tx: DbOrTx, who: string | GuestContact, input: LeadInput, share: Share, hours: number, accept?: (tx: DbOrTx, previous: Lead) => Promise<boolean>): Promise<Lead | null> {
+async function joinRepeated(tx: DbOrTx, who: string | GuestContact, input: LeadInput, share: Share, held: boolean, hours: number, accept?: (tx: DbOrTx, previous: Lead) => Promise<boolean>): Promise<Lead | null> {
   // Deux envois simultanés : le second attend la validation du premier, puis le retrouve
   const key = JSON.stringify([who, input.rubric, input.type, input.subjectType, input.subjectId]);
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`wisal.lead:${key}`}, 0))`);
@@ -194,7 +194,7 @@ async function joinRepeated(tx: DbOrTx, who: string | GuestContact, input: LeadI
   const covered = new Set<string>();
   if (unverified)
     for (const l of open) {
-      const given = await activeConsents(tx, l.id);
+      const given = [...(await activeConsents(tx, l.id)), ...(held ? await pendingRequests(tx, l.id) : [])];
       if ((!input.partnerConsent || l.partnerConsentAt) && wanted.every((p) => given.some((c) => c.partnerId === p.id))) covered.add(l.id);
     }
   const chosen = (unverified && open.find((l) => covered.has(l.id))) || open[0];
@@ -208,7 +208,7 @@ async function joinRepeated(tx: DbOrTx, who: string | GuestContact, input: LeadI
   if (consentAt !== previous.partnerConsentAt) await tx.update(leads).set({ partnerConsentAt: consentAt }).where(eq(leads.id, previous.id));
   const by = { origin: 'form' as const, userId: typeof who === 'string' ? who : null };
   // Accords nommés : ceux du dernier envoi. Formulaire qui n'en parle pas (ancien site) : inchangés
-  const granted = share && !toConfirm ? await grantConsents(tx, previous, share, by) : [];
+  const granted = share && !toConfirm && !held ? await grantConsents(tx, previous, share, by) : [];
   const dropped = share ? (await activeConsents(tx, previous.id)).filter((c) => !wanted.some((p) => p.id === c.partnerId)).map((c) => c.partnerId) : [];
   const named = await withdrawConsents(tx, { ...previous, assigneeId: null }, by, dropped);
   await tx.insert(leadEvents).values({ leadId: previous.id, type: 'note', actorId: typeof who === 'string' ? who : null, body: input.message ?? null, meta: { kind: 'repeated_request', partnerConsent: input.partnerConsent, ...(withdrawn ? { consentWithdrawn: withdrawn.toISOString() } : {}), ...(toConfirm ? { consentToConfirm: true } : {}) } });
@@ -231,12 +231,16 @@ async function joinRepeated(tx: DbOrTx, who: string | GuestContact, input: LeadI
  * et sans le révéler dans la réponse) ; sinon le lead sera rattaché à son inscription.
  */
 /**
+ * Accord coché par un visiteur à l'adresse d'un compte existant (E1) : rien ne prouve que c'est le titulaire. Il n'est pas enregistré, le
+ * titulaire le trouve dans son espace et décide. L'équipe lit les coordonnées saisies, jamais celles du compte.
+ *
  * `opts.silentAck` : pas d'accusé de réception « demande reçue » au demandeur, quand le parcours d'origine envoie déjà
  * son propre e-mail (commande Fournitures, inscription Academy) : un seul e-mail par action (admin-13).
  */
 export async function createLead(db: Db, who: string | GuestContact, input: LeadInput, opts: LeadOptions = {}): Promise<Lead> {
   const guest = typeof who === 'string' ? null : { ...who, email: who.email.trim().toLowerCase() };
   let requester: { id: string; email: string; firstName: string; lastName: string } | null = null;
+  let held = false;
   if (typeof who === 'string') {
     const [u] = await db.select().from(users).where(eq(users.id, who));
     if (!u) throw AppError.unauthorized();
@@ -246,9 +250,12 @@ export async function createLead(db: Db, who: string | GuestContact, input: Lead
     // Compte existant (hors annonceur lui-même) : la demande apparaîtra dans son espace
     // Adresse non confirmée : la demande sera rattachée à la confirmation (`attachGuestLeads`), pas avant (S7)
     if (u && u.status === 'active' && u.id !== opts.ownerId) requester = u;
+    held = Boolean(u);
+    // Ancien accord général : jamais au nom du titulaire
+    if (held) input = { ...input, partnerConsent: false };
   }
   const requesterId = requester?.id ?? null;
-  const displayName = requester ? `${requester.firstName} ${requester.lastName}`.trim() : guest!.name;
+  const displayName = guest?.name ?? `${requester!.firstName} ${requester!.lastName}`.trim();
 
   const slaMinutes = (await getSetting(db, 'leads.slaMinutes'))[input.rubric] ?? 240;
   const hours = await getSetting(db, 'leads.businessHours');
@@ -258,7 +265,7 @@ export async function createLead(db: Db, who: string | GuestContact, input: Lead
 
   for (const o of opts.shareWith ?? []) await ensurePartner(db, o.organizationId);
 
-  const contact = { name: displayName, email: requester?.email ?? guest!.email, phone: guest?.phone ?? null };
+  const contact = { name: displayName, email: guest?.email ?? requester!.email, phone: guest?.phone ?? null };
   const { lead, repeated, inscrites } = await db.transaction(async (tx) => {
     // Compte supprimé depuis sa lecture : son nom et son adresse ne sont pas réécrits après l'effacement
     if (!guest) {
@@ -266,7 +273,7 @@ export async function createLead(db: Db, who: string | GuestContact, input: Lead
       if (!u || u.supprime) throw AppError.unauthorized();
     }
     const share = await resolveShare(tx, input.rubric, input, opts.shareWith);
-    const previous = repeatHours ? await joinRepeated(tx, guest ?? requesterId!, input, share, repeatHours, opts.repeat || undefined) : null;
+    const previous = repeatHours ? await joinRepeated(tx, guest ?? requesterId!, input, share, held, repeatHours, opts.repeat || undefined) : null;
     if (previous) return { lead: previous, repeated: true, inscrites: null };
     const stage = await firstStage(tx);
     const assigneeId = await routeAssignee(tx, input.rubric, input.city);
@@ -293,7 +300,7 @@ export async function createLead(db: Db, who: string | GuestContact, input: Lead
       })
       .returning();
     const l = created!;
-    await tx.insert(leadEvents).values({ leadId: l.id, type: 'created', actorId: requesterId, meta: requesterId ? {} : { guest: true } });
+    await tx.insert(leadEvents).values({ leadId: l.id, type: 'created', actorId: guest ? null : requesterId, meta: guest ? { guest: true } : {} });
     if (assigneeId) {
       await tx.insert(leadEvents).values({ leadId: l.id, type: 'assigned', meta: { assigneeId, auto: true } });
       await notify(tx, {
@@ -318,7 +325,8 @@ export async function createLead(db: Db, who: string | GuestContact, input: Lead
         ...(assigneeId ? [{ user: userRef(assigneeId), relation: 'assignee', object: leadRef(l.id) }] : []),
       ],
     });
-    if (share) await grantConsents(tx, { ...l, assigneeId }, share, { origin: 'form', userId: typeof who === 'string' ? who : null });
+    if (share && held) await askHolder(tx, l, share);
+    else if (share) await grantConsents(tx, { ...l, assigneeId }, share, { origin: 'form', userId: typeof who === 'string' ? who : null });
     await opts.within?.(tx, l);
     return { lead: l, repeated: false, inscrites: await inscrireSuites(tx, l, requester, contact, opts.silentAck ?? false) };
   });
@@ -430,6 +438,13 @@ export async function upsertStage(db: Db, input: StageInput, actorId: string) {
   });
 }
 
+/** Geste déjà enregistré (double clic, réponse perdue) : dernier changement d'étape identique, motif, note et partenaire compris. */
+async function sameStageChange(tx: DbOrTx, leadId: string, input: { partnerId?: string | undefined; lostReason?: string | undefined; note?: string | undefined }): Promise<boolean> {
+  const [last] = await tx.select({ body: leadEvents.body, meta: leadEvents.meta }).from(leadEvents).where(and(eq(leadEvents.leadId, leadId), eq(leadEvents.type, 'stage_changed'))).orderBy(desc(leadEvents.createdAt)).limit(1);
+  const meta = (last?.meta ?? {}) as { partnerId?: string; lostReason?: string | null };
+  return (last?.body ?? null) === (input.note ?? null) && (meta.lostReason ?? null) === (input.lostReason ?? null) && (!input.partnerId || meta.partnerId === input.partnerId);
+}
+
 /** Changement d'étape (glisser-déposer du pipeline). « Perdu » exige un motif. */
 export async function changeStage(
   db: Db,
@@ -438,6 +453,8 @@ export async function changeStage(
   return db.transaction(async (tx) => {
     const [lead] = await tx.select().from(leads).where(eq(leads.id, input.leadId)).for('update');
     if (!lead) throw AppError.notFound('Lead introuvable.');
+    const [target] = await tx.select({ id: leadStages.id }).from(leadStages).where(eq(leadStages.key, input.stage));
+    if (target?.id === lead.stageId && (await sameStageChange(tx, lead.id, input))) return lead;
     // Étape affichée à l'écran au moment du geste (facultative) : une autre personne a pu déplacer la demande depuis (A10-9)
     if (input.seenStage) {
       const [current] = await tx.select({ key: leadStages.key }).from(leadStages).where(eq(leadStages.id, lead.stageId));
@@ -488,15 +505,14 @@ export async function assignLead(db: Db, input: { leadId: string; assigneeId: st
     const [lead] = await tx.select().from(leads).where(eq(leads.id, input.leadId)).for('update');
     if (!lead) throw AppError.notFound('Lead introuvable.');
     if (input.assigneeId && (assignee?.kind !== 'staff' || assignee.status !== 'active')) throw AppError.badRequest('INVALID_ASSIGNEE', 'Le lead doit être attribué à un membre de l’équipe Wisal.');
+    // Même responsable (geste rejoué) : ni historique, ni notification, ni changement de droits
+    if (lead.assigneeId === input.assigneeId) return lead;
     const [updated] = await tx.update(leads).set({ assigneeId: input.assigneeId }).where(eq(leads.id, lead.id)).returning();
     await tx.insert(leadEvents).values({ leadId: lead.id, type: 'assigned', actorId: input.actorId, meta: { from: lead.assigneeId, to: input.assigneeId } });
-    // Même responsable : aucun changement de droits (évite un retrait + ajout du même tuple dans une requête OpenFGA)
-    if (lead.assigneeId !== input.assigneeId) {
-      await enqueueTuples(tx, {
-        deletes: lead.assigneeId ? [{ user: userRef(lead.assigneeId), relation: 'assignee', object: leadRef(lead.id) }] : [],
-        writes: input.assigneeId ? [{ user: userRef(input.assigneeId), relation: 'assignee', object: leadRef(lead.id) }] : [],
-      });
-    }
+    await enqueueTuples(tx, {
+      deletes: lead.assigneeId ? [{ user: userRef(lead.assigneeId), relation: 'assignee', object: leadRef(lead.id) }] : [],
+      writes: input.assigneeId ? [{ user: userRef(input.assigneeId), relation: 'assignee', object: leadRef(lead.id) }] : [],
+    });
     if (input.assigneeId && input.assigneeId !== input.actorId) {
       await notify(tx, { userId: input.assigneeId, type: 'lead.assigned', ...(await notifText(tx, 'lead_attribue', { reference: lead.reference })), link: `/crm/leads/${lead.id}` });
     }
@@ -573,6 +589,16 @@ const leadColumns = {
   guest: { name: leads.guestName, email: leads.guestEmail, phone: leads.guestPhone },
 };
 
+type Coordonnees = { name: string | null; email: string | null; phone: string | null };
+/**
+ * Coordonnées à utiliser par l'équipe : celles saisies dans le formulaire (`form`), qui font foi même si l'adresse est celle d'un compte ;
+ * sinon celles du compte connecté (`account`).
+ */
+function crmContact({ guest: g, requester: u }: { guest: Coordonnees | null; requester: { firstName: string; lastName: string; email: string; phone: string | null } | null }) {
+  if (g && (g.name || g.email || g.phone)) return { ...g, source: 'form' as const };
+  return u ? { name: `${u.firstName} ${u.lastName}`.trim(), email: u.email, phone: u.phone, source: 'account' as const } : null;
+}
+
 /**
  * Champs additifs du délai de première réponse (décision du 22/12/2026, voir leads.response.ts) :
  * `firstResponseAt` (première réponse appel / e-mail / WhatsApp de l'équipe), `firstResponseMinutes` (minutes ouvrées
@@ -632,7 +658,7 @@ export async function listLeads(
     .innerJoin(leadStages, eq(leadStages.id, leads.stageId))
     .leftJoin(users, eq(users.id, leads.requesterId))
     .where(cond);
-  return { items: rows.map((r) => withResponse(r, hours.targetMinutes)), total: count?.n ?? 0 };
+  return { items: rows.map((r) => ({ ...withResponse(r, hours.targetMinutes), contact: crmContact(r) })), total: count?.n ?? 0 };
 }
 
 export async function getLead(db: Db, leadId: string) {
@@ -657,7 +683,7 @@ export async function getLead(db: Db, leadId: string) {
   if (!row) throw AppError.notFound('Lead introuvable.');
   const events = await db.select().from(leadEvents).where(eq(leadEvents.leadId, leadId)).orderBy(asc(leadEvents.createdAt));
   const { generalConsentAt: _g, ...accords } = await consentsOf(db, row);
-  return { ...withResponse(row, hours.targetMinutes), ...accords, events };
+  return { ...withResponse(row, hours.targetMinutes), contact: crmContact(row), ...accords, events };
 }
 
 /** Vue praticien : ses demandes avec un statut simple. */

@@ -245,9 +245,10 @@ describe('Academy : droits (IDOR)', () => {
   });
 
   it('export CSV : les formules sont neutralisées', async () => {
-    const { org, session } = await publishedCourse();
+    const { org, session, course } = await publishedCourse();
     const a = await attendee();
-    await a.post(`/api/academy/sessions/${session.id}/register`, { message: '=HYPERLINK("http://evil")' });
+    const { version } = (await a.get(`/api/academy/courses/${course.id}/contact-notice`)).body;
+    await a.post(`/api/academy/sessions/${session.id}/register`, { message: '=HYPERLINK("http://evil")', contactNoticeVersion: version });
     const csv = await org.get(`/api/academy/manage/sessions/${session.id}/registrations.csv`);
     expect(csv.text).toContain(`"'=HYPERLINK(""http://evil"")"`);
   });

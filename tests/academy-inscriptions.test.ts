@@ -64,7 +64,10 @@ const approve = (reference: string) =>
     .then((r) => r.text);
 const POSTAUTH = 'ACTION=POSTAUTH';
 async function register(ag: Awaited<ReturnType<typeof attendee>>, sessionId: string, paid = false) {
-  const r = await ag.post(`/api/academy/sessions/${sessionId}/register`, { message: 'Je viens avec mon assistante.' });
+  // Comme le site : l'information sur les coordonnées est lue avant de valider (sa preuve ouvre les coordonnées à l'organisme)
+  const [s] = await db.select().from(academySessions).where(eq(academySessions.id, sessionId));
+  const { version } = (await ag.get(`/api/academy/courses/${s!.courseId}/contact-notice`)).body;
+  const r = await ag.post(`/api/academy/sessions/${sessionId}/register`, { message: 'Je viens avec mon assistante.', contactNoticeVersion: version });
   expect(r.status).toBe(201);
   if (paid) expect(await approve(r.body.payment.reference)).toBe(POSTAUTH);
   return { id: r.body.id as string, status: r.body.status as string, reference: r.body.payment?.reference as string };
