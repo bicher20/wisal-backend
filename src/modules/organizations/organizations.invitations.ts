@@ -168,13 +168,14 @@ export async function acceptInvitation(db: Db, userId: string, token: string) {
     const [found] = await tx.select().from(organizationInvitations).where(eq(organizationInvitations.tokenHash, hashToken(token)));
     if (!found) throw invalid();
     // Membres avant l'invitation, comme pour un départ (detachMember)
-    const members = await lockMembers(tx, found.organizationId);
+    await lockMembers(tx, found.organizationId);
     const [i] = await tx.select().from(organizationInvitations).where(and(eq(organizationInvitations.id, found.id), eq(organizationInvitations.tokenHash, found.tokenHash))).for('update');
     const [u] = await tx.select().from(users).where(eq(users.id, userId));
     if (!i || !u) throw invalid();
     if (u.email.toLowerCase() !== i.email || !u.emailVerifiedAt || u.kind !== 'customer') throw new AppError(403, 'INVITATION_OTHER_ADDRESS', 'Cette invitation est liée à une autre adresse : connectez-vous avec le compte de l’adresse qui a reçu l’e-mail.');
     const result = { organizationId: i.organizationId };
-    const already = members.some((m) => m.userId === userId);
+    // Lu une fois les verrous obtenus : la liste rendue par `lockMembers` date d'avant l'attente, sans l'adhésion du premier de deux clics simultanés
+    const [already] = await tx.select({ userId: memberships.userId }).from(memberships).where(and(eq(memberships.organizationId, i.organizationId), eq(memberships.userId, userId)));
     if (i.acceptedAt && already) return result;
     if (i.acceptedAt || i.cancelledAt || i.expiresAt <= new Date() || !(await stillBacked(tx, i))) throw invalid();
     await tx.update(organizationInvitations).set({ acceptedAt: new Date() }).where(eq(organizationInvitations.id, i.id));

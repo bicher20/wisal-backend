@@ -6,7 +6,7 @@ import { purgeExpiredTrash } from '../src/modules/admin-content/admin-content.se
 import { check, orgRef } from '../src/modules/authz/authz.service.js';
 import { setSetting } from '../src/modules/settings/settings.service.js';
 import { devOutbox } from '../src/shared/email/mailer.js';
-import { agent, flushOutbox, registeredAgent, resetDb, staffAgent } from './helpers.js';
+import { agent, flushOutbox, registeredAgent, resetDb, staffAgent, verrouTenu } from './helpers.js';
 
 /** Invitations dans une structure (A07-7) : 7 jours, usage unique, liées à l'adresse, sans dire si elle a un compte. */
 beforeEach(resetDb);
@@ -101,6 +101,21 @@ describe('acceptation', () => {
     // Retirée ensuite : l'ancien lien ne la fait pas revenir
     await send(c.amal, 'delete', `${c.url}/members/${await userId('salma@example.ma')}`).expect(204);
     expect((await accepter(salma, token)).body.code).toBe('INVITATION_INVALID');
+  });
+
+  it('deux clics qui attendent les mêmes verrous : le second voit l’adhésion du premier et réussit aussi', async () => {
+    const c = await cabinet();
+    const salma = await personne('salma@example.ma');
+    await c.inviter('salma@example.ma').expect(202);
+    const token = jeton('salma@example.ma');
+    const r = await verrouTenu(
+      (k) => k.query('select 1 from memberships where organization_id = $1 for update', [c.orgId]),
+      () => Promise.all([accepter(salma, token), accepter(salma, token)]),
+      undefined,
+      2,
+    );
+    expect(r.map((x) => x.status)).toEqual([200, 200]);
+    expect(await c.membres()).toBe(2);
   });
 
   it('sans compte : inscription et adresse confirmée, puis acceptation ; un autre compte est refusé sans apprendre l’adresse', async () => {
