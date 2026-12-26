@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto';
-import { listLabels, textOf } from '../content/content.service.js';
+import { listLabels, refreshContentCache, textOf } from '../content/content.service.js';
 import { and, arrayOverlaps, asc, desc, eq, exists, gt, gte, ilike, inArray, isNull, lt, lte, or, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { leadEvents, leadLostReasons, leadRoutingRules, leads, leadStages, organizations, staffGrants, staffRoleMembers, staffRoles, users, type Lead } from '../../db/schema.js';
@@ -24,9 +24,9 @@ import { attachLead, lockOpenProject } from '../projets/projets.attach.js';
 import { env } from '../../config/env.js';
 import { businessMinutesSql, firstResponses, partnerResponses, RESPONSE_MIN_SAMPLE, summarizeResponses, toDate } from './leads.response.js';
 import { trackServerEventInScope } from '../stats/stats.collect.js';
-import { closedByClient, projectForLead, syncProject } from '../designbuild/designbuild.lien.js';
+import { closedRequest, isClosed, projectForLead, syncProject } from '../designbuild/designbuild.lien.js';
 import { projectForStaff } from '../projets/projets.service.js';
-import { closingReason, financeDetail, followUpFilters, leadHistory, NO_FOLLOW_UP, recontactDate, transmittedSql } from './leads.suivi.js';
+import { closingReason, financeDetail, followUpFilters, leadHistory, NO_FOLLOW_UP, recontactDate, requestClosedSql, transmittedSql } from './leads.suivi.js';
 
 export { recontactDate } from './leads.suivi.js';
 
@@ -694,12 +694,15 @@ export async function getLead(db: Db, leadId: string, files = true) {
   if (!found) throw AppError.notFound('Lead introuvable.');
   const { requesterId, cabinetProjectId, ...row } = found;
   const { generalConsentAt: _g, ...accords } = await consentsOf(db, row);
+  const projectRequest = await projectForLead(db, leadId, files);
   return {
     ...withResponse(row, hours.targetMinutes),
     contact: crmContact(row),
     ...accords,
     events: await leadHistory(db, { id: leadId, requesterId }),
-    projectRequest: await projectForLead(db, leadId, files),
+    projectRequest,
+    /** Fiche ouverte dans le CRM (relance automatique), demande d'aménagement du praticien toujours close : « Rouvrir la demande ». */
+    clientRequestClosed: !row.closedAt && projectRequest !== null && isClosed(projectRequest.status),
     cabinetProject: cabinetProjectId ? await projectForStaff(db, cabinetProjectId) : null,
   };
 }
@@ -717,8 +720,9 @@ export function leadTitle(r: { rubric: Rubric; type: string; data: unknown }) {
 }
 
 /** « Transmise » seulement si un partenaire a vraiment reçu la demande (`transmittedSql`), pas parce que sa carte est à cette étape. */
-export function myStatus(r: { kind: string; stage: string; firstContactAt: Date | null; transmitted: boolean }) {
-  return r.kind !== 'open' ? 'closed' : r.stage === 'transferred' && r.transmitted ? 'transferred' : r.stage === 'offer' ? 'answered' : r.firstContactAt ? 'in_progress' : 'received';
+export function myStatus(r: { kind: string; stage: string; firstContactAt: Date | null; transmitted: boolean; requestClosed: boolean }) {
+  // Fiche relancée pour l'équipe : pour le praticien, sa demande d'aménagement est toujours close
+  return r.kind !== 'open' || r.requestClosed ? 'closed' : r.stage === 'transferred' && r.transmitted ? 'transferred' : r.stage === 'offer' ? 'answered' : r.firstContactAt ? 'in_progress' : 'received';
 }
 
 /**
@@ -747,7 +751,7 @@ export function clientLeadData(sent: Record<string, unknown>): Record<string, un
 
 export async function listMyLeads(db: Db, requesterId: string) {
   const rows = await db
-    .select({ id: leads.id, reference: leads.reference, rubric: leads.rubric, type: leads.type, data: leads.data, stage: leadStages.key, kind: leadStages.kind, firstContactAt: leads.firstContactAt, transmitted: transmittedSql, createdAt: leads.createdAt })
+    .select({ id: leads.id, reference: leads.reference, rubric: leads.rubric, type: leads.type, data: leads.data, stage: leadStages.key, kind: leadStages.kind, firstContactAt: leads.firstContactAt, transmitted: transmittedSql, requestClosed: requestClosedSql, createdAt: leads.createdAt })
     .from(leads)
     .innerJoin(leadStages, eq(leadStages.id, leads.stageId))
     .where(eq(leads.requesterId, requesterId))
@@ -767,7 +771,7 @@ export async function listMyLeads(db: Db, requesterId: string) {
 /** Détail d'une demande pour son auteur (espace personnel). */
 export async function getMyLead(db: Db, requesterId: string, id: string) {
   const [r] = await db
-    .select({ l: leads, stage: leadStages.key, kind: leadStages.kind, transmitted: transmittedSql })
+    .select({ l: leads, stage: leadStages.key, kind: leadStages.kind, transmitted: transmittedSql, requestClosed: requestClosedSql })
     .from(leads)
     .innerJoin(leadStages, eq(leadStages.id, leads.stageId))
     .where(and(eq(leads.id, id), eq(leads.requesterId, requesterId)));
@@ -954,23 +958,28 @@ export async function recontactLead(db: Db, leadId: string, now = new Date()): P
     const dueAt = row?.lead.recontactAt;
     if (!row || !dueAt || dueAt > now) return null;
     const lead = row.lead;
-    const stage = row.kind === 'lost' && !(await closedByClient(tx, lead)) ? await recontactStage(tx) : null;
+    const closed = await closedRequest(tx, lead);
+    const stage = row.kind === 'lost' && closed !== 'client' ? await recontactStage(tx) : null;
     if (!stage) {
       // Lead sorti de « Perdu » sans passer par le CRM, demande annulée par son auteur (ou aucune étape ouverte) : l'échéance n'a plus d'objet
       await tx.update(leads).set({ recontactAt: null }).where(eq(leads.id, lead.id));
       return null;
     }
-    await syncProject(tx, lead, 'open', null);
     await tx.update(leads).set({ stageId: stage.id, lostReasonId: null, closedAt: null, recontactAt: null }).where(eq(leads.id, lead.id));
     const reason = row.reason ?? '';
+    await refreshContentCache(tx);
+    // Relance pour l'équipe seulement : la demande d'aménagement reste close, coordonnées fermées, jusqu'à « Rouvrir la demande »
+    const reste = closed ? textOf('historique.crm.relance_close') : null;
     await tx.insert(leadEvents).values({
       leadId: lead.id,
       type: 'recontact_due',
       actorId: null,
-      meta: { from: lead.stageId, to: stage.id, stage: stage.key, lostReasonId: lead.lostReasonId, reason, dueAt: dueAt.toISOString() },
+      body: reste,
+      meta: { ...(closed ? { clientRequestClosed: true } : {}), from: lead.stageId, to: stage.id, stage: stage.key, lostReasonId: lead.lostReasonId, reason, dueAt: dueAt.toISOString() },
     });
     if (lead.assigneeId) {
-      await notify(tx, { userId: lead.assigneeId, type: 'lead.recontact', ...(await notifText(tx, 'lead_relance', { reference: lead.reference, motif: reason })), link: `/crm/leads/${lead.id}` });
+      const avis = await notifText(tx, 'lead_relance', { reference: lead.reference, motif: reason });
+      await notify(tx, { userId: lead.assigneeId, type: 'lead.recontact', title: avis.title, body: [avis.body, reste].filter(Boolean).join(' '), link: `/crm/leads/${lead.id}` });
     }
     return { lead, reason };
   });

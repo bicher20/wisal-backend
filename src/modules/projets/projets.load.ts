@@ -79,7 +79,7 @@ async function leadsWhere(db: DbOrTx, where: SQL | undefined): Promise<(LoadedLe
     .where(and(inArray(leads.rubric, Object.keys(RUBRIC_STEP) as (typeof leads.$inferSelect)['rubric'][]), where))
     .orderBy(desc(leads.createdAt), asc(leads.id));
   return rows.map(({ data, stage, kind, requestStatus, projectId, ...r }) => {
-    const status = myStatus({ kind, stage, firstContactAt: r.firstContactAt, transmitted: r.transmitted });
+    const status = myStatus({ kind, stage, firstContactAt: r.firstContactAt, transmitted: r.transmitted, requestClosed: requestStatus === 'cancelled' || requestStatus === 'completed' });
     return { ...r, projectId: projectId ?? '', step: RUBRIC_STEP[r.rubric]!, title: leadTitle({ rubric: r.rubric, type: r.type, data }), status, closed: status === 'closed' || requestStatus === 'cancelled' || requestStatus === 'completed', href: leadPage(r) };
   });
 }

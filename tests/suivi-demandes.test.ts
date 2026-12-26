@@ -188,11 +188,82 @@ describe('une seule vérité entre la demande et le CRM', () => {
     expect(await s.etat()).toEqual(['completed', 'won', true]);
   });
 
-  it('relance d’une demande perdue : la demande du praticien est rouverte avec elle', async () => {
+  /** Ce que voit chaque professionnel : [coordonnées, message, nombre de pièces]. */
+  const vues = (s: Awaited<ReturnType<typeof scene>>) => Promise.all(([[s.a, s.fa], [s.b, s.fb]] as const).map(async ([p, f]) => {
+    const { contact, message, documents } = (await p.get(`/api/pros/me/requests/${f}`).expect(200)).body;
+    return [contact?.email ?? null, message, documents.length];
+  }));
+  const OUVERT = ['dr@example.ma', 'Deux fauteuils.', 1];
+  const FERME = [null, null, 0];
+  const dans91Jours = () => new Date(Date.now() + 91 * 86_400_000);
+
+  it('relance automatique : fiche rouverte pour l’équipe seule ; « Rouvrir » : prévenus, coordonnées au seul professionnel retenu', async () => {
     const s = await scene();
+    const rouvrir = (ag: Ag = s.karim) => ag.post(`/api/admin/crm/leads/${s.leadId}/project-reopen`);
+    await s.quote(s.a, s.fa).expect(201);
+    await s.dr.post(`/api/projects/mine/${s.id}/choose`, { forwardId: s.fa }).expect(200);
+    await acceptPros(s.id);
+    expect(await vues(s)).toEqual([OUVERT, OUVERT]);
     await s.stage('lost', { lostReason: 'budget' }).expect(200);
-    expect(await recontactLead(db, s.leadId, new Date(Date.now() + 91 * 86_400_000))).toBe(true);
-    expect(await s.etat()).toEqual(['forwarded', 'contacted', false]);
+    expect(await vues(s)).toEqual([FERME, FERME]);
+    const avant = (await db.select().from(notifications)).filter((n) => n.userId !== s.karim.id).length;
+
+    expect(await recontactLead(db, s.leadId, dans91Jours())).toBe(true);
+    expect(await s.etat()).toEqual(['cancelled', 'contacted', false]);
+    expect(await vues(s)).toEqual([FERME, FERME]);
+    expect((await db.select().from(notifications)).filter((n) => n.userId !== s.karim.id)).toHaveLength(avant);
+    expect((await s.dr.get('/api/leads/mine')).body.items[0].status).toBe('closed');
+    expect((await s.dr.get(`/api/leads/mine/${s.leadId}`)).body.status).toBe('closed');
+    const fiche = await s.fiche();
+    expect([fiche.clientRequestClosed, fiche.projectRequest.status]).toEqual([true, 'cancelled']);
+    expect(fiche.events.find((e: { type: string }) => e.type === 'recontact_due').body).toContain('toujours close');
+    expect((await s.avis(s.karim.id, 'lead.recontact'))[0]!.body).toContain('toujours close');
+    // Carte déplacée entre deux étapes ouvertes : pas une réouverture
+    await s.stage('qualified').expect(200);
+    expect(await s.etat()).toEqual(['cancelled', 'qualified', false]);
+    // Close : aucun accord nouveau
+    const pros = async () => (await s.dr.get(`/api/projects/mine/${s.id}`)).body.professionals as { forwardId: string; consentAt: string | null; consent: { version: string } }[];
+    const accepter = async (f: string) => s.dr.post(`/api/projects/mine/${s.id}/professionals/${f}/consent`, { consentVersion: (await pros()).find((x) => x.forwardId === f)!.consent.version });
+    expect((await accepter(s.fb)).body.code).toBe('LEAD_CLOSED');
+
+    expect((await rouvrir(s.dr)).status).toBe(403);
+    // Deux clics : une seule réouverture
+    expect((await Promise.all([rouvrir(), rouvrir()])).map((r) => r.status)).toEqual([200, 200]);
+    expect(await s.etat()).toEqual(['in_progress', 'qualified', false]);
+    expect((await s.fiche()).clientRequestClosed).toBe(false);
+    expect((await s.avis(s.drId, 'project.status')).filter((n) => n.title === 'Votre demande est rouverte')).toHaveLength(1);
+    for (const p of [s.a, s.b]) expect(await s.avis(p.uid, 'project.reopened')).toHaveLength(1);
+    expect(await vues(s)).toEqual([OUVERT, FERME]);
+    expect((await pros()).map((x) => [x.forwardId, Boolean(x.consentAt)])).toEqual([[s.fa, true], [s.fb, false]]);
+    // L'équipe n'est pas chargée de prévenir d'un retrait que le praticien n'a pas fait
+    expect(await db.select().from(staffNotifications).where(sql`${staffNotifications.payload}->>'kind' = 'consent_withdrawn'`)).toEqual([]);
+    await accepter(s.fb).then((r) => expect(r.status).toBe(204));
+    expect(await vues(s)).toEqual([OUVERT, OUVERT]);
+  });
+
+  it('carte sortie de « Perdu » à la main, aucun professionnel retenu : demande rouverte, coordonnées fermées à tous', async () => {
+    const s = await scene();
+    await acceptPros(s.id);
+    await s.stage('lost', { lostReason: 'budget' }).expect(200);
+    await s.stage('qualified').expect(200);
+    expect(await s.etat()).toEqual(['forwarded', 'qualified', false]);
+    expect(await vues(s)).toEqual([FERME, FERME]);
+    expect((await db.select().from(projectForwards)).map((f) => f.contactShared)).toEqual([false, false]);
+    expect(await s.avis(s.a.uid, 'project.reopened')).toHaveLength(1);
+  });
+
+  it('retenu mais jamais accepté : la réouverture n’ouvre rien ; relancée puis perdue de nouveau : toujours close', async () => {
+    const s = await scene();
+    await s.quote(s.a, s.fa).expect(201);
+    await s.dr.post(`/api/projects/mine/${s.id}/choose`, { forwardId: s.fa }).expect(200);
+    await s.stage('lost', { lostReason: 'budget' }).expect(200);
+    await recontactLead(db, s.leadId, dans91Jours());
+    expect((await s.stage('won')).body.code).toBe('ALREADY_CLOSED');
+    await s.stage('lost', { lostReason: 'budget' }).expect(200);
+    expect(await s.etat()).toEqual(['cancelled', 'lost', true]);
+    await recontactLead(db, s.leadId, dans91Jours());
+    await s.karim.post(`/api/admin/crm/leads/${s.leadId}/project-reopen`).expect(200);
+    expect(await vues(s)).toEqual([FERME, FERME]);
   });
 
   it('annulée par le praticien : perdue dans le CRM, sans relance, et personne ne la rouvre à sa place', async () => {

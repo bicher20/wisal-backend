@@ -181,6 +181,7 @@ describe('réponses des parcours essentiels', () => {
     // Même demande, sans compte : l'équipe enregistre le choix
     await db.update(leads).set({ requesterId: null, guestName: 'Yasmine', guestEmail: 'y@example.ma', guestPhone: '+212612345678' }).where(eq(leads.id, dossiers.items[0]!.id));
     await vu(ventes.post(`/api/admin/crm/leads/${dossiers.items[0]!.id}/project-choice`, { forwardId: recues.items[0]!.forwardId, note: 'Dit au téléphone.' }));
+    await vu(ventes.post(`/api/admin/crm/leads/${dossiers.items[0]!.id}/project-reopen`));
     await vu(ventes.get(`/api/admin/crm/leads/${dossiers.items[0]!.id}`));
   });
 
