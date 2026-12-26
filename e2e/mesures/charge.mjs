@@ -68,11 +68,11 @@ export const resumer = (liste, mesures) => liste.map((route) => {
 });
 
 export const UTILISATEURS = 20;
-/** Vingt utilisateurs pendant `duree` ms, chacun avec sa graine ; `pause` : 0,2 à 0,8 s entre deux requêtes. */
-export const vingt = (liste, duree, pause, graine = 100) => async (tirer, debut) => {
+/** `n` utilisateurs (vingt par défaut) pendant `duree` ms, chacun avec sa graine ; `pause` : 0,2 à 0,8 s entre deux requêtes. */
+export const vingt = (liste, duree, pause, graine = 100, n = UTILISATEURS) => async (tirer, debut) => {
   const total = liste.reduce((s, x) => s + x.poids, 0);
   const auHasard = (r) => { let t = r() * total; return liste.find((x) => (t -= x.poids) < 0) ?? liste[0]; };
-  await Promise.all(Array.from({ length: UTILISATEURS }, async (_, u) => {
+  await Promise.all(Array.from({ length: n }, async (_, u) => {
     const r = hasard(graine + u);
     while (performance.now() - debut < duree) {
       await tirer(auHasard(r), r);

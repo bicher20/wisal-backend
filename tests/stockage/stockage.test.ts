@@ -205,7 +205,7 @@ describe('documents : optimisation sans perte de lisibilité', () => {
     const stl = Buffer.alloc(84 + 50 * n);
     stl.writeUInt32LE(n, 80);
     for (let i = 0; i < n; i++) for (let k = 0; k < 9; k++) stl.writeFloatLE(Math.round(Math.sin(i + k) * 1000) / 100, 84 + 50 * i + 12 + 4 * k);
-    const doc = await storeDocument(db, { contextType: 'lab_order', contextId: randomUUID(), buffer: stl, originalName: 'arcade.stl', uploadedById: u!.id }, { limit: 'lab', allow3d: true, allowOffice: false });
+    const doc = await storeDocument(db, { contextType: 'career_cv', contextId: randomUUID(), buffer: stl, originalName: 'arcade.stl', uploadedById: u!.id }, { limit: 'lab', allow3d: true, allowOffice: false });
     expect(doc.encoding).toBe('br');
     expect(doc.sizeBytes).toBe(stl.length);
     expect(doc.storedBytes!).toBeLessThan(stl.length / 2);

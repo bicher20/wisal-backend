@@ -1,12 +1,14 @@
-import { and, eq, inArray, isNotNull, isNull, notInArray, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, ne, notInArray, or, sql } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
-import { auditLogs, documents, idempotencyKeys, jobApplications, leadConsents, leads, listings, notifications, staffNotifications, users } from '../../db/schema.js';
+import { auditLogs, documents, idempotencyKeys, jobApplications, labProfilePhotos, leadConsents, leads, listingPhotos, listings, memberships, notifications, productPhotos, products, proPhotos, proProfiles, staffNotifications, users } from '../../db/schema.js';
 import { storage } from '../../shared/storage/storage.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
 import { enqueueTuples, userRef } from '../authz/authz.service.js';
 import { pourFichiersLibres, supprimerDocuments } from '../documents/documents.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
+import { imageFileKeys } from '../uploads/images.js';
+import { requestSiteRevalidation, RUBRIC_WRITE_TAGS } from '../../shared/revalidate.js';
 
 /**
  * Effacement des données d'un compte supprimé (A11-4, A04-7 ; politique de confidentialité, section 6).
@@ -32,6 +34,34 @@ const dossierOwner = sql<string | null>`(case ${documents.contextType}
   when 'lab_order' then (select b.dentist_id from lab_orders b where b.id = ${documents.contextId} and b.dentist_id = ${documents.uploadedById} and b.status::text in (${sql.join(LAB_CLOSED.map((s) => sql`${s}`), sql`, `)}))
 end)`;
 
+/** Structures que ce compte laisse sans personne : il en est le propriétaire et le seul membre. */
+const seulMembre = (d: DbOrTx, userId: string) =>
+  d
+    .select({ id: memberships.organizationId })
+    .from(memberships)
+    .where(and(eq(memberships.userId, userId), eq(memberships.role, 'owner'), sql`not exists (select 1 from memberships m where m.organization_id = ${memberships.organizationId} and m.user_id <> ${userId})`));
+
+/** Ses annonces, sauf celles en attente d'une décision entre lui et une structure : elles peuvent encore revenir à la structure. */
+const sesAnnonces = (d: DbOrTx, userId: string) => d.select({ id: listings.id }).from(listings).where(and(eq(listings.ownerId, userId), isNull(listings.heldAt)));
+const sesReventes = (d: DbOrTx, userId: string) => d.select({ id: products.id }).from(products).where(and(eq(products.sellerId, userId), eq(products.sellerType, 'practitioner')));
+
+/**
+ * Photos publiques du compte : annonces, reventes, fiches (laboratoire, professionnel) des structures laissées sans personne. Des
+ * photos de locaux restaient ouvertes à qui en connaissait l'adresse (CONF-06, décision du 26/12/2026). Ses reventes quittent le
+ * site : plus personne n'y répond. Renvoie les clés de stockage, sans suffixe.
+ */
+async function erasePhotos(tx: DbOrTx, userId: string): Promise<string[]> {
+  await tx.update(products).set({ status: 'archived' }).where(and(inArray(products.id, sesReventes(tx, userId)), ne(products.status, 'archived')));
+  const orgs = seulMembre(tx, userId);
+  const gone = [
+    ...(await tx.delete(listingPhotos).where(inArray(listingPhotos.listingId, sesAnnonces(tx, userId))).returning({ key: listingPhotos.storageKey })),
+    ...(await tx.delete(productPhotos).where(inArray(productPhotos.productId, sesReventes(tx, userId))).returning({ key: productPhotos.storageKey })),
+    ...(await tx.delete(labProfilePhotos).where(inArray(labProfilePhotos.organizationId, orgs)).returning({ key: labProfilePhotos.storageKey })),
+    ...(await tx.delete(proPhotos).where(inArray(proPhotos.profileId, tx.select({ id: proProfiles.id }).from(proProfiles).where(inArray(proProfiles.organizationId, orgs)))).returning({ key: proPhotos.storageKey })),
+  ];
+  return gone.map((g) => g.key);
+}
+
 /** Candidatures (lettre, étapes) effacées ; le recruteur d'une candidature ouverte ou retenue l'apprend, sans nom. */
 async function eraseApplications(tx: DbOrTx, userId: string): Promise<number> {
   const gone = await tx.delete(jobApplications).where(eq(jobApplications.candidateId, userId)).returning({ listingId: jobApplications.listingId, status: jobApplications.status });
@@ -43,7 +73,8 @@ async function eraseApplications(tx: DbOrTx, userId: string): Promise<number> {
   return gone.length;
 }
 
-export type FilesToErase = { id: string; userId: string; keys: string[] };
+/** `keys` : fichiers privés. `photos` : photos publiques, clés sans suffixe (chacune a plusieurs tailles). */
+export type FilesToErase = { id: string; userId: string; keys: string[]; photos: string[] };
 
 /**
  * Lignes à effacer d'un compte supprimé, dans la transaction de l'appelant. `email` : adresse qu'avait le compte, pour les demandes
@@ -73,25 +104,28 @@ export async function eraseAccountData(tx: DbOrTx, userId: string, actorId: stri
   // Invitation acceptée : « … a rejoint votre structure », écrite dans la même transaction que l'entrée au journal
   await tx.update(notifications).set({ body: null }).where(and(eq(notifications.type, 'organization.invitation_accepted'), isNotNull(notifications.body), sql`exists (select 1 from audit_logs a where a.action = 'organization.member_added' and a.meta->>'memberId' = ${userId} and a.created_at = ${notifications.createdAt})`));
   const docs = await supprimerDocuments(tx, eq(dossierOwner, userId), actorId);
-  if (!docs.length) return null;
+  const photos = await erasePhotos(tx, userId);
+  if (!docs.length && !photos.length) return null;
   const keys = [...new Set(docs.map((d) => d.storageKey))];
-  const [row] = await tx.insert(auditLogs).values({ actorId, action: 'account.files_pending', targetType: 'user', targetId: userId, meta: { keys } }).returning({ id: auditLogs.id });
-  return { id: row!.id, userId, keys };
+  const [row] = await tx.insert(auditLogs).values({ actorId, action: 'account.files_pending', targetType: 'user', targetId: userId, meta: { keys, photos } }).returning({ id: auditLogs.id });
+  return { id: row!.id, userId, keys, photos };
 }
 
 /** Efface les fichiers que plus aucun document ne cite. Un échec n'arrête pas les autres : la liste reste à reprendre. */
 export async function eraseFiles(db: Db, todo: FilesToErase): Promise<boolean> {
   let failed = 0;
-  for (const key of todo.keys) {
+  const prives = todo.keys.map((key) => ({ key, effacer: () => pourFichiersLibres(db, [key], (k) => storage.delete('private', k)) }));
+  const publics = todo.photos.flatMap(imageFileKeys).map((key) => ({ key, effacer: () => storage.delete('public', key) }));
+  for (const { key, effacer } of [...prives, ...publics]) {
     try {
-      await pourFichiersLibres(db, [key], (k) => storage.delete('private', k));
+      await effacer();
     } catch (err) {
       failed++;
       logger.error({ err, userId: todo.userId, key }, 'Compte supprimé : fichier non effacé, nouvel essai cette nuit');
     }
   }
   if (failed) return false;
-  await audit(db, { action: 'account.files_erased', targetType: 'user', targetId: todo.userId, meta: { pending: todo.id, files: todo.keys.length } });
+  await audit(db, { action: 'account.files_erased', targetType: 'user', targetId: todo.userId, meta: { pending: todo.id, files: todo.keys.length + todo.photos.length } });
   return true;
 }
 
@@ -104,10 +138,10 @@ export async function resumeErasures(db: Db): Promise<{ files: number; accounts:
   const done = db.select({ id: sql<string>`${auditLogs.meta}->>'pending'` }).from(auditLogs).where(eq(auditLogs.action, 'account.files_erased'));
   const pending = await db.select().from(auditLogs).where(and(eq(auditLogs.action, 'account.files_pending'), notInArray(sql`${auditLogs.id}::text`, done)));
   const erase = async (todo: FilesToErase) => {
-    if (await eraseFiles(db, todo)) out.files += todo.keys.length;
+    if (await eraseFiles(db, todo)) out.files += todo.keys.length + todo.photos.length;
     else out.failed++;
   };
-  for (const p of pending) await erase({ id: p.id, userId: p.targetId!, keys: (p.meta as { keys: string[] }).keys });
+  for (const p of pending) await erase({ id: p.id, userId: p.targetId!, keys: (p.meta as { keys: string[] }).keys, photos: (p.meta as { photos?: string[] }).photos ?? [] });
 
   const left = await db
     .select({ id: users.id })
@@ -119,6 +153,10 @@ export async function resumeErasures(db: Db): Promise<{ files: number; accounts:
           sql`exists (select 1 from job_applications a where a.candidate_id = ${users.id})`,
           sql`exists (select 1 from leads l where l.requester_id = ${users.id} and num_nonnulls(l.guest_name, l.guest_email, l.guest_phone) > 0)`,
           sql`exists (select 1 from ${documents} where ${dossierOwner} = "users"."id")`,
+          sql`exists (select 1 from listings a join listing_photos p on p.listing_id = a.id where a.owner_id = ${users.id} and a.held_at is null)`,
+          sql`exists (select 1 from products r where r.seller_id = ${users.id} and r.seller_type = 'practitioner' and (r.status <> 'archived' or exists (select 1 from product_photos p where p.product_id = r.id)))`,
+          sql`exists (select 1 from memberships m where m.user_id = ${users.id} and m.role = 'owner' and not exists (select 1 from memberships x where x.organization_id = m.organization_id and x.user_id <> m.user_id)
+            and (exists (select 1 from lab_profile_photos p where p.organization_id = m.organization_id) or exists (select 1 from pro_photos p join pro_profiles f on f.id = p.profile_id where f.organization_id = m.organization_id)))`,
         ),
       ),
     );
@@ -132,6 +170,7 @@ export async function resumeErasures(db: Db): Promise<{ files: number; accounts:
       logger.error({ err, userId: id }, 'Compte supprimé : effacement à reprendre');
     }
   }
+  if (out.accounts) await requestSiteRevalidation([...RUBRIC_WRITE_TAGS.equip]);
   if (out.files || out.accounts || out.failed) logger.info(out, 'Comptes supprimés : effacements repris');
   return out;
 }

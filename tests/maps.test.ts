@@ -242,6 +242,13 @@ describe('forçage par l’équipe Wisal', () => {
     const user = await registeredAgent();
     expect((await user.a.put('/api/admin/geo/settings').set('X-CSRF-Token', user.csrf).send({ mode: 'selfhosted' })).status).toBe(403);
     expect((await request(app).get('/api/admin/geo/usage')).status).toBe(401);
+    // Les plafonds engagent une dépense : le reste de l'équipe voit l'usage, sans pouvoir le changer (D-09)
+    for (const role of ['staff', 'editor', 'sales', 'moderator']) {
+      const m = await staffAgent(`${role}@wisal.ma`, role);
+      expect((await m.get('/api/admin/geo/usage')).status, role).toBe(200);
+      expect((await m.a.put('/api/admin/geo/settings').set('X-CSRF-Token', m.csrf).send({ caps: { dynamic_maps: 9_999_999 } })).status, role).toBe(403);
+    }
+    expect((await db.select().from(auditLogs).where(eq(auditLogs.action, 'geo.providers_updated')))).toHaveLength(0);
   });
 });
 

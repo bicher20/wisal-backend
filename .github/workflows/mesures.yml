@@ -8,7 +8,7 @@ on:
       mesure:
         description: "Mesure à lancer (« toutes » : sauf la comparaison)"
         type: choice
-        options: [toutes, api, plans, worker, recherche, site, admin, comparer]
+        options: [toutes, api, plans, worker, recherche, site, admin, montee, endurance, comparer]
         default: toutes
       comparer:
         description: "Comparer : branche ou commit de l'API à essayer"
@@ -43,15 +43,15 @@ permissions:
   contents: read
 
 concurrency:
-  group: mesures-${{ github.ref }}
+  group: mesures-${{ github.ref }}-${{ inputs.mesure }}
   cancel-in-progress: true
 
 jobs:
   mesurer:
-    if: contains(fromJSON('["toutes","api","plans","worker","recherche"]'), inputs.mesure)
+    if: contains(fromJSON('["toutes","api","plans","worker","recherche","montee","endurance"]'), inputs.mesure)
     name: ${{ matrix.mesure }}
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: ${{ inputs.mesure == 'endurance' && 90 || 25 }}
     strategy:
       # Chaque mesure a sa machine et sa base : l'une ne ralentit pas l'autre, et un échec n'arrête pas les autres
       fail-fast: false
@@ -101,6 +101,7 @@ jobs:
         run: |
           case "$MESURE" in
             plans) node --import tsx e2e/mesures/plans.mts ;;
+            endurance) MESURES_ENDURANCE_MIN=60 node e2e/mesures/montee.mjs ;;
             *) node "e2e/mesures/$MESURE.mjs" ;;
           esac
       # Tableaux, plans complets et journaux masqués ; données fictives

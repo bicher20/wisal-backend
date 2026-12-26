@@ -25,6 +25,7 @@ node --import tsx e2e/mesures/plans.mts
 | `donnees.sql`, `remplir.mjs` | données synthétiques ; refusées si la base n'est pas locale, si son nom ne contient pas « mesures » ou si elle a déjà des comptes |
 | `routes.mjs` | routes mesurées et leur part dans le mélange |
 | `api.mjs`, `charge.mjs`, `pile.mjs` | temps de réponse, mémoire, connexions ; API et worker dans des conteneurs limités |
+| `montee.mjs` | montée de 50 à 400 utilisateurs, ou une heure à 50 utilisateurs (« endurance ») : erreurs, temps, mémoire minute par minute ; échec sur une erreur ou une mémoire qui grimpe sans fin |
 | `comparer.mjs` | deux versions de l'API, en alternant |
 | `recherche.mjs` | recherche texte : temps de chaque morceau par saisie, variantes et leur écart avec la recherche exacte |
 | `plans.mts` | plans réels des requêtes envoyées par l'API ; index retirés ou essayés dans une transaction annulée |

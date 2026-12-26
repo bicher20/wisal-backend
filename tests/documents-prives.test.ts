@@ -36,7 +36,7 @@ async function compte(over: Record<string, unknown> = {}) {
   return { ...c, id: u!.id };
 }
 const deposer = async (userId: string, over: Partial<Parameters<typeof docs.storeDocument>[1]> = {}, opts: Parameters<typeof docs.storeDocument>[2] = {}) =>
-  docs.storeDocument(db, { contextType: 'data_room', contextId: randomUUID(), buffer: await png(), originalName: 'bilan.png', uploadedById: userId, ...over }, opts);
+  docs.storeDocument(db, { contextType: 'career_cv', contextId: randomUUID(), buffer: await png(), originalName: 'bilan.png', uploadedById: userId, ...over }, opts);
 function stl(n = 4000) {
   const b = Buffer.alloc(84 + 50 * n);
   b.writeUInt32LE(n, 80);
@@ -86,7 +86,7 @@ describe('téléchargement (A04-2)', () => {
 
   it('empreinte 3D abîmée (Brotli invalide) : erreur propre, aucune consultation journalisée', async () => {
     const c = await compte();
-    const d = await deposer(c.id, { contextType: 'lab_order', buffer: stl(), originalName: 'a.stl' }, { limit: 'lab', allow3d: true });
+    const d = await deposer(c.id, { buffer: stl(), originalName: 'a.stl' }, { limit: 'lab', allow3d: true });
     expect(d.encoding).toBe('br');
     await writeFile(fichier(d.storageKey), Buffer.from('ceci n’est pas du brotli'.repeat(20)));
     const r = await c.a.get(docs.signedLink(d.id, c.id).url);

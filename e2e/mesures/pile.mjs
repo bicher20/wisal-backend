@@ -10,7 +10,7 @@ import { randomBytes } from 'node:crypto';
 import { attendre, garderSecret, masquer, verifierAdresses, verifierIdentite, verifierPorts } from '../parcours/pile.mjs';
 import { API_DIR, verifierBaseMesures } from './commun.mjs';
 
-export const LIMITES_MO = { api: 768, worker: 512, postgres: 1536, redis: 384 };
+export const LIMITES_MO = { api: 1024, worker: 512, postgres: 1536, redis: 384 };
 const CONTENEUR = process.env.MESURES_CONTENEUR === '1';
 const IMAGE = 'node:22-bookworm-slim'; // celle du Dockerfile
 const secret = () => garderSecret(randomBytes(32).toString('hex'));

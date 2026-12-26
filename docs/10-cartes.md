@@ -54,7 +54,7 @@ API : geo.usage.ts (compteurs mensuels en base, table geo_usage, upsert atomique
   - sinon, c'est la pile hébergée jusqu'au mois suivant.
 - **Remise à zéro mensuelle :** le compteur est indexé par mois calendaire UTC (`YYYY-MM`). Aucune tâche planifiée n'est nécessaire, le nouveau mois démarre à zéro.
 - **Alerte de l'équipe :** une seule par SKU et par mois, au franchissement du seuil. Elle passe par le journal d'audit `geo.quota_threshold`, un courriel aux adresses de `leads.teamEmails` et le journal applicatif. À l'intégration du centre de notifications de l'équipe, elle devra passer par une catégorie dédiée.
-- **Forçage par l'équipe :** `PUT /api/admin/geo/settings { mode: 'google'|'selfhosted'|'auto', thresholdPct, caps }`, réservé à `can_access_admin` et journalisé. `GET /api/admin/geo/usage` affiche l'usage du mois et les raisons du choix.
+- **Forçage par l'équipe :** `PUT /api/admin/geo/settings { mode: 'google'|'selfhosted'|'auto', thresholdPct, caps }`, réservé à `can_manage_settings` (super administrateur : ces plafonds engagent une dépense) et journalisé. `GET /api/admin/geo/usage` affiche l'usage du mois et les raisons du choix.
 - **Pannes :** Google en panne (5xx, 429, délai dépassé, ou disjoncteur ouvert) ou clé refusée (403) déclenche un repli immédiat sur Photon. Le détail de lieu renvoie 503, et le site propose alors l'épingle manuelle.
 - **Débits :** 60 requêtes de géocodage par minute et par IP, et 30 signaux d'affichage de carte par minute et par IP. Un abus du signal ne peut que faire basculer plus tôt vers la carte hébergée : le système échoue du côté sûr.
 

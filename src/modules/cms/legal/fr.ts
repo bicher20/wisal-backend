@@ -150,7 +150,7 @@ export const LEGAL_FR: LegalDraft[] = [
 <thead><tr><th>Données</th><th>Durée</th></tr></thead>
 <tbody>
 <tr><td>Compte</td><td>Tant que le compte est actif. Sans connexion pendant 24 mois, vous êtes prévenu(e) par e-mail ; sans reconnexion dans les 30 jours, les données d’identification du compte sont anonymisées</td></tr>
-<tr><td>Compte supprimé à votre demande</td><td>Données d’identification effacées immédiatement ; annonces archivées sans coordonnées ; seules restent les pièces que la loi impose de garder (factures, preuves de paiement)</td></tr>
+<tr><td>Compte supprimé à votre demande</td><td>Données d’identification effacées immédiatement ; annonces archivées sans coordonnées, leurs photos effacées ; seules restent les pièces que la loi impose de garder (factures, preuves de paiement)</td></tr>
 <tr><td>Candidatures et CV</td><td>24 mois après la dernière évolution de la candidature, puis effacement</td></tr>
 <tr><td>Annonces</td><td>60 jours de publication, renouvelables ; une annonce retirée ou supprimée passe 30 jours en corbeille avant effacement définitif</td></tr>
 <tr><td>Demandes, messages et dossiers (financement, cession, travaux)</td><td>Durée du traitement de la demande, puis 3 ans à compter du dernier échange, sauf relation contractuelle en cours</td></tr>
