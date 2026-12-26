@@ -4,11 +4,12 @@ import { listLabels, refreshContentCache } from '../content/content.service.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Router, type RequestHandler } from 'express';
 import { isExistenceProbe } from '../../shared/middlewares/probe.js';
+import { ipKeyGenerator } from 'express-rate-limit';
 import multer from 'multer';
 import { z } from 'zod';
 import { db } from '../../db/client.js';
 import { optionalAuth, requireAuth } from '../../shared/middlewares/auth.js';
-import { guestContactEmailLimiter, guestContactIpLimiter } from '../../shared/middlewares/rateLimit.js';
+import { guestContactEmailLimiter, guestContactIpLimiter, guestReportIpLimiter } from '../../shared/middlewares/rateLimit.js';
 import { memoireBornee } from '../../shared/middlewares/reception.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
@@ -74,8 +75,8 @@ immoRouter.get('/listings/:slug', optionalAuth, validate({ params: z.object({ sl
   res.json(await svc.getListingBySlug(db, 'immo', String(req.params.slug), req.auth?.userId, { countView: !isExistenceProbe(req) }));
 });
 
-immoRouter.post('/listings/:id/report', optionalAuth, validate({ params: idParams, body: reportSchema }), async (req, res) => {
-  await svc.reportListing(db, String(req.params.id), req.auth?.userId ?? null, req.body.reason, req.body.details);
+immoRouter.post('/listings/:id/report', optionalAuth, (req, res, next) => (req.auth ? next() : guestReportIpLimiter(req, res, next)), validate({ params: idParams, body: reportSchema }), async (req, res) => {
+  await svc.reportListing(db, String(req.params.id), req.auth?.userId ?? null, req.body.reason, req.body.details, ipKeyGenerator(req.ip ?? ''));
   res.status(202).json({ message: textOf('api.immo.signalement_recu') });
 });
 

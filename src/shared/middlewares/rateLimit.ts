@@ -120,6 +120,18 @@ export function redisBacked(name: string, mode: StoreFailureMode, send?: SendCom
   return { store: new GuardedRedisStore(name, mode, send ?? redisSend), passOnStoreError: mode === 'open', logger: limiterLogger };
 }
 
+const testStores: MemoryStore[] = [];
+/** Tests uniquement : remet à zéro les compteurs partagés (limite globale, connexion et envois sans connexion). */
+export async function resetLoginCodeLimitsForTests() {
+  await Promise.all(testStores.map((s) => s.resetAll()));
+}
+function testStore(send: SendCommand | undefined): Partial<Options> {
+  if (!isTest || send) return {};
+  const store = new MemoryStore();
+  testStores.push(store);
+  return { store };
+}
+
 const message = { code: 'TOO_MANY_REQUESTS', message: 'Trop de tentatives. Réessayez plus tard.' };
 
 /**
@@ -169,6 +181,7 @@ function globalCounter(name: string, limit: number, token: string | undefined, s
     legacyHeaders: false,
     message,
     ...redisBacked(name, 'open', send),
+    ...testStore(send),
     skip: (req) => isInternalRequest(req, token ?? env.API_INTERNAL_TOKEN),
     keyGenerator: async (req) => {
       const userId = await accountOf(req);
@@ -293,14 +306,8 @@ export const geoUsageLimiter = rateLimit({
  * en plus de `authLimiter`. La demande de code est la plus surveillée (envoi d'emails), la vérification
  * est en plus bornée par les 5 essais par code.
  */
-const loginCodeTestStores: MemoryStore[] = [];
-/** Tests uniquement : remet à zéro les compteurs de la connexion par code. */
-export async function resetLoginCodeLimitsForTests() {
-  await Promise.all(loginCodeTestStores.map((s) => s.resetAll()));
-}
 export function createLoginCodeLimiter(name: string, windowMs: number, limit: number, by: 'ip' | 'email', send?: SendCommand, mode: StoreFailureMode = 'closed') {
-  let testStore: MemoryStore | undefined;
-  if (isTest && !send) loginCodeTestStores.push((testStore = new MemoryStore()));
+  const store = testStore(send);
   return rateLimit({
     windowMs,
     limit,
@@ -308,7 +315,7 @@ export function createLoginCodeLimiter(name: string, windowMs: number, limit: nu
     legacyHeaders: false,
     message,
     ...redisBacked(name, mode, send),
-    ...(testStore && !send ? { store: testStore } : {}),
+    ...store,
     keyGenerator: (req) =>
       by === 'ip' ? ipKeyGenerator(req.ip ?? '') : typeof req.body?.email === 'string' ? req.body.email.toLowerCase().trim().slice(0, 254) : 'sans-email',
   });

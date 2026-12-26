@@ -2,9 +2,10 @@ import { tagFilterConditions } from '../tags/tags.service.js';
 import { randomUUID } from 'node:crypto';
 import { and, asc, count, desc, eq, gt, gte, inArray, isNull, lt, lte, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import { db as base, type Db, type DbOrTx } from '../../db/client.js';
-import { favorites, listingPhotos, listings, organizations, reports, users, type Listing } from '../../db/schema.js';
+import { auditLogs, favorites, listingPhotos, listings, organizations, reports, users, type Listing } from '../../db/schema.js';
 import { storage } from '../../shared/storage/storage.js';
 import { AppError } from '../../shared/utils/AppError.js';
+import { hashToken } from '../../shared/utils/crypto.js';
 import { uniqueSlug } from '../../shared/utils/slug.js';
 import { audit } from '../audit/audit.service.js';
 import { check, enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
@@ -726,22 +727,23 @@ export async function listFavorites(db: Db, userId: string) {
   return rows.map((r) => ({ ...publicCard(r.l, photos.get(r.l.id)), available: r.l.status === 'published' }));
 }
 
-export async function reportListing(db: Db, listingId: string, reporterId: string | null, reason: string, details?: string) {
+/**
+ * Un seul signalement ouvert par annonce et par auteur. Personne connectée : un par motif (un autre motif reste utile à la modération).
+ * Visiteur : un seul, reconnu par l'empreinte de son adresse IP, gardée au journal.
+ */
+export async function reportListing(db: Db, listingId: string, reporterId: string | null, reason: string, details?: string, ip?: string) {
   await getListingOr404(db, listingId);
-  const signaler = async (tx: DbOrTx) => {
-    const [r] = await tx.insert(reports).values({ targetType: 'listing', targetId: listingId, reporterId, reason, details: details ?? null }).returning();
-    return r!;
-  };
-  if (!reporterId) return signaler(db);
-  // Même personne, même annonce, même texte, encore à traiter : un seul signalement à la modération (double clic, réponse perdue)
+  const visitor = reporterId ? null : hashToken(`report:${ip ?? ''}`);
   return db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`wisal.signalement:${reporterId}:${listingId}`}, 0))`);
-    const [deja] = await tx
-      .select()
-      .from(reports)
-      .where(and(eq(reports.targetType, 'listing'), eq(reports.targetId, listingId), eq(reports.reporterId, reporterId), eq(reports.reason, reason), details ? eq(reports.details, details) : isNull(reports.details), eq(reports.status, 'open')))
-      .limit(1);
-    return deja ?? signaler(tx);
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`wisal.signalement:${reporterId ?? visitor}:${listingId}`}, 0))`);
+    const same = reporterId
+      ? and(eq(reports.reporterId, reporterId), eq(reports.reason, reason))
+      : and(isNull(reports.reporterId), sql`exists (select 1 from ${auditLogs} where ${auditLogs.targetType} = 'report' and ${auditLogs.targetId} = ${reports.id}::text and ${auditLogs.action} = 'report.received' and ${auditLogs.meta}->>'visitor' = ${visitor})`);
+    const [open] = await tx.select().from(reports).where(and(eq(reports.targetType, 'listing'), eq(reports.targetId, listingId), eq(reports.status, 'open'), same)).limit(1);
+    if (open) return open;
+    const [r] = await tx.insert(reports).values({ targetType: 'listing', targetId: listingId, reporterId, reason, details: details ?? null }).returning();
+    if (visitor) await audit(tx, { action: 'report.received', targetType: 'report', targetId: r!.id, meta: { visitor } });
+    return r!;
   });
 }
 
