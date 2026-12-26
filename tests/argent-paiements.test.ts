@@ -33,9 +33,9 @@ const refuse = (reference: string, amount: string) => accepte(reference, amount,
 const paiement = async (reference: string) => (await db.select().from(payments).where(eq(payments.reference, reference)))[0]!;
 const commande = async (code: string) => (await db.select().from(supplyOrders).where(eq(supplyOrders.code, code)))[0]!;
 
-async function boutique() {
+async function boutique(stock = 100) {
   const sales = await staffAgent('karim@wisal.ma', 'sales');
-  const p = await sales.post('/api/admin/supply/products', { name: 'Gants nitrile sans poudre', status: 'active', variants: [{ sku: 'GN-M', label: 'Taille M', priceCents: 8000, stock: 100 }] });
+  const p = await sales.post('/api/admin/supply/products', { name: 'Gants nitrile sans poudre', status: 'active', variants: [{ sku: 'GN-M', label: 'Taille M', priceCents: 8000, stock }] });
   expect(p.status).toBe(201);
   await sales.post('/api/admin/supply/shipping-cities', { city: 'Casablanca', feeCents: 3000 }).expect(201);
   return (await db.select().from(supplyVariants).where(eq(supplyVariants.productId, p.body.id)))[0]!.id;
@@ -72,11 +72,11 @@ describe('Signature du CMI : les noms des champs ne sont pas signés', () => {
     const v = await boutique();
     const grosse = await commander(v, 50);
     expect(grosse.amount).toBe('4000.00');
-    // Coordonnées choisies par le client : le montant et la référence de l'autre commande
-    const petite = await commander(v, 1, { firstName: '4000', lastName: '..', address: grosse.reference });
+    // Coordonnées choisies par le client (le montant n'est plus envoyé tel quel, il est remis ici) : le montant et la référence de l'autre commande
+    const petite = await commander(v, 1, { address: grosse.reference });
     // Retour signé par la banque, visible dans le navigateur du client
     const { hash: _h, encoding: _e, ...envoyes } = petite.champs;
-    const banque = signer({ ...envoyes, ProcReturnCode: '00', Response: 'Approved', TransId: 'T1' });
+    const banque = signer({ ...envoyes, BillToName: '4000', ProcReturnCode: '00', Response: 'Approved', TransId: 'T1' });
     const faux = renommer(banque, { BillToName: 'amount', BillToStreet1: 'oid', ProcReturnCode: 'ProcReturnCode', Response: 'Response' });
     expect((await poster('callback', faux)).text).toBe('FAILURE');
     expect((await paiement(grosse.reference)).status).toBe('created');
@@ -91,10 +91,44 @@ describe('Signature du CMI : les noms des champs ne sont pas signés', () => {
     await setSetting(db, 'supply.shipping', { freeThresholdCents: 10_000_000, defaultFeeCents: 3000 } as never, null as never);
     const v = await boutique();
     const cible = await commander(v, 2);
-    const appat = await commander(v, 2, { city: cible.reference, firstName: '00', lastName: '..', address: 'Approved' });
-    const faux = renommer(appat.champs, { amount: 'amount', BillToCity: 'oid', BillToName: 'ProcReturnCode', BillToStreet1: 'Response' });
+    const appat = await commander(v, 2, { city: cible.reference, address: 'Approved' });
+    const { hash: _h, ...champs } = appat.champs;
+    const faux = renommer(signer({ ...champs, BillToName: '00' }), { amount: 'amount', BillToCity: 'oid', BillToName: 'ProcReturnCode', BillToStreet1: 'Response' });
     expect((await poster('callback', faux)).text).toBe('FAILURE');
     expect((await paiement(cible.reference)).status).toBe('created');
+  });
+});
+
+describe('Contre-expertise : même paiement, message détourné ou champs ajoutés par la banque', () => {
+  it('rappel avec HASHPARAMSVAL (valeurs collées, sans séparateur) : la vraie référence y est reconnue', async () => {
+    const o = await commander(await boutique(), 1);
+    const collees = `600000000${o.reference}A1B2C300Approved`;
+    const r = await poster('callback', accepte(o.reference, o.amount, { HASHPARAMS: 'clientid:oid:AuthCode:ProcReturnCode:Response:', HASHPARAMSVAL: collees }));
+    expect({ banque: r.text, base: (await paiement(o.reference)).status }).toEqual({ banque: POSTAUTH, base: 'paid' });
+  });
+
+  it('formulaire renommé avant la banque : aucun autre champ ne peut lui servir de montant', async () => {
+    const v = await boutique(500);
+    const passes: string[] = [];
+    // Le code du pays (504), puis des coordonnées qui se lisent comme un montant
+    for (const over of [{}, { firstName: '10', lastName: '..' }, { address: '10 ...' }, { firstName: '1e', lastName: '1..' }]) {
+      const o = await commander(v, 50, over);
+      const { hash, encoding: _e, ...champs } = o.champs;
+      const cles = Object.keys(champs).sort(natCompare);
+      for (const cible of cles.slice(1, cles.indexOf('clientid')).filter((k) => Number.isFinite(Number(champs[k]!.replaceAll(' ', ''))))) {
+        // Le client renomme : la banque lit un petit montant et ne trouve plus l'adresse du rappel
+        const versBanque: Champs = {};
+        cles.forEach((k, i) => (versBanque[k === cible ? 'amount' : i < cles.indexOf(cible) ? `a${i}` : k === 'callbackUrl' ? 'callbackX' : k] = champs[k]!));
+        expect(computeHash(versBanque, STORE_KEY)).toBe(hash);
+        const retour = signer({ ...versBanque, ProcReturnCode: '00', Response: 'Approved', TransId: 'T1' });
+        // Retour signé, visible dans le navigateur : les vrais noms sont remis, puis il est posté comme un rappel
+        const faux: Champs = { ...champs, ProcReturnCode: '00', Response: 'Approved', TransId: 'T1', HASH: retour.HASH! };
+        const r = await poster('callback', faux);
+        if (r.text === POSTAUTH) passes.push(`${cible} : ${o.amount} MAD dus, ${versBanque.amount} payés`);
+        break;
+      }
+    }
+    expect(passes).toEqual([]);
   });
 });
 

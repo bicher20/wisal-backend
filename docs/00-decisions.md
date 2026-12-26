@@ -1493,6 +1493,10 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
 - **Données.** Synthétiques et reproductibles, refusées hors d'une base locale dont le nom contient « mesures ». Aucune donnée réelle.
 - **Objectifs** (`e2e/mesures/objectifs.mjs`) : proposés, à valider par le client. Un objectif sans mesure est dit « non mesuré ».
 
+## Paiement CMI : formulaire sans valeur détournable — 26/12/2026 (lot argent)
+- La signature du CMI couvre les valeurs, pas les noms des champs. Le code pays « 504 » (`BillToCountry`), ou un nom ou une adresse réduits à un nombre, pouvaient être renommés « amount » par le client : 504 MAD payés pour une commande de 4 000 MAD. Le code pays n'est plus envoyé, et une coordonnée sans deux lettres qui se suivent est laissée de côté.
+- À vérifier en mode test du CMI avant la mise en ligne : paiement accepté sans `BillToCountry`, rappel reçu et accepté.
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.
