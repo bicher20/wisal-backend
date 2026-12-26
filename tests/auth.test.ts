@@ -55,6 +55,15 @@ describe('inscription', () => {
     expect(paths).toEqual(expect.arrayContaining(['phone', 'password']));
   });
 
+  it('un praticien sans cabinet s’inscrit sans inventer un nom de structure ; un laboratoire doit nommer la sienne', async () => {
+    const ag = await registeredAgent({ organizationName: undefined });
+    expect((await ag.get('/api/auth/me').expect(200)).body.accountType).toBe('practitioner');
+    expect(await db.select().from(organizations)).toHaveLength(0);
+    const lab = await (await agent()).post('/api/auth/register', validUser({ email: 'labo@example.ma', accountType: 'lab', organizationName: undefined }));
+    expect(lab.status).toBe(400);
+    expect(lab.body.fields).toHaveProperty('organizationName');
+  });
+
   it('refuse les champs inconnus (pas d’élévation de droits par le corps de requête)', async () => {
     const ag = await agent();
     const res = await ag.post('/api/auth/register', validUser({ kind: 'staff' }));
