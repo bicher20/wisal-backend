@@ -317,7 +317,8 @@ export async function updateListingByStaff(db: Db, id: string, raw: Record<strin
     // Relue sous verrou : un départ simultané a pu la mettre en attente, ou l'annonceur modifier d'autres détails (T5)
     const [before] = await tx.select().from(listings).where(eq(listings.id, id)).for('update');
     if (!before) throw AppError.notFound('Annonce introuvable.');
-    if (organizationId && (before.ownerId !== lue.ownerId || before.organizationId !== lue.organizationId)) throw AppError.conflict('LISTING_CHANGED', 'Cette annonce vient de changer de responsable ou de structure. Rechargez la page, puis recommencez.');
+    // Adhésion vérifiée pour un autre propriétaire, ou pas vérifiée : l'annonce a bougé entre les deux lectures
+    if (organizationId && organizationId !== before.organizationId && (!rattache || before.ownerId !== lue.ownerId)) throw AppError.conflict('LISTING_CHANGED', 'Cette annonce vient de changer de responsable ou de structure. Rechargez la page, puis recommencez.');
     const details = rest.details ? { details: fusionnerDetails(before.details, rest.details as Record<string, unknown>) } : {};
     if (organizationId !== undefined) assertNotHeld(before);
     assertPriceUnit(before, rest as Partial<Listing>);
