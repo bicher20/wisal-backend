@@ -129,6 +129,8 @@ SITE_DIR=../../wisal-front ADMIN_DIR=../../wisal-admin node parcours/lancer.mjs 
 
 Mesures de performance (API, base) : voir `mesures/README.md`.
 
+Pannes (`pannes/`), en root dans un conteneur Linux jetable avec PostgreSQL 16, PostGIS, Redis, OpenFGA, qpdf, après `npm run build` : `node e2e/pannes/pannes.mjs [scénario…]` (services arrêtés, tués, figés, API et worker tués, réseau, messagerie, antivirus, disque, table verrouillée, charge), `node e2e/pannes/pdf.mjs` (PDF piégés et mémoire), `node e2e/pannes/migrations.mjs`. Code de sortie 1 au moindre écart ; aucun service extérieur.
+
 ## Installation
 
 ```bash
