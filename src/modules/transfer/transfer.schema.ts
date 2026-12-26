@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { partnerShareFields } from '../consents/consents.schema.js';
+import { cabinetProjectField, partnerShareFields } from '../consents/consents.schema.js';
 import { effacable } from '../../shared/validation/effacable.js';
 import { termCode } from '../taxonomy/taxonomy.cache.js';
 import { REVENUE_RANGES } from './transfer.constants.js';
@@ -78,6 +78,7 @@ export const accessRequestSchema = z.strictObject({
   message: z.string().trim().min(20, 'Présentez votre projet en quelques lignes.').max(3000),
   acceptNda: z.literal(true, { message: 'Vous devez accepter l’engagement de confidentialité.' }),
   ndaVersion: z.string().max(40),
+  ...cabinetProjectField,
 });
 
 export const valuationSchema = z.strictObject({
@@ -94,4 +95,5 @@ export const financeDealSchema = z.strictObject({
   message: z.string().trim().max(2000).optional(),
   partnerConsent: z.boolean().default(false),
   ...partnerShareFields,
+  ...cabinetProjectField,
 });

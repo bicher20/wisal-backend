@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { effacable } from '../../shared/validation/effacable.js';
+import { cabinetProjectField } from '../consents/consents.schema.js';
 import { termCode } from '../taxonomy/taxonomy.cache.js';
 import { tagQueryParam, tagSlugsInput } from '../tags/tags.schema.js';
 import { EXPERIENCE_LEVELS, SCHEDULES, SALARY_PERIODS, SPECIALTIES, LANGUAGES, BENEFITS } from './career.constants.js';
@@ -184,6 +185,7 @@ export const recruiterGrantSchema = z.strictObject({ userId: z.uuid() });
 export const assistSchema = z.strictObject({
   message: z.string().trim().min(10, 'Décrivez votre besoin en quelques mots.').max(3000),
   jobId: z.uuid().optional(),
+  ...cabinetProjectField,
 });
 
 /** Date obligatoire : `null` est refusé (z.coerce.date en ferait le 1er janvier 1970). */

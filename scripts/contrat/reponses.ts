@@ -128,7 +128,7 @@ export const REPONSES: Record<string, Record<number, z.ZodType>> = {
   'GET /api/transfer/listings/{id}/documents': { 200: z.object({ role: s, saleReason: nul(s), items: z.array(z.object({ id, filename: s })) }) },
 
   'POST /api/projects': { 201: z.object({ id, reference: s }) },
-  'GET /api/projects/mine': { 200: liste(projet.extend({ forwardsCount: n, quotesCount: n })) },
+  'GET /api/projects/mine': { 200: liste(projet.extend({ cabinetProjectId: nul(id), forwardsCount: n, quotesCount: n })) },
   'GET /api/projects/mine/{id}': { 200: projet.extend({ message: nul(s), timeline: z.array(z.object({ type: s, note: nul(s), createdAt: date })), quotes: z.array(z.unknown()), documents: z.array(z.unknown()), professionals: z.array(z.object({ forwardId: id, name: s, slug: s, consentAt: nul(date), consent: z.object({ name: s, ...texteAccord }), canConsent: b })) }) },
   'GET /api/pros/me/requests': { 200: liste(projetRecu.extend({ hasQuote: b, profileName: s })) },
   'GET /api/pros/me/requests/{id}': { 200: projetRecu.extend({ message: nul(s), noteFromWisal: nul(s), contact: nul(z.object({ email: s })), documents: z.array(z.unknown()), quote: z.unknown() }) },

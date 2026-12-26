@@ -248,7 +248,7 @@ const quoteFollowupProject: RuleRunner = {
       userId: r.userId,
       email: r.email,
       vars: { firstName: r.firstName, rubric: r.rubric === 'design' ? 'Conception' : 'Travaux', count: String(r.n) },
-      path: `/espace/projets/${r.id}`,
+      path: `/espace/projets/demandes/${r.id}`,
       meta: { requestId: r.id },
     }));
     return { ...(await sendPaged(db, 'quote_followup_project', page, toTargets, ctx)), converted: 0 };

@@ -87,6 +87,9 @@ catalogue sont ignorés). Chaque événement se coupe dans **Admin → Statistiq
 | `paiement_echoue` | refus, montant incohérent, non capturable | objet, motif technique |
 | `annonce_soumise` | annonce / offre / formation / revente / fiche pro envoyée à la publication | rubrique |
 | `alerte_creee` | alerte de recherche | rubrique |
+| `projet_cree` | projet de cabinet créé | type, étapes gardées |
+| `projet_etape` | étape marquée par le praticien (seulement si la marque change) | étape, marque (`done`, `skipped`, `rouverte`) |
+| `projet_demande_rattachee` | demande ou commande rattachée à un projet, dès le formulaire ou ensuite | étape |
 | `newsletter` | inscription à la lettre | — |
 
 ### Règles de confidentialité
@@ -114,7 +117,7 @@ Droit OpenFGA **`can_view_stats` = commerciaux + modération (super admins inclu
 | Onglet | Contenu |
 |---|---|
 | Vue d'ensemble | visiteurs, visites, pages vues, rebond, durée, visiteurs en direct (avec variation) ; courbe avec période comparée ; canaux, sites référents, pages, pages d'entrée, appareils, pays, villes, navigateurs, systèmes, campagnes |
-| Entonnoirs | par rubrique : fiches vues → contacts → leads → conversions (vues/contacts : Umami ; leads/conversions : base Wisal, exacts même si la mesure est coupée) |
+| Entonnoirs | par rubrique : fiches vues → contacts → leads → conversions (vues/contacts : Umami ; leads/conversions : base Wisal, exacts même si la mesure est coupée) ; projets de cabinet : créés, étapes commencées, abandonnées (définitions : `projet-cabinet.md`) |
 | Contenus | fiches les plus consultées, par rubrique, toutes les pages, pages de sortie |
 | Événements | tous les événements du plan avec évolution ; un événement du catalogue à 0 reste affiché (marquage cassé visible) |
 | Recherche interne | volume, part sans résultat, **termes sans résultat (opportunités SEO/contenu)**, termes, rubriques, filtres |

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { partnerShareFields } from '../consents/consents.schema.js';
+import { cabinetProjectField, partnerShareFields } from '../consents/consents.schema.js';
 import { listLabels, textOf } from '../content/content.service.js';
 import { email, moroccanPhone } from '../auth/auth.schema.js';
 
@@ -59,6 +59,7 @@ export const createLeadSchema = z.strictObject({
   /** Consentement explicite au partage avec les partenaires de Wisal (horodaté). */
   partnerConsent: z.boolean().default(false),
   ...partnerShareFields,
+  ...cabinetProjectField,
 });
 export type CreateLeadInput = z.infer<typeof createLeadSchema>;
 

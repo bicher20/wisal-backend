@@ -11,6 +11,9 @@ export const grantSchema = z.strictObject({ partnerId: z.uuid(), consentVersion:
  */
 export const partnerShareFields = { partnerConsents: z.array(grantSchema).max(20).optional() };
 
+/** Projet de cabinet auquel rattacher la demande : celui du compte connecté, non archivé ; sinon 404 et rien n'est créé. */
+export const cabinetProjectField = { cabinetProjectId: z.uuid().optional() };
+
 /** Professionnels souhaités (Aménagement, Travaux) acceptés dès le formulaire. */
 export const professionalConsentSchema = z.strictObject({ profileId: z.uuid(), consentVersion: version });
 const ids = z.array(z.uuid()).min(1).max(3);

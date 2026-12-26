@@ -340,6 +340,10 @@ export async function assertConsented(tx: DbOrTx, leadId: string, partnerId: str
 
 // ------------------------------------------------------------------ Demande d'accord par l'équipe
 
+/** Vrai si l'équipe attend un accord pour cette demande : même règle que `pendingRequests`, pour une liste de demandes. */
+export const consentAskedSql = (leadId: SQLWrapper) =>
+  sql<boolean>`exists (select 1 from lead_events ev join partners pa on pa.id::text = ev.meta->>'partnerId' where ev.lead_id = ${leadId} and ev.meta->>'kind' = 'consent_requested' and pa.active and not exists (select 1 from lead_consents lc where lc.lead_id = ev.lead_id and lc.partner_id = pa.id and lc.withdrawn_at is null))`;
+
 /** Partenaires dont l'accord a été demandé par l'équipe et n'a pas encore été donné. */
 export async function pendingRequests(db: DbOrTx, leadId: string): Promise<{ partnerId: string; partnerName: string }[]> {
   const rows = await db
@@ -381,7 +385,7 @@ export async function requestConsents(tx: DbOrTx, lead: Lead, wanted: Partner[],
   if (!todo.length) return null;
   await tx.insert(leadEvents).values(todo.map((p) => ({ leadId: lead.id, type: 'note' as const, actorId, meta: { kind: 'consent_requested', partnerId: p.id, partnerName: p.name } })));
   const names = todo.map((p) => p.name).join(', ');
-  const path = lead.subjectType === 'project_request' && lead.subjectId ? `/espace/projets/${lead.subjectId}` : '/espace/demandes';
+  const path = lead.subjectType === 'project_request' && lead.subjectId ? `/espace/projets/demandes/${lead.subjectId}` : '/espace/demandes';
   if (lead.requesterId) await notify(tx, { userId: lead.requesterId, type: 'lead.consent_requested', ...(await notifText(tx, 'accord_demande', { partenaires: names, reference: lead.reference })), link: path });
   const link = client.account ? `${env.WEB_URL}${path}` : consentLink(lead)!;
   return { to: client.email, ...(await renderMail(tx, 'consent_request', { name: client.firstName, partners: names, reference: lead.reference, link })), tag: 'consent_request', userId: client.account ? lead.requesterId : null };

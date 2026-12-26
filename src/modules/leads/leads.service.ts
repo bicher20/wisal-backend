@@ -20,6 +20,7 @@ import { scheduleSlaCheck } from './leads.jobs.js';
 import { LEAD_TYPE_LABELS, RUBRIC_LABELS, type CreateLeadInput, type LeadRubric as Rubric, type StageInput } from './leads.schema.js';
 import { listDocuments } from '../documents/documents.service.js';
 import { activeConsents, assertConsented, consentLink, consentsOf, ensurePartner, grantConsents, resolveShare, withdrawConsents, type Share } from '../consents/consents.service.js';
+import { attachLead, lockOpenProject } from '../projets/projets.attach.js';
 import { env } from '../../config/env.js';
 import { businessMinutesSql, firstResponses, RESPONSE_MIN_SAMPLE, summarizeResponses, toDate } from './leads.response.js';
 import { trackServerEventInScope } from '../stats/stats.collect.js';
@@ -259,15 +260,17 @@ export async function createLead(db: Db, who: string | GuestContact, input: Lead
   for (const o of opts.shareWith ?? []) await ensurePartner(db, o.organizationId);
 
   const contact = { name: displayName, email: requester?.email ?? guest!.email, phone: guest?.phone ?? null };
-  const { lead, repeated, inscrites } = await db.transaction(async (tx) => {
+  const { lead, repeated, inscrites, etape } = await db.transaction(async (tx) => {
     // Compte supprimé depuis sa lecture : son nom et son adresse ne sont pas réécrits après l'effacement
     if (!guest) {
       const [u] = await tx.select({ supprime: users.deletionRequestedAt }).from(users).where(eq(users.id, requesterId!)).for('share');
       if (!u || u.supprime) throw AppError.unauthorized();
     }
+    // Verrouillé avant la demande. Pas de compte, pas le sien ou archivé : 404, rien n'est créé
+    const project = input.cabinetProjectId ? await lockOpenProject(tx, guest ? null : requesterId, input.cabinetProjectId) : null;
     const share = await resolveShare(tx, input.rubric, input, opts.shareWith);
     const previous = repeatHours ? await joinRepeated(tx, guest ?? requesterId!, input, share, repeatHours, opts.repeat || undefined) : null;
-    if (previous) return { lead: previous, repeated: true, inscrites: null };
+    if (previous) return { lead: previous, repeated: true, inscrites: null, etape: project && (await attachLead(tx, project, previous)) };
     const stage = await firstStage(tx);
     const assigneeId = await routeAssignee(tx, input.rubric, input.city);
     const [created] = await tx
@@ -320,8 +323,10 @@ export async function createLead(db: Db, who: string | GuestContact, input: Lead
     });
     if (share) await grantConsents(tx, { ...l, assigneeId }, share, { origin: 'form', userId: typeof who === 'string' ? who : null });
     await opts.within?.(tx, l);
-    return { lead: l, repeated: false, inscrites: await inscrireSuites(tx, l, requester, contact, opts.silentAck ?? false) };
+    const etape = project && (await attachLead(tx, project, l));
+    return { lead: l, repeated: false, etape, inscrites: await inscrireSuites(tx, l, requester, contact, opts.silentAck ?? false) };
   });
+  if (etape) trackServerEventInScope('projet_demande_rattachee', { etape });
   // Déjà accusée, signalée à l'équipe et comptée la première fois
   if (repeated) return lead;
 
@@ -661,7 +666,7 @@ export async function getLead(db: Db, leadId: string) {
 }
 
 /** Vue praticien : ses demandes avec un statut simple. */
-function leadTitle(r: { rubric: Rubric; type: string; data: unknown }) {
+export function leadTitle(r: { rubric: Rubric; type: string; data: unknown }) {
   const d = (r.data ?? {}) as { listingTitle?: unknown; products?: { name?: unknown }[]; title?: unknown };
   const label = listLabels('option.type_demande', LEAD_TYPE_LABELS)[r.type] ?? textOf('api.demande.titre_rubrique', { rubrique: RUBRIC_LABELS[r.rubric] });
   const subject =
@@ -672,7 +677,7 @@ function leadTitle(r: { rubric: Rubric; type: string; data: unknown }) {
   return subject ? `${label} — ${subject}`.slice(0, 200) : label;
 }
 
-function myStatus(r: { kind: string; stage: string; firstContactAt: Date | null }) {
+export function myStatus(r: { kind: string; stage: string; firstContactAt: Date | null }) {
   return r.kind !== 'open' ? 'closed' : r.stage === 'transferred' ? 'transferred' : r.stage === 'offer' ? 'answered' : r.firstContactAt ? 'in_progress' : 'received';
 }
 

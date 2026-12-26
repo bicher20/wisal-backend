@@ -6,6 +6,7 @@ import { audit } from '../audit/audit.service.js';
 import { holdListings, holdOf, NOT_HELD } from '../listings/listings.hold.js';
 import { enqueueTuples, orgRef, userRef } from '../authz/authz.service.js';
 import { notifText, notify, teamText } from '../notifications/notifications.service.js';
+import { dropShares } from '../projets/projets.attach.js';
 import { recordTeamEvent } from '../team-notifications/team-notifications.service.js';
 
 const recruiterTuple = (userId: string, orgId: string) => ({ user: userRef(userId), relation: 'recruiter', object: orgRef(orgId) });
@@ -162,6 +163,7 @@ export async function detachMember(tx: DbOrTx, orgId: string, userId: string): P
   await tx.update(organizationInvitations).set({ cancelledAt: new Date() }).where(and(eq(organizationInvitations.organizationId, orgId), eq(organizationInvitations.invitedById, userId), isNull(organizationInvitations.acceptedAt), isNull(organizationInvitations.cancelledAt)));
   const recruiter = await tx.delete(organizationRecruiters).where(and(eq(organizationRecruiters.organizationId, orgId), eq(organizationRecruiters.userId, userId))).returning({ id: organizationRecruiters.userId });
   await enqueueTuples(tx, { deletes: [{ user: userRef(userId), relation: member.role, object: orgRef(orgId) }, ...(recruiter.length ? [recruiterTuple(userId, orgId)] : [])] });
+  await dropShares(tx, orgId, userId);
   const all = await listingsOf(tx, orgId, userId);
   const heir = await heirOf(tx, orgId, userId);
   const moved = heir ? all.filter((x) => !x.doubt).map((x) => x.listing.id) : [];

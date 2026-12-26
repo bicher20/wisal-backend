@@ -36,6 +36,7 @@ export const EXCEPTIONS_FICHIERS: Record<string, string> = {
   'content/content.registry.categories.ts': 'Déclarations du dictionnaire.',
   'content/content.registry.matching.ts': 'Déclarations du dictionnaire.',
   'content/content.registry.juridique.ts': 'Déclarations du dictionnaire.',
+  'content/content.registry.projets.ts': 'Déclarations du dictionnaire.',
   'content/content.defs.ts': 'Noms des groupes de l’écran « Libellés et listes » (admin).',
   'content/content.service.ts': 'Messages de validation de l’écran « Libellés et listes » (admin).',
   'content/errors.generated.ts': 'Catalogue des messages d’erreur (généré, éditable).',

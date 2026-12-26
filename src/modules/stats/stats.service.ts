@@ -5,6 +5,7 @@ import { leads, leadStages, supplyOrders } from '../../db/schema.js';
 import { redis } from '../../shared/jobs/redis.js';
 import { logger } from '../../shared/utils/logger.js';
 import { RUBRICS } from '../leads/leads.schema.js';
+import { projectStats } from '../projets/projets.stats.js';
 import { collectHealth, trackingConfig, type TrackingConfig } from './stats.collect.js';
 import { STATS_EVENTS, type StatsEventDef } from './stats.catalog.js';
 import { statsEnv } from './stats.env.js';
@@ -224,7 +225,7 @@ export async function funnels(db: Db, q: RangeQuery) {
     };
     return { rubrique: r, ...steps, tauxContact: steps.vues ? steps.contacts / steps.vues : null, tauxLead: steps.vues ? steps.leads / steps.vues : null, tauxConversion: steps.leads ? steps.conversions / steps.leads : null };
   });
-  return { connected: true as const, audience: audience ?? { connected: true as const }, period: cur, items };
+  return { connected: true as const, audience: audience ?? { connected: true as const }, period: cur, items, projets: await projectStats(db, new Date(cur.startAt), new Date(cur.endAt + 1)) };
 }
 
 // ------------------------------------------------------------------ Contenus

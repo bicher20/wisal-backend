@@ -258,7 +258,7 @@ describe('quote_followup_project — devis Aménagement et travaux', () => {
     await db.insert(projectQuotes).values({ forwardId: fw!.id, message: 'Devis', createdById: pro.id, createdAt: ago(4 * D) });
     expect((await runRule(db, 'quote_followup_project'))!.sent).toBe(1);
     expect(mailsTo(dr.email)[0]!.subject).toContain('1 devis');
-    expect((await bells(dr.id))[0]!.link).toBe(`/espace/projets/${req!.id}`);
+    expect((await bells(dr.id))[0]!.link).toBe(`/espace/projets/demandes/${req!.id}`);
     await db.update(projectRequests).set({ status: 'in_progress' }).where(eq(projectRequests.id, req!.id));
     expect((await runRule(db, 'quote_followup_project'))!.converted).toBe(1);
   });

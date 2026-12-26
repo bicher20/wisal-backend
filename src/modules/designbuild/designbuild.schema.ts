@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { structureName } from '../../shared/validation/noms.js';
-import { partnerShareFields, professionalConsentSchema } from '../consents/consents.schema.js';
+import { cabinetProjectField, partnerShareFields, professionalConsentSchema } from '../consents/consents.schema.js';
 import { isActiveCode, termCode } from '../taxonomy/taxonomy.cache.js';
 import { staffTagsInput, tagQueryParam } from '../tags/tags.schema.js';
 import { email, moroccanPhone } from '../auth/auth.schema.js';
@@ -90,6 +90,7 @@ const projectCore = {
   professionalConsents: z.array(professionalConsentSchema).max(3).optional(),
   partnerConsent: z.boolean().default(false),
   ...partnerShareFields,
+  ...cabinetProjectField,
   source,
 };
 

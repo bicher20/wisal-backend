@@ -336,6 +336,7 @@ export async function createProject(db: Db, who: string | GuestContact, input: C
     source: input.source,
     partnerConsent: input.partnerConsent,
     partnerConsents: input.partnerConsents,
+    cabinetProjectId: input.cabinetProjectId,
   }, {
     shareWith,
     // Double envoi : même projet, sauf s'il a été annulé ou terminé entre-temps
@@ -401,15 +402,17 @@ async function quotesFor(db: DbOrTx, requestIds: string[]) {
 
 export async function listMyProjects(db: Db, userId: string) {
   const rows = await db
-    .select({ r: projectRequests, reference: leads.reference })
+    .select({ r: projectRequests, reference: leads.reference, cabinetProjectId: leads.cabinetProjectId })
     .from(projectRequests)
     .innerJoin(leads, eq(leads.id, projectRequests.leadId))
     .where(eq(leads.requesterId, userId))
     .orderBy(desc(projectRequests.createdAt));
   const quotes = await quotesFor(db, rows.map((r) => r.r.id));
-  return rows.map(({ r, reference }) => ({
+  return rows.map(({ r, reference, cabinetProjectId }) => ({
     id: r.id,
     reference,
+    /** Projet de cabinet auquel elle est rattachée. */
+    cabinetProjectId,
     rubric: r.rubric,
     city: r.city,
     status: r.status,
@@ -629,7 +632,7 @@ export async function submitQuote(
     await addEvent(tx, f.requestId, 'quote_received', userId, { key: 'historique.projet.devis_recu' });
     await tx.insert(leadEvents).values({ leadId: row.r.leadId, type: 'note', actorId: userId, meta: { kind: 'pro_quote', forwardId: f.id, amountMad: input.amountMad ?? null } });
     if (row.requesterId) {
-      await notify(tx, { userId: row.requesterId, type: 'project.quote', title: (await notifText(tx, 'projet_devis')).title, body: `${listLabels('rubriques', RUBRIC_NAMES)[row.r.rubric as Rubric]} · ${row.reference}`, link: `/espace/projets/${f.requestId}` });
+      await notify(tx, { userId: row.requesterId, type: 'project.quote', title: (await notifText(tx, 'projet_devis')).title, body: `${listLabels('rubriques', RUBRIC_NAMES)[row.r.rubric as Rubric]} · ${row.reference}`, link: `/espace/projets/demandes/${f.requestId}` });
     }
     return q!;
   }).catch(async (err: unknown) => {
@@ -638,7 +641,7 @@ export async function submitQuote(
   });
   const to = row.requesterId ? (await db.select({ email: users.email, firstName: users.firstName }).from(users).where(eq(users.id, row.requesterId)))[0] : row.guestEmail ? { email: row.guestEmail, firstName: row.guestName ?? '' } : undefined;
   if (to) {
-    const link = row.requesterId ? `${env.WEB_URL}/espace/projets/${f.requestId}` : `${env.WEB_URL}/inscription`;
+    const link = row.requesterId ? `${env.WEB_URL}/espace/projets/demandes/${f.requestId}` : `${env.WEB_URL}/inscription`;
     await sendMail({ to: to.email, ...(await renderMail(db, row.requesterId ? 'project_quote' : 'project_quote_guest', { firstName: to.firstName, reference: row.reference, link })), tag: 'project_quote', userId: row.requesterId });
   }
   return quote;
@@ -848,7 +851,7 @@ export async function setProjectStatus(db: Db, staffId: string, requestId: strin
     const defaults = { in_progress: 'historique.projet.en_cours', completed: 'historique.projet.termine', cancelled: 'historique.projet.cloturee' } as const;
     await addEvent(tx, requestId, status, staffId, note ? { note } : { key: defaults[status] });
     await audit(tx, { actorId: staffId, action: 'project.status', targetType: 'project_request', targetId: requestId, meta: { status } });
-    if (row.requesterId) await notify(tx, { userId: row.requesterId, type: 'project.status', ...(await notifText(tx, `projet_${status}`)), link: `/espace/projets/${requestId}` });
+    if (row.requesterId) await notify(tx, { userId: row.requesterId, type: 'project.status', ...(await notifText(tx, `projet_${status}`)), link: `/espace/projets/demandes/${requestId}` });
     if (status === 'cancelled') await notifyCancelled(tx, row, 'projet_annule_equipe', staffId);
   });
 }

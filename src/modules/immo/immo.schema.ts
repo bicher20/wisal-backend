@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { partnerShareFields } from '../consents/consents.schema.js';
+import { cabinetProjectField, partnerShareFields } from '../consents/consents.schema.js';
 import { effacable } from '../../shared/validation/effacable.js';
 import { termCode } from '../taxonomy/taxonomy.cache.js';
 import { email, moroccanPhone } from '../auth/auth.schema.js';
@@ -121,6 +121,7 @@ export const contactListingSchema = z.strictObject({
   message: z.string().trim().min(10).max(3000),
   partnerConsent: z.boolean().default(false),
   ...partnerShareFields,
+  ...cabinetProjectField,
   source: z
     .strictObject({
       utmSource: z.string().max(100).optional(),

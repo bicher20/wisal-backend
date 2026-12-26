@@ -61,6 +61,7 @@ import { assertNotErased, followPracticeCity, KEEP_VERSION, LOCK_PERSON, lockPra
 import { detachMember, lockMembers } from '../organizations/organizations.members.js';
 import { closeAllAccess } from '../transfer/transfer.access.js';
 import { getMyProject } from '../designbuild/designbuild.service.js';
+import { exportCabinetProjects } from '../projets/projets.service.js';
 import { myQuotes, orderView } from '../supply/supply.service.js';
 import { eraseAccountData, eraseFiles } from './account.erasure.js';
 
@@ -372,6 +373,7 @@ export async function exportData(db: Db, userId: string) {
     documents: await db.select({ id: documents.id, contextType: documents.contextType, contextId: documents.contextId, filename: documents.filename, mime: documents.mime, sizeBytes: documents.sizeBytes, createdAt: documents.createdAt }).from(documents).where(and(eq(documents.uploadedById, userId), sql`not exists (select 1 from listings held where held.id = ${documents.contextId} and held.held_at is not null)`)).orderBy(desc(documents.createdAt)),
     labOrders: await exportLabOrders(db, userId),
     projects: await exportProjects(db, userId),
+    cabinetProjects: await exportCabinetProjects(db, userId),
     conversations: await exportConversations(db, userId),
     supplyOrders: await exportOrders(db, userId),
     supplyQuotes: await myQuotes(db, userId, null),

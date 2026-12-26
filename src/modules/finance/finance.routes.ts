@@ -57,6 +57,7 @@ financeRouter.post('/requests', requireAuth, validate({ body: financeRequestSche
     source: b.source,
     partnerConsent: b.partnerConsent,
     partnerConsents: b.partnerConsents,
+    cabinetProjectId: b.cabinetProjectId,
   });
   res.status(201).json({ id: lead.id, reference: lead.reference });
 });

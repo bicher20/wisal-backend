@@ -114,6 +114,11 @@ beforeAll(async () => {
   await oui(joindre(amal, `/api/finance/requests/${credit.id}/documents`));
   const cabinet = (await db.execute<{ id: string }>(sql`select organization_id as id from memberships where user_id = ${amal.id}`)).rows[0]!.id;
   await oui(amal.post(`/api/account/organizations/${cabinet}/members`, { email: 'invite@example.ma', role: 'member' }));
+  // Projet de cabinet : étape annotée, élément, demande rattachée, partagé avec sa structure
+  const dossier = await oui(amal.post('/api/cabinet-projects', { kind: 'creation', name: `Projet ${SECRET}`, city: 'Rabat', items: [{ kind: 'listing', refId: annonce.id }] }));
+  await oui(amal.a.put(`/api/cabinet-projects/${dossier.id}/steps/local`).set('X-CSRF-Token', amal.csrf).send({ note: SECRET }));
+  await oui(amal.a.put(`/api/cabinet-projects/${dossier.id}/leads/${credit.id}`).set('X-CSRF-Token', amal.csrf).send({}));
+  await oui(amal.a.put(`/api/cabinet-projects/${dossier.id}/share`).set('X-CSRF-Token', amal.csrf).send({ organizationId: cabinet }));
   await flushOutbox();
   avant = await etat();
   // L'étranger tient aussi un laboratoire et un organisme de formation : les gardes par type de structure ne cachent pas un oubli
@@ -162,7 +167,7 @@ it('aucun compte étranger ne lit ni ne change les données d’un autre', async
   const cles = [...avant.keys()].map((k) => k.split(' ') as [string, string]);
   const tables = [...new Set(cles.map(([t]) => t))].filter((t) => !/taxonomy|setting|lead_stages|lost_reasons|audit|email|consent_texts|staff|session|trusted|otp|recovery/.test(t));
   const de = (t: string, n: number) => cles.filter(([x]) => x === t).map(([, id]) => id).slice(0, n);
-  expect(tables).toEqual(expect.arrayContaining(['access_requests', 'conversations', 'documents', 'job_applications', 'lab_orders', 'leads', 'listings', 'project_forwards', 'project_requests', 'saved_searches', 'supply_orders', 'supply_quotes', 'academy_registrations', 'organization_invitations']));
+  expect(tables).toEqual(expect.arrayContaining(['access_requests', 'cabinet_projects', 'cabinet_project_items', 'conversations', 'documents', 'job_applications', 'lab_orders', 'leads', 'listings', 'project_forwards', 'project_requests', 'saved_searches', 'supply_orders', 'supply_quotes', 'academy_registrations', 'organization_invitations']));
   // Toutes les annonces et pièces ; ailleurs deux lignes suffisent
   const simples = [...tables.flatMap((t) => de(t, ['listings', 'documents', 'leads', 'organizations'].includes(t) ? 99 : 2)), ...autresCles].map((x) => [x]);
   const paires = ['listings', 'leads', 'lab_orders', 'organizations', 'project_requests', 'project_forwards', 'pro_profiles'].flatMap((p) => de(p, 99).flatMap((x) => ['documents', 'listing_photos', 'organization_invitations', 'access_requests', 'project_forwards', 'users', 'partners', 'pro_photos'].flatMap((t) => de(t, 99)).map((y) => [x, y])));

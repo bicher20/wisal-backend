@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { RUBRICS } from '../leads/leads.schema.js';
+import { KINDS, STEPS } from '../projets/projets.constants.js';
 
 /**
  * Plan de marquage de Wisal (docs/rubriques/statistiques.md) : SEULE liste des événements acceptés et de leurs
@@ -18,6 +19,9 @@ const bool = z.union([z.boolean(), z.enum(['true', 'false']).transform((v) => v 
 const rubrique = z.enum(RUBRICS);
 /** Chemin d'une page publique du site (fiche, catégorie) : jamais de paramètres. */
 const path = z.string().trim().max(160).regex(/^\/[a-z0-9/_-]*$/);
+const etape = z.enum(STEPS);
+/** Étapes d'un projet de cabinet, séparées par des virgules. */
+const etapes = z.string().max(100).refine((v) => v.split(',').every((s) => (STEPS as readonly string[]).includes(s)));
 const count = z.coerce.number().int().min(0).max(1_000_000);
 
 /**
@@ -167,6 +171,24 @@ export const STATS_EVENTS = {
     funnel: 'lead',
     description: 'Bon de travail envoyé à un laboratoire.',
     props: { rubrique },
+  },
+  projet_cree: {
+    label: 'Projet de cabinet créé',
+    source: 'server',
+    description: 'Projet de cabinet créé (type, étapes gardées : celles qui ne sont pas « pas concerné »).',
+    props: { type: z.enum(KINDS), etapes },
+  },
+  projet_etape: {
+    label: 'Projet de cabinet : étape marquée',
+    source: 'server',
+    description: 'Étape marquée par le praticien : réglée, pas concernée, ou rouverte.',
+    props: { etape, marque: z.enum(['done', 'skipped', 'rouverte']) },
+  },
+  projet_demande_rattachee: {
+    label: 'Projet de cabinet : demande rattachée',
+    source: 'server',
+    description: 'Demande ou commande rattachée à un projet, dès le formulaire ou ensuite (étape).',
+    props: { etape },
   },
   commande_creee: {
     label: 'Commande',

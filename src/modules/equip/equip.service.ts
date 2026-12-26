@@ -131,6 +131,16 @@ async function publicProducts(db: DbOrTx): Promise<SQL> {
   return and(eq(products.status, 'published'), amd.enabled ? undefined : ne(products.source, 'all_medical_dental'))!;
 }
 
+/** Cartes des produits encore visibles au public parmi `ids` (projet de cabinet) : un produit retiré n'est pas rendu. */
+export async function productCards(db: DbOrTx, ids: string[]) {
+  if (!ids.length) return [];
+  const rows = await db.select().from(products).where(and(inArray(products.id, ids), await publicProducts(db)));
+  if (!rows.length) return [];
+  const ctx = await pricingCtx(db);
+  const photos = await photosFor(db, rows.map((r) => r.id));
+  return rows.map((r) => card(r, ctx, photos.get(r.id)));
+}
+
 export async function searchCatalog(
   db: Db,
   f: { category?: string | undefined; brand?: string | undefined; condition?: string | undefined; seller?: string | undefined; minPrice?: number | undefined; maxPrice?: number | undefined; q?: string | undefined; sort: string; page: number; perPage: number },
@@ -224,7 +234,7 @@ export async function compare(db: Db, ids: string[]) {
 export async function requestQuote(
   db: Db,
   who: string | GuestContact,
-  input: { productIds: string[]; action: 'quote' | 'demo' | 'callback'; message?: string | undefined; city?: string | undefined; preferredSlots: string[]; wantsFinancing: boolean; partnerConsent: boolean; partnerConsents?: { partnerId: string; consentVersion: string }[] | undefined; source: Record<string, string> },
+  input: { productIds: string[]; action: 'quote' | 'demo' | 'callback'; message?: string | undefined; city?: string | undefined; preferredSlots: string[]; wantsFinancing: boolean; partnerConsent: boolean; partnerConsents?: { partnerId: string; consentVersion: string }[] | undefined; cabinetProjectId?: string | undefined; source: Record<string, string> },
 ) {
   const rows = await db.select().from(products).where(and(inArray(products.id, input.productIds), await publicProducts(db)));
   if (rows.length !== new Set(input.productIds).size) throw AppError.badRequest('UNKNOWN_PRODUCT', 'Produit introuvable dans la sélection.');
@@ -244,6 +254,7 @@ export async function requestQuote(
     source: input.source,
     partnerConsent: input.partnerConsent,
     partnerConsents: input.partnerConsents,
+    cabinetProjectId: input.cabinetProjectId,
   });
 }
 

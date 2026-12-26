@@ -312,7 +312,7 @@ careerRouter.post('/assist', requireAuth, authLimiter, validate({ body: assistSc
     data = { jobId: l.id, jobTitle: l.title, jobSlug: l.slug };
     city = l.city;
   }
-  const lead = await createLead(db, req.auth!.userId, { rubric: 'career', type: 'recrutement_accompagne', message: req.body.message, city, data, source: {}, partnerConsent: false });
+  const lead = await createLead(db, req.auth!.userId, { rubric: 'career', type: 'recrutement_accompagne', message: req.body.message, city, data, source: {}, partnerConsent: false, cabinetProjectId: req.body.cabinetProjectId });
   res.status(201).json({ reference: lead.reference });
 });
 

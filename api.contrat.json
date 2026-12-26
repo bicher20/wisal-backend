@@ -29780,6 +29780,862 @@
     }
    }
   },
+  "/api/cabinet-projects": {
+   "get": {
+    "operationId": "get_api_cabinet_projects",
+    "tags": [
+     "cabinet-projects"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   },
+   "post": {
+    "operationId": "post_api_cabinet_projects",
+    "tags": [
+     "cabinet-projects"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "x-wisal-csrf": true,
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "kind": {
+          "type": "string",
+          "enum": [
+           "creation",
+           "takeover",
+           "extension",
+           "equipment"
+          ]
+         },
+         "name": {
+          "type": "string",
+          "maxLength": 120
+         },
+         "city": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+         },
+         "chairs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+         },
+         "surfaceM2": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 5000
+         },
+         "budgetMad": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000
+         },
+         "openingDate": {
+          "type": "string",
+          "format": "date"
+         },
+         "steps": {
+          "default": [],
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+           "type": "object",
+           "properties": {
+            "step": {
+             "type": "string",
+             "enum": [
+              "preparation",
+              "local",
+              "finance",
+              "design",
+              "build",
+              "equip",
+              "team",
+              "opening"
+             ]
+            },
+            "mark": {
+             "anyOf": [
+              {
+               "type": "string",
+               "enum": [
+                "done",
+                "skipped"
+               ]
+              },
+              {
+               "type": "null"
+              }
+             ]
+            }
+           },
+           "required": [
+            "step",
+            "mark"
+           ],
+           "additionalProperties": false
+          }
+         },
+         "items": {
+          "default": [],
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+           "oneOf": [
+            {
+             "type": "object",
+             "properties": {
+              "kind": {
+               "type": "string",
+               "enum": [
+                "listing",
+                "product",
+                "professional",
+                "order",
+                "job_offer"
+               ]
+              },
+              "refId": {
+               "type": "string",
+               "format": "uuid"
+              },
+              "step": {
+               "type": "string",
+               "enum": [
+                "preparation",
+                "local",
+                "finance",
+                "design",
+                "build",
+                "equip",
+                "team",
+                "opening"
+               ]
+              }
+             },
+             "required": [
+              "kind",
+              "refId"
+             ],
+             "additionalProperties": false
+            },
+            {
+             "type": "object",
+             "properties": {
+              "kind": {
+               "type": "string",
+               "const": "simulation"
+              },
+              "data": {
+               "type": "object",
+               "properties": {
+                "amountMad": {
+                 "type": "integer",
+                 "minimum": 10000,
+                 "maximum": 100000000
+                },
+                "months": {
+                 "type": "integer",
+                 "minimum": 6,
+                 "maximum": 300
+                },
+                "purpose": {
+                 "type": "string",
+                 "maxLength": 60
+                },
+                "mode": {
+                 "type": "string",
+                 "enum": [
+                  "credit",
+                  "leasing"
+                 ]
+                },
+                "monthlyMad": {
+                 "type": "number",
+                 "minimum": 0,
+                 "maximum": 100000000
+                }
+               },
+               "required": [
+                "amountMad",
+                "months",
+                "purpose",
+                "mode",
+                "monthlyMad"
+               ],
+               "additionalProperties": false
+              }
+             },
+             "required": [
+              "kind",
+              "data"
+             ],
+             "additionalProperties": false
+            }
+           ]
+          }
+         }
+        },
+        "required": [
+         "kind"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/cabinet-projects/{id}": {
+   "get": {
+    "operationId": "get_api_cabinet_projects_id",
+    "tags": [
+     "cabinet-projects"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   },
+   "patch": {
+    "operationId": "patch_api_cabinet_projects_id",
+    "tags": [
+     "cabinet-projects"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "kind": {
+          "type": "string",
+          "enum": [
+           "creation",
+           "takeover",
+           "extension",
+           "equipment"
+          ]
+         },
+         "status": {
+          "type": "string",
+          "enum": [
+           "active",
+           "paused",
+           "completed",
+           "archived"
+          ]
+         },
+         "name": {
+          "anyOf": [
+           {
+            "type": "string",
+            "maxLength": 120
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "city": {
+          "anyOf": [
+           {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 80
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "chairs": {
+          "anyOf": [
+           {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "surfaceM2": {
+          "anyOf": [
+           {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 5000
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "budgetMad": {
+          "anyOf": [
+           {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000000
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "openingDate": {
+          "anyOf": [
+           {
+            "type": "string",
+            "format": "date"
+           },
+           {
+            "type": "null"
+           }
+          ]
+         }
+        },
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   },
+   "delete": {
+    "operationId": "delete_api_cabinet_projects_id",
+    "tags": [
+     "cabinet-projects"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/cabinet-projects/{id}/candidates": {
+   "get": {
+    "operationId": "get_api_cabinet_projects_id_candidates",
+    "tags": [
+     "cabinet-projects"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/cabinet-projects/{id}/items": {
+   "post": {
+    "operationId": "post_api_cabinet_projects_id_items",
+    "tags": [
+     "cabinet-projects"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "oneOf": [
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "type": "string",
+            "enum": [
+             "listing",
+             "product",
+             "professional",
+             "order",
+             "job_offer"
+            ]
+           },
+           "refId": {
+            "type": "string",
+            "format": "uuid"
+           },
+           "step": {
+            "type": "string",
+            "enum": [
+             "preparation",
+             "local",
+             "finance",
+             "design",
+             "build",
+             "equip",
+             "team",
+             "opening"
+            ]
+           }
+          },
+          "required": [
+           "kind",
+           "refId"
+          ],
+          "additionalProperties": false
+         },
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "type": "string",
+            "const": "simulation"
+           },
+           "data": {
+            "type": "object",
+            "properties": {
+             "amountMad": {
+              "type": "integer",
+              "minimum": 10000,
+              "maximum": 100000000
+             },
+             "months": {
+              "type": "integer",
+              "minimum": 6,
+              "maximum": 300
+             },
+             "purpose": {
+              "type": "string",
+              "maxLength": 60
+             },
+             "mode": {
+              "type": "string",
+              "enum": [
+               "credit",
+               "leasing"
+              ]
+             },
+             "monthlyMad": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100000000
+             }
+            },
+            "required": [
+             "amountMad",
+             "months",
+             "purpose",
+             "mode",
+             "monthlyMad"
+            ],
+            "additionalProperties": false
+           }
+          },
+          "required": [
+           "kind",
+           "data"
+          ],
+          "additionalProperties": false
+         }
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/cabinet-projects/{id}/items/{itemId}": {
+   "delete": {
+    "operationId": "delete_api_cabinet_projects_id_items_itemid",
+    "tags": [
+     "cabinet-projects"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "itemId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/cabinet-projects/{id}/leads/{leadId}": {
+   "put": {
+    "operationId": "put_api_cabinet_projects_id_leads_leadid",
+    "tags": [
+     "cabinet-projects"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "leadId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   },
+   "delete": {
+    "operationId": "delete_api_cabinet_projects_id_leads_leadid",
+    "tags": [
+     "cabinet-projects"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "leadId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/cabinet-projects/{id}/share": {
+   "put": {
+    "operationId": "put_api_cabinet_projects_id_share",
+    "tags": [
+     "cabinet-projects"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "organizationId": {
+          "anyOf": [
+           {
+            "type": "string",
+            "format": "uuid"
+           },
+           {
+            "type": "null"
+           }
+          ]
+         }
+        },
+        "required": [
+         "organizationId"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/cabinet-projects/{id}/steps/{step}": {
+   "put": {
+    "operationId": "put_api_cabinet_projects_id_steps_step",
+    "tags": [
+     "cabinet-projects"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "step",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "preparation",
+        "local",
+        "finance",
+        "design",
+        "build",
+        "equip",
+        "team",
+        "opening"
+       ]
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "mark": {
+          "anyOf": [
+           {
+            "type": "string",
+            "enum": [
+             "done",
+             "skipped"
+            ]
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "dueDate": {
+          "anyOf": [
+           {
+            "type": "string",
+            "format": "date"
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "note": {
+          "anyOf": [
+           {
+            "type": "string",
+            "maxLength": 2000
+           },
+           {
+            "type": "null"
+           }
+          ]
+         }
+        },
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
   "/api/campus/events": {
    "get": {
     "operationId": "get_api_campus_events",
@@ -30005,6 +30861,10 @@
           "maxLength": 3000
          },
          "jobId": {
+          "type": "string",
+          "format": "uuid"
+         },
+         "cabinetProjectId": {
           "type": "string",
           "format": "uuid"
          }
@@ -34416,6 +35276,10 @@
              "additionalProperties": false
             }
            },
+           "cabinetProjectId": {
+            "type": "string",
+            "format": "uuid"
+           },
            "source": {
             "default": {},
             "type": "object",
@@ -34502,6 +35366,10 @@
              ],
              "additionalProperties": false
             }
+           },
+           "cabinetProjectId": {
+            "type": "string",
+            "format": "uuid"
            },
            "source": {
             "default": {},
@@ -34819,6 +35687,10 @@
            ],
            "additionalProperties": false
           }
+         },
+         "cabinetProjectId": {
+          "type": "string",
+          "format": "uuid"
          },
          "source": {
           "default": {},
@@ -36065,6 +36937,10 @@
              "additionalProperties": false
             }
            },
+           "cabinetProjectId": {
+            "type": "string",
+            "format": "uuid"
+           },
            "source": {
             "default": {},
             "type": "object",
@@ -36132,6 +37008,10 @@
              ],
              "additionalProperties": false
             }
+           },
+           "cabinetProjectId": {
+            "type": "string",
+            "format": "uuid"
            },
            "source": {
             "default": {},
@@ -39559,6 +40439,10 @@
              "additionalProperties": false
             }
            },
+           "cabinetProjectId": {
+            "type": "string",
+            "format": "uuid"
+           },
            "organizationId": {
             "anyOf": [
              {
@@ -39687,6 +40571,10 @@
              ],
              "additionalProperties": false
             }
+           },
+           "cabinetProjectId": {
+            "type": "string",
+            "format": "uuid"
            },
            "name": {
             "type": "string",
@@ -40907,6 +41795,10 @@
                "additionalProperties": false
               }
              },
+             "cabinetProjectId": {
+              "type": "string",
+              "format": "uuid"
+             },
              "source": {
               "default": {},
               "type": "object",
@@ -41076,6 +41968,10 @@
                ],
                "additionalProperties": false
               }
+             },
+             "cabinetProjectId": {
+              "type": "string",
+              "format": "uuid"
              },
              "source": {
               "default": {},
@@ -41252,6 +42148,10 @@
                "additionalProperties": false
               }
              },
+             "cabinetProjectId": {
+              "type": "string",
+              "format": "uuid"
+             },
              "source": {
               "default": {},
               "type": "object",
@@ -41441,6 +42341,10 @@
                "additionalProperties": false
               }
              },
+             "cabinetProjectId": {
+              "type": "string",
+              "format": "uuid"
+             },
              "source": {
               "default": {},
               "type": "object",
@@ -41607,6 +42511,17 @@
               "type": "string",
               "format": "date-time"
              },
+             "cabinetProjectId": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "uuid"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
              "forwardsCount": {
               "type": "number"
              },
@@ -41621,6 +42536,7 @@
              "city",
              "status",
              "createdAt",
+             "cabinetProjectId",
              "forwardsCount",
              "quotesCount"
             ]
@@ -43691,6 +44607,10 @@
          "acceptTerms": {
           "type": "boolean",
           "const": true
+         },
+         "cabinetProjectId": {
+          "type": "string",
+          "format": "uuid"
          }
         },
         "required": [
@@ -46065,6 +46985,10 @@
          "ndaVersion": {
           "type": "string",
           "maxLength": 40
+         },
+         "cabinetProjectId": {
+          "type": "string",
+          "format": "uuid"
          }
         },
         "required": [
@@ -46241,6 +47165,10 @@
            ],
            "additionalProperties": false
           }
+         },
+         "cabinetProjectId": {
+          "type": "string",
+          "format": "uuid"
          }
         },
         "additionalProperties": false

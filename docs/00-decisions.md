@@ -1566,6 +1566,18 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
 - **Connexions inactives** : l'API les garde 95 s, plus longtemps que Traefik (90 s). Avec les 5 s de Node, un formulaire envoyé au mauvais instant recevait une erreur 502.
 - **Charge** : workflow « Mesures », `montee` (50 à 400 utilisateurs) et `endurance` (une heure), API à 1 Go comme en production.
 
+## Projet de cabinet : l'API — 27/12/2026 (migration 0065, déjà écrite)
+
+- **Un dossier de liens, aucune copie.** `/api/cabinet-projects` relie demandes, annonces, produits, professionnels, commandes et simulations. États des étapes et prochaines actions
+  calculés à chaque lecture. Détail : `docs/rubriques/projet-cabinet.md`.
+- **Formulaires** : `cabinetProjectId` facultatif, vérifié dans la transaction de la demande. Projet d'un autre, archivé, ou visiteur sans compte : 404, rien n'est créé.
+- **Partage avec sa structure** : lecture seule. Cession et financement sont retirés avant tout calcul, donc ni un état ni un compteur ne les trahit. Adhésions relues en base.
+- **Céder son cabinet** se rattache au projet mais ne compte pas comme une recherche de local.
+- **Visiteur** : une demande envoyée sans connexion avec l'adresse du compte est proposée (`sentAsGuest`), jamais rattachée seule.
+- **Adresses** : `/espace/projets/<id>` est désormais la page d'un projet de cabinet. Une demande d'aménagement ou de travaux est à `/espace/projets/demandes/<id>`, aussi dans les
+  notifications et les e-mails ; le site redirige les anciens liens.
+- **Statistiques** : étape abandonnée = commencée, sans marque, dans un projet actif sans mouvement depuis 60 jours.
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.

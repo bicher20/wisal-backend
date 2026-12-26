@@ -555,7 +555,7 @@ const DEFS: EmailDef[] = [
     label: 'Aménagement et travaux : nouveau devis (demandeur inscrit)',
     when: 'Un professionnel répond par un devis à une demande de projet.',
     audience: 'user',
-    vars: [FIRST, REF, v('link', 'Lien du projet (fixé par le code)', 'https://wisal.ma/espace/projets/1')],
+    vars: [FIRST, REF, v('link', 'Lien du projet (fixé par le code)', 'https://wisal.ma/espace/projets/demandes/1')],
     subject: 'Nouveau devis pour votre demande {{reference}}',
     body: '<p>Bonjour {{firstName}},</p><p>Un professionnel sélectionné par l’équipe Wisal a répondu à votre demande <strong>{{reference}}</strong>.</p><p>{{bouton}}</p>',
     button: { label: 'Voir le devis', url: '{{link}}' },
