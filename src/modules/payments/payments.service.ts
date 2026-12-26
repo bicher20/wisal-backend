@@ -110,8 +110,15 @@ const memeCapture = (p: Payment, params: Record<string, string>) => p.status ===
  */
 export async function handleCallback(db: Db, params: Record<string, string>): Promise<boolean> {
   const cfg = cmiConfig();
-  const hashValid = cfg.configured && verifyHash(params, cfg.storeKey);
+  const hashValid = verifyHash(params, cfg.storeKey);
   const reference = params.oid ?? '';
+  if (hashValid && !cfg.configured) {
+    // Vrai rappel, paiement par carte fermé : refusé, et visible sur le paiement
+    const [p] = await db.select({ id: payments.id }).from(payments).where(eq(payments.reference, reference));
+    await logEvent(db, { paymentId: p?.id, reference, source: 'callback', hashValid, outcome: 'closed', payload: params });
+    logger.error({ reference }, 'Rappel CMI signé, mais paiement par carte fermé : refusé');
+    return false;
+  }
   if (!hashValid) {
     await logEvent(db, { reference, source: 'callback', hashValid: false, outcome: 'rejected_hash', payload: params });
     logger.warn({ reference }, 'Rappel CMI avec un hash invalide (rejeté)');
@@ -204,12 +211,13 @@ export async function suitesDuPaiement(db: Db, p: Pick<Payment, 'payableType' | 
  */
 export async function handleReturn(db: Db, source: 'ok' | 'fail', params: Record<string, string>): Promise<{ reference: string; valid: boolean }> {
   const cfg = cmiConfig();
-  const valid = cfg.configured && verifyHash(params, cfg.storeKey);
+  const signed = verifyHash(params, cfg.storeKey);
+  const valid = cfg.configured && signed;
   const reference = (params.oid ?? '').slice(0, 64);
   let failedType: string | null = null;
   await db.transaction(async (tx) => {
     const [p] = await tx.select().from(payments).where(eq(payments.reference, reference)).for('update');
-    await logEvent(tx, { paymentId: p?.id, reference, source: `return_${source}`, hashValid: valid, outcome: valid ? 'logged' : 'invalid_hash', payload: params });
+    await logEvent(tx, { paymentId: p?.id, reference, source: `return_${source}`, hashValid: signed, outcome: valid ? 'logged' : signed ? 'closed' : 'invalid_hash', payload: params });
     if (valid && p && source === 'fail' && p.status === 'created') {
       const [failed] = await tx.update(payments).set({ status: 'failed', failureReason: (params.ErrMsg ?? 'declined').slice(0, 200), procReturnCode: params.ProcReturnCode ?? null }).where(eq(payments.id, p.id)).returning();
       await handlers.get(p.payableType)?.onFailed?.(tx, p.payableId, failed!, 'declined');
