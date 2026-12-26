@@ -1,6 +1,6 @@
 import { eq, sql } from 'drizzle-orm';
 import sharp from 'sharp';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db, type Db } from '../src/db/client.js';
 import { adCampaigns, cmsPages, mediaAssets } from '../src/db/schema.js';
 import { saveDraft } from '../src/modules/cms/cms.service.js';
@@ -37,6 +37,23 @@ describe('course entre suppression et enregistrement', () => {
     });
     expect(await s.present()).toEqual([1, true]);
     expect((await cleanupUnused(db, null, false)).count).toBe(0);
+  });
+
+  it('brouillon validé entre la liste du ménage et la suppression : recompté sous verrou, le média est gardé', async () => {
+    const s = await scene();
+    const transaction = db.transaction.bind(db);
+    // Le ménage a dressé sa liste ; juste avant sa transaction, le rédacteur enregistre
+    const guet = vi.spyOn(db, 'transaction').mockImplementationOnce(async (suite, config) => {
+      expect((await s.enregistrer()).status).toBe(200);
+      return transaction(suite, config);
+    });
+    try {
+      expect((await cleanupUnused(db, null, false)).count).toBe(0);
+      expect(guet).toHaveBeenCalled();
+    } finally {
+      guet.mockRestore();
+    }
+    expect(await s.present()).toEqual([1, true]);
   });
 
   it('même chose pour une suppression à la main : elle attend, puis est refusée', async () => {
