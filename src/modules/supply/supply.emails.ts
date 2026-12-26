@@ -27,5 +27,5 @@ export async function sendOrderEmail(db: DbOrTx, order: Order, kind: OrderEmailK
   };
   // Adresse saisie à la commande : rattachée au compte seulement si c'est la sienne
   const [u] = order.userId ? await db.select({ id: users.id }).from(users).where(and(eq(users.id, order.userId), sql`lower(${users.email}) = ${order.email.toLowerCase()}`)) : [];
-  await sendMail({ to: order.email, ...(await renderMail(db, `supply_order_${kind}`, vars)), tag: `supply_order_${kind}`, userId: u?.id ?? null });
+  await sendMail({ to: order.email, ...(await renderMail(db, `supply_order_${kind}`, vars)), tag: `supply_order_${kind}`, userId: u?.id ?? null, ...(kind === 'received' ? { cle: `commande:recue:${order.id}` } : {}) });
 }

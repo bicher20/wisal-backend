@@ -41,6 +41,20 @@ function decodeEntities(v: string): string {
     .replace(/&amp;/g, '&');
 }
 
+/** Valeur telle que la banque l'a signée. */
+const valeurSignee = (v: string) => decodeEntities(v.replace(/\n$/, ''));
+
+/** Référence d'un paiement, envoyée à la banque (« oid ») : préfixe lisible, date, puis 12 caractères aléatoires. */
+export const nouvelleReference = () => `WP${Date.now().toString(36).toUpperCase()}${randomBytes(6).toString('hex').toUpperCase()}`;
+const REFERENCES = /WP[0-9A-Z]{18,}/g;
+
+/**
+ * Le hash du CMI ne couvre que les valeurs, triées par nom de champ : les noms ne sont pas signés. Des champs renommés sans changer
+ * l'ordre gardent donc une signature juste, et une référence saisie dans une adresse pourrait devenir « oid ». La vraie référence, elle,
+ * reste toujours parmi les valeurs signées : une autre que « oid » trahit un message détourné.
+ */
+const uneSeuleReference = (params: Record<string, string>) => Object.values(params).every((v) => (valeurSignee(v).match(REFERENCES) ?? []).every((r) => r === params.oid));
+
 export function computeHash(params: Record<string, string>, storeKey: string, opts: { decode?: boolean } = {}): string {
   const keys = Object.keys(params)
     .filter((k) => {
@@ -50,9 +64,8 @@ export function computeHash(params: Record<string, string>, storeKey: string, op
     .sort(natCompare);
   let plain = '';
   for (const k of keys) {
-    let v = params[k] ?? '';
-    if (opts.decode) v = decodeEntities(v.replace(/\n$/, ''));
-    plain += `${esc(v)}|`;
+    const v = params[k] ?? '';
+    plain += `${esc(opts.decode ? valeurSignee(v) : v)}|`;
   }
   plain += esc(storeKey);
   return createHash('sha512').update(plain, 'utf8').digest('base64');
@@ -62,7 +75,7 @@ export function verifyHash(params: Record<string, string>, storeKey: string): bo
   const entry = Object.entries(params).find(([k]) => k.toLowerCase() === 'hash');
   const received = entry?.[1] ?? '';
   if (!received || !storeKey) return false;
-  return safeEqual(received, computeHash(params, storeKey, { decode: true }));
+  return safeEqual(received, computeHash(params, storeKey, { decode: true })) && uneSeuleReference(params);
 }
 
 export const stripAccents = (s: string) =>
