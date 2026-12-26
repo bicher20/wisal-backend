@@ -41,17 +41,17 @@ export async function attachLead(tx: DbOrTx, project: ProjectRow, lead: Pick<Lea
   return step;
 }
 
-/** Garde un élément dans un projet verrouillé. Déjà présent : faux, sans doublon. */
-export async function keepItem(tx: DbOrTx, project: ProjectRow, item: { kind: ItemKind; step: Step; refId?: string; data?: object }): Promise<boolean> {
+/** Garde un élément dans un projet verrouillé, sans doublon. Projet plein : à l'appelant de décider ; un achat passe quand même. */
+export async function keepItem(tx: DbOrTx, project: ProjectRow, item: { kind: ItemKind; step: Step; refId?: string; data?: object }): Promise<'kept' | 'there' | 'full'> {
   const mine = eq(cabinetProjectItems.projectId, project.id);
   const same = item.refId ? eq(cabinetProjectItems.refId, item.refId) : sql`${cabinetProjectItems.data} = ${JSON.stringify(item.data ?? {})}::jsonb`;
   const [there] = await tx.select({ id: cabinetProjectItems.id }).from(cabinetProjectItems).where(and(mine, eq(cabinetProjectItems.kind, item.kind), same)).limit(1);
-  if (there) return false;
+  if (there) return 'there';
   const [{ n }] = (await tx.select({ n: count() }).from(cabinetProjectItems).where(mine)) as [{ n: number }];
-  if (n >= MAX_ITEMS) throw AppError.conflict('PROJECT_FULL', 'Ce projet contient déjà beaucoup d’éléments : retirez-en avant d’en ajouter.');
+  if (n >= MAX_ITEMS) return 'full';
   await tx.insert(cabinetProjectItems).values({ projectId: project.id, kind: item.kind, step: item.step, refId: item.refId ?? null, data: item.data ?? {} });
   await logProject(tx, project.id, 'element_garde', { actorId: project.ownerId, step: item.step });
-  return true;
+  return 'kept';
 }
 
 /** Départ d'un membre : les projets qu'il partageait avec la structure redeviennent privés, et le restent s'il revient. */

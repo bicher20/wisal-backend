@@ -14,7 +14,7 @@ import { notHeld } from '../listings/listings.hold.js';
 import { isLive, photosFor, publicCard } from '../listings/listings.service.js';
 import type { ProjectRow } from './projets.attach.js';
 import { RUBRIC_STEP, type ItemKind, type Kind, type Mark, type ProjectStatus, type Step } from './projets.constants.js';
-import { leadPage, stepStates, type Facts, type ItemFact, type LeadFact, type StepState } from './projets.steps.js';
+import { leadPage, stepStates, type Facts, type ItemFact, type LeadFact, type StepView } from './projets.steps.js';
 
 /** Au-delà, les plus anciens projets partagés avec une grande structure ne sont pas listés. */
 const MAX_LISTED = 100;
@@ -80,7 +80,8 @@ async function leadsWhere(db: DbOrTx, where: SQL | undefined): Promise<(LoadedLe
     .orderBy(desc(leads.createdAt), asc(leads.id));
   return rows.map(({ data, stage, kind, requestStatus, projectId, ...r }) => {
     const status = myStatus({ kind, stage, firstContactAt: r.firstContactAt, transmitted: r.transmitted });
-    return { ...r, projectId: projectId ?? '', step: RUBRIC_STEP[r.rubric]!, title: leadTitle({ rubric: r.rubric, type: r.type, data }), status, closed: status === 'closed' || requestStatus === 'cancelled' || requestStatus === 'completed', href: leadPage(r) };
+    const closed = status === 'closed' || requestStatus === 'cancelled' || requestStatus === 'completed';
+    return { ...r, projectId: projectId ?? '', step: RUBRIC_STEP[r.rubric]!, title: leadTitle({ rubric: r.rubric, type: r.type, data }), status, closed, inProgress: !closed && (r.chosen || requestStatus === 'in_progress'), succeeded: closed && requestStatus !== 'cancelled' && (kind === 'won' || requestStatus === 'completed'), href: leadPage(r) };
   });
 }
 
@@ -115,7 +116,9 @@ export async function cardsFor(db: DbOrTx, refs: Ref[]): Promise<Map<string, Car
       const { price, priceUnit, surfaceM2, transaction, category, district } = c;
       const card = { title: c.title, subtitle: c.city, imageUrl: c.photo, available: live, rubric: l.rubric };
       if (live && (l.rubric === 'immo' || l.rubric === 'transfer')) put('listing', l.id, { ...card, href: `/${l.rubric}/annonce/${l.slug}`, data: { rubric: l.rubric, price, priceUnit, surfaceM2, transaction, category, district } });
-      if (l.rubric === 'career') put('job_offer', l.id, { ...card, href: `/espace/career/offres/${l.id}`, data: { status: l.status } }, (r) => r.ownerId === l.ownerId);
+      // La sienne : en brouillon, en vérification ou à corriger, elle n'est pas retirée
+      const mine = live || ['draft', 'pending_review', 'rejected'].includes(l.status);
+      if (l.rubric === 'career') put('job_offer', l.id, { ...card, available: mine, href: `/espace/career/offres/${l.id}`, data: { status: l.status } }, (r) => r.ownerId === l.ownerId);
     }
   }
   for (const p of await productCards(db, ids('product'))) put('product', p.id, { title: p.name, subtitle: p.brand, href: `/equip/${p.slug}`, imageUrl: p.photo, available: true, data: { price: p.price, priceMode: p.priceMode, condition: p.condition } });
@@ -150,7 +153,7 @@ async function itemsOf(db: DbOrTx, rows: ProjectRow[]): Promise<LoadedItem[]> {
 // ------------------------------------------------------------------ Projets avec leurs états
 
 type StepRow = typeof cabinetProjectSteps.$inferSelect;
-export type Loaded = { p: Viewed; facts: Facts; states: { key: Step; state: StepState; hidden?: true }[]; rows: StepRow[]; leads: LoadedLead[]; items: LoadedItem[] };
+export type Loaded = { p: Viewed; facts: Facts; states: (StepView & { hidden?: true })[]; rows: StepRow[]; leads: LoadedLead[]; items: LoadedItem[] };
 
 /** Rubriques des demandes qu'un membre de la structure voit : référence et statut seulement. */
 const SHARED_LEADS = ['design', 'build', 'equip'];

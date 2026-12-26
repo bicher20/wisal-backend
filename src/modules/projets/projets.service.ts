@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { cabinetProjectEvents, cabinetProjectItems, cabinetProjects, cabinetProjectSteps, documents, leadConsents, leads, listings, projectEvents, projectForwards, projectQuotes, proProfiles, supplyOrders, users } from '../../db/schema.js';
+import { apresValidation } from '../../shared/envoi-contexte.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { fmt } from '../../shared/utils/message.js';
 import { listLabels, textOf } from '../content/content.service.js';
@@ -48,6 +49,7 @@ const leadView = (l: LoadedLead, owner: boolean, projectId = l.projectId) => ({
   status: l.status,
   statusLabel: listLabels('statut.demande', LEAD_STATUSES)[l.status] ?? l.status,
   closed: l.closed,
+  ...(l.inProgress ? { inProgress: true as const } : {}),
   createdAt: l.createdAt,
   // La page d'une demande est réservée à son auteur
   href: owner ? l.href : projectPage(projectId),
@@ -203,7 +205,12 @@ const itemMissing = () => AppError.notFound('Élément introuvable.');
 
 /** Élément vérifié au moment de l'ajout : visible au public, ou à soi (commande, offre d'emploi). */
 async function addOne(tx: DbOrTx, p: ProjectRow, input: ItemInput): Promise<boolean> {
-  if (input.kind === 'simulation') return keepItem(tx, p, { kind: 'simulation', step: 'finance', data: input.data });
+  const keep = async (item: Parameters<typeof keepItem>[2]) => {
+    const r = await keepItem(tx, p, item);
+    if (r === 'full') throw AppError.conflict('PROJECT_FULL', 'Ce projet contient déjà beaucoup d’éléments : retirez-en avant d’en ajouter.');
+    return r === 'kept';
+  };
+  if (input.kind === 'simulation') return keep({ kind: 'simulation', step: 'finance', data: input.data });
   const { kind, refId } = input;
   if (input.step && !ITEM_STEPS[kind].includes(input.step)) throw AppError.badRequest('INVALID_STEP', 'Cet élément ne se range pas dans cette étape.');
   let step = input.step ?? ITEM_STEPS[kind][0]!;
@@ -215,7 +222,7 @@ async function addOne(tx: DbOrTx, p: ProjectRow, input: ItemInput): Promise<bool
   // Offre d'emploi : la sienne, même encore en brouillon
   const card = (await cardsFor(tx, [ref])).get(`${p.ownerId} ${cardKey(ref)}`);
   if (!card || (kind !== 'job_offer' && !card.available)) throw itemMissing();
-  return keepItem(tx, p, { kind, refId, step });
+  return keep({ kind, refId, step });
 }
 
 const trackStep = (etape: Step, mark: Mark | null) => trackServerEventInScope('projet_etape', { etape, marque: mark ?? 'rouverte' });
@@ -233,7 +240,8 @@ export async function createProject(db: Db, userId: string, input: CreateProject
     for (const i of items) await addOne(tx, p!, i);
     return p!.id;
   });
-  trackServerEventInScope('projet_cree', { type: input.kind, etapes: STEPS.filter((s) => marks.get(s) !== 'skipped').join(',') });
+  // Avec une clé d'envoi, compté une fois l'écriture validée
+  await apresValidation(db, async () => trackServerEventInScope('projet_cree', { type: input.kind, etapes: STEPS.filter((s) => marks.get(s) !== 'skipped').join(',') }));
   return getProject(db, userId, id);
 }
 

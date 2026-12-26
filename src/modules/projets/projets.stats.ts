@@ -7,12 +7,12 @@ export const STALE_DAYS = 60;
 const leadStep = sql`(case l.rubric::text ${sql.join(Object.entries(RUBRIC_STEP).map(([rubric, step]) => sql`when ${rubric} then ${step}`), sql` `)} end)`;
 /**
  * Débuts d'étape : demande rattachée, élément gardé, ou étape marquée réglée. Une démarche antérieure au projet compte à la création du
- * projet. Une cession de cabinet ne commence pas la recherche d'un local, comme dans l'état affiché.
+ * projet. La marque est datée par son évènement ; posée à la création, par celle-ci (`updated_at` change aussi pour une note). Une cession de cabinet ne commence pas la recherche d'un local, comme dans l'état affiché.
  */
 const starts = sql`(
   select l.cabinet_project_id as project_id, ${leadStep} as step, greatest(l.created_at, p.created_at) as at from leads l join cabinet_projects p on p.id = l.cabinet_project_id where l.type <> 'cession_cabinet' and not l.is_example
   union all select project_id, step, created_at from cabinet_project_items
-  union all select project_id, step, updated_at from cabinet_project_steps where mark = 'done')`;
+  union all select m.project_id, m.step, coalesce((select min(e.created_at) from cabinet_project_events e where e.project_id = m.project_id and e.step = m.step and e.type = 'etape_reglee'), p.created_at) from cabinet_project_steps m join cabinet_projects p on p.id = m.project_id where m.mark = 'done')`;
 
 /**
  * Projets de cabinet pour l'écran Statistiques ; définitions exactes dans docs/rubriques/projet-cabinet.md.

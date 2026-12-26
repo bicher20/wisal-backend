@@ -1,6 +1,7 @@
 import { Router, type Response } from 'express';
 import type { z } from 'zod';
 import { db } from '../../db/client.js';
+import { cleEnvoi, envoiUnique } from '../../shared/envoi-unique.js';
 import { requireAuth } from '../../shared/middlewares/auth.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import type { Step } from './projets.constants.js';
@@ -21,9 +22,9 @@ const gone = (res: Response) => void res.status(204).end();
 cabinetProjectsRouter.get('/', async (req, res) => {
   res.json({ items: await svc.listProjects(db, req.auth!.userId) });
 });
-cabinetProjectsRouter.post('/', validate({ body: s.createProjectSchema }), async (req, res) => {
-  res.status(201).json(await svc.createProject(db, req.auth!.userId, req.body as z.infer<typeof s.createProjectSchema>));
-});
+cabinetProjectsRouter.post('/', validate({ body: s.createProjectSchema }), cleEnvoi, (req, res) =>
+  envoiUnique(req, res, async (db) => ({ status: 201, body: await svc.createProject(db, req.auth!.userId, req.body as z.infer<typeof s.createProjectSchema>) })),
+);
 cabinetProjectsRouter.get('/:id', validate({ params: s.idParams }), async (req, res) => {
   res.json(await svc.getProject(db, req.auth!.userId, String(req.params.id)));
 });

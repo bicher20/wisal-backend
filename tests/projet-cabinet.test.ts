@@ -175,6 +175,18 @@ describe('rattacher', () => {
     const r = await dr.post('/api/supply/checkout', { ...caisse, cabinetProjectId: sien.id });
     expect(r.status, r.text).toBe(201);
     expect(etape(await lire(dr, sien.id), 'equip')).toMatchObject({ state: 'waiting', items: [{ kind: 'order', title: r.body.order.code, data: { status: 'pending' } }] });
+
+    // Projet plein : l'achat et la demande passent quand même ; seul un ajout à la main est refusé
+    await db.insert(cabinetProjectItems).values(Array.from({ length: 199 }, () => ({ projectId: sien.id, kind: 'listing', step: 'local', refId: randomUUID() })));
+    await dr.post('/api/supply/cart/items', { variantId: v!.id, qty: 1 });
+    const vues = vi.spyOn(collect, 'trackServerEventInScope');
+    const plein = await dr.post('/api/supply/checkout', { ...caisse, cabinetProjectId: sien.id });
+    expect(plein.status, plein.text).toBe(201);
+    expect(vues.mock.calls.filter(([n]) => n === 'projet_demande_rattachee')).toEqual([]);
+    vues.mockRestore();
+    expect((await dr.post('/api/finance/requests', finance({ cabinetProjectId: sien.id }))).status).toBe(201);
+    expect(await db.select().from(cabinetProjectItems)).toHaveLength(200);
+    expect((await dr.post(`${URL}/${sien.id}/items`, { kind: 'product', refId: (await produit()).id })).body.code).toBe('PROJECT_FULL');
   });
 
   it('demande répétée : rejointe, puis rattachée ; un projet étranger la laisse intacte', async () => {
@@ -257,6 +269,47 @@ it('devis, avancement et accord demandé : les liens ouvrent la page de la deman
   expect(recus.map((n) => n.link)).toEqual([page, page, page]);
   const mails = devOutbox.filter((m) => m.to === 'dr@example.ma' && m.text.includes('/espace/projets/'));
   expect(mails.map((m) => m.text.includes(page))).toEqual([true, true]);
+});
+
+it('chantier : en cours, puis terminé (à marquer réglé) ou annulé (à reproposer)', async () => {
+  const dr = await account('dr@example.ma');
+  const equipe = await staffAgent('karim@wisal.ma', 'sales');
+  const p = await creer(dr, { steps: [{ step: 'local', mark: 'skipped' }, { step: 'finance', mark: 'skipped' }] });
+  for (const [fin, cle] of [['cancelled', 'relancer_demande'], ['completed', 'marquer_etape_reglee']] as const) {
+    const r = await dr.post('/api/projects', amenagement({ message: fin, cabinetProjectId: p.id }));
+    expect(etape(await lire(dr, p.id), 'design')).not.toHaveProperty('inProgress');
+    await setProjectStatus(db, equipe.id, r.body.id, 'in_progress');
+    const d = etape(await lire(dr, p.id), 'design');
+    expect(d).toMatchObject({ state: 'waiting', inProgress: true });
+    expect(d.leads.filter((l) => 'inProgress' in l)).toHaveLength(1);
+    await setProjectStatus(db, equipe.id, r.body.id, fin, 'Clôture.', fin === 'cancelled' ? 'other' : undefined);
+    const fini = await lire(dr, p.id);
+    expect([etape(fini, 'design').state, fini.nextAction.key, fini.nextAction.step]).toEqual(['active', cle, 'design']);
+  }
+});
+
+it('offre d’emploi à soi : brouillon ou en vérification, elle n’est pas retirée ; archivée, si', async () => {
+  const dr = await account('dr@example.ma');
+  const offre = await makeListing(dr.id, { rubric: 'career', status: 'draft', title: 'Assistante dentaire' });
+  const p = await creer(dr, { items: [{ kind: 'job_offer', refId: offre.id }], steps: ['local', 'finance', 'design', 'build', 'equip'].map((step) => ({ step, mark: 'skipped' })) });
+  for (const [status, available] of [['draft', true], ['pending_review', true], ['published', true], ['archived', false]] as const) {
+    await db.update(listings).set({ status }).where(eq(listings.id, offre.id));
+    const d = await lire(dr, p.id);
+    expect(etape(d, 'team').items).toMatchObject([{ available, title: 'Assistante dentaire', href: `/espace/career/offres/${offre.id}`, data: { status } }]);
+    expect(d.nextAction).toBeNull();
+  }
+});
+
+it('création envoyée deux fois avec la même clé (réponse perdue) : un seul projet, compté une fois', async () => {
+  const dr = await account('dr@example.ma');
+  const vues = vi.spyOn(collect, 'trackServerEventInScope');
+  const envoyer = (city: string) => dr.a.post(URL).set('X-CSRF-Token', dr.csrf).set('Idempotency-Key', 'cle-du-projet-0001').send({ kind: 'creation', city });
+  const [un, deux] = [await envoyer('Rabat'), await envoyer('Rabat')];
+  const comptes = vues.mock.calls.filter(([n]) => n === 'projet_cree').length;
+  vues.mockRestore();
+  expect([un.status, deux.status, deux.body.id, deux.headers['idempotent-replayed'], comptes]).toEqual([201, 201, un.body.id, 'true', 1]);
+  expect((await envoyer('Agadir')).status).toBe(422);
+  expect(await db.select().from(cabinetProjects)).toHaveLength(1);
 });
 
 describe('éléments', () => {
@@ -540,6 +593,8 @@ describe('compte et statistiques', () => {
     const etapes = (liste: { etape: string; nombre: number }[]) => Object.fromEntries(liste.filter((e) => e.nombre).map((e) => [e.etape, e.nombre]));
     await vieillir(59);
     expect((await projectStats(db, de, a)).abandon).toMatchObject({ jours: 60, projets: 0 });
+    // Une note des mois plus tard ne redate pas le début de l'étape
+    await db.execute(sql`update cabinet_project_steps set updated_at = now() + interval '90 days'`);
     await vieillir(61);
     const s = await projectStats(db, de, a);
     expect([s.crees, s.parType, etapes(s.etapesCommencees)]).toEqual([2, [{ type: 'creation', nombre: 1 }, { type: 'equipment', nombre: 1 }], { local: 1, finance: 1, equip: 1 }]);

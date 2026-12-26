@@ -5,7 +5,7 @@ import type { Step } from '../src/modules/projets/projets.constants.js';
 
 /** États des étapes et prochaines actions : fonctions pures, sans base. */
 const facts = (over: Partial<Facts> = {}): Facts => ({ id: 'p1', kind: 'creation', status: 'active', city: 'Marrakech', chairs: 2, surfaceM2: 90, budgetMad: 800_000, marks: {}, leads: [], items: [], ...over });
-const lead = (step: Step, over: Partial<LeadFact> = {}): LeadFact => ({ id: 'l1', step, type: 'demande_devis', status: 'received', closed: false, requestId: null, quotes: 0, chosen: false, consentAsked: false, ...over });
+const lead = (step: Step, over: Partial<LeadFact> = {}): LeadFact => ({ id: 'l1', step, type: 'demande_devis', status: 'received', closed: false, requestId: null, quotes: 0, chosen: false, inProgress: false, succeeded: false, consentAsked: false, ...over });
 const item = (step: Step, over: Partial<ItemFact> = {}): ItemFact => ({ kind: 'listing', step, available: true, href: '/x', ...over });
 const etat = (f: Facts, step: Step) => stepStates(f).find((s) => s.key === step)!.state;
 const cles = (f: Facts) => nextActions(f).map((a) => a.key);
@@ -22,8 +22,16 @@ describe('état d’une étape', () => {
   });
 
   it('devis retenu : plus de réponse à donner ; demande close : l’étape est commencée, pas réglée', () => {
-    expect(etat(facts({ leads: [lead('build', { requestId: 'r', quotes: 2, chosen: true, status: 'answered' })] }), 'build')).toBe('waiting');
+    expect(etat(facts({ leads: [lead('build', { requestId: 'r', quotes: 2, chosen: true, inProgress: true, status: 'answered' })] }), 'build')).toBe('waiting');
     expect(etat(facts({ leads: [lead('build', { requestId: 'r', quotes: 2, closed: true, status: 'closed' })] }), 'build')).toBe('active');
+  });
+
+  it('en cours de réalisation se distingue de l’attente d’une réponse, même lancé sans choix', () => {
+    const etape = (...leads: LeadFact[]) => stepStates(facts({ leads })).find((s) => s.key === 'build');
+    const chantier = lead('build', { requestId: 'r', quotes: 2, inProgress: true });
+    expect(etape(chantier)).toEqual({ key: 'build', state: 'waiting', inProgress: true });
+    expect(etape(chantier, lead('build'))).toEqual({ key: 'build', state: 'waiting' });
+    expect(cles(facts({ leads: [chantier] }))).not.toContain('comparer_devis');
   });
 
   it('commande en route : en attente ; livrée : commencée. Céder son cabinet ne fait pas avancer la recherche d’un local', () => {
@@ -68,6 +76,17 @@ describe('prochaines actions', () => {
     expect(seul('opening')!.key).toBe('preparer_ouverture');
   });
 
+  it('démarche menée à bien : à marquer réglée ; close sans suite : reproposée sans raison fausse', () => {
+    const action = (step: Step, over: Partial<Facts>) => nextActions(facts({ ...over, marks: Object.fromEntries((['local', 'finance', 'design', 'build', 'equip', 'team'] as Step[]).filter((s) => s !== step).map((s) => [s, 'skipped'])) }))[0];
+    const close = { requestId: 'r', closed: true, status: 'closed' };
+    expect(action('design', { leads: [lead('design', { ...close, succeeded: true }), lead('design', close)] })).toEqual({ key: 'marquer_etape_reglee', step: 'design', href: '/espace/projets/p1', vars: {} });
+    expect(action('design', { leads: [lead('design', close)] })).toEqual({ key: 'relancer_demande', step: 'design', href: '/design/projet?ville=Marrakech&surface=90&projet=p1', vars: {} });
+    expect(action('equip', { items: [item('equip', { kind: 'order', orderStatus: 'delivered' })] })!.key).toBe('marquer_etape_reglee');
+    expect(action('equip', { items: [item('equip', { kind: 'order', orderStatus: 'cancelled' })] })!.key).toBe('relancer_demande');
+    // Offre d'emploi déjà là, même expirée : on ne dit pas qu'il n'y en a aucune
+    expect(action('team', { items: [item('team', { kind: 'job_offer', available: false })] })).toBeUndefined();
+  });
+
   it('sans ville : compléter le projet, aucune recherche inventée ; étape réglée ou projet en pause : rien', () => {
     expect(cles(facts({ city: null }))).toEqual(['completer_projet', 'simuler_financement', 'decrire_amenagement']);
     expect(cles(facts({ marks: { design: 'done' }, leads: [lead('design', { requestId: 'r', quotes: 1 })] }))).not.toContain('comparer_devis');
@@ -75,7 +94,7 @@ describe('prochaines actions', () => {
   });
 
   it('chaque clé possible a sa phrase dans le dictionnaire', () => {
-    const vues = ['comparer_devis', 'repondre_accord', 'completer_projet', 'chercher_local', 'comparer_locaux', 'simuler_financement', 'envoyer_dossier_financement', 'decrire_amenagement', 'demander_devis_travaux', 'choisir_equipement', 'demander_devis_equipement', 'preparer_recrutement', 'preparer_ouverture'];
-    expect(vues.filter((k) => !CONTENT_INDEX.has(`projet.action.${k}`))).toEqual([]);
+    const vues = ['comparer_devis', 'repondre_accord', 'completer_projet', 'chercher_local', 'comparer_locaux', 'simuler_financement', 'envoyer_dossier_financement', 'decrire_amenagement', 'demander_devis_travaux', 'choisir_equipement', 'demander_devis_equipement', 'preparer_recrutement', 'preparer_ouverture', 'marquer_etape_reglee', 'relancer_demande'];
+    expect(vues.flatMap((k) => ['action', 'action_raison', 'action_bouton'].map((g) => `projet.${g}.${k}`)).filter((k) => !CONTENT_INDEX.has(k))).toEqual([]);
   });
 });

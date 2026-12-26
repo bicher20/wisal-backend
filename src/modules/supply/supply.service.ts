@@ -543,7 +543,8 @@ export async function placeOrder(db: Db, owner: CartOwner | null, input: z.infer
       if (used.length < keys.length) throw AppError.conflict('PROMO_ALREADY_USED', 'Vous avez déjà utilisé ce code promo.');
     }
     await tx.delete(supplyCartItems).where(eq(supplyCartItems.cartId, cart!.id));
-    if (project) await keepItem(tx, project, { kind: 'order', step: 'equip', refId: order!.id });
+    // Projet plein : la commande passe, sans y être gardée
+    const attached = project !== null && (await keepItem(tx, project, { kind: 'order', step: 'equip', refId: order!.id })) === 'kept';
 
     const payment =
       input.paymentMethod === 'cmi'
@@ -559,11 +560,11 @@ export async function placeOrder(db: Db, owner: CartOwner | null, input: z.infer
             address: input.address,
           })
         : null;
-    return { order: order!, payment };
+    return { order: order!, payment, attached };
   });
 
   const { order, payment } = result;
-  if (input.cabinetProjectId) trackServerEventInScope('projet_demande_rattachee', { etape: 'equip' });
+  if (result.attached) trackServerEventInScope('projet_demande_rattachee', { etape: 'equip' });
   if (order.paymentMethod === 'cod') await afterOrderConfirmedForTeam(db, order);
   return { order: await orderView(db, order), payment: payment ? { reference: payment.payment.reference, form: payment.form } : null };
 }

@@ -16,6 +16,10 @@ export type LeadFact = {
   requestId: string | null;
   quotes: number;
   chosen: boolean;
+  /** Proposition retenue ou chantier commencé : rien n'est attendu, le travail avance. */
+  inProgress: boolean;
+  /** Close et menée à bien, par opposition à annulée ou sans suite. */
+  succeeded: boolean;
   /** L'équipe attend l'accord du client pour un partenaire. */
   consentAsked: boolean;
 };
@@ -35,8 +39,8 @@ export type Facts = {
 export type NextAction = { key: string; step: Step; href: string; vars: Record<string, string | number> };
 
 const ORDER_OPEN = ['pending', 'confirmed', 'shipped'];
-/** Une réponse attend le praticien : devis sans proposition retenue, ou offre envoyée par l'équipe. */
-const answered = (l: LeadFact) => !l.closed && !l.chosen && (l.quotes > 0 || l.status === 'answered');
+/** Une réponse attend le praticien : devis sans proposition retenue ni chantier commencé, ou offre envoyée par l'équipe. */
+const answered = (l: LeadFact) => !l.closed && !l.inProgress && (l.quotes > 0 || l.status === 'answered');
 /** Céder son cabinet n'avance pas la recherche d'un local : la demande est montrée, sans changer l'état. */
 const counts = (l: LeadFact) => l.type !== 'cession_cabinet';
 
@@ -57,8 +61,18 @@ function reached(f: Facts, step: Step): StepState {
   return leads.length || items.length ? 'active' : 'todo';
 }
 
-export function stepStates(f: Facts): { key: Step; state: StepState }[] {
-  const out = STEPS.map((key) => ({ key, state: reached(f, key) }));
+/** Étape en attente dont chaque demande ouverte est en cours de réalisation : « en cours », pas « en attente d'une réponse ». */
+function underway(f: Facts, step: Step): boolean {
+  const open = f.leads.filter((l) => l.step === step && counts(l) && !l.closed);
+  return open.length > 0 && open.every((l) => l.inProgress);
+}
+
+export type StepView = { key: Step; state: StepState; inProgress?: true };
+export function stepStates(f: Facts): StepView[] {
+  const out = STEPS.map((key): StepView => {
+    const state = reached(f, key);
+    return { key, state, ...(state === 'waiting' && underway(f, key) ? { inProgress: true as const } : {}) };
+  });
   const opening = out.at(-1)!;
   if (opening.state === 'todo' && out.slice(0, -1).every((s) => s.state === 'done' || s.state === 'skipped')) opening.state = 'active';
   return out;
@@ -80,8 +94,19 @@ function page(f: Facts, path: string, params: Record<string, string | number | n
   return `${path}?${q.toString()}`;
 }
 
-/** Ce qu'il reste à faire pour une étape sans démarche en cours. */
+/**
+ * Étape sans démarche en cours. Une demande menée à bien, ou une commande livrée : il reste à la dire réglée. Une demande close sans suite, ou
+ * une commande annulée : la démarche se propose de nouveau, sans prétendre que rien n'a été envoyé.
+ */
 function toDo(f: Facts, step: Step, state: StepState): Omit<NextAction, 'step'> | null {
+  const past = f.leads.filter((l) => l.step === step && counts(l));
+  const orders = f.items.filter((i) => i.step === step && i.kind === 'order');
+  if (past.some((l) => l.succeeded) || orders.some((o) => o.orderStatus === 'delivered')) return { key: 'marquer_etape_reglee', href: projectPage(f.id), vars: {} };
+  const action = firstMove(f, step, state);
+  return action && action.key !== 'comparer_locaux' && (past.length || orders.length) ? { ...action, key: 'relancer_demande', vars: {} } : action;
+}
+
+function firstMove(f: Facts, step: Step, state: StepState): Omit<NextAction, 'step'> | null {
   const kept = f.items.filter((i) => i.step === step && i.available);
   const place = { ville: f.city, surface: f.surfaceM2 };
   switch (step) {
@@ -107,7 +132,8 @@ function toDo(f: Facts, step: Step, state: StepState): Omit<NextAction, 'step'> 
       return product ? { key: 'demander_devis_equipement', href: page(f, product.href!, { ville: f.city }), vars: {} } : { key: 'choisir_equipement', href: page(f, '/equip'), vars: {} };
     }
     case 'team':
-      return kept.length ? null : { key: 'preparer_recrutement', href: page(f, '/espace/career/offres/nouvelle', { ville: f.city }), vars: {} };
+      // Une offre existe déjà, même en brouillon ou expirée : elle se suit dans « Mes offres »
+      return f.items.some((i) => i.kind === 'job_offer') ? null : { key: 'preparer_recrutement', href: page(f, '/espace/career/offres/nouvelle', { ville: f.city }), vars: {} };
     case 'opening':
       return state === 'active' ? { key: 'preparer_ouverture', href: projectPage(f.id), vars: {} } : null;
   }
@@ -119,7 +145,7 @@ export function nextActions(f: Facts, steps = stepStates(f)): NextAction[] {
   const open = new Map(steps.filter((s) => s.state !== 'done' && s.state !== 'skipped').map((s) => [s.key, s.state]));
   const leads = f.leads.filter((l) => open.has(l.step) && !l.closed);
   const out: NextAction[] = [
-    ...leads.filter((l) => l.requestId && l.quotes > 0 && !l.chosen).map((l) => ({ key: 'comparer_devis', step: l.step, href: leadPage(l), vars: { total: l.quotes } })),
+    ...leads.filter((l) => l.requestId && l.quotes > 0 && !l.inProgress).map((l) => ({ key: 'comparer_devis', step: l.step, href: leadPage(l), vars: { total: l.quotes } })),
     ...leads.filter((l) => l.consentAsked).map((l) => ({ key: 'repondre_accord', step: l.step, href: leadPage(l), vars: {} })),
   ];
   for (const [step, state] of open) {

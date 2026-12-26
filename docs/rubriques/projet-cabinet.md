@@ -16,6 +16,10 @@ Le projet ne garde que des **liens** : `leads.cabinet_project_id` pour les deman
 
 ## Règles
 - **Étape** : marque du praticien (`done`, `skipped`), sinon réponse à donner (`answered`), sinon demande ou commande en cours (`waiting`), sinon élément gardé ou demande close (`active`), sinon `todo`. Une demande de type `cession_cabinet` se rattache et s'affiche, mais ne fait pas avancer l'étape « local » : céder n'est pas chercher.
+- **Démarche close** : menée à bien (ou commande livrée), l'action est `marquer_etape_reglee` ; annulée ou sans suite, `relancer_demande`. L'API ne marque jamais une étape elle-même.
+- **`inProgress`** (étape et demande, facultatif) : proposition retenue ou chantier commencé ; l'étape reste `waiting`, sans réponse attendue.
+- **Création** : clé d'envoi (`Idempotency-Key`) lue, un nouvel essai rend le même projet.
+- **Projet plein** : un achat ou une demande passe toujours ; la commande n'y est alors pas gardée.
 - **Formulaires** : `cabinetProjectId` facultatif. Vérifié et verrouillé dans la transaction de la demande : pas de compte, projet d'un autre ou archivé, 404 et rien n'est créé. Envoi répété : la demande rejointe est rattachée au projet du dernier envoi ; sans projet, elle garde le sien. La commande est gardée comme élément de l'étape équipement ; sa demande au CRM n'est pas rattachée, pour ne pas compter deux fois.
 - **Ordre des verrous** : personne, adhésions, projet, puis demande.
 - **Limites** : 10 projets non archivés, 200 éléments par projet.
@@ -26,7 +30,7 @@ Lecture seule, vide par défaut, relue en base à chaque appel : lecteur et prop
 ## Statistiques (`GET /api/admin/stats/funnels`, champ `projets`)
 Chiffres de la base, exacts même si la mesure d'audience est coupée. Un projet supprimé n'est plus compté.
 - **`crees`, `parType`** : projets créés pendant la période.
-- **`etapesCommencees`** : projets où l'étape a commencé pendant la période. Début : la première demande rattachée, le premier élément encore gardé, ou la marque « réglé ». Une demande antérieure au projet compte à la date du projet. Une étape compte une fois par projet.
+- **`etapesCommencees`** : projets où l'étape a commencé pendant la période. Début : la première demande rattachée, le premier élément encore gardé, ou la marque « réglé » (date du geste, ou de création du projet si elle y est posée ; une note ne change rien). Une demande antérieure au projet compte à la date du projet. Une étape compte une fois par projet.
 - **`abandon`** : à ce jour, quelle que soit la période. `projets` : projets actifs sans mouvement depuis `jours` (60). Mouvement : modification du projet, ou d'une de ses demandes (équipe comprise). `etapes` : parmi eux, étapes commencées sans marque « réglé » ni « pas concerné ».
 
 Évènements : `projet_cree`, `projet_etape`, `projet_demande_rattachee` (voir `statistiques.md`).
