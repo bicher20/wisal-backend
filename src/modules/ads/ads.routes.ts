@@ -12,7 +12,7 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
 import { PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { RUBRICS } from '../leads/leads.schema.js';
-import { mediaFor } from '../mediatheque/mediatheque.service.js';
+import { mediaFor, retenirMedias } from '../mediatheque/mediatheque.service.js';
 
 /** Emplacements publicitaires du site (gérés uniquement par l'équipe Wisal). */
 export const AD_PLACEMENTS = {
@@ -92,7 +92,10 @@ adminAdsRouter.get('/', async (_req, res) => {
   res.json({ placements: AD_PLACEMENTS, items: await db.select().from(adCampaigns).orderBy(asc(adCampaigns.placement), desc(adCampaigns.startsAt)) });
 });
 adminAdsRouter.post('/', validate({ body: createCampaign }), cleEnvoi, (req, res) => envoiUnique(req, res, async (db) => {
-  const [c] = await db.insert(adCampaigns).values({ ...req.body, createdById: req.auth!.userId }).returning();
+  const [c] = await db.transaction(async (tx) => {
+    await retenirMedias(tx, req.body);
+    return tx.insert(adCampaigns).values({ ...req.body, createdById: req.auth!.userId }).returning();
+  });
   await audit(db, { actorId: req.auth!.userId, action: 'ads.campaign_created', targetType: 'ad_campaign', targetId: c!.id });
   return { status: 201, body: c };
 }));
@@ -104,6 +107,7 @@ adminAdsRouter.patch('/:id', validate({ params: z.object({ id: z.uuid() }), body
     const [now] = await tx.select().from(adCampaigns).where(eq(adCampaigns.id, String(req.params.id))).for('update');
     if (!now) throw AppError.notFound();
     if (updatedAt && updatedAt.getTime() !== now.updatedAt.getTime()) throw AppError.conflict('CAMPAIGN_CHANGED', 'Une autre personne a modifié cette publicité : relisez-la avant d’enregistrer.');
+    await retenirMedias(tx, values, now);
     const [c] = await tx.update(adCampaigns).set(values as Partial<typeof adCampaigns.$inferInsert>).where(eq(adCampaigns.id, now.id)).returning();
     if (c!.endsAt <= c!.startsAt) throw AppError.badRequest('INVALID_DATES', 'La fin doit être après le début.');
     await audit(tx, { actorId: req.auth!.userId, action: 'ads.campaign_updated', targetType: 'ad_campaign', targetId: now.id });

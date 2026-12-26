@@ -1503,6 +1503,8 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
   la file qui prévient OpenFGA est en retard ou arrêtée.
 - **Compte supprimé, e-mails partis chez d'autres** (recruteur, équipe) : le contenu gardé 30 jours pour un renvoi est effacé s'il porte son nom ou son adresse. Deux suppressions
   simultanées du même compte n'en font qu'une.
+- **Médiathèque** : enregistrer une page, un brouillon ou une publicité retient les médias cités ; le ménage et la suppression recomptent sous verrou. Média choisi puis supprimé avant
+  l'enregistrement : 409 `MEDIA_GONE`, rien n'est écrit.
 
 ## Liens et ressources du projet
 
