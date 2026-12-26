@@ -1378,6 +1378,25 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Compte supprimé** (U8). Les notifications de l'équipe sur ses demandes, et celle de la personne qui l'avait invité, perdent la ligne où figurait son nom.
 - **Ancienne marque d'attente** (U9). `scripts/structures-reprise.ts` passe `details.decisionEnAttente` dans les colonnes de la migration 0060 (`enAttente` au rapport).
 
+## Performance de l'API — 24/12/2026 (lot PERF, corrections sans migration)
+
+Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4 cœurs, 20 utilisateurs simultanés.
+
+- **Recherche par pertinence** (Immobilier, Cession). Les index servaient déjà : le temps partait dans `word_similarity`, calculée pour chaque annonce trouvée, parfois deux fois, puis dans une seconde lecture pour
+  le total. Une seule lecture donne maintenant la page et le total, et la proximité n'est calculée que si elle peut changer la page. Mêmes annonces, même ordre, même total : `tests/recherche-equivalence.test.ts` compare
+  avec la requête simple d'avant, gardée dans `tests/recherche.reference.ts`. Toute modification du tri se fait dans les deux.
+- **Suggestions**. Les annonces récentes sont regardées d'abord ; la recherche complète ne part que s'il en faut d'autres. Les villes sont lues dans l'index, puis comptées. Résultats identiques, même test.
+- **Compilation à la volée (JIT) coupée** pour toutes les connexions de l'API, du worker et des scripts (`src/db/client.ts`), pas sur le serveur : rien à régler à la mise en ligne. Tri du CRM par délai de réponse : 769 ms
+  avec, 186 ms sans ; aucune des 38 routes n'est nettement plus lente sans.
+- **Demande sans compte** : le compte est cherché sur `lower(email)`, comme à la connexion, donc par l'index unique.
+
+## Cadence des e-mails — 24/12/2026 (lot PERF)
+
+- **5 e-mails par seconde** au lieu de 2, réglable de 1 à 10 par `EMAIL_RATE_PER_SECOND` (5 si absente ou vide) ; annule « Worker limité à 2 envois/s » plus haut. Resend accepte 10 requêtes par seconde et par équipe, toutes
+  clés réunies ([documentation](https://resend.com/docs/api-reference/introduction), lue le 24/12/2026) ; la moitié reste libre pour la recette ou un autre outil de la même équipe.
+- 5 000 e-mails partent en 17 minutes au lieu de 42. Les codes et reçus passent toujours avant. Un refus 429 est repris sans perte, comme avant.
+- **Autant d'envois à la fois que par seconde** : avec 2 à la fois, la cadence n'était tenue que pour un envoi de moins de 0,4 s.
+
 ## Suites des accords, vérifications et conservation — 24/12/2026 (lot B5, seconde remise, sans migration)
 
 - **Partenaire lié à une structure du site** (W1). Le client lit le nom de la structure qui recevra ses coordonnées ; si le nom choisi par l'équipe diffère, les deux
@@ -1402,25 +1421,6 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **CRM**. L'étape « Transmise » est refusée en lot (400 `TRANSFER_ONE_BY_ONE`) : une transmission nomme son partenaire. Un membre à qui une demande est confiée lit les étapes et les
   motifs de perte ; les modifier reste réservé au droit commercial.
 - **Champs vidés** : `null` vide un champ facultatif d'une offre d'emploi. Une modification sans aucun champ répond 400.
-
-## Performance de l'API — 24/12/2026 (lot PERF, corrections sans migration)
-
-Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4 cœurs, 20 utilisateurs simultanés.
-
-- **Recherche par pertinence** (Immobilier, Cession). Les index servaient déjà : le temps partait dans `word_similarity`, calculée pour chaque annonce trouvée, parfois deux fois, puis dans une seconde lecture pour
-  le total. Une seule lecture donne maintenant la page et le total, et la proximité n'est calculée que si elle peut changer la page. Mêmes annonces, même ordre, même total : `tests/recherche-equivalence.test.ts` compare
-  avec la requête simple d'avant, gardée dans `tests/recherche.reference.ts`. Toute modification du tri se fait dans les deux.
-- **Suggestions**. Les annonces récentes sont regardées d'abord ; la recherche complète ne part que s'il en faut d'autres. Les villes sont lues dans l'index, puis comptées. Résultats identiques, même test.
-- **Compilation à la volée (JIT) coupée** pour toutes les connexions de l'API, du worker et des scripts (`src/db/client.ts`), pas sur le serveur : rien à régler à la mise en ligne. Tri du CRM par délai de réponse : 769 ms
-  avec, 186 ms sans ; aucune des 38 routes n'est nettement plus lente sans.
-- **Demande sans compte** : le compte est cherché sur `lower(email)`, comme à la connexion, donc par l'index unique.
-
-## Cadence des e-mails — 24/12/2026 (lot PERF)
-
-- **5 e-mails par seconde** au lieu de 2, réglable de 1 à 10 par `EMAIL_RATE_PER_SECOND` (5 si absente ou vide) ; annule « Worker limité à 2 envois/s » plus haut. Resend accepte 10 requêtes par seconde et par équipe, toutes
-  clés réunies ([documentation](https://resend.com/docs/api-reference/introduction), lue le 24/12/2026) ; la moitié reste libre pour la recette ou un autre outil de la même équipe.
-- 5 000 e-mails partent en 17 minutes au lieu de 42. Les codes et reçus passent toujours avant. Un refus 429 est repris sans perte, comme avant.
-- **Autant d'envois à la fois que par seconde** : avec 2 à la fois, la cadence n'était tenue que pour un envoi de moins de 0,4 s.
 
 ## Liens et ressources du projet
 
