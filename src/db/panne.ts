@@ -13,3 +13,19 @@ export function panneBase(err: unknown): boolean {
   }
   return false;
 }
+
+/** Valeurs qu'aucune colonne n'accepte : caractère nul, nombre trop grand, date hors calendrier, choix ou identifiant inconnu. */
+const VALEURS = new Set(['22021', '22P05', '22P02', '22003', '22007', '22008', '22009']);
+
+/**
+ * Refus par la base de ce que la personne a envoyé, passé à travers la validation : `valeur` illisible, ou `lien` vers une ligne qui
+ * n'existe pas (ou plus). Une erreur interne ferait croire à une panne, et tout robot pourrait en produire sur les recherches publiques.
+ */
+export function refusBase(err: unknown): 'valeur' | 'lien' | undefined {
+  for (let e = err, i = 0; e instanceof Error && i < 4; e = e.cause, i++) {
+    const code = String((e as { code?: unknown }).code);
+    if (VALEURS.has(code)) return 'valeur';
+    if (code === '23503') return 'lien';
+  }
+  return undefined;
+}

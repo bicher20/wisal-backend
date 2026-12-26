@@ -3,7 +3,7 @@ import multer from 'multer';
 import { ZodError } from 'zod';
 import { isProd } from '../../config/env.js';
 import { errorMessage } from '../../modules/content/content.service.js';
-import { panneBase } from '../../db/panne.js';
+import { panneBase, refusBase } from '../../db/panne.js';
 import { AppError, indisponible } from '../utils/AppError.js';
 import { logger } from '../utils/logger.js';
 import { vmsg } from '../validation/zod-fr.js';
@@ -65,6 +65,14 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
   if (panneBase(err)) {
     logger.error({ err, reqId: req.id }, 'Base indisponible');
     const e = indisponible();
+    res.status(e.status).json({ code: e.code, message: shownMessage(e, req.headers['accept-language']) });
+    return;
+  }
+  const refus = refusBase(err);
+  if (refus) {
+    // Journalisé quand même : la validation de la route devrait l'avoir vu avant la base
+    logger.warn({ err, reqId: req.id }, 'Donnée refusée par la base');
+    const e = refus === 'valeur' ? AppError.badRequest('INVALID_VALUE', 'Une valeur envoyée n’est pas acceptée. Vérifiez votre saisie.') : AppError.conflict('LINKED_ITEM_MISSING', 'Un élément lié à cette demande n’existe pas ou plus. Rechargez la page.');
     res.status(e.status).json({ code: e.code, message: shownMessage(e, req.headers['accept-language']) });
     return;
   }
