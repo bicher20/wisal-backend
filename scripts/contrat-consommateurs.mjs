@@ -60,7 +60,19 @@ export function relever(racine) {
       if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && n.parent.parent.parent === s) noter(constantes, n.name.text, n);
     });
 
-  const nomDe = (fn) => fn.name?.text ?? (ts.isVariableDeclaration(fn.parent) && ts.isIdentifier(fn.parent.name) ? fn.parent.name.text : undefined);
+  /** Enveloppes sans effet sur les appels : parenthèses, « as », useCallback(fonction, […]). */
+  const enveloppe = (n) => ts.isParenthesizedExpression(n) || ts.isAsExpression(n) || ts.isSatisfiesExpression(n);
+  const memorise = (n) => ts.isCallExpression(n) && /^(React\.)?useCallback$/.test(n.expression.getText());
+  function fonctionDe(e) {
+    while (e && (enveloppe(e) || memorise(e))) e = enveloppe(e) ? e.expression : e.arguments[0];
+    return e && (ts.isArrowFunction(e) || ts.isFunctionExpression(e)) ? e : undefined;
+  }
+  function nomDe(fn) {
+    if (ts.isFunctionDeclaration(fn)) return fn.name?.text;
+    let p = fn.parent;
+    while (enveloppe(p) || memorise(p)) p = p.parent;
+    return ts.isVariableDeclaration(p) && ts.isIdentifier(p.name) && fonctionDe(p.initializer) === fn ? p.name.text : fn.name?.text;
+  }
 
   /** Déclaration visible d'un nom : constante, paramètre ou champ de paramètre, du plus proche au plus large. */
   function declaration(id) {
@@ -149,7 +161,8 @@ export function relever(racine) {
       for (const st of p.statements) {
         if (ts.isFunctionDeclaration(st) && st.name?.text === nom) return st;
         const d = ts.isVariableStatement(st) ? st.declarationList.declarations.find((x) => ts.isIdentifier(x.name) && x.name.text === nom) : undefined;
-        if (d?.initializer && (ts.isArrowFunction(d.initializer) || ts.isFunctionExpression(d.initializer))) return d.initializer;
+        const fn = fonctionDe(d?.initializer);
+        if (fn) return fn;
       }
     }
     return undefined;

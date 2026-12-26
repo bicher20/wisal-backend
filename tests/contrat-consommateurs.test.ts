@@ -88,6 +88,10 @@ describe('appels d’API relevés dans le site et l’admin', () => {
       const code = (route: string) => `export function Formulaire() { const envoyer = () => { const post = (b: object) => clientFetch('${route}', { body: b }); return post({ a: 1 }); }; return envoyer; }`;
       expect(raisons(code('/api/jobs'))).toEqual([]);
       expect(raisons(code('/api/emplois'))).toEqual(['/api/emplois chemin inconnu']);
+      // Même chose sous useCallback, où la fonction garde aussi ses propres valeurs de paramètre
+      const memo = (route: string, valeur: string) => `export function Formulaire() { const post = useCallback(async (x: string) => clientFetch(\`${route}/\${x}\`, { body: {} }), []); return () => post('${valeur}'); }`;
+      expect(raisons(memo('/api/jobs/2', 'photos'))).toEqual([]);
+      expect(raisons(memo('/api/jobs/2', 'oublie'))).toEqual(['/api/jobs/2/oublie chemin inconnu']);
       // Sans fonction à elle, la page appelle bien celle de l'autre fichier
       expect(raisons("import { post } from './autre';\nexport const f = () => post('oublie');")).toEqual(['/api/jobs/1/oublie chemin inconnu']);
     } finally {
