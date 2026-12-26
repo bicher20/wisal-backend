@@ -113,6 +113,8 @@ export const assignSchema = z.strictObject({ assigneeId: z.uuid().nullable() });
 
 /** Rappel daté ; `at` nul le retire, note absente : inchangée. */
 export const followUpSchema = z.strictObject({ at: z.coerce.date().nullable(), note: z.string().trim().max(500).nullable().optional() });
+/** Proposition retenue par un client sans compte ; `note` : comment il l'a dit (appel, e-mail…). */
+export const projectChoiceSchema = z.strictObject({ forwardId: z.uuid(), note: z.string().trim().min(3, 'Précisez comment le client a donné son choix.').max(1000) });
 export const prioritySchema = z.strictObject({ priority: z.union([z.literal(0), z.literal(1)]) });
 
 export const activitySchema = z.strictObject({

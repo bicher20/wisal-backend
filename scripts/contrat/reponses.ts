@@ -124,6 +124,7 @@ export const REPONSES: Record<string, Record<number, z.ZodType>> = {
   'POST /api/admin/crm/leads/{id}/stage': { 200: leadChange },
   'POST /api/admin/crm/leads/{id}/assign': { 200: leadChange },
   'PATCH /api/admin/crm/leads/{id}/follow-up': { 200: rappel },
+  'POST /api/admin/crm/leads/{id}/project-choice': { 200: projetCrm },
   'PATCH /api/admin/crm/leads/{id}/priority': { 200: rappel },
 
   'POST /api/transfer/my-listings': { 201: cree },

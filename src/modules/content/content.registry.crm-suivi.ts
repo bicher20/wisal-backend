@@ -20,6 +20,7 @@ export const CRM_SUIVI_DEFS: ContentDef[] = [
   h('historique.crm.devis', 'CRM : devis reçu', 'Devis reçu : {professionnel}, {montant}, délai {delai}.', ['professionnel', 'montant', 'delai']),
   h('historique.crm.refus', 'CRM : demande déclinée', '{professionnel} ne donne pas suite. Motif : {motif}', ['professionnel', 'motif']),
   h('historique.crm.choix', 'CRM : proposition retenue', 'Proposition retenue par le praticien : {professionnel}, {montant}.', ['professionnel', 'montant']),
+  h('historique.crm.choix_equipe', 'CRM : proposition retenue par un client sans compte, enregistrée par l’équipe (suivie de la note)', 'Choix du praticien enregistré par l’équipe : {professionnel}, {montant}.', ['professionnel', 'montant']),
   h('historique.crm.annulee', 'CRM : demande annulée par le praticien', 'Le praticien a annulé sa demande.'),
   h('historique.crm.rappel', 'CRM : rappel posé', 'Rappel prévu le {date}.', ['date']),
   h('historique.crm.rappel_retire', 'CRM : rappel retiré', 'Rappel retiré.'),

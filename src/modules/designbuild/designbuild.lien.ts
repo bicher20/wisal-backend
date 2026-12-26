@@ -128,7 +128,8 @@ export async function quotesFor(db: DbOrTx, requestIds: string[]) {
     .innerJoin(organizations, eq(organizations.id, proProfiles.organizationId))
     .leftJoin(projectQuotes, eq(projectQuotes.forwardId, projectForwards.id))
     .where(inArray(projectForwards.requestId, requestIds))
-    .orderBy(asc(projectForwards.createdAt));
+    // Transmises ensemble : même date, l'ordre des noms évite qu'elles changent de place d'un affichage à l'autre
+    .orderBy(asc(projectForwards.createdAt), asc(organizations.name), asc(projectForwards.id));
 }
 
 /**

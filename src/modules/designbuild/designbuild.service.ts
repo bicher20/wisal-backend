@@ -19,6 +19,7 @@ import {
   projectQuotes,
   projectRequests,
   users,
+  type Lead,
   type Partner,
 } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
@@ -34,8 +35,8 @@ import { deleteDocument, getDocument, releaseDocumentFiles, supprimerDocuments }
 import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
 import { acceptedOrganizations, ensurePartner, grantMine, organizationOffer, requestConsents, shownName, withdrawOrganization } from '../consents/consents.service.js';
 import { createLead, type GuestContact } from '../leads/leads.service.js';
-import { closingReason, mailAlert, moveLead, tellOwner } from '../leads/leads.suivi.js';
-import { addEvent, amountText, announceStatus, isClosed, lockProject, notifyCancelled, quotesFor } from './designbuild.lien.js';
+import { closingReason, mailAlert, moveLead, tellOwner, type TeamAlert } from '../leads/leads.suivi.js';
+import { addEvent, amountText, announceStatus, isClosed, lockProject, notifyCancelled, projectForLead, quotesFor } from './designbuild.lien.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { imageOptions, processImage } from '../uploads/images.js';
@@ -447,29 +448,57 @@ export async function chooseQuote(db: Db, userId: string, requestId: string, for
   if ((await requestWithLead(db, requestId)).requesterId !== userId) throw AppError.notFound('Demande introuvable.');
   const alert = await db.transaction(async (tx) => {
     const { lead, request } = await lockProject(tx, requestId);
-    if (isClosed(request.status)) throw AppError.badRequest('CLOSED', 'Cette demande est clôturée.');
-    if (request.chosenForwardId === forwardId) return null;
-    const [f] = await tx
-      .select({ name: organizations.name, profileStatus: proProfiles.status, amountMad: projectQuotes.amountMad })
-      .from(projectForwards)
-      .innerJoin(projectQuotes, eq(projectQuotes.forwardId, projectForwards.id))
-      .innerJoin(proProfiles, eq(proProfiles.id, projectForwards.profileId))
-      .innerJoin(organizations, eq(organizations.id, proProfiles.organizationId))
-      .where(and(eq(projectForwards.id, forwardId), eq(projectForwards.requestId, requestId)));
-    if (!f) throw AppError.badRequest('NO_QUOTE', 'Ce professionnel n’a pas envoyé de devis pour cette demande.');
-    if (f.profileStatus === 'suspended') throw AppError.badRequest('PRO_UNAVAILABLE', 'Ce professionnel n’est plus disponible : choisissez une autre proposition ou écrivez à l’équipe Wisal.');
-    await tx.update(projectRequests).set({ chosenForwardId: forwardId, chosenAt: new Date(), status: 'in_progress' }).where(eq(projectRequests.id, requestId));
-    await addEvent(tx, requestId, 'quote_chosen', userId, { key: 'historique.projet.choix', vars: { professionnel: f.name } });
-    const alert = await tellOwner(tx, lead, 'project.quote_chosen', 'projet_choix_equipe', { professionnel: f.name, montant: amountText(f.amountMad) });
-    const body = textOf('historique.crm.choix', { professionnel: f.name, montant: amountText(f.amountMad) });
-    await tx.insert(leadEvents).values({ leadId: lead.id, type: 'note', actorId: userId, body, meta: { kind: 'quote_chosen', forwardId, proName: f.name, amountMad: f.amountMad, previousForwardId: request.chosenForwardId } });
-    await moveLead(tx, lead, 'offer', { actorId: userId });
-    await notifyPro(tx, forwardId, 'project.quote_chosen', 'projet_choisi_pro', lead.reference);
-    if (request.chosenForwardId) await notifyPro(tx, request.chosenForwardId, 'project.quote_unchosen', 'projet_choix_change_pro', lead.reference);
-    return alert;
+    return retainQuote(tx, lead, request, forwardId, { actorId: userId });
   });
   await mailAlert(db, alert);
   return getMyProject(db, userId, requestId);
+}
+
+/**
+ * Choix d'un client sans compte, enregistré par l'équipe : `note` dit comment il l'a donné. Mêmes effets que son propre choix, donc jamais ses
+ * coordonnées ni son accord. Avec un compte actif, c'est à lui de choisir (relu sous le verrou : il a pu s'inscrire entre-temps).
+ */
+export async function recordChoice(db: Db, input: { leadId: string; forwardId: string; note: string; actorId: string; assignedOnly?: boolean; ip?: string | undefined }) {
+  const [found] = await db.select({ id: projectRequests.id }).from(projectRequests).where(eq(projectRequests.leadId, input.leadId));
+  if (!found) throw AppError.notFound('Demande introuvable.');
+  const alert = await db.transaction(async (tx) => {
+    const { lead, request } = await lockProject(tx, found.id);
+    if (input.assignedOnly && lead.assigneeId !== input.actorId) throw AppError.forbidden();
+    const [client] = lead.requesterId ? await tx.select({ status: users.status }).from(users).where(eq(users.id, lead.requesterId)) : [];
+    if (client?.status === 'active') throw AppError.conflict('CLIENT_HAS_ACCOUNT', 'Ce praticien a un compte : c’est à lui de retenir une proposition, depuis son espace.');
+    const before = request.chosenForwardId;
+    const alert = await retainQuote(tx, lead, request, input.forwardId, input);
+    if (before !== input.forwardId) await audit(tx, { actorId: input.actorId, action: 'project.choice_recorded', targetType: 'project_request', targetId: request.id, ip: input.ip, meta: { forwardId: input.forwardId, previousForwardId: before } });
+    return alert;
+  });
+  await mailAlert(db, alert);
+  return projectForLead(db, input.leadId, !input.assignedOnly);
+}
+
+/** Proposition retenue, demande et projet verrouillés. `note` : choix rapporté par l'équipe. Même proposition : rien de plus. */
+async function retainQuote(tx: DbOrTx, lead: Lead, request: typeof projectRequests.$inferSelect, forwardId: string, by: { actorId: string; note?: string }): Promise<TeamAlert> {
+  if (isClosed(request.status)) throw AppError.badRequest('CLOSED', 'Cette demande est clôturée.');
+  if (request.chosenForwardId === forwardId) return null;
+  const [f] = await tx
+    .select({ name: organizations.name, profileStatus: proProfiles.status, amountMad: projectQuotes.amountMad })
+    .from(projectForwards)
+    .innerJoin(projectQuotes, eq(projectQuotes.forwardId, projectForwards.id))
+    .innerJoin(proProfiles, eq(proProfiles.id, projectForwards.profileId))
+    .innerJoin(organizations, eq(organizations.id, proProfiles.organizationId))
+    .where(and(eq(projectForwards.id, forwardId), eq(projectForwards.requestId, request.id)));
+  if (!f) throw AppError.badRequest('NO_QUOTE', 'Ce professionnel n’a pas envoyé de devis pour cette demande.');
+  if (f.profileStatus === 'suspended') throw AppError.badRequest('PRO_UNAVAILABLE', 'Ce professionnel n’est plus disponible : choisissez une autre proposition ou écrivez à l’équipe Wisal.');
+  await tx.update(projectRequests).set({ chosenForwardId: forwardId, chosenAt: new Date(), status: 'in_progress' }).where(eq(projectRequests.id, request.id));
+  await addEvent(tx, request.id, 'quote_chosen', by.actorId, { key: 'historique.projet.choix', vars: { professionnel: f.name } });
+  const vars = { professionnel: f.name, montant: amountText(f.amountMad) };
+  // Le responsable qui enregistre lui-même le choix n'a pas à en être prévenu
+  const alert = lead.assigneeId === by.actorId ? null : await tellOwner(tx, lead, 'project.quote_chosen', 'projet_choix_equipe', vars);
+  await notifyPro(tx, forwardId, 'project.quote_chosen', 'projet_choisi_pro', lead.reference);
+  if (request.chosenForwardId) await notifyPro(tx, request.chosenForwardId, 'project.quote_unchosen', 'projet_choix_change_pro', lead.reference);
+  const body = by.note ? `${textOf('historique.crm.choix_equipe', vars)}\n${by.note}` : textOf('historique.crm.choix', vars);
+  await tx.insert(leadEvents).values({ leadId: lead.id, type: 'note', actorId: by.actorId, body, meta: { kind: 'quote_chosen', forwardId, proName: f.name, amountMad: f.amountMad, previousForwardId: request.chosenForwardId, ...(by.note ? { recordedByTeam: true } : {}) } });
+  await moveLead(tx, lead, 'offer', { actorId: by.actorId });
+  return alert;
 }
 
 /** Membres actifs de la structure d'une transmission. */

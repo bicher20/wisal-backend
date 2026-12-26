@@ -13,7 +13,10 @@ import { rm } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
+import { eq } from 'drizzle-orm';
 import { REPONSES } from '../scripts/contrat/reponses.js';
+import { db } from '../src/db/client.js';
+import { leads } from '../src/db/schema.js';
 import { NDA_VERSION } from '../src/modules/transfer/transfer.nda.js';
 import { account, jpeg } from './annonces.helpers.js';
 import { agent, flushOutbox, lastOtpFor, registeredAgent, resetDb, staffAgent, validUser } from './helpers.js';
@@ -175,6 +178,9 @@ describe('réponses des parcours essentiels', () => {
     expect((await pro.post(`/api/pros/me/requests/${recues.items[0]!.forwardId}/quote`, { message: 'Devis complet, plans et suivi.', amountMad: 280000 })).status).toBe(201);
     await vu(praticien.post(`/api/projects/mine/${projet.id}/choose`, { forwardId: recues.items[0]!.forwardId }));
     const dossiers = await vu<{ items: Id[] }>(ventes.get('/api/admin/crm/leads?rubric=design'));
+    // Même demande, sans compte : l'équipe enregistre le choix
+    await db.update(leads).set({ requesterId: null, guestName: 'Yasmine', guestEmail: 'y@example.ma', guestPhone: '+212612345678' }).where(eq(leads.id, dossiers.items[0]!.id));
+    await vu(ventes.post(`/api/admin/crm/leads/${dossiers.items[0]!.id}/project-choice`, { forwardId: recues.items[0]!.forwardId, note: 'Dit au téléphone.' }));
     await vu(ventes.get(`/api/admin/crm/leads/${dossiers.items[0]!.id}`));
   });
 

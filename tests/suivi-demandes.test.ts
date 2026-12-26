@@ -1,8 +1,8 @@
 import { and, asc, eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/db/client.js';
-import { cabinetProjects, leadEvents, leads, leadStages, notifications, projectEvents, projectForwards, projectRequests, proProfiles, staffNotifications, users } from '../src/db/schema.js';
-import { cancelMyProject, chooseQuote, setProjectStatus, submitQuote } from '../src/modules/designbuild/designbuild.service.js';
+import { auditLogs, cabinetProjects, leadConsents, leadEvents, leads, leadStages, notifications, projectEvents, projectForwards, projectRequests, proProfiles, staffNotifications, users } from '../src/db/schema.js';
+import { cancelMyProject, chooseQuote, recordChoice, setProjectStatus, submitQuote } from '../src/modules/designbuild/designbuild.service.js';
 import { changeStage, createLead, recontactLead } from '../src/modules/leads/leads.service.js';
 import { runDueFollowUps } from '../src/modules/leads/leads.suivi.js';
 import { setSetting } from '../src/modules/settings/settings.service.js';
@@ -28,14 +28,17 @@ async function pro(email: string, name: string) {
 }
 
 /** Demande transmise à deux professionnels, confiée à Karim (sauf `owner: false`). */
-async function scene(owner = true) {
+async function scene(owner = true, compte = true) {
   const a = await pro('a@example.ma', 'Atelier A');
   const b = await pro('b@example.ma', 'Atelier B');
   const karim = await staffAgent('karim@wisal.ma', 'sales');
   const dr = await registeredAgent({ email: 'dr@example.ma' });
   const drId = await idOf('dr@example.ma');
-  const id = (await dr.post('/api/projects', { rubric: 'design', city: 'Casablanca', message: 'Deux fauteuils.', details: { surfaceM2: 110, chairs: 2, timeline: 'within_3_months', premises: 'found_elsewhere', services: ['space_planning'] } })).body.id as string;
-  await dr.a.post(`/api/projects/mine/${id}/documents`).set('X-CSRF-Token', dr.csrf).attach('file', pdf, 'plan.pdf').expect(201);
+  const corps = { rubric: 'design', city: 'Casablanca', message: 'Deux fauteuils.', details: { surfaceM2: 110, chairs: 2, timeline: 'within_3_months', premises: 'found_elsewhere', services: ['space_planning'] } };
+  // Sans compte : l'identifiant rendu au visiteur est lu en base
+  await (compte ? dr.post('/api/projects', corps) : (await agent()).post('/api/projects', { ...corps, name: 'Yasmine Alaoui', email: 'visiteuse@example.ma', phone: '0612345678' })).expect(201);
+  const id = (await db.select().from(projectRequests))[0]!.id;
+  if (compte) await dr.a.post(`/api/projects/mine/${id}/documents`).set('X-CSRF-Token', dr.csrf).attach('file', pdf, 'plan.pdf').expect(201);
   if (owner) await db.update(leads).set({ assigneeId: karim.id });
   await karim.post(`/api/admin/designbuild/projects/${id}/forward`, { profileIds: [a.id, b.id] }).expect(201);
   const forward = async (p: { id: string }) => (await db.select().from(projectForwards).where(eq(projectForwards.profileId, p.id)))[0]!.id;
@@ -87,6 +90,61 @@ describe('choix d’un devis', () => {
     await s.quote(s.a, s.fa).expect(201);
     await db.update(proProfiles).set({ status: 'suspended' }).where(eq(proProfiles.id, s.a.id));
     await expect(chooseQuote(db, s.drId, s.id, s.fa)).rejects.toMatchObject({ code: 'PRO_UNAVAILABLE' });
+  });
+});
+
+describe('choix d’un client sans compte, enregistré par l’équipe', () => {
+  it('mêmes effets que son propre choix, au nom du membre de l’équipe ; coordonnées fermées, aucun accord', async () => {
+    const s = await scene(true, false);
+    const url = `/api/admin/crm/leads/${s.leadId}/project-choice`;
+    const nadia = await staffAgent('nadia@wisal.ma', 'sales');
+    const noter = (forwardId: string, over = {}, ag: Ag = nadia) => ag.post(url, { forwardId, note: 'Dit au téléphone ce matin.', ...over });
+    expect((await noter(s.fa)).body.code).toBe('NO_QUOTE');
+    await s.quote(s.a, s.fa).expect(201);
+    await s.quote(s.b, s.fb).expect(201);
+    expect((await noter(s.fa, { note: ' ' })).status).toBe(400);
+    expect((await noter(s.fa, { note: undefined })).status).toBe(400);
+    expect((await noter(s.fa, {}, await staffAgent('junior@wisal.ma', 'staff'))).status).toBe(403);
+    expect((await noter(s.fa, {}, s.dr)).status).toBe(403);
+
+    const r = await noter(s.fa).expect(200);
+    expect(r.body).toMatchObject({ status: 'in_progress', quotes: [{ forwardId: s.fa, chosen: true }, { forwardId: s.fb, chosen: false }] });
+    expect(await s.etat()).toEqual(['in_progress', 'offer', false]);
+    await noter(s.fa).expect(200);
+    expect(await s.avis(s.a.uid, 'project.quote_chosen')).toHaveLength(1);
+    expect(await s.avis(s.karim.id, 'project.quote_chosen')).toHaveLength(1);
+    const choix = (await s.fiche()).events.filter((e: { meta: { kind?: string } | null }) => e.meta?.kind === 'quote_chosen');
+    expect(choix).toEqual([expect.objectContaining({ actorId: nadia.id, actorKind: 'team', body: 'Choix du praticien enregistré par l’équipe : Atelier A, 280 000 MAD.\nDit au téléphone ce matin.' })]);
+    expect((await db.select().from(auditLogs).where(eq(auditLogs.action, 'project.choice_recorded'))).map((a) => [a.actorId, a.targetId])).toEqual([[nadia.id, s.id]]);
+    expect((await s.a.get(`/api/pros/me/requests/${s.fa}`)).body.contact).toBeNull();
+    expect(await db.select().from(leadConsents)).toEqual([]);
+
+    // Le client change d'avis : l'ancien choix est prévenu ; enregistré par le responsable, il ne se prévient pas lui-même
+    await noter(s.fb, {}, s.karim).expect(200);
+    expect(await s.avis(s.a.uid, 'project.quote_unchosen')).toHaveLength(1);
+    expect(await s.avis(s.karim.id, 'project.quote_chosen')).toHaveLength(1);
+    await s.stage('lost', { lostReason: 'other' }).expect(200);
+    expect((await noter(s.fa)).body.code).toBe('CLOSED');
+  });
+
+  it('client avec un compte actif : refusé, même s’il s’inscrit pendant l’enregistrement', async () => {
+    const s = await scene();
+    await s.quote(s.a, s.fa).expect(201);
+    const note = { leadId: s.leadId, forwardId: s.fa, note: 'Dit au téléphone.', actorId: s.karim.id };
+    await expect(recordChoice(db, note)).rejects.toMatchObject({ code: 'CLIENT_HAS_ACCOUNT' });
+    await db.update(leads).set({ requesterId: null, guestName: 'Y', guestEmail: 'dr@example.ma', guestPhone: '+212612345678' });
+    expect(await during((tx) => tx.update(leads).set({ requesterId: s.drId }), () => recordChoice(db, note).then(() => 'ok', (e: { code?: string }) => e.code))).toBe('CLIENT_HAS_ACCOUNT');
+    expect((await db.select().from(projectRequests))[0]!.chosenForwardId).toBeNull();
+  });
+
+  it('clôture en même temps : le choix est refusé ; demande sans projet : introuvable', async () => {
+    const s = await scene(true, false);
+    await s.quote(s.a, s.fa).expect(201);
+    const note = { leadId: s.leadId, forwardId: s.fa, note: 'Dit au téléphone.', actorId: s.karim.id };
+    expect(await during((tx) => changeStage(tx as never, { leadId: s.leadId, stage: 'lost', lostReason: 'budget', actorId: s.karim.id }), () => recordChoice(db, note).then(() => 'ok', (e: { code?: string }) => e.code))).toBe('CLOSED');
+    expect(await s.etat()).toEqual(['cancelled', 'lost', true]);
+    const l = await createLead(db, { name: 'V', email: 'v@example.ma', phone: '+212611223344' }, { rubric: 'immo', type: 'contact_annonce', message: 'x', data: {}, source: {}, partnerConsent: false } as never);
+    await expect(recordChoice(db, { ...note, leadId: l.id })).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 });
 
@@ -333,6 +391,11 @@ describe('mesures du CRM', () => {
     expect(await stats()).toMatchObject({ total: 1, slaRate: null, avgFirstContactMinutes: null });
     await s.karim.post(`/api/admin/crm/leads/${s.leadId}/activities`, { type: 'call', body: 'Premier appel.' }).expect(201);
     expect((await stats()).slaRate).toBe(100);
+    // Carte déplacée à temps, appel enregistré après l'échéance : hors délai
+    const [avant] = await db.select().from(leads);
+    await db.update(leads).set({ firstContactAt: new Date(Date.now() - 2 * 3600_000), slaDueAt: new Date(Date.now() - 3600_000) });
+    expect((await stats()).slaRate).toBe(0);
+    await db.update(leads).set({ firstContactAt: avant!.firstContactAt, slaDueAt: avant!.slaDueAt });
     await s.quote(s.a, s.fa).expect(201);
     expect((await stats()).partnerResponses).toMatchObject({ professionals: { sent: 2, viewed: 1, responded: 1, rate: null }, partners: { sent: 0, responded: 0 } });
     await db.update(leads).set({ isExample: true });

@@ -1573,6 +1573,8 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
 - **Deux clôtures en même temps** : la première compte, la seconde est refusée (`CLOSED`, `ALREADY_CLOSED`). Verrous toujours dans cet ordre : demande (`leads`), projet, transmissions.
 - **Motif obligatoire** aussi pour annuler depuis l'écran Aménagement (`lostReason`, 400 `LOST_REASON_REQUIRED` sinon). Le praticien ne voit jamais ce motif ; il voit la note, si elle est écrite pour lui.
 - **Choix d'un devis** : `POST /api/projects/mine/:id/choose`. Le choix peut changer jusqu'à la clôture ; il n'ouvre pas les coordonnées, l'accord reste à part.
+- **Client sans compte** : l'équipe enregistre son choix (`POST /api/admin/crm/leads/:id/project-choice`, note obligatoire : comment il l'a dit), avec les mêmes effets, son auteur et une trace au journal d'audit.
+  Refusé si le client a un compte actif (`CLIENT_HAS_ACCOUNT`). Ce n'est pas un accord : ses coordonnées restent fermées.
 - **Responsable prévenu** de chaque devis, refus et choix. Sans responsable : centre de notifications, et e-mail aux destinataires réglés pour « Nouveaux leads » (« Rappels en retard » pour un rappel échu).
 - **« Transmise »** n'est montré au praticien que si l'équipe a enregistré un envoi à un partenaire accepté, ou si un professionnel a reçu ses coordonnées avec son accord. Déplacer la carte ne suffit plus.
 - **Rappels datés et priorité** d'une demande ouverte ; la tâche `leads-follow-up` (toutes les 5 minutes) annonce chaque rappel une fois. La clôture retire le rappel.
