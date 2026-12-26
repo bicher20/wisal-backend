@@ -127,6 +127,8 @@ node parcours/lancer.mjs --donnees   # API, worker et données seulement : ni si
 SITE_DIR=../../wisal-front ADMIN_DIR=../../wisal-admin node parcours/lancer.mjs 1 2   # dépôts déjà construits (sortie « standalone »)
 ```
 
+Mesures de performance (API, base) : voir `mesures/README.md`.
+
 ## Installation
 
 ```bash
