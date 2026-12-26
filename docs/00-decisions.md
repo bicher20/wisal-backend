@@ -1500,6 +1500,7 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
 - **Arrêt de l'API (mise en ligne) :** dès SIGTERM, chaque réponse porte `Connection: close`. Traefik et le site gardent leurs connexions ouvertes : l'arrêt durait quinze secondes, puis coupait des écritures.
 - **Stockage plein, en lecture seule ou absent :** 503 « envois momentanément suspendus » pour les photos comme pour les documents, au lieu d'une erreur interne.
 - **Panne de la base ou de la messagerie : aucun essai d'e-mail consommé.** Cinq essais ne duraient que deux minutes et demie : une panne plus longue perdait tout ce qui attendait. L'e-mail est reporté (dix secondes, puis jusqu'à cinq minutes) pendant 23 heures, durée de la clé d'unicité de Resend. Un refus (4xx) reste compté ; un code périmé n'est jamais envoyé. Messagerie muette : abandon de l'appel après 20 secondes.
+- **Redis arrêté :** une ligne de journal par minute et par connexion, au format structuré.
 
 ## Liens et ressources du projet
 
