@@ -37,7 +37,7 @@ async function transmettre(admin, reference, pro) {
 
 /** Détail de la demande chez le praticien, par l'adresse des anciens e-mails : le nouveau site renvoie vers `/espace/projets/demandes/<id>`. */
 async function suivre(page, { id, reference }) {
-  await suivre(page, conception);
+  await aller(page, `${SITE}/espace/projets/${id}`);
   await attendreTexte(page, reference);
   await attendreChemin(page, new RegExp(`^/espace/projets/(demandes/)?${id}$`));
 }
