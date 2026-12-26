@@ -67,6 +67,10 @@ catalogue sont ignorés). Chaque événement se coupe dans **Admin → Statistiq
 | `favori` | ajout / retrait d'un favori (Immobilier) ou d'une liste d'envies (Fournitures) | rubrique, action |
 | `ajout_panier` | produit ajouté au panier | quantité |
 | `simulation` | simulateur de financement réglé par le visiteur (une fois par affichage), estimation de cabinet calculée | rubrique, type |
+| `etape_suivante` | clic sur une étape suivante proposée | rubrique de départ, étape choisie |
+| `formulaire_commence` | première saisie dans un formulaire, une fois par affichage | rubrique, formulaire |
+| `formulaire_abandonne` | page quittée après une première saisie, sans envoi réussi | rubrique, formulaire, numéro de la dernière étape vue |
+| `video_lue` | vidéo lancée par le visiteur | rubrique, origine (youtube, vimeo, fichier) |
 | `connexion` | connexion terminée | méthode (`mot_de_passe`, `code`, `google`) |
 | (Core Web Vitals) | départ de la page, échantillon réglable | LCP, INP, CLS, FCP, TTFB (bibliothèque `web-vitals`, chargée après l'affichage) |
 
@@ -92,9 +96,30 @@ catalogue sont ignorés). Chaque événement se coupe dans **Admin → Statistiq
 | `projet_demande_rattachee` | demande ou commande rattachée à un projet, dès le formulaire ou ensuite | étape |
 | `newsletter` | inscription à la lettre | — |
 
+### 3 bis. Définition des indicateurs (27/12/2026)
+
+Demandes d'exemple exclues partout. Un taux reste vide sous 10 demandes, sauf mention contraire.
+
+| Indicateur | Définition exacte |
+|---|---|
+| Contacts (entonnoir) | évènements `contact` ; même visiteur, même page et même canal : un seul par demi-heure (« Afficher le numéro » puis « Appeler » = 1) |
+| Leads (entonnoir) | demandes créées dans la période, base Wisal |
+| Conversions (entonnoir) | parmi ces mêmes demandes, celles gagnées à ce jour ; commande de fournitures : commande non annulée. Le taux ne dépasse jamais 100 % ; il monte encore après la période (aucun minimum) |
+| Conversion (CRM) | demandes de la période gagnées / gagnées + perdues, hors motifs « exclu de la conversion » (aucun minimum) |
+| Premier contact moyen | moyenne des minutes **ouvrées** entre la création et le premier appel, e-mail ou WhatsApp **enregistré** par l'équipe (aucun minimum) |
+| Rappel dans le délai | premier contact enregistré avant l'échéance / demandes contactées + demandes dont l'échéance est passée sans contact enregistré, sauf closes avant l'échéance (aucun minimum) |
+| Demandes en retard | ouvertes, échéance passée, ni contact enregistré, ni étape qui vaut contact |
+| Réponse des professionnels | transmissions d'aménagement et de travaux faites dans la période, suivies d'un devis ou d'un refus ; délai médian en heures |
+| Réponse des partenaires | demandes dont la première transmission a été enregistrée dans la période, puis passées à « Devis / offre » ou « Gagné ». Le partenaire ne répond pas dans Wisal : c'est ce que l'équipe a constaté |
+| Leads gagnés (rapport hebdomadaire) | gagnés dans la semaine, quelle que soit leur date d'arrivée ; aucun taux |
+| Termes de recherche | seulement les termes vus au moins 3 fois ; les autres comptent dans les totaux |
+
+Refus, Do Not Track et bloqueurs réduisent vues et contacts, jamais les demandes : « Leads / fiches vues » est donc surestimé.
+
 ### Règles de confidentialité
 
-- **Aucune donnée personnelle** : ni nom, ni e-mail, ni téléphone, ni identifiant de compte, ni texte libre de
+- **Terme cherché** : seul texte libre mesuré. E-mails et numéros masqués ; un nom tapé par erreur n'est ni affiché ni exporté sous 3 occurrences.
+- **Aucune autre donnée personnelle** : ni nom, ni e-mail, ni téléphone, ni identifiant de compte, ni texte libre de
   formulaire. Triple filtre : le site n'envoie que des propriétés plates (e-mail / numéro écartés), l'API applique la
   liste blanche du catalogue (Zod strict sur le corps, valeurs validées une à une), Umami ne conserve pas l'IP.
 - **Do Not Track / Global Privacy Control** respectés (navigateur et API), réglable.

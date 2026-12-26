@@ -60,7 +60,7 @@ function itemView({ id, kind, refId, step, createdAt, card: { rubric: _r, ...car
 
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 /** Évènements d'une demande d'aménagement ou de travaux repris dans l'historique du projet. */
-const REQUEST_EVENTS: Record<string, string> = { forwarded: 'demande_transmise', quote_received: 'devis_recu', in_progress: 'demande_en_cours', completed: 'demande_terminee', cancelled: 'demande_annulee' };
+const REQUEST_EVENTS: Record<string, string> = { forwarded: 'demande_transmise', quote_received: 'devis_recu', quote_chosen: 'devis_choisi', in_progress: 'demande_en_cours', completed: 'demande_terminee', cancelled: 'demande_annulee' };
 const MAX_TIMELINE = 50;
 
 type TimelineEntry = { at: Date; key: string; step: Step | null; vars: Record<string, string | number>; href: string | null };

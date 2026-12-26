@@ -150,6 +150,8 @@ describe('CRM', () => {
     const dr = await registeredAgent();
     const { body } = await dr.post('/api/leads', leadBody());
     await sales.post(`/api/admin/crm/leads/${body.id}/stage`, { stage: 'rdv_pris' }).expect(200);
+    // Délai tenu : depuis le 27/12/2026, prouvé par un contact enregistré, pas par l'étape
+    await sales.post(`/api/admin/crm/leads/${body.id}/activities`, { type: 'call', body: 'Rappelé.' }).expect(201);
     await sales.post(`/api/admin/crm/leads/${body.id}/stage`, { stage: 'lost', lostReason: 'spam' }).expect(200);
 
     const stats = await sales.get('/api/admin/crm/stats');

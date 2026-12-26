@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { env } from '../../config/env.js';
 import { db } from '../../db/client.js';
 import { redis } from '../../shared/jobs/redis.js';
+import { hashToken } from '../../shared/utils/crypto.js';
 import { logger } from '../../shared/utils/logger.js';
 import { ACCESS_COOKIE } from '../auth/cookies.js';
 import { getActiveSession, verifyAccess } from '../auth/session.service.js';
@@ -57,7 +58,7 @@ export async function publicTrackingConfig() {
 
 // ------------------------------------------------------------------ Compteurs de santé de la collecte (Redis, 8 jours)
 
-export type Outcome = 'sent' | 'failed' | 'disabled' | 'dnt' | 'staff' | 'example' | 'host' | 'unknown_event' | 'not_configured';
+export type Outcome = 'sent' | 'failed' | 'disabled' | 'dnt' | 'staff' | 'example' | 'host' | 'unknown_event' | 'duplicate' | 'not_configured';
 function bump(outcome: Outcome): void {
   const day = new Date().toISOString().slice(0, 10);
   const key = `stats:collecte:${day}`;
@@ -116,6 +117,15 @@ function cleanReferrer(raw: string | undefined, hosts: Set<string>): string | un
 }
 
 /**
+ * « Afficher le numéro » puis « Appeler » : un seul contact. Même visiteur, même page, même canal : compté une fois par demi-heure. Seule une
+ * empreinte est gardée, le temps de ce délai ; Redis indisponible : compté.
+ */
+async function contactAlreadyCounted(ctx: HitContext, url: string, data: Record<string, unknown>): Promise<boolean> {
+  const key = hashToken(`contact:${JSON.stringify([ctx.ip, ctx.userAgent, data.fiche ?? url.split('?')[0], data.canal])}`);
+  return (await redis.set(`stats:contact:${key}`, '1', 'EX', 30 * 60, 'NX').catch(() => 'OK')) === null;
+}
+
+/**
  * Applique les règles (activation, Do Not Track, équipe, fiches d'exemple, domaine, liste blanche) puis transmet à
  * Umami sans attendre sa réponse. Renvoie la décision (testée) ; l'envoi lui-même ne bloque jamais la requête.
  */
@@ -169,6 +179,7 @@ async function decideAndSend(hit: Hit, ctx: HitContext): Promise<Outcome> {
     if (!def || def.source !== ctx.origin) return 'unknown_event';
     if (cfg.disabledEvents.includes(name)) return 'disabled';
     const data = sanitizeProps(name, hit.data) ?? {};
+    if (name === 'contact' && (await contactAlreadyCounted(ctx, url, data))) return 'duplicate';
     body = { type: 'event', payload: { ...base, name, ...(Object.keys(data).length ? { data } : {}) } };
   }
   if (inflight >= MAX_INFLIGHT) return 'failed';

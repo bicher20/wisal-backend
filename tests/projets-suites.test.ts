@@ -73,7 +73,7 @@ describe('devis et clôture (R1, R7)', () => {
 
   it('annulation par l’équipe : le professionnel est prévenu et perd l’accès', async () => {
     const c = await transmis();
-    await c.sales.post(`/api/admin/designbuild/projects/${c.projectId}/status`, { status: 'cancelled' }).expect(204);
+    await c.sales.post(`/api/admin/designbuild/projects/${c.projectId}/status`, { status: 'cancelled', lostReason: 'other' }).expect(204);
     const [n] = await db.select().from(notifications).where(and(eq(notifications.userId, c.p.uid), eq(notifications.type, 'project.cancelled')));
     expect(n).toMatchObject({ link: `/espace/pro/demandes/${c.forwardId}` });
     expect(n!.body).not.toContain('praticien');

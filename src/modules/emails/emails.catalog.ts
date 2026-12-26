@@ -288,6 +288,19 @@ const DEFS: EmailDef[] = [
     button: { label: 'Ouvrir le lead', url: '{{link}}' },
   },
   {
+    key: 'lead_update',
+    group: 'leads',
+    label: 'Équipe : nouvelle étape d’une demande sans responsable',
+    when: 'Devis reçu, demande déclinée, proposition retenue ou rappel échu, quand aucun responsable n’est attribué.',
+    audience: 'team',
+    vars: [REF, RUBRIC, v('title', 'Titre de la notification', 'Devis reçu : WSL-2612-0042'), v('summary', 'Texte de la notification', 'Atelier Concept : 280 000 MAD.'), v('link', 'Lien du lead dans le CRM (fixé par le code)', 'https://admin.wisal.ma/crm/leads/42')],
+    subject: '{{title}}',
+    body: `<p>{{summary}}</p>
+<p>Demande <strong>{{reference}}</strong> ({{rubric}}), sans responsable.</p>
+<p>{{bouton}}</p>`,
+    button: { label: 'Ouvrir la demande', url: '{{link}}' },
+  },
+  {
     key: 'daily_digest',
     group: 'leads',
     label: 'Équipe : résumé quotidien des leads',

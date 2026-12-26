@@ -194,8 +194,9 @@ describe('admin-06 : taux « rappel dans le délai »', () => {
     const lead = await createLead(db, { name: 'Visiteur', email: 'v@example.ma', phone: '0611223344' }, { rubric: 'immo', type: 'contact_annonce', message: 'Bonjour, toujours disponible ?', source: {}, partnerConsent: false } as never);
     await db.execute(sql`update leads set created_at = now() - interval '3 days', sla_due_at = now() - interval '2 days' where id = ${lead.id}`);
     const ok = await createLead(db, { name: 'Autre', email: 'w@example.ma', phone: '0611223355' }, { rubric: 'immo', type: 'contact_annonce', message: 'Bonjour, est-ce libre ?', source: {}, partnerConsent: false } as never);
-    await db.execute(sql`update leads set first_contact_at = created_at + interval '5 minutes' where id = ${ok.id}`);
     const sales = await staffAgent('com@wisal.ma', 'sales');
+    // Contact enregistré : depuis le 27/12/2026, une date sans appel, e-mail ou WhatsApp ne compte plus
+    await sales.post(`/api/admin/crm/leads/${ok.id}/activities`, { type: 'call', body: 'Rappelé.' }).expect(201);
     const s = (await sales.get('/api/admin/crm/stats')).body;
     expect(s.overdue).toBe(1);
     expect(s.slaRate).toBe(50);

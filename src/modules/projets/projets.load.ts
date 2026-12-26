@@ -9,6 +9,7 @@ import { storage } from '../../shared/storage/storage.js';
 import { consentAskedSql } from '../consents/consents.service.js';
 import { productCards } from '../equip/equip.service.js';
 import { leadTitle, myStatus } from '../leads/leads.service.js';
+import { transmittedSql } from '../leads/leads.suivi.js';
 import { notHeld } from '../listings/listings.hold.js';
 import { isLive, photosFor, publicCard } from '../listings/listings.service.js';
 import type { ProjectRow } from './projets.attach.js';
@@ -62,6 +63,7 @@ async function leadsWhere(db: DbOrTx, where: SQL | undefined): Promise<(LoadedLe
       kind: leadStages.kind,
       createdAt: leads.createdAt,
       firstContactAt: leads.firstContactAt,
+      transmitted: transmittedSql,
       closedAt: leads.closedAt,
       guest: sql<boolean>`${leads.guestEmail} is not null`,
       requestId: projectRequests.id,
@@ -77,7 +79,7 @@ async function leadsWhere(db: DbOrTx, where: SQL | undefined): Promise<(LoadedLe
     .where(and(inArray(leads.rubric, Object.keys(RUBRIC_STEP) as (typeof leads.$inferSelect)['rubric'][]), where))
     .orderBy(desc(leads.createdAt), asc(leads.id));
   return rows.map(({ data, stage, kind, requestStatus, projectId, ...r }) => {
-    const status = myStatus({ kind, stage, firstContactAt: r.firstContactAt });
+    const status = myStatus({ kind, stage, firstContactAt: r.firstContactAt, transmitted: r.transmitted });
     return { ...r, projectId: projectId ?? '', step: RUBRIC_STEP[r.rubric]!, title: leadTitle({ rubric: r.rubric, type: r.type, data }), status, closed: status === 'closed' || requestStatus === 'cancelled' || requestStatus === 'completed', href: leadPage(r) };
   });
 }

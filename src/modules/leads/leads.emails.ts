@@ -45,6 +45,11 @@ export function leadRecontactEmail(db: DbOrTx, p: { reference: string; rubric: R
   return renderMail(db, 'lead_recontact', { reference: p.reference, rubric: RUBRIC_LABELS[p.rubric], reason: p.reason, link: crmLink(p.leadId) });
 }
 
+/** Équipe : devis, refus, choix ou rappel sur une demande sans responsable. */
+export function leadUpdateEmail(db: DbOrTx, p: { reference: string; rubric: Rubric; leadId: string; title: string; summary: string }) {
+  return renderMail(db, 'lead_update', { reference: p.reference, rubric: RUBRIC_LABELS[p.rubric], title: p.title, summary: p.summary, link: crmLink(p.leadId) });
+}
+
 export function dailyDigestEmail(db: DbOrTx, p: { date: string; total: number; byRubric: { rubric: Rubric; n: number }[]; overdue: { reference: string; id: string }[]; open: number }) {
   return renderMail(db, 'daily_digest', {
     date: p.date,

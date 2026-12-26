@@ -150,6 +150,10 @@ projectsRouter.post('/mine/:id/cancel', requireAuth, validate({ params: idParams
   await svc.cancelMyProject(db, req.auth!.userId, String(req.params.id));
   res.status(204).end();
 });
+/** Proposition retenue : renvoie le projet à jour. Répétée avec le même devis : sans effet. */
+projectsRouter.post('/mine/:id/choose', requireAuth, validate({ params: idParams, body: s.chooseSchema }), async (req, res) => {
+  res.json(await svc.chooseQuote(db, req.auth!.userId, String(req.params.id), req.body.forwardId));
+});
 projectsRouter.post('/mine/:id/documents', requireAuth, validate({ params: idParams }), docUpload.single('file'), async (req, res) => {
   const row = await svc.assertRequester(db, req.auth!.userId, String(req.params.id));
   if (!req.file) throw AppError.badRequest('NO_FILE', 'Aucun fichier reçu.');
@@ -215,7 +219,7 @@ adminDesignBuildRouter.post('/projects/:id/forward', sales, validate({ params: i
   res.status(201).json({ items });
 });
 adminDesignBuildRouter.post('/projects/:id/status', sales, validate({ params: idParams, body: s.projectStatusSchema }), async (req, res) => {
-  await svc.setProjectStatus(db, req.auth!.userId, String(req.params.id), req.body.status, req.body.note);
+  await svc.setProjectStatus(db, req.auth!.userId, String(req.params.id), req.body.status, req.body.note, req.body.lostReason);
   res.status(204).end();
 });
 

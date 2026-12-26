@@ -16,6 +16,9 @@ import {
   activitySchema,
   adminListQuery,
   assignSchema,
+  followUpSchema,
+  prioritySchema,
+  projectChoiceSchema,
   accountLeadSchema,
   guestLeadSchema,
   lostReasonUpsertSchema,
@@ -26,6 +29,8 @@ import {
   statsQuery,
 } from './leads.schema.js';
 import * as svc from './leads.service.js';
+import { recordChoice } from '../designbuild/designbuild.service.js';
+import { setFollowUp, setPriority } from './leads.suivi.js';
 import { consentRequestSchema, grantSchema } from '../consents/consents.schema.js';
 import * as consents from '../consents/consents.service.js';
 
@@ -113,13 +118,28 @@ crmRouter.get('/leads', validate({ query: adminListQuery }), async (req, res) =>
 });
 
 crmRouter.get('/leads/:id', validate({ params: idParams }), async (req, res) => {
-  await assertLeadAccess(req.auth!.userId, String(req.params.id));
-  res.json({ ...(await svc.getLead(db, String(req.params.id))), labels: (await labelsOf(db, 'lead', [String(req.params.id)])).get(String(req.params.id)) ?? [] });
+  const assignedOnly = await assertLeadAccess(req.auth!.userId, String(req.params.id));
+  res.json({ ...(await svc.getLead(db, String(req.params.id), !assignedOnly)), labels: (await labelsOf(db, 'lead', [String(req.params.id)])).get(String(req.params.id)) ?? [] });
 });
 
 crmRouter.post('/leads/:id/stage', validate({ params: idParams, body: stageChangeSchema }), async (req, res) => {
   await assertLeadAccess(req.auth!.userId, String(req.params.id));
   res.json(await svc.changeStage(db, { leadId: String(req.params.id), ...req.body, actorId: req.auth!.userId }));
+});
+
+crmRouter.patch('/leads/:id/follow-up', validate({ params: idParams, body: followUpSchema }), async (req, res) => {
+  const assignedOnly = await assertLeadAccess(req.auth!.userId, String(req.params.id));
+  res.json(await setFollowUp(db, { leadId: String(req.params.id), ...req.body, actorId: req.auth!.userId, assignedOnly }));
+});
+crmRouter.patch('/leads/:id/priority', validate({ params: idParams, body: prioritySchema }), async (req, res) => {
+  const assignedOnly = await assertLeadAccess(req.auth!.userId, String(req.params.id));
+  res.json(await setPriority(db, { leadId: String(req.params.id), ...req.body, actorId: req.auth!.userId, assignedOnly }));
+});
+
+/** Client sans compte : l'équipe enregistre la proposition qu'il retient. N'ouvre pas ses coordonnées et ne vaut pas accord. */
+crmRouter.post('/leads/:id/project-choice', validate({ params: idParams, body: projectChoiceSchema }), async (req, res) => {
+  const assignedOnly = await assertLeadAccess(req.auth!.userId, String(req.params.id));
+  res.json(await recordChoice(db, { leadId: String(req.params.id), ...req.body, actorId: req.auth!.userId, assignedOnly, ip: req.ip }));
 });
 
 crmRouter.post('/leads/:id/activities', validate({ params: idParams, body: activitySchema }), cleEnvoi, async (req, res) => {

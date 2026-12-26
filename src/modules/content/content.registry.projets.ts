@@ -181,6 +181,7 @@ export const PROJETS_DEFS: ContentDef[] = [
   text('projet.historique.demande_rattachee', 'espace', 'Historique : « Demande {reference} rattachée au projet »', 'Demande {reference} rattachée au projet', { max: 120, vars: ['reference'], path: '/espace/projets' }),
   text('projet.historique.demande_terminee', 'espace', 'Historique : « Demande {reference} terminée »', 'Demande {reference} terminée', { max: 120, vars: ['reference'], path: '/espace/projets' }),
   text('projet.historique.demande_transmise', 'espace', 'Historique : « Demande {reference} transmise à des professionnels »', 'Demande {reference} transmise à des professionnels', { max: 120, vars: ['reference'], path: '/espace/projets' }),
+  text('projet.historique.devis_choisi', 'espace', 'Historique : « Devis retenu pour la demande {reference} »', 'Devis retenu pour la demande {reference}', { max: 120, vars: ['reference'], path: '/espace/projets' }),
   text('projet.historique.devis_recu', 'espace', 'Historique : « Devis reçu pour la demande {reference} »', 'Devis reçu pour la demande {reference}', { max: 120, vars: ['reference'], path: '/espace/projets' }),
   text('projet.historique.element_garde', 'espace', 'Historique : « Élément gardé »', 'Élément gardé', { max: 120, path: '/espace/projets' }),
   text('projet.historique.element_retire', 'espace', 'Historique : « Élément retiré »', 'Élément retiré', { max: 120, path: '/espace/projets' }),

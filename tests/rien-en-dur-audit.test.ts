@@ -32,6 +32,7 @@ export const EXCEPTIONS_FICHIERS: Record<string, string> = {
   'content/content.registry.notifications.ts': 'Déclarations du dictionnaire.',
   'content/content.registry.listes.ts': 'Déclarations du dictionnaire.',
   'content/content.registry.historiques.ts': 'Déclarations du dictionnaire.',
+  'content/content.registry.crm-suivi.ts': 'Déclarations du dictionnaire.',
   'content/content.registry.api.ts': 'Déclarations du dictionnaire.',
   'content/content.registry.categories.ts': 'Déclarations du dictionnaire.',
   'content/content.registry.matching.ts': 'Déclarations du dictionnaire.',
