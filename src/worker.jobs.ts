@@ -18,8 +18,9 @@ import { EMAILS_MAINTENANCE_JOB, EMAILS_RECONCILE_JOB, registerEmailJobs } from 
 import { reconcilierEmails } from './modules/emails/emails.reprise.js';
 import { emailsMaintenance } from './modules/emails/emails.service.js';
 import { reassignNeighborhoods } from './modules/geo/geo.service.js';
-import { LEADS_RECONTACT_JOB, leadsQueue, registerRecurringJobs, sendDailyDigest } from './modules/leads/leads.jobs.js';
+import { LEADS_FOLLOW_UP_JOB, LEADS_RECONTACT_JOB, leadsQueue, registerRecurringJobs, sendDailyDigest } from './modules/leads/leads.jobs.js';
 import { checkSla, overdueLeadIds, runDueRecontacts } from './modules/leads/leads.service.js';
+import { runDueFollowUps } from './modules/leads/leads.suivi.js';
 import { runListingLifecycle } from './modules/listings/listings.service.js';
 import { AUDIT_RETENTION_JOB, CLES_ENVOI_JOB, DB_VACUUM_JOB, registerMaintenanceJobs } from './modules/maintenance/maintenance.jobs.js';
 import { purgeExpiredAudit, vacuumAnalyze } from './modules/maintenance/maintenance.service.js';
@@ -59,6 +60,7 @@ export const TACHES: Record<string, Traitement> = {
   'sla-check': async (db, { leadId }) => (leadId ? checkSla(db, leadId) : undefined),
   'sla-sweep': async (db) => toutes('sla-sweep', (await overdueLeadIds(db)).map((id) => () => checkSla(db, id))),
   [LEADS_RECONTACT_JOB]: (db) => runDueRecontacts(db),
+  [LEADS_FOLLOW_UP_JOB]: (db) => runDueFollowUps(db),
   'daily-digest': (db) => sendDailyDigest(db),
   'listing-lifecycle': (db) => runListingLifecycle(db),
   'cms-publish': (db) => publishScheduled(db),

@@ -90,6 +90,9 @@ export const adminListQuery = z.object({
   q: z.string().trim().max(100).optional(),
   /** Étiquette interne du CRM. */
   label: z.uuid().optional(),
+  /** Rappel daté d'une demande ouverte : échu ou à venir. */
+  followUp: z.enum(['due', 'planned']).optional(),
+  priority: z.coerce.number().int().min(0).max(1).optional(),
   /** Tri : création (défaut) ou délai de première réponse en heures ouvrées, leads sans réponse en dernier (22/12/2026). */
   sort: z.enum(['created_desc', 'first_response_asc', 'first_response_desc']).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
@@ -107,6 +110,10 @@ export const stageChangeSchema = z.strictObject({
 });
 
 export const assignSchema = z.strictObject({ assigneeId: z.uuid().nullable() });
+
+/** Rappel daté ; `at` nul le retire, note absente : inchangée. */
+export const followUpSchema = z.strictObject({ at: z.coerce.date().nullable(), note: z.string().trim().max(500).nullable().optional() });
+export const prioritySchema = z.strictObject({ priority: z.union([z.literal(0), z.literal(1)]) });
 
 export const activitySchema = z.strictObject({
   type: z.enum(['note', 'call', 'email', 'whatsapp', 'transferred_to_partner']),

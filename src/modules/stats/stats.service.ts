@@ -1,4 +1,4 @@
-import { and, count, eq, gte, lt, ne } from 'drizzle-orm';
+import { and, count, eq, gte, lt, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '../../db/client.js';
 import { leads, leadStages, supplyOrders } from '../../db/schema.js';
@@ -174,30 +174,25 @@ export async function events(q: RangeQuery) {
 
 // ------------------------------------------------------------------ Entonnoirs par rubrique
 
+/**
+ * Demandes créées dans la période (hors exemples) et, parmi ELLES, celles abouties à ce jour : gagnées dans le CRM ou, pour une commande de
+ * fournitures, commande non annulée. Une commande et sa demande comptent une fois ; une commande par carte jamais payée n'a pas de demande.
+ */
 async function dbFunnel(db: Db, p: Period) {
-  const from = new Date(p.startAt);
-  const to = new Date(p.endAt + 1);
-  const [created, won, orders] = await Promise.all([
-    db.select({ rubric: leads.rubric, n: count() }).from(leads).where(and(eq(leads.isExample, false), gte(leads.createdAt, from), lt(leads.createdAt, to))).groupBy(leads.rubric),
-    db
-      .select({ rubric: leads.rubric, n: count() })
-      .from(leads)
-      .innerJoin(leadStages, eq(leadStages.id, leads.stageId))
-      .where(and(eq(leadStages.kind, 'won'), eq(leads.isExample, false), gte(leads.closedAt, from), lt(leads.closedAt, to)))
-      .groupBy(leads.rubric),
-    db.select({ n: count() }).from(supplyOrders).where(and(ne(supplyOrders.status, 'cancelled'), gte(supplyOrders.createdAt, from), lt(supplyOrders.createdAt, to))),
-  ]);
-  return {
-    leads: new Map(created.map((r) => [String(r.rubric), Number(r.n)])),
-    won: new Map(won.map((r) => [String(r.rubric), Number(r.n)])),
-    orders: Number(orders[0]?.n ?? 0),
-  };
+  const order = sql`exists (select 1 from ${supplyOrders} where ${supplyOrders.id}::text = ${leads.subjectId} and ${supplyOrders.status} <> 'cancelled')`;
+  const rows = await db
+    .select({ rubric: leads.rubric, n: count(), won: sql<number>`count(*) filter (where case when ${leads.type} = 'commande_supply' then ${order} else ${leadStages.kind} = 'won' end)::int` })
+    .from(leads)
+    .innerJoin(leadStages, eq(leadStages.id, leads.stageId))
+    .where(and(eq(leads.isExample, false), gte(leads.createdAt, new Date(p.startAt)), lt(leads.createdAt, new Date(p.endAt + 1))))
+    .groupBy(leads.rubric);
+  return new Map(rows.map((r) => [String(r.rubric), { leads: Number(r.n), won: Number(r.won) }]));
 }
 
 /**
  * Entonnoir par rubrique : fiches vues → contacts (appel, WhatsApp, e-mail, formulaire) → leads (CRM) → conversions
- * (leads gagnés dans le CRM ; Fournitures : commandes non annulées). Vues et contacts viennent d'Umami, leads et
- * conversions de la base Wisal (chiffres exacts, même si la mesure d'audience est coupée ou bloquée).
+ * (voir `dbFunnel`). Vues et contacts viennent d'Umami, leads et conversions de la base Wisal (chiffres exacts, même si la
+ * mesure d'audience est coupée ou bloquée).
  */
 export async function funnels(db: Db, q: RangeQuery) {
   const { cur } = periods(q);
@@ -219,8 +214,8 @@ export async function funnels(db: Db, q: RangeQuery) {
     const steps = {
       vues: v.get(r) ?? 0,
       contacts: ct.get(r) ?? 0,
-      leads: base.leads.get(r) ?? 0,
-      conversions: (base.won.get(r) ?? 0) + (r === 'supply' ? base.orders : 0),
+      leads: base.get(r)?.leads ?? 0,
+      conversions: base.get(r)?.won ?? 0,
     };
     return { rubrique: r, ...steps, tauxContact: steps.vues ? steps.contacts / steps.vues : null, tauxLead: steps.vues ? steps.leads / steps.vues : null, tauxConversion: steps.leads ? steps.conversions / steps.leads : null };
   });
@@ -250,6 +245,10 @@ export async function content(q: RangeQuery) {
 
 // ------------------------------------------------------------------ Recherche interne
 
+/** Un terme tapé une ou deux fois peut être un nom saisi par erreur : ni affiché, ni exporté. Les totaux le comptent. */
+export const TERM_MIN = 3;
+const shownTerms = (rows: Row[]) => rows.filter((r) => r.value >= TERM_MIN).slice(0, 50);
+
 export async function search(q: RangeQuery) {
   const off = umamiState();
   if (off) return off;
@@ -271,8 +270,9 @@ export async function search(q: RangeQuery) {
       total,
       sansResultat: zero,
       tauxSansResultat: total ? zero / total : null,
-      termes: terms.slice(0, 50),
-      termesSansResultat: empty.slice(0, 50),
+      termes: shownTerms(terms),
+      termesSansResultat: shownTerms(empty),
+      seuilTermes: TERM_MIN,
       parRubrique: byRubric,
       sansResultatParRubrique: emptyByRubric,
       filtres: filters.slice(0, 30),

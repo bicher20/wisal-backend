@@ -6,6 +6,7 @@
  * Minimisation (loi 09-08) : les exports ne contiennent que ce que l'écran affiche déjà au rôle concerné ;
  * candidatures sans lettre, CV ni note du recruteur ; paiements sans identifiant de transaction bancaire.
  */
+import { followUpFilters } from '../leads/leads.suivi.js';
 import { and, desc, eq, gte, ilike, inArray, isNull, lt, lte, not, or, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '../../db/client.js';
@@ -44,12 +45,15 @@ export const leadsExportQuery = z.object({
   overdue: z.enum(['true', 'false']).optional(),
   q: z.string().trim().max(100).optional(),
   label: z.uuid().optional(),
+  followUp: z.enum(['due', 'planned']).optional(),
+  priority: z.coerce.number().int().min(0).max(1).optional(),
   ids,
 });
 
 export async function leadsCsv(db: Db, q: z.infer<typeof leadsExportQuery>) {
   const sel = parseIds(q.ids);
   const where: (SQL | undefined)[] = [
+    ...followUpFilters(q),
     sel ? inArray(leads.id, sel) : undefined,
     q.stage ? eq(leadStages.key, q.stage) : undefined,
     q.rubric ? eq(leads.rubric, q.rubric) : undefined,

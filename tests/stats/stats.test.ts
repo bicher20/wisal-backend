@@ -3,7 +3,9 @@ import { generateKeyPairSync } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
 import { db } from '../../src/db/client.js';
+import { leads, leadStages, supplyOrders } from '../../src/db/schema.js';
 import { redis } from '../../src/shared/jobs/redis.js';
 import { cleanPageUrl, cleanSearchTerm, sanitizeProps, STATS_EVENTS } from '../../src/modules/stats/stats.catalog.js';
 import { invalidateTrackingConfig } from '../../src/modules/stats/stats.collect.js';
@@ -63,7 +65,7 @@ beforeAll(async () => {
       const ev = url.searchParams.get('eventName');
       const prop = url.searchParams.get('propertyName');
       if (prop === 'rubrique') return json(res, 200, ev === 'fiche_vue' ? [{ value: 'immo', total: 30 }] : ev === 'contact' ? [{ value: 'immo', total: 6 }] : [{ value: 'immo', total: 4 }]);
-      if (prop === 'terme') return json(res, 200, ev === 'recherche_sans_resultat' ? [{ value: 'fauteuil occasion agadir', total: 3 }] : [{ value: 'local casablanca', total: 12 }]);
+      if (prop === 'terme') return json(res, 200, ev === 'recherche_sans_resultat' ? [{ value: 'fauteuil occasion agadir', total: 3 }, { value: 'dr dupont', total: 2 }] : [{ value: 'local casablanca', total: 12 }]);
       return json(res, 200, [{ value: '/immo/annonce/local-maarif', total: 8 }]);
     }
     if (p === '/performance/stats') return json(res, 200, { lcp: { p50: 1500, p75: 2100, p95: 3900 }, inp: { p50: 80, p75: 150, p95: 400 }, cls: { p50: 0.01, p75: 0.05, p95: 0.2 }, fcp: { p50: 900, p75: 1200, p95: 2000 }, ttfb: { p50: 200, p75: 300, p95: 900 }, count: 42 });
@@ -226,6 +228,20 @@ describe('collecte (POST /api/stats/collect)', () => {
     expectNoPii(sent);
   });
 
+  it('numéro affiché puis appel, même page : un seul contact ; autre canal ou autre page : un autre', async () => {
+    const contact = (canal: string, page = '/immo/annonce/a') => collect({ t: 'event', n: 'contact', u: `${PAGE}${page}`, d: { rubrique: 'immo', canal, fiche: page } }).expect(204);
+    for (const [c, p] of [['telephone'], ['telephone'], ['formulaire'], ['telephone', '/immo/annonce/b']] as const) await contact(c, p);
+    await settle();
+    expect(sent.map((h) => [(h.payload.data as { canal: string }).canal, h.payload.url])).toEqual([['telephone', '/immo/annonce/a'], ['formulaire', '/immo/annonce/a'], ['telephone', '/immo/annonce/b']]);
+  });
+
+  it('étapes suivantes, formulaires et vidéos : seulement des clés et un nombre', () => {
+    expect(sanitizeProps('etape_suivante', { etape: 'financer', href: '/x?tel=0612345678' })).toEqual({ etape: 'financer' });
+    for (const n of ['formulaire_commence', 'formulaire_abandonne']) expect(sanitizeProps(n, { formulaire: 'projet', etape: 'besoin', nom: 'Dr Dupont' })).toEqual({ formulaire: 'projet', etape: 'besoin' });
+    expect(sanitizeProps('video_lue', { video: 'visite-cabinet', part: 75 })).toEqual({ video: 'visite-cabinet', part: 75 });
+    expect(sanitizeProps('video_lue', { video: 'Dr Amal Bennani', part: 140 })).toEqual({});
+  });
+
   it('n’envoie rien pour Do Not Track / GPC, l’équipe connectée, une fiche d’exemple, un domaine étranger, une conversion forgée par le navigateur', async () => {
     const staff = await staffAgent('karim@wisal.ma', 'sales');
     await waitSent(1); // inscription du compte de test (compte_cree) : hors de ce contrôle
@@ -377,7 +393,9 @@ describe('écran Statistiques (droits, Zod, états)', () => {
     const f = (await karim.get(`/api/admin/stats/funnels?${RANGE}`)).body;
     expect(f.items.find((i: { rubrique: string }) => i.rubrique === 'immo')).toMatchObject({ vues: 30, contacts: 6, tauxContact: 0.2 });
     const s = (await karim.get(`/api/admin/stats/search?${RANGE}`)).body;
-    expect(s.termesSansResultat[0]).toEqual({ name: 'fauteuil occasion agadir', value: 3 });
+    // Vu moins de trois fois (peut-être un nom) : ni affiché, ni exporté
+    expect(s.termesSansResultat).toEqual([{ name: 'fauteuil occasion agadir', value: 3 }]);
+    expect((await karim.get(`/api/admin/stats/export?section=recherches-sans-resultat&${RANGE}`)).text).not.toContain('dupont');
     const v = (await karim.get(`/api/admin/stats/vitals?${RANGE}`)).body;
     expect(v.metrics.find((m: { key: string }) => m.key === 'lcp')).toMatchObject({ p75: 2100, note: 'bon' });
     expect(v.pagesLcp[0]).toMatchObject({ name: '/immo', note: 'a_ameliorer' });
@@ -391,6 +409,28 @@ describe('écran Statistiques (droits, Zod, états)', () => {
     await karim.post('/api/admin/stats/refresh').expect(204);
     await karim.get(`/api/admin/stats/overview?${RANGE}`);
     expect(cachedCalls()).toBeGreaterThan(before);
+  });
+
+  it('conversions : parmi les demandes créées dans la période, celles gagnées ; une commande et sa demande comptent une fois', async () => {
+    const karim = await staffAgent('karim@wisal.ma', 'sales');
+    const etape = async (key: string) => (await db.select().from(leadStages).where(eq(leadStages.key, key)))[0]!.id;
+    const [won, nouveau] = [await etape('won'), await etape('new')];
+    let n = 0;
+    const lead = (over: Partial<typeof leads.$inferInsert>) => db.insert(leads).values({ reference: `C-${++n}`, rubric: 'immo', type: 'contact_annonce', guestName: 'x', guestEmail: 'x@example.ma', stageId: nouveau, slaDueAt: new Date(), createdAt: new Date('2026-12-03T10:00:00Z'), ...over });
+    await lead({});
+    await lead({ stageId: won, closedAt: new Date('2026-12-20T10:00:00Z') });
+    // Créée avant la période, gagnée pendant : pas dans cette cohorte
+    await lead({ stageId: won, createdAt: new Date('2026-11-02T10:00:00Z'), closedAt: new Date('2026-12-04T10:00:00Z') });
+    await lead({ stageId: won, isExample: true });
+    const commande = async (status: 'delivered' | 'cancelled') => {
+      const [o] = await db.insert(supplyOrders).values({ code: `CMD${status}`, firstName: 'A', lastName: 'B', email: 'x@example.ma', phone: '+212600000000', address: 'x', city: 'Fès', sellerName: 'Wisal', paymentMethod: 'cod', status, subtotalCents: 100, totalCents: 100, createdAt: new Date('2026-12-03T10:00:00Z') } as never).returning();
+      await lead({ rubric: 'supply', type: 'commande_supply', subjectType: 'supply_order', subjectId: o!.id, stageId: won });
+    };
+    await commande('delivered');
+    await commande('cancelled');
+    const f = (await karim.get(`/api/admin/stats/funnels?${RANGE}`)).body.items as { rubrique: string }[];
+    expect(f.find((i) => i.rubrique === 'immo')).toMatchObject({ leads: 2, conversions: 1, tauxConversion: 0.5 });
+    expect(f.find((i) => i.rubrique === 'supply')).toMatchObject({ leads: 2, conversions: 1 });
   });
 
   it('export CSV (BOM, séparateur ;, formule neutralisée) tracé dans le journal', async () => {

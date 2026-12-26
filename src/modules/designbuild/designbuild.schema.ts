@@ -187,6 +187,9 @@ export const quoteSchema = z.object({
 });
 export const declineSchema = z.strictObject({ reason: z.string().trim().min(3).max(500) });
 
+/** Praticien : proposition retenue (transmission dont le devis est reçu). */
+export const chooseSchema = z.strictObject({ forwardId: z.uuid() });
+
 // ---------------------------------------------------------------- Équipe Wisal
 
 export const forwardSchema = z.strictObject({
@@ -195,7 +198,10 @@ export const forwardSchema = z.strictObject({
 });
 export const projectStatusSchema = z.strictObject({
   status: z.enum(['in_progress', 'completed', 'cancelled']),
+  /** Lue par le praticien dans sa frise. */
   note: z.string().trim().max(1000).optional(),
+  /** Motif de perte du CRM (clé), obligatoire pour `cancelled` : 400 LOST_REASON_REQUIRED. Réservé à l'équipe. */
+  lostReason: z.string().trim().max(40).optional(),
 });
 export const moderateProfileSchema = z
   /** `updatedAt` : version de la fiche affichée au modérateur ; fiche ou photos changées depuis : 409 PROFILE_CHANGED. Absente : ancien admin. */

@@ -13,6 +13,7 @@ import type { LeadRubric as Rubric } from './leads.schema.js';
 
 export const LEADS_QUEUE = 'leads';
 export const LEADS_RECONTACT_JOB = 'leads-recontact';
+export const LEADS_FOLLOW_UP_JOB = 'leads-follow-up';
 const file = new FileProductrice(LEADS_QUEUE, { attempts: 5, backoff: { type: 'exponential', delay: 30_000 }, removeOnComplete: 1000, removeOnFail: 5000 });
 
 export const leadsQueue = (): Queue => file.get();
@@ -37,6 +38,8 @@ export async function registerRecurringJobs(): Promise<void> {
   await q.upsertJobScheduler('sla-sweep', { every: 15 * 60 * 1000 }, { name: 'sla-sweep' });
   // Relances des leads perdus (motif « Relancer après N jours ») : échéance en base, balayage idempotent toutes les heures
   await q.upsertJobScheduler(LEADS_RECONTACT_JOB, { every: 60 * 60 * 1000 }, { name: LEADS_RECONTACT_JOB });
+  // Rappels datés posés par l'équipe : annoncés une fois au responsable
+  await q.upsertJobScheduler(LEADS_FOLLOW_UP_JOB, { every: 5 * 60 * 1000 }, { name: LEADS_FOLLOW_UP_JOB });
   // Alertes de recherches enregistrées : chaque jour à 7 h
   await q.upsertJobScheduler('search-alerts', { pattern: '0 7 * * *', tz: 'Africa/Casablanca' }, { name: 'search-alerts' });
   // Publication des pages programmées du CMS
@@ -65,17 +68,17 @@ export async function sendDailyDigest(db: Db, now = new Date()): Promise<number>
   const byRubric = (await db
     .select({ rubric: leads.rubric, n: sql<number>`count(*)::int` })
     .from(leads)
-    .where(and(gte(leads.createdAt, start), lt(leads.createdAt, end)))
+    .where(and(eq(leads.isExample, false), gte(leads.createdAt, start), lt(leads.createdAt, end)))
     .groupBy(leads.rubric)) as { rubric: Rubric; n: number }[];
   const [open] = await db
     .select({ n: sql<number>`count(*)::int` })
     .from(leads)
     .innerJoin(leadStages, eq(leadStages.id, leads.stageId))
-    .where(eq(leadStages.kind, 'open'));
+    .where(and(eq(leadStages.kind, 'open'), eq(leads.isExample, false)));
   const overdue = await db
     .select({ id: leads.id, reference: leads.reference })
     .from(leads)
-    .where(and(isNull(leads.firstContactAt), isNull(leads.closedAt), lt(leads.slaDueAt, now)))
+    .where(and(eq(leads.isExample, false), isNull(leads.firstContactAt), isNull(leads.closedAt), lt(leads.slaDueAt, now)))
     .limit(30);
   const mail = await dailyDigestEmail(db, {
     date: new Intl.DateTimeFormat('fr-FR', { dateStyle: 'long', timeZone: 'Africa/Casablanca' }).format(start),

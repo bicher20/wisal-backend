@@ -3,8 +3,9 @@ import { RUBRICS } from '../leads/leads.schema.js';
 
 /**
  * Plan de marquage de Wisal (docs/rubriques/statistiques.md) : SEULE liste des événements acceptés et de leurs
- * propriétés. Tout événement ou propriété absent de ce catalogue est ignoré (liste blanche) : aucune donnée personnelle
- * (nom, e-mail, téléphone, identifiant de compte, texte libre de formulaire) ne peut atteindre l'outil de mesure.
+ * propriétés. Tout événement ou propriété absent de ce catalogue est ignoré (liste blanche) : ni e-mail, ni téléphone, ni identifiant
+ * de compte, ni texte de formulaire n'atteint l'outil de mesure. Seul texte libre : le terme cherché, qui peut contenir un nom tapé par
+ * erreur ; l'admin ne montre que les termes vus au moins 3 fois (`TERM_MIN`).
  *
  * - `client` : envoyé par le site (navigateur) via POST /api/stats/collect ;
  * - `server` : envoyé par l'API après une action réussie (conversion fiable : non bloquable, jamais en double).
@@ -85,7 +86,7 @@ export const STATS_EVENTS = {
     label: 'Contact',
     source: 'client',
     funnel: 'contact',
-    description: 'Clic sur « Appeler », WhatsApp, e-mail, ouverture d’un formulaire de contact ou de la messagerie.',
+    description: 'Numéro affiché, clic sur « Appeler », WhatsApp ou e-mail, formulaire envoyé, conversation ouverte. Même visiteur, même page, même canal : compté une fois par demi-heure.',
     props: { ...common, canal: z.enum(['telephone', 'whatsapp', 'email', 'formulaire', 'messagerie']), fiche: path },
   },
   partage: {
@@ -105,6 +106,30 @@ export const STATS_EVENTS = {
     source: 'client',
     description: 'Simulation de financement ou estimation de cabinet calculée.',
     props: { rubrique, type: slug },
+  },
+  etape_suivante: {
+    label: 'Étape suivante choisie',
+    source: 'client',
+    description: 'Clic sur une étape suivante proposée (projet, fiche, fin de formulaire) : clé de l’étape.',
+    props: { etape: slug },
+  },
+  formulaire_commence: {
+    label: 'Formulaire commencé',
+    source: 'client',
+    description: 'Première saisie dans un formulaire, une fois par affichage (formulaire, étape) ; jamais ce qui est saisi.',
+    props: { formulaire: slug, etape: slug },
+  },
+  formulaire_abandonne: {
+    label: 'Formulaire abandonné',
+    source: 'client',
+    description: 'Page quittée après une première saisie, sans envoi réussi (formulaire, dernière étape vue).',
+    props: { formulaire: slug, etape: slug },
+  },
+  video_lue: {
+    label: 'Vidéo regardée',
+    source: 'client',
+    description: 'Vidéo lue à la demande du visiteur : identifiant de la vidéo et part vue, de 0 à 100 %.',
+    props: { video: slug, part: z.coerce.number().int().min(0).max(100) },
   },
   connexion: {
     label: 'Connexion',
