@@ -264,8 +264,9 @@ export async function updateUser(db: Db, id: string, sent: z.infer<typeof update
       .returning();
     if (emailChanged) {
       invitationAnnulee = await suivreAdresse(tx, id, before.email, u!.email);
-      // Avec l'adresse : ce que l'ancienne boîte a reçu ou approuvé ne sert plus (codes, appareils), sessions fermées
-      await tx.update(otpCodes).set({ consumedAt: new Date() }).where(and(eq(otpCodes.userId, id), isNull(otpCodes.consumedAt)));
+      // Avec l'adresse : ce que l'ancienne boîte a reçu ou approuvé ne sert plus (codes, appareils), sessions fermées. Codes échus plutôt
+      // qu'utilisés : le délai entre deux envois continue de compter
+      await tx.update(otpCodes).set({ expiresAt: new Date() }).where(and(eq(otpCodes.userId, id), isNull(otpCodes.consumedAt)));
       await forgetDevices(tx, id);
       await revokeAllSessions(tx, id);
     }

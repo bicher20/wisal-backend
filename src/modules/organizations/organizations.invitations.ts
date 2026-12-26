@@ -168,6 +168,7 @@ export async function acceptInvitation(db: Db, userId: string, token: string) {
     const [found] = await tx.select().from(organizationInvitations).where(eq(organizationInvitations.tokenHash, hashToken(token)));
     if (!found) throw invalid();
     // Personnes, puis membres, puis l'invitation : l'ordre d'une suppression de compte (anonymizeAccount), sinon les deux s'attendraient sans fin
+    // rien-en-dur: mode de verrou PostgreSQL, jamais affiché
     await tx.select({ id: users.id }).from(users).where(inArray(users.id, [userId, ...(found.invitedById ? [found.invitedById] : [])])).orderBy(users.id).for('key share');
     await lockMembers(tx, found.organizationId);
     const [i] = await tx.select().from(organizationInvitations).where(and(eq(organizationInvitations.id, found.id), eq(organizationInvitations.tokenHash, found.tokenHash))).for('update');
