@@ -146,6 +146,9 @@ function envoyerBrut(nav, chemin, champ, fichiers) {
 
 try {
   const f = await fichiers();
+  const film = path.join(b.TRAVAIL, 'film.mp4');
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=3840x2160:rate=30:duration=20,noise=alls=40:allf=t', '-c:v', 'libx264', '-preset', 'ultrafast', '-b:v', '29M', '-maxrate', '29M', '-bufsize', '20M', '-pix_fmt', 'yuv420p', film]);
+  const video = { nom: 'film.mp4', type: 'video/mp4', data: readFileSync(film) };
   await b.installer();
   const clients = [];
   for (let i = 0; i < 4; i++) {
@@ -215,13 +218,26 @@ try {
     await sql('delete from documents');
     await sql('delete from listing_photos');
   }
+  // Mélange, après toutes ces photos : la mémoire qu'elles laisseraient s'ajoute à celle d'une vidéo, d'un PDF piégé et des fichiers reçus
+  const equipe = await b.equipe();
+  const doc = (data) => (i) => envoyerBrut(clients[i % 4].nav, `/api/transfer/my-listings/${clients[i % 4].annonce}/documents`, 'file', [{ nom: 'a.pdf', type: 'application/pdf', data: Buffer.concat([data, Buffer.from(`\n%${++n}`)]) }]);
+  const filmer = () => envoyerBrut(equipe.nav, '/api/admin/mediatheque', 'file', [video]);
+  const m2 = await mesurer(b.api, () => Promise.all([filmer, ...melange.map(doc), ...Array(3).fill(envoiPhotos(lourde)), filmer, ...Array(6).fill(doc(lourd))].map((un, i) => un(i))));
+  noter('vidéos, photos et PDF ensemble', { videoMo: Math.round(video.data.length / 1048576), statuts: m2.r.map((r) => r.status || r.texte).join(' '), picMo: m2.pic, dontApi: m2.api, dontTmp: m2.tmp, attenteMaxMs: m2.attente });
+  verifier(`vidéos, photos et PDF ensemble : sous ${LIMITE.api} Mo`, m2.pic < LIMITE.api, m2.pic);
+  verifier('vidéos, photos et PDF ensemble : jamais 500 ni coupure', m2.r.every((r) => [201, 400, 503].includes(r.status)));
+  verifier('vidéos, photos et PDF ensemble : l’API répond pendant ce temps', m2.attente < 2000, `${m2.attente} ms`);
+  await sql('delete from documents');
+  await sql('delete from listing_photos');
   await pause(2000);
+  const repos = Math.round(b.memoire(b.famille(b.api.pid())));
+  verifier('mémoire rendue après le tout : moins de 350 Mo', repos > 50 && repos < 350, repos);
   noter('API après le tout', { memoireMo: Math.round(b.memoire(b.famille(b.api.pid()))), tmpMo: Math.round(b.poids(b.api.tmp)), enfants: b.famille(b.api.pid()).length - 1 });
   verifier('aucun fichier de travail ni processus oublié', b.poids(b.api.tmp) < 0.1 && b.famille(b.api.pid()).length === 1);
   verifier('API jamais arrêtée', b.api.arrets.length === arrets, b.api.arrets.slice(arrets));
 
   b.debutScenario('worker : mémoire');
-  await b.sansPlafond((await b.equipe()).nav);
+  await b.sansPlafond(equipe.nav);
   await sql(`insert into email_deliveries (template, recipients, subject, status, max_attempts, priority, audience, payload, created_at)
     select 'lead_received', array['rafale' || i || '@parcours.test'], 'Rafale ' || i, 'queued', 5, 'business', 'user', jsonb_build_object('subject', 'Rafale ' || i, 'html', repeat('<p>Bonjour</p>', 800), 'text', 'Bonjour'), now() - interval '20 minutes' from generate_series(1, 3000) i`);
   await sql(`insert into leads (reference, rubric, type, guest_name, guest_email, guest_phone, city, message, stage_id, sla_due_at)

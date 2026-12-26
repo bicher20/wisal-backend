@@ -68,10 +68,16 @@ export function famille(pid) {
   for (let i = 0; i < out.length; i++) for (const [n, parent] of tous) if (parent === out[i]) out.push(n);
   return out;
 }
+const commande = (pid) => {
+  try { return readFileSync(`/proc/${pid}/cmdline`, 'utf8'); } catch { return null; }
+};
 /** Mémoire propre (Mo) : anonyme et partagée en mémoire, ce que la limite d'un conteneur compte sans pouvoir le reprendre. */
 export function memoire(pids) {
   let ko = 0;
   for (const pid of pids) {
+    // Enfant tout juste créé, pas encore devenu ffmpeg ou qpdf : il partage la mémoire de l'API, elle serait comptée deux fois
+    const parent = statut(pid)?.parent;
+    if (pids.includes(parent) && commande(pid) === commande(parent)) continue;
     try {
       const t = readFileSync(`/proc/${pid}/status`, 'utf8');
       for (const nom of ['RssAnon', 'RssShmem']) ko += Number(new RegExp(`^${nom}:\\s+(\\d+)`, 'm').exec(t)?.[1] ?? 0);
