@@ -8,7 +8,7 @@ import { auditLogs, equipCategories, labProfilePhotos, listingPhotos, listings, 
 import { resumeErasures } from '../src/modules/account/account.erasure.js';
 import { imageFileKeys, processImage, putImage } from '../src/modules/uploads/images.js';
 import { storage } from '../src/shared/storage/storage.js';
-import { joinOrg, registeredAgent, resetDb } from './helpers.js';
+import { joinOrg, registeredAgent, resetDb, staffAgent } from './helpers.js';
 
 /** Photos publiques d'un compte supprimé : effacées avec lui, fichiers compris (CONF-06, décision du 26/12/2026). */
 beforeEach(async () => {
@@ -86,6 +86,30 @@ describe('compte supprimé : ses photos publiques', () => {
     await db.update(listings).set({ heldAt: null, heldOrganizationId: null }).where(eq(listings.id, s.l.id));
     expect(await resumeErasures(db)).toMatchObject({ files: 1, accounts: 1, failed: 0 });
     expect(await presents(s.p.annonce.storageKey)).toBe(0);
+  });
+
+  it('annonce d’une structure quittée avant la mise en attente : photos gardées, l’équipe peut encore trancher', async () => {
+    const s = await scene();
+    const lina = await registeredAgent({ email: 'lina@example.ma', accountType: 'candidate', organizationName: undefined });
+    const ph = await photo('listings');
+    const l = await annonce(await userId('lina@example.ma'), { organizationId: s.orgId, status: 'archived' });
+    await db.insert(listingPhotos).values({ ...ph, listingId: l.id });
+    await supprimer(lina);
+    await resumeErasures(db);
+    expect(await presents(ph.storageKey)).toBeGreaterThan(2);
+    expect(await resumeErasures(db)).toEqual({ files: 0, accounts: 0, failed: 0 });
+  });
+
+  it('annonce et revente dans la corbeille, compte supprimé, puis restaurées par l’équipe : jamais remises en ligne', async () => {
+    const s = await scene();
+    const chef = await staffAgent('sara@wisal.ma', 'super_admin');
+    const { trashEquipProduct, restoreEquipProduct } = await import('../src/modules/admin-content/admin-content.catalog.js');
+    const { restoreListing, trashListing } = await import('../src/modules/admin-content/admin-content.service.js');
+    await trashEquipProduct(db, s.r.id, 'essai', chef.id);
+    await trashListing(db, s.l.id, 'essai', chef.id);
+    await supprimer(s.ag);
+    expect((await restoreEquipProduct(db, s.r.id, chef.id)).status).toBe('archived');
+    expect((await restoreListing(db, s.l.id, chef.id)).status).toBe('archived');
   });
 
   it('disque en panne pendant la suppression : le compte part, les fichiers sont repris la nuit, une seule fois', async () => {

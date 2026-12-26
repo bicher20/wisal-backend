@@ -1,7 +1,7 @@
 /** Primitives de la corbeille commune (agent ADMIN-CRUD) : partagées par tous les types de contenus. */
 import { and, eq } from 'drizzle-orm';
 import type { DbOrTx } from '../../db/client.js';
-import { contentTrash } from '../../db/schema.js';
+import { contentTrash, users } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { getSetting } from '../settings/settings.service.js';
 
@@ -15,6 +15,12 @@ export async function trashDays(db: DbOrTx): Promise<number> {
 export async function trashOf(db: DbOrTx, targetType: string, targetId: string) {
   const [t] = await db.select().from(contentTrash).where(and(eq(contentTrash.targetType, targetType), eq(contentTrash.targetId, targetId)));
   return t ?? null;
+}
+
+/** Annonceur ou vendeur dont le compte a été supprimé : son contenu sort de la corbeille sans revenir en ligne. */
+export async function compteSupprime(tx: DbOrTx, userId: string): Promise<boolean> {
+  const [u] = await tx.select({ le: users.deletionRequestedAt }).from(users).where(eq(users.id, userId));
+  return Boolean(u?.le);
 }
 
 export async function putInTrash(tx: DbOrTx, e: { targetType: string; targetId: string; rubric: string; title: string; previousStatus: string; reason?: string | undefined; snapshot: unknown; actorId: string }) {

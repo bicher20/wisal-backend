@@ -1559,6 +1559,7 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
   refusé tout de suite. Fin du risque de cinq minutes (R9). Un type de dossier nouveau est refusé tant qu'il n'y est pas décrit.
 - **Compte supprimé : ses photos publiques aussi.** Annonces, reventes, fiches de laboratoire et de professionnel d'une structure laissée sans personne : lignes et fichiers, toutes tailles, avec
   la reprise de nuit déjà en place. Gardées : ce qui passe à une structure qui a encore quelqu'un, et une annonce en attente de décision. La nuit reprend aussi les comptes déjà supprimés.
+  Une annonce ou une revente restaurée de la corbeille ne revient pas en ligne si son auteur a supprimé son compte.
   Reste : une copie réduite peut vivre quelques heures dans le cache d'images du site, puis disparaît.
 - **Compte supprimé : ses reventes de matériel quittent le site.** Elles restaient en ligne, sans vendeur pour répondre.
 - **Fournisseur de cartes et plafonds Google** : `can_manage_settings` (super administrateur), car ils engagent une dépense. Toute l'équipe garde la lecture de l'usage.

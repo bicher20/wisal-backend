@@ -18997,7 +18997,8 @@
     ],
     "x-wisal-acces": "equipe",
     "x-wisal-droits": [
-     "can_access_admin"
+     "can_access_admin",
+     "can_manage_settings"
     ],
     "x-wisal-csrf": true,
     "requestBody": {

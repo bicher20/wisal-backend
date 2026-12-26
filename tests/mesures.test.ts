@@ -68,6 +68,6 @@ describe('mesures de performance', () => {
     expect([...w.matchAll(/runs-on: (.*)/g)].map((m) => m[1])).toEqual(['ubuntu-latest', 'ubuntu-latest', 'ubuntu-latest']);
     // Une saisie libre n'entre dans une commande que par une variable ; « mesure » est une liste fermée
     const autres = w.split('\n').filter((l) => l.includes('inputs.') && !/^\s+(ECHELLE|DUREE|COMPARER|AVEC|ROUTES|ref): \$\{\{ inputs\.\w+ \}\}$/.test(l));
-    expect(autres.every((l) => /^\s+(if|mesure|appli): /.test(l) && [...l.matchAll(/inputs\.(\w+)/g)].every((m) => m[1] === 'mesure')), autres.join('\n')).toBe(true);
+    expect(autres.every((l) => /^\s+(if|mesure|appli|group|timeout-minutes): /.test(l) && [...l.matchAll(/inputs\.(\w+)/g)].every((m) => m[1] === 'mesure')), autres.join('\n')).toBe(true);
   });
 });

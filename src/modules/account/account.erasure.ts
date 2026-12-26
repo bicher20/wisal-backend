@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull, ne, notInArray, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, ne, not, notInArray, or, sql } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { auditLogs, documents, idempotencyKeys, jobApplications, labProfilePhotos, leadConsents, leads, listingPhotos, listings, memberships, notifications, productPhotos, products, proPhotos, proProfiles, staffNotifications, users } from '../../db/schema.js';
 import { storage } from '../../shared/storage/storage.js';
@@ -41,8 +41,17 @@ const seulMembre = (d: DbOrTx, userId: string) =>
     .from(memberships)
     .where(and(eq(memberships.userId, userId), eq(memberships.role, 'owner'), sql`not exists (select 1 from memberships m where m.organization_id = ${memberships.organizationId} and m.user_id <> ${userId})`));
 
-/** Ses annonces, sauf celles en attente d'une décision entre lui et une structure : elles peuvent encore revenir à la structure. */
-const sesAnnonces = (d: DbOrTx, userId: string) => d.select({ id: listings.id }).from(listings).where(and(eq(listings.ownerId, userId), isNull(listings.heldAt)));
+/**
+ * Annonce encore au nom d'une structure qu'il a quittée et qui a quelqu'un : départ d'avant la mise en attente (`aDecider` de
+ * scripts/structures-reprise.ts). L'équipe peut encore l'attribuer à la structure. `a` : nom de la table des annonces dans la requête.
+ */
+const aDecider = (a: 'a' | 'listings') => {
+  const t = sql.raw(a);
+  return sql`(${t}.organization_id is not null and not exists (select 1 from memberships m where m.organization_id = ${t}.organization_id and m.user_id = ${t}.owner_id) and exists (select 1 from memberships m where m.organization_id = ${t}.organization_id))`;
+};
+
+/** Ses annonces, sauf celles qui attendent une décision entre lui et une structure : elles peuvent encore revenir à la structure. */
+const sesAnnonces = (d: DbOrTx, userId: string) => d.select({ id: listings.id }).from(listings).where(and(eq(listings.ownerId, userId), isNull(listings.heldAt), not(aDecider('listings'))));
 const sesReventes = (d: DbOrTx, userId: string) => d.select({ id: products.id }).from(products).where(and(eq(products.sellerId, userId), eq(products.sellerType, 'practitioner')));
 
 /**
@@ -153,7 +162,7 @@ export async function resumeErasures(db: Db): Promise<{ files: number; accounts:
           sql`exists (select 1 from job_applications a where a.candidate_id = ${users.id})`,
           sql`exists (select 1 from leads l where l.requester_id = ${users.id} and num_nonnulls(l.guest_name, l.guest_email, l.guest_phone) > 0)`,
           sql`exists (select 1 from ${documents} where ${dossierOwner} = "users"."id")`,
-          sql`exists (select 1 from listings a join listing_photos p on p.listing_id = a.id where a.owner_id = ${users.id} and a.held_at is null)`,
+          sql`exists (select 1 from listings a join listing_photos p on p.listing_id = a.id where a.owner_id = ${users.id} and a.held_at is null and not ${aDecider('a')})`,
           sql`exists (select 1 from products r where r.seller_id = ${users.id} and r.seller_type = 'practitioner' and (r.status <> 'archived' or exists (select 1 from product_photos p where p.product_id = r.id)))`,
           sql`exists (select 1 from memberships m where m.user_id = ${users.id} and m.role = 'owner' and not exists (select 1 from memberships x where x.organization_id = m.organization_id and x.user_id <> m.user_id)
             and (exists (select 1 from lab_profile_photos p where p.organization_id = m.organization_id) or exists (select 1 from pro_photos p join pro_profiles f on f.id = p.profile_id where f.organization_id = m.organization_id)))`,

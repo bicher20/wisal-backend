@@ -15,7 +15,7 @@ import { createProduct } from '../equip/equip.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { requestSiteRevalidation, RUBRIC_WRITE_TAGS } from '../../shared/revalidate.js';
 import { auditChange } from './admin-content.audit.js';
-import { putInTrash, trashDays, trashOf } from './admin-content.trash.js';
+import { compteSupprime, putInTrash, trashDays, trashOf } from './admin-content.trash.js';
 
 type TrashRow = typeof contentTrash.$inferSelect;
 /** Revalidation du site après une écriture (même étiquettes que les routes des rubriques). */
@@ -63,7 +63,9 @@ export async function restoreEquipProduct(db: Db, id: string, actorId: string, i
   const before = await equipOr404(db, id);
   return then('equip', db.transaction(async (tx) => {
     const t = await leaveTrash(tx, 'product', id);
-    const [u] = await tx.update(products).set({ status: t.previousStatus as typeof before.status }).where(eq(products.id, id)).returning();
+    // Vendeur parti entre-temps : la revente sort de la corbeille mais ne revient pas en ligne, personne n'y répondrait
+    const status = before.sellerId && (await compteSupprime(tx, before.sellerId)) ? 'archived' : (t.previousStatus as typeof before.status);
+    const [u] = await tx.update(products).set({ status }).where(eq(products.id, id)).returning();
     await auditChange(tx, { actorId, action: 'equip.product_restored', targetType: 'product', targetId: id, before: { status: before.status }, after: { status: u!.status }, ip });
     return u!;
   }));
