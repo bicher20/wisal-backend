@@ -5,6 +5,8 @@ import { db } from '../src/db/client.js';
 import { emailDeliveries } from '../src/db/schema.js';
 import { reconcilierEmails } from '../src/modules/emails/emails.reprise.js';
 import { deliverMail, devOutbox, optionsEnvoi, sendMail } from '../src/shared/email/mailer.js';
+import { envObjet } from '../src/config/env.schema.js';
+import { cadenceEmails } from '../src/shared/jobs/queues.js';
 import { resetDb } from './helpers.js';
 import { jusqua, redisReserve } from './tools/processus.js';
 
@@ -19,6 +21,8 @@ afterAll(() => queue.close());
 beforeEach(async () => {
   await resetDb();
   await queue.obliterate({ force: true });
+  // `obliterate` laisse le compteur de cadence : la seconde ouverte par un test entamerait celle du suivant
+  await queue.removeRateLimitKey();
 });
 
 /** Traite la file avec `traiter`, jusqu'à ce qu'elle soit vide. */
@@ -38,6 +42,32 @@ describe('ordre de passage (A09-6)', () => {
     await vider((n) => ordre.push(n));
     expect(ordre.slice(0, 4)).toEqual(['code', 'lead', 'resume', 'newsletter-0']);
     expect(ordre).toHaveLength(53);
+  });
+});
+
+describe('cadence (PERF)', () => {
+  it.each([1, 5, 10])('%i par seconde : autant d’envois à la fois, le suivant seulement une seconde après le premier', async (parSeconde) => {
+    await queue.addBulk(Array.from({ length: parSeconde * 2 }, (_, n) => ({ name: 'send', data: { n } })));
+    const debuts: number[] = [];
+    let ouvrir = () => {};
+    const porte = new Promise<void>((ok) => (ouvrir = ok));
+    const w = new Worker('emails', async () => { debuts.push(Date.now()); await porte; }, { connection: { url, maxRetriesPerRequest: null }, ...cadenceEmails(parSeconde) });
+    try {
+      // Tous les envois d'une seconde partent sans attendre la fin du premier
+      await jusqua('une seconde d’envois en cours', () => debuts.length === parSeconde, 20_000, 10);
+      ouvrir();
+      await jusqua('tous les envois', () => debuts.length === parSeconde * 2, 20_000, 10);
+      expect(debuts[parSeconde]! - debuts[0]!).toBeGreaterThanOrEqual(900);
+    } finally {
+      ouvrir();
+      await w.close();
+    }
+  });
+
+  it('réglage : 5 par défaut ou vide, de 1 à 10', () => {
+    const lire = (v?: string) => envObjet.shape.EMAIL_RATE_PER_SECOND.safeParse(v);
+    expect([lire(), lire(''), lire('1'), lire('10')].map((r) => r.data)).toEqual([5, 5, 1, 10]);
+    for (const v of ['0', '11', '2.5', 'vite']) expect(lire(v).success, v).toBe(false);
   });
 });
 

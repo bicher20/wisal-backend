@@ -21,6 +21,11 @@ afterAll(() => {
 
 const couper = (pid: number) => pool.query('select pg_terminate_backend($1)', [pid]);
 
+it('connexions sans compilation à la volée (JIT), réglage du serveur inchangé', async () => {
+  const { rows } = await pool.query("select setting, source, boot_val from pg_settings where name = 'jit'");
+  expect(rows).toEqual([{ setting: 'off', source: 'client', boot_val: 'on' }]);
+});
+
 describe('connexion coupée pendant une transaction', () => {
   it.each([
     ['entre deux requêtes', false],

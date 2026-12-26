@@ -1,5 +1,6 @@
 import { rm } from 'node:fs/promises';
 import sharp from 'sharp';
+import { sql } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/db/client.js';
 import { leads } from '../src/db/schema.js';
@@ -116,6 +117,16 @@ describe('contact d’annonce sans compte (invité)', () => {
     expect(lead?.requesterId).toBe(me.body.id);
     const mine = await dr.get('/api/leads/mine');
     expect(mine.body.items).toHaveLength(1);
+  });
+
+  it('invité : le compte est retrouvé par l’index des adresses, même enregistré avec des majuscules (PERF)', async () => {
+    const l = await publishedListing();
+    await registeredAgent({ email: 'yasmine.alaoui@example.ma' });
+    const { rows: [compte] } = await db.execute<{ id: string }>(sql`update users set email = 'Yasmine.Alaoui@example.ma' where email = 'yasmine.alaoui@example.ma' returning id`);
+    const visitor = await agent();
+    expect((await visitor.post(`/api/immo/listings/${l.id}/contact`, guest())).status).toBe(201);
+    const [lead] = await db.select().from(leads);
+    expect(lead?.requesterId).toBe(compte!.id);
   });
 
   it('invité : à l’inscription avec le même email, ses demandes rejoignent son espace', async () => {
