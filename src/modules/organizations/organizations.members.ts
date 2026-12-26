@@ -136,8 +136,13 @@ export async function stillActsFor(db: DbOrTx, organizationId: string | null, us
 /**
  * Membres de la structure, lus sous verrou et toujours dans le même ordre. À appeler avant tout changement de rôle ou retrait :
  * les droits à retirer se déduisent de l'état lu ici ; un état périmé laisserait un droit ouvert dans OpenFGA (B3, E7).
+ * Verrou de la structure d'abord, dans sa propre requête : la liste, lue ensuite, contient un membre ajouté pendant l'attente, et une
+ * structure encore sans membre est protégée aussi. Le verrou des lignes seul rendait la liste d'avant l'attente.
  */
-export const lockMembers = (tx: DbOrTx, orgId: string) => tx.select().from(memberships).where(eq(memberships.organizationId, orgId)).orderBy(memberships.userId).for('update');
+export async function lockMembers(tx: DbOrTx, orgId: string) {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`wisal.members:${orgId}`}, 0))`);
+  return tx.select().from(memberships).where(eq(memberships.organizationId, orgId)).orderBy(memberships.userId).for('update');
+}
 
 /**
  * Départ d'un membre, seul chemin de retrait (espace client et équipe Wisal). Tout ce que la personne tenait de la structure

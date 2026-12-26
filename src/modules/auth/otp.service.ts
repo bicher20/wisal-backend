@@ -76,7 +76,7 @@ export async function consumeOtp(db: DbOrTx, userId: string, purpose: Purpose, c
   const [reserved] = await db
     .update(otpCodes)
     .set({ attempts: sql`${otpCodes.attempts} + 1` })
-    .where(and(eq(otpCodes.id, otp.id), isNull(otpCodes.consumedAt), sql`${otpCodes.attempts} < ${OTP_MAX_ATTEMPTS}`))
+    .where(and(eq(otpCodes.id, otp.id), isNull(otpCodes.consumedAt), gt(otpCodes.expiresAt, new Date()), sql`${otpCodes.attempts} < ${OTP_MAX_ATTEMPTS}`))
     .returning({ id: otpCodes.id });
   if (!reserved) {
     throw AppError.badRequest('OTP_LOCKED', 'Trop d’essais. Demandez un nouveau code.');
@@ -88,7 +88,7 @@ export async function consumeOtp(db: DbOrTx, userId: string, purpose: Purpose, c
   const [consumed] = await db
     .update(otpCodes)
     .set({ consumedAt: new Date(), attempts: sql`${otpCodes.attempts} - 1` })
-    .where(and(eq(otpCodes.id, otp.id), isNull(otpCodes.consumedAt)))
+    .where(and(eq(otpCodes.id, otp.id), isNull(otpCodes.consumedAt), gt(otpCodes.expiresAt, new Date())))
     .returning({ id: otpCodes.id });
   if (!consumed) throw invalid;
 }

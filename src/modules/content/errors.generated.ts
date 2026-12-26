@@ -234,6 +234,8 @@ export const ERROR_MESSAGES: GeneratedError[] = [
   {"key":"erreur.c5568e13b7","codes":["SERVICE_UNAVAILABLE"],"message":"Service momentanément indisponible. Réessayez dans quelques instants.","vars":[],"modules":["commun"]},
   {"key":"erreur.0dbb7302aa","codes":["TOKEN_EXPIRED"],"message":"Session expirée.","vars":[],"modules":["commun"]},
   {"key":"erreur.400aeea384","codes":["UPLOAD_ERROR"],"message":"Trop de fichiers en une fois (10 maximum).","vars":[],"modules":["commun"]},
+  {"key":"erreur.57e742191d","codes":["LINKED_ITEM_MISSING"],"message":"Un élément lié à cette demande n’existe pas ou plus. Rechargez la page.","vars":[],"modules":["commun"]},
+  {"key":"erreur.9169cb8d98","codes":["INVALID_VALUE"],"message":"Une valeur envoyée n’est pas acceptée. Vérifiez votre saisie.","vars":[],"modules":["commun"]},
   {"key":"erreur.5c868b1b4c","codes":["VALIDATION_ERROR"],"message":"Valeur invalide.","vars":[],"modules":["commun"]},
   {"key":"erreur.b079728b2f","codes":["ALREADY_REQUESTED"],"message":"Accord déjà donné, ou déjà demandé aujourd’hui.","vars":[],"modules":["consents"]},
   {"key":"erreur.e66387454a","codes":["NO_CLIENT_EMAIL"],"message":"Ce client n’a plus d’adresse e-mail : son accord ne peut pas lui être demandé.","vars":[],"modules":["consents"]},

@@ -1510,6 +1510,17 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
 - La signature du CMI couvre les valeurs, pas les noms des champs. Le code pays « 504 » (`BillToCountry`), ou un nom ou une adresse réduits à un nombre, pouvaient être renommés « amount » par le client : 504 MAD payés pour une commande de 4 000 MAD. Le code pays n'est plus envoyé, et une coordonnée sans deux lettres qui se suivent est laissée de côté.
 - À vérifier en mode test du CMI avant la mise en ligne : paiement accepté sans `BillToCountry`, rappel reçu et accepté.
 
+## Accès et valeurs refusées par la base — 26/12/2026 (lot droits)
+
+- **Une étape de connexion suit le mot de passe.** Code e-mail ou application demandés avec un mot de passe changé depuis : à recommencer. Une session ne s'ouvre que si le mot de passe et le compte sont encore ceux qui ont été vérifiés.
+- **Adresse changée par l'équipe** : les codes déjà envoyés à l'ancienne et ses appareils de confiance ne servent plus.
+- **Membres d'une structure** : toute lecture avant changement passe par `lockMembers` (verrou de la structure, puis liste).
+- **Personne partie ou compte supprimé pendant un changement de rôle par l'équipe** : refusé (`INVITE_FIRST`, `USER_NOT_ACTIVE`). On ne redevient membre que par une invitation acceptée (A07-7).
+- **Code, mot de passe ou compte Google vérifié pendant que l'équipe change l'adresse ou désactive le compte** : refusé, le compte est relu dans l'écriture qui suit.
+- **Valeur que la base refuse** : 400 `INVALID_VALUE` ; lien vers une ligne absente : 409 `LINKED_ITEM_MISSING`. Jamais « Erreur interne ». Journalisé en avertissement.
+- **Journaux** : une erreur de base garde la requête, le code et la contrainte, jamais les valeurs.
+- **Route ajoutée** : essayée d'office par `tests/matrice-droits.test.ts` (rôles, CSRF) et `tests/acces-croise.test.ts` (données d'un autre compte).
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.

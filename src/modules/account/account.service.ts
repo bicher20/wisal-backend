@@ -57,7 +57,7 @@ import { cancelInvitationsBy } from '../organizations/organizations.invitations.
 import { noticeIdentity, reportIdentityChange, touchPending, verifiedIdentities } from '../organizations/organizations.identity.js';
 import { assertNotImitating } from '../organizations/organizations.imitation.js';
 import { followPracticeCity, KEEP_VERSION, LOCK_PERSON, lockPractitioners, ownersOf, practiceCity, practiceCityOf, practicesOf, practitionerIdentity } from '../organizations/organizations.practice.js';
-import { detachMember } from '../organizations/organizations.members.js';
+import { detachMember, lockMembers } from '../organizations/organizations.members.js';
 import { closeAllAccess } from '../transfer/transfer.access.js';
 import { getMyProject } from '../designbuild/designbuild.service.js';
 import { myQuotes, orderView } from '../supply/supply.service.js';
@@ -88,8 +88,12 @@ export async function changePassword(db: Db, userId: string, sessionId: string, 
   if (!u || !(await verifyPassword(u.passwordHash, current))) throw AppError.badRequest('INVALID_PASSWORD', 'Mot de passe actuel incorrect.');
   const passwordHash = await hashPassword(next);
   await db.transaction(async (tx) => {
-    await tx.update(users).set({ passwordHash, ...KEEP_VERSION }).where(eq(users.id, userId));
-    await tx.update(sessions).set({ revokedAt: new Date() }).where(and(eq(sessions.userId, userId), ne(sessions.id, sessionId), isNull(sessions.revokedAt)));
+    // Réinitialisé depuis la vérification : l'ancien mot de passe ne permet plus rien
+    const [same] = await tx.update(users).set({ passwordHash, ...KEEP_VERSION }).where(and(eq(users.id, userId), eq(users.passwordHash, u.passwordHash))).returning({ id: users.id });
+    if (!same) throw AppError.badRequest('INVALID_PASSWORD', 'Mot de passe actuel incorrect.');
+    // Connexion gardée entière : la session a pu être renouvelée par un autre onglet depuis le début de cette requête
+    const [current] = await tx.select({ familyId: sessions.familyId }).from(sessions).where(eq(sessions.id, sessionId));
+    await tx.update(sessions).set({ revokedAt: new Date() }).where(and(eq(sessions.userId, userId), current ? ne(sessions.familyId, current.familyId) : undefined, isNull(sessions.revokedAt)));
     await forgetDevices(tx, userId);
     await audit(tx, { actorId: userId, action: 'account.password_changed', targetType: 'user', targetId: userId });
   });
@@ -430,10 +434,12 @@ async function cancelCommitments(db: Db, userId: string, actorId: string | null)
  */
 export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, actorId: string | null, meta?: Record<string, unknown>) {
   const userId = u.id;
-  const owned = await db.select({ orgId: memberships.organizationId }).from(memberships).where(and(eq(memberships.userId, userId), eq(memberships.role, 'owner')));
-  if (owned.length) {
-    const others = await db.select({ n: sql<number>`count(*)::int` }).from(memberships).where(and(inArray(memberships.organizationId, owned.map((o) => o.orgId)), ne(memberships.userId, userId)));
-    if ((others[0]?.n ?? 0) > 0) throw AppError.conflict('TRANSFER_OWNERSHIP', 'Transférez d’abord la propriété de vos structures aux autres membres.');
+  const ownedBy = (d: DbOrTx) => d.select({ orgId: memberships.organizationId }).from(memberships).where(and(eq(memberships.userId, userId), eq(memberships.role, 'owner'))).orderBy(memberships.organizationId);
+  const transferFirst = () => AppError.conflict('TRANSFER_OWNERSHIP', 'Transférez d’abord la propriété de vos structures aux autres membres.');
+  const before = (await ownedBy(db)).map((o) => o.orgId);
+  if (before.length) {
+    const [others] = await db.select({ n: sql<number>`count(*)::int` }).from(memberships).where(and(inArray(memberships.organizationId, before), ne(memberships.userId, userId)));
+    if (others!.n > 0) throw transferFirst();
   }
   const removed = await db.transaction(async (tx) => {
     // Double envoi, ou équipe et titulaire en même temps : la seconde demande attend la première, puis ne refait rien
@@ -455,10 +461,12 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
         deletionRequestedAt: new Date(),
       })
       .where(eq(users.id, userId));
+    // Relu sous verrou : un membre arrivé pendant la demande compte, sinon la structure resterait sans propriétaire
+    const owned = await ownedBy(tx);
+    for (const { orgId } of owned) if ((await lockMembers(tx, orgId)).length > 1) throw transferFirst();
     await revokeAllSessions(tx, userId);
     await tx.delete(trustedDevices).where(eq(trustedDevices.userId, userId));
     await tx.delete(favorites).where(eq(favorites.userId, userId));
-    await tx.delete(notifications).where(eq(notifications.userId, userId));
     // Structures dont il était simple membre ou administrateur : même départ qu'un retrait, ses annonces de structure passent au
     // responsable et restent en ligne (décision du 23/12/2026)
     const left = await tx.select({ orgId: memberships.organizationId }).from(memberships).where(and(eq(memberships.userId, userId), ne(memberships.role, 'owner'))).orderBy(memberships.organizationId);
@@ -466,6 +474,9 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
       const gone = await detachMember(tx, orgId, userId);
       await audit(tx, { actorId, action: 'organization.member_account_deleted', targetType: 'organization', targetId: orgId, meta: { memberId: userId, listings: gone.listings, kept: gone.kept, held: gone.held } });
     }
+    // Après les verrous des structures : un membre qui supprime son compte au même instant efface son nom des avis reçus ici, structure
+    // déjà verrouillée ; l'ordre inverse les ferait s'attendre sans fin
+    await tx.delete(notifications).where(eq(notifications.userId, userId));
     // Structures dont il était le seul membre : plus personne pour répondre, leurs fiches quittent les annuaires (A04-4)
     const orgIds = owned.map((o) => o.orgId);
     for (const orgId of orgIds) await cancelInvitationsBy(tx, orgId);

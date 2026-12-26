@@ -39,7 +39,7 @@ export async function verifyEmail(req: Request, res: Response) {
 export async function login(req: Request, res: Response) {
   const result = await service.login(db, req.body.email, req.body.password, { ...ctx(req), deviceToken: req.cookies?.[DEVICE_COOKIE] });
   if (result.kind === 'challenge') {
-    setChallengeCookie(res, await signLoginChallenge(result.userId, result.step));
+    setChallengeCookie(res, await signLoginChallenge(result.user, result.step));
     res.status(202).json({ step: result.step });
     return;
   }
@@ -87,7 +87,7 @@ export async function loginCodeVerify(req: Request, res: Response) {
   const result = await dureeUniforme(() => service.verifyLoginCode(db, req.body.email, req.body.code, ctx(req)), { succes: false });
   if (result.kind === 'challenge') {
     // Équipe Wisal : la double authentification reste obligatoire (même étape que /login → /login/verify)
-    setChallengeCookie(res, await signLoginChallenge(result.userId, result.step));
+    setChallengeCookie(res, await signLoginChallenge(result.user, result.step));
     res.status(202).json({ step: result.step });
     return;
   }
