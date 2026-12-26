@@ -561,6 +561,8 @@ for (const [i, p] of D.PROS.entries()) {
     { buffer: await illustration(p.rubrics.includes('design') ? 'local' : 'chantier', i), caption: 'Réalisation d’exemple' },
     { buffer: await illustration('chantier', i + 2), caption: 'Chantier d’exemple' },
   ]);
+  // Des photos ajoutées à une fiche publiée la renvoient en vérification : sans cela, l'annuaire d'exemple resterait vide
+  await db.update(proProfiles).set({ status: 'published' }).where(eq(proProfiles.id, prof.id));
   proIds.set(p.local, prof.id);
   n++;
 }
