@@ -143,7 +143,7 @@ export async function ensurePartner(db: Db, organizationId: string): Promise<Par
   }
 }
 
-/** Partenaires d'une structure, verrouillés. Toujours AVANT la ligne de la structure : un accord prend les verrous dans cet ordre. */
+/** Partenaires d'une structure, verrouillés. Toujours APRÈS les personnes (`lockPractitioners`) et AVANT la ligne de la structure : un accord prend les verrous dans cet ordre. */
 export const lockPartnersOf = (tx: DbOrTx, organizationId: string) => tx.select().from(partners).where(eq(partners.organizationId, organizationId)).orderBy(asc(partners.id)).for('update');
 
 /** Même nom, ou homonyme départagé par `freeName`. */

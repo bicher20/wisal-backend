@@ -7,12 +7,13 @@
  */
 import { and, asc, count, desc, eq, ilike, inArray, ne, or, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
-import { structureName } from '../../shared/validation/noms.js';
+import { checkedPerson, checkedStructure, nameEdit, personName, structureName } from '../../shared/validation/noms.js';
 import { env } from '../../config/env.js';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { auditLogs, listings, memberships, organizations, organizationType, users } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
 import { logger } from '../../shared/utils/logger.js';
+import { likeEscape } from '../search/search.sql.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { generateReferralCode, generateToken } from '../../shared/utils/crypto.js';
 import { anonymizeAccount } from '../account/account.service.js';
@@ -23,20 +24,21 @@ import { revokeAllSessions } from '../auth/session.service.js';
 import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
 import { followRename, lockPartnersOf } from '../consents/consents.service.js';
 import { suivreAdresse } from '../emails/emails.adresse.js';
-import { touchPending } from '../organizations/organizations.identity.js';
 import { signalerInvitation } from '../emails/emails.invitations.js';
 import { renderMail } from '../emails/emails.templates.js';
 import { revalidateListings } from '../listings/listings.revalidate.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
+import { touchPending } from '../organizations/organizations.identity.js';
+import { followPracticeCity, KEEP_VERSION, lockPractitioners, ownersOf, practicesOf } from '../organizations/organizations.practice.js';
 import { cancelAdminInvitationsBy, cancelInvitationsBy, cancelInvitationsFrom, invite, listInvitations } from '../organizations/organizations.invitations.js';
 import { detachMember, lockMembers } from '../organizations/organizations.members.js';
 import { auditChange } from './admin-content.audit.js';
 
-const like = (q: string) => `%${q.replace(/[%_\\]/g, '')}%`;
+const like = (q: string) => `%${likeEscape(q)}%`;
 const isUuid = (v: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const page = { limit: z.coerce.number().int().min(1).max(200).default(20), offset: z.coerce.number().int().min(0).max(100_000).default(0) };
 const accountTypeEnum = z.enum(PUBLIC_ACCOUNT_TYPES);
-const name = z.string().trim().min(1).max(80);
+const name = personName;
 
 // ======================================================================= Schémas
 
@@ -64,7 +66,7 @@ export const createUserBody = z.strictObject({
 });
 
 export const updateUserBody = z
-  .strictObject({ email, firstName: name, lastName: name, phone: moroccanPhone, accountType: accountTypeEnum })
+  .strictObject({ email, firstName: nameEdit, lastName: nameEdit, phone: moroccanPhone, accountType: accountTypeEnum })
   .partial()
   .refine((v) => Object.keys(v).length > 0, { message: 'Aucune modification.' });
 
@@ -91,7 +93,7 @@ export const createOrgBody = z.strictObject({
   city: z.string().trim().min(2).max(80).optional(),
 });
 export const updateOrgBody = z
-  .strictObject({ name: structureName, city: z.string().trim().min(2).max(80).nullable(), type: z.enum(organizationType.enumValues) })
+  .strictObject({ name: nameEdit, city: z.string().trim().min(2).max(80).nullable(), type: z.enum(organizationType.enumValues) })
   .partial()
   .refine((v) => Object.keys(v).length > 0, { message: 'Aucune modification.' });
 export const memberBody = z.strictObject({ userId: z.uuid(), role: z.enum(['owner', 'admin', 'member']) });
@@ -246,8 +248,9 @@ async function warnFormerAddress(db: Db, former: { id: string; email: string; fi
   });
 }
 
-export async function updateUser(db: Db, id: string, data: z.infer<typeof updateUserBody>, actorId: string, ip?: string) {
+export async function updateUser(db: Db, id: string, sent: z.infer<typeof updateUserBody>, actorId: string, ip?: string) {
   const before = await customerOr404(db, id);
+  const data = checkedPerson(sent, before);
   if (before.deletionRequestedAt) throw AppError.conflict('ERASED', 'Ce compte a été anonymisé : il ne se modifie plus.');
   if (data.email && data.email.toLowerCase() !== before.email.toLowerCase() && (await emailTaken(db, data.email, id))) throw AppError.conflict('EMAIL_TAKEN', 'Un compte existe déjà avec cette adresse.');
   const emailChanged = !!data.email && data.email.toLowerCase() !== before.email.toLowerCase();
@@ -255,10 +258,11 @@ export async function updateUser(db: Db, id: string, data: z.infer<typeof update
   const after = await db.transaction(async (tx) => {
     const [u] = await tx
       .update(users)
-      .set({ ...data, ...(emailChanged ? { googleSub: null } : {}) })
+      .set({ ...data, ...(emailChanged ? { googleSub: null } : {}), ...((['email', 'firstName', 'lastName', 'phone'] as const).every((k) => data[k] === undefined || data[k] === before[k]) ? KEEP_VERSION : {}) })
       .where(eq(users.id, id))
       .returning();
     if (emailChanged) invitationAnnulee = await suivreAdresse(tx, id, before.email, u!.email);
+    if (u!.firstName !== before.firstName || u!.lastName !== before.lastName) await touchPending(tx, 'userId', id);
     return u!;
   });
   const pick = (u: typeof before) => ({ email: u.email, firstName: u.firstName, lastName: u.lastName, phone: u.phone, accountType: u.accountType });
@@ -283,7 +287,7 @@ export async function setUserStatus(db: Db, id: string, status: 'active' | 'disa
   const before = await customerOr404(db, id);
   if (before.deletionRequestedAt) throw AppError.conflict('ERASED', 'Ce compte a été anonymisé.');
   await db.transaction(async (tx) => {
-    await tx.update(users).set({ status }).where(eq(users.id, id));
+    await tx.update(users).set({ status, ...KEEP_VERSION }).where(eq(users.id, id));
     if (status === 'disabled') {
       await revokeAllSessions(tx, id);
       await cancelInvitationsFrom(tx, id);
@@ -369,8 +373,11 @@ export async function createOrg(db: Db, input: z.infer<typeof createOrgBody>, ac
   const owner = await customerOr404(db, input.ownerId);
   if (owner.status === 'disabled' || owner.deletionRequestedAt) throw AppError.badRequest('OWNER_DISABLED', 'Ce compte est désactivé.');
   return db.transaction(async (tx) => {
+    // Premier cabinet d'un praticien en attente : la version lue par un collègue ne vaut plus (Z2)
+    const doctors = await practicesOf(tx, await lockPractitioners(tx, eq(users.id, owner.id)));
     const [org] = await tx.insert(organizations).values({ type: input.type, name: input.name, city: input.city ?? null }).returning();
     await tx.insert(memberships).values({ userId: owner.id, organizationId: org!.id, role: 'owner' });
+    await followPracticeCity(tx, doctors, true);
     await enqueueTuples(tx, {
       writes: [
         { user: PLATFORM, relation: 'platform', object: orgRef(org!.id) },
@@ -382,12 +389,21 @@ export async function createOrg(db: Db, input: z.infer<typeof createOrgBody>, ac
   });
 }
 
-export async function updateOrg(db: Db, id: string, data: z.infer<typeof updateOrgBody>, actorId: string, ip?: string) {
+export async function updateOrg(db: Db, id: string, sent: z.infer<typeof updateOrgBody>, actorId: string, ip?: string) {
+  await orgOr404(db, id);
   return db.transaction(async (tx) => {
+    const people = sent.city !== undefined || sent.type !== undefined ? await lockPractitioners(tx, ownersOf(id)) : [];
     await lockPartnersOf(tx, id);
-    const before = await orgOr404(tx, id);
+    const [before] = await tx.select().from(organizations).where(eq(organizations.id, id)).for('update');
+    if (!before) throw AppError.notFound('Structure introuvable.');
+    const data = checkedStructure(sent, before);
+    // Enregistrée à l'identique : ni écriture, ni nouvelle version (Z3)
+    if ((['name', 'city', 'type'] as const).every((k) => data[k] === undefined || data[k] === before[k])) return before;
+    const doctors = await practicesOf(tx, people);
     const [after] = await tx.update(organizations).set(data).where(eq(organizations.id, id)).returning();
     await auditChange(tx, { actorId, action: 'organization.updated_by_staff', targetType: 'organization', targetId: id, before: before as unknown as Record<string, unknown>, after: after as unknown as Record<string, unknown>, ip });
+    // Correction de l'équipe : rien n'est relancé, mais une décision en cours porte sur une version périmée (Y3)
+    await followPracticeCity(tx, doctors, true);
     // Nom corrigé par l'équipe : vérifié. Les prochains clients lisent le nom actuel
     if (after!.name !== before.name) {
       await followRename(tx, id, actorId, before);
@@ -409,11 +425,14 @@ export async function setMember(db: Db, orgId: string, input: z.infer<typeof mem
   // Nouveau membre : son accord est demandé, comme pour un responsable (A07-7). Direct : le premier propriétaire d'une structure
   if (!now.some((m) => m.userId === u.id) && now.some((m) => m.role === 'owner')) {
     if (input.role === 'owner') throw AppError.conflict('INVITE_FIRST', 'Cette personne n’est pas encore membre : invitez-la, puis transférez-lui la propriété.');
-    await invite(db, actorId, orgId, u.email, input.role, { byStaff: true });
+    await invite(db, actorId, orgId, u.email, input.role, { byStaff: true, ip });
     return { invited: true };
   }
   await db.transaction(async (tx) => {
+    // Propriété transférée : la ville d'exercice de l'ancien et du nouveau propriétaire peut changer (Y3)
+    const people = input.role === 'owner' ? await lockPractitioners(tx, inArray(users.id, [u.id, ...now.filter((m) => m.role === 'owner').map((m) => m.userId)])) : [];
     const members = await lockMembers(tx, orgId);
+    const doctors = await practicesOf(tx, people);
     const current = members.find((m) => m.userId === u.id);
     if (current?.role === 'owner' && input.role !== 'owner') throw AppError.badRequest('OWNER_REQUIRED', 'Désignez d’abord un autre propriétaire (transfert de propriété).');
     if (input.role === 'owner') {
@@ -435,6 +454,7 @@ export async function setMember(db: Db, orgId: string, input: z.infer<typeof mem
       await enqueueTuples(tx, { writes: [{ user: userRef(u.id), relation: input.role, object: orgRef(orgId) }] });
       await notify(tx, { userId: u.id, type: 'organization.member_added', ...(await notifText(tx, 'structure_membre_ajoute')), link: '/mon-espace/structures' });
     }
+    await followPracticeCity(tx, doctors, true);
     await auditChange(tx, { actorId, action: 'organization.member_set_by_staff', targetType: 'organization', targetId: orgId, before: { role: current?.role ?? null }, after: { role: input.role }, ip, extra: { memberId: u.id } });
   });
   return { invited: false };

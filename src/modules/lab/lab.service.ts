@@ -5,6 +5,7 @@ import type { Db, DbOrTx } from '../../db/client.js';
 import { documents, labOrderEvents, labOrderMessages, labOrders, labProfilePhotos, labProfiles, memberships, organizations, users } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
 import { storage } from '../../shared/storage/storage.js';
+import { likeEscape } from '../search/search.sql.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { slugify, uniqueSlug } from '../../shared/utils/slug.js';
 import { audit } from '../audit/audit.service.js';
@@ -108,13 +109,13 @@ const profileSelect = {
  */
 export async function directory(db: Db, q: { city?: string | undefined; workType?: string | undefined; material?: string | undefined; digital?: 'true' | undefined; verified?: 'true' | undefined; q?: string | undefined; page: number }) {
   const where: SQL[] = [eq(labProfiles.published, true), eq(organizations.type, 'lab'), ne(organizations.verificationStatus, 'rejected')];
-  if (q.city) where.push(or(ilike(organizations.city, q.city), arrayContains(labProfiles.citiesServed, [q.city]))!);
+  if (q.city) where.push(or(ilike(organizations.city, likeEscape(q.city)), arrayContains(labProfiles.citiesServed, [q.city]))!);
   if (q.workType) where.push(arrayContains(labProfiles.workTypes, [q.workType]));
   if (q.material) where.push(arrayContains(labProfiles.materials, [q.material]));
   if (q.digital) where.push(eq(labProfiles.acceptsDigital, true));
   if (q.verified) where.push(eq(organizations.verificationStatus, 'approved'));
   if (q.q) {
-    const term = `%${q.q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
+    const term = `%${likeEscape(q.q)}%`;
     where.push(or(ilike(organizations.name, term), ilike(labProfiles.description, term))!);
   }
   const cond = and(...where);
@@ -500,7 +501,7 @@ export async function staffListOrders(db: Db, q: StaffOrdersQuery) {
   else if (q.status) where.push(eq(labOrders.status, q.status as OrderStatus));
   if (q.labOrganizationId) where.push(eq(labOrders.labOrganizationId, q.labOrganizationId));
   if (q.q) {
-    const like = `%${q.q.replace(/[%_\\]/g, '')}%`;
+    const like = `%${likeEscape(q.q)}%`;
     where.push(or(ilike(labOrders.reference, like), ilike(organizations.name, like)));
   }
   const cond = and(...where);

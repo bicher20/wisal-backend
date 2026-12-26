@@ -6,7 +6,7 @@ import { purgeExpiredTrash } from '../src/modules/admin-content/admin-content.se
 import { check, orgRef } from '../src/modules/authz/authz.service.js';
 import { setSetting } from '../src/modules/settings/settings.service.js';
 import { devOutbox } from '../src/shared/email/mailer.js';
-import { agent, flushOutbox, registeredAgent, resetDb, staffAgent } from './helpers.js';
+import { agent, flushOutbox, registeredAgent, resetDb, staffAgent, verrouTenu } from './helpers.js';
 
 /** Invitations dans une structure (A07-7) : 7 jours, usage unique, liées à l'adresse, sans dire si elle a un compte. */
 beforeEach(resetDb);
@@ -103,6 +103,21 @@ describe('acceptation', () => {
     expect((await accepter(salma, token)).body.code).toBe('INVITATION_INVALID');
   });
 
+  it('deux clics qui attendent les mêmes verrous : le second voit l’adhésion du premier et réussit aussi', async () => {
+    const c = await cabinet();
+    const salma = await personne('salma@example.ma');
+    await c.inviter('salma@example.ma').expect(202);
+    const token = jeton('salma@example.ma');
+    const r = await verrouTenu(
+      (k) => k.query('select 1 from memberships where organization_id = $1 for update', [c.orgId]),
+      () => Promise.all([accepter(salma, token), accepter(salma, token)]),
+      undefined,
+      2,
+    );
+    expect(r.map((x) => x.status)).toEqual([200, 200]);
+    expect(await c.membres()).toBe(2);
+  });
+
   it('sans compte : inscription et adresse confirmée, puis acceptation ; un autre compte est refusé sans apprendre l’adresse', async () => {
     const c = await cabinet();
     await c.inviter('nouvelle@example.ma').expect(202);
@@ -175,6 +190,37 @@ it('équipe Wisal : un nouveau membre est invité lui aussi ; un changement de r
   await db.delete(memberships).where(eq(memberships.organizationId, c.orgId));
   await poser('owner').expect(204);
   expect(await c.membres()).toBe(1);
+});
+
+it('l’équipe renvoie ou annule une invitation : mêmes limites, même discrétion, journalisé', async () => {
+  await setSetting(db, 'organizations.invitationLimits', { perDay: 20, open: 50, perAddress: 3, perRecipient: 2 }, null as unknown as string);
+  const c = await cabinet();
+  const salma = await personne('salma@example.ma');
+  await c.inviter('salma@example.ma').expect(202);
+  const mod = (await staffAgent('nadia@wisal.ma', 'moderator')) as Ag;
+  const [i] = await db.select().from(organizationInvitations);
+  const url = `/api/admin/accounts/organizations/${c.orgId}/invitations/${i!.id}`;
+  const vieux = jeton('salma@example.ma');
+  expect((await c.amal.post(`${url}/resend`)).status).toBe(403);
+  const envoyee = await mod.post(`${url}/resend`);
+  expect([envoyee.status, envoyee.body]).toEqual([202, { invited: true }]);
+  const token = jeton('salma@example.ma');
+  expect(token).not.toBe(vieux);
+  // Destinataire saturé : même réponse, rien ne part, le dernier lien reste bon
+  devOutbox.length = 0;
+  const retenue = await mod.post(`${url}/resend`);
+  expect([retenue.status, retenue.body, devOutbox.length]).toEqual([202, { invited: true }, 0]);
+  // Limite de la structure pour cette adresse
+  await setSetting(db, 'organizations.invitationLimits', { perDay: 20, open: 50, perAddress: 1, perRecipient: 2 }, null as unknown as string);
+  expect((await mod.post(`${url}/resend`)).status).toBe(429);
+  // Invitation d'une autre structure, par ce chemin : introuvable
+  expect((await mod.post(url.replace(c.orgId, i!.id) + '/resend')).status).toBe(404);
+  await send(mod, 'delete', url).expect(204);
+  expect((await accepter(salma, token)).body.code).toBe('INVITATION_INVALID');
+  expect((await send(mod, 'delete', url)).status).toBe(404);
+  const journal = (await db.execute(sql`select action, meta::text as meta from audit_logs where action like 'organization.invitation%'`)).rows as { action: string; meta: string }[];
+  expect(journal.map((j) => j.action)).toContain('organization.invitation_cancelled');
+  expect(JSON.stringify(journal)).not.toContain('salma@');
 });
 
 it('passage de la nuit : une invitation finie depuis 30 jours est effacée, une récente gardée', async () => {

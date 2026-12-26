@@ -16,7 +16,7 @@ import { getSetting } from '../settings/settings.service.js';
 import { imageOptions, processImage } from '../uploads/images.js';
 import { fmt } from '../../shared/utils/message.js';
 import { createCatalogCategory, resolveCatalogSlug, updateCatalogCategory } from '../taxonomy/catalog.js';
-import { containsText } from '../search/search.sql.js';
+import { containsText, likeEscape } from '../search/search.sql.js';
 
 export const MAX_PRODUCT_PHOTOS = 12;
 
@@ -448,7 +448,7 @@ export async function adminListProducts(db: Db, f: { soumises?: boolean; status?
   if (f.soumises) where.push(eq(products.sellerType, 'practitioner'), inArray(products.status, ['pending_review', 'rejected', 'published']));
   if (f.status) where.push(eq(products.status, f.status as Product['status']));
   if (f.seller) where.push(eq(products.sellerType, f.seller as Product['sellerType']));
-  if (f.q) where.push(or(ilike(products.name, `%${f.q}%`), ilike(products.sku, `%${f.q}%`)));
+  if (f.q) where.push(or(ilike(products.name, `%${likeEscape(f.q)}%`), ilike(products.sku, `%${likeEscape(f.q)}%`)));
   const ctx = await pricingCtx(db);
   const rows = await db
     .select({ p: products, sellerName: sql<string | null>`${users.firstName} || ' ' || ${users.lastName}` })

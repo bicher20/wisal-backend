@@ -16,6 +16,7 @@ import {
 } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
 import { renderMail } from '../emails/emails.templates.js';
+import { likeEscape } from '../search/search.sql.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { generateReferralCode, generateToken } from '../../shared/utils/crypto.js';
 import { env } from '../../config/env.js';
@@ -27,6 +28,7 @@ import { issueOtp } from '../auth/otp.service.js';
 import { revokeAllSessions } from '../auth/session.service.js';
 import { activeSales, releaseLeads, releaseLostSales } from '../leads/leads.service.js';
 import { cancelInvitationsFrom } from '../organizations/organizations.invitations.js';
+import { KEEP_VERSION } from '../organizations/organizations.practice.js';
 import { resetTotp } from '../mfa/mfa.service.js';
 
 /** Relations de la plateforme attribuables (voir authz/model.fga). */
@@ -194,7 +196,7 @@ export async function listRoles(db: Db) {
 export async function listUsers(db: Db, f: { q?: string | undefined; kind?: 'customer' | 'staff' | undefined; accountType?: string | undefined; status?: string | undefined; limit: number; offset: number }) {
   const where: (SQL | undefined)[] = [];
   if (f.q) {
-    const like = `%${f.q.replace(/[%_\\]/g, '')}%`;
+    const like = `%${likeEscape(f.q)}%`;
     where.push(or(ilike(users.email, like), ilike(users.lastName, like), ilike(users.firstName, like), ilike(users.phone, like)));
   }
   if (f.kind) where.push(eq(users.kind, f.kind));
@@ -212,7 +214,7 @@ export async function listUsers(db: Db, f: { q?: string | undefined; kind?: 'cus
 export async function setUserStatus(db: Db, userId: string, status: 'active' | 'disabled', actorId: string, reason?: string) {
   if (userId === actorId) throw AppError.badRequest('SELF_DISABLE', 'Vous ne pouvez pas désactiver votre propre compte.');
   await db.transaction(async (tx) => {
-    const [u] = await tx.update(users).set({ status }).where(and(eq(users.id, userId), sql`${users.status} <> 'pending_email'`)).returning({ id: users.id });
+    const [u] = await tx.update(users).set({ status, ...KEEP_VERSION }).where(and(eq(users.id, userId), sql`${users.status} <> 'pending_email'`)).returning({ id: users.id });
     if (!u) throw AppError.notFound('Compte introuvable ou non confirmé.');
     if (status === 'disabled') {
       await revokeAllSessions(tx, userId);
@@ -233,7 +235,7 @@ export async function resetStaffMfa(db: Db, userId: string, actorId: string) {
 export async function searchAudit(db: Db, f: { actorId?: string | undefined; action?: string | undefined; targetType?: string | undefined; targetId?: string | undefined; from?: Date | undefined; to?: Date | undefined; limit: number; offset: number }) {
   const where: (SQL | undefined)[] = [];
   if (f.actorId) where.push(eq(auditLogs.actorId, f.actorId));
-  if (f.action) where.push(ilike(auditLogs.action, `${f.action.replace(/[%_\\]/g, '')}%`));
+  if (f.action) where.push(ilike(auditLogs.action, `${likeEscape(f.action)}%`));
   if (f.targetType) where.push(eq(auditLogs.targetType, f.targetType));
   if (f.targetId) where.push(eq(auditLogs.targetId, f.targetId));
   if (f.from) where.push(gte(auditLogs.createdAt, f.from));

@@ -18,7 +18,7 @@ import {
 import { storage } from '../../shared/storage/storage.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { slugify, uniqueSlug } from '../../shared/utils/slug.js';
-import { containsText } from '../search/search.sql.js';
+import { containsText, likeEscape } from '../search/search.sql.js';
 import { getSetting } from '../settings/settings.service.js';
 import { audit } from '../audit/audit.service.js';
 import { cleanHtml } from '../cms/cms.schema.js';
@@ -144,7 +144,7 @@ export async function updateVariant(db: Db, variantId: string, v: z.infer<typeof
 export async function adminListProducts(db: Db, page: number, trash: 'exclude' | 'only' = 'exclude', q?: string) {
   // Corbeille commune (ADMIN-CRUD-2) : les produits supprimés n'apparaissent que dans la vue « Corbeille »
   const inTrash = sql`exists (select 1 from content_trash t where t.target_type = 'supply_product' and t.target_id = "supply_products"."id")`;
-  const bySku = (text: string) => exists(db.select({ x: sql`1` }).from(supplyVariants).where(and(eq(supplyVariants.productId, supplyProducts.id), ilike(supplyVariants.sku, `%${text.replace(/[%_\\]/g, (c) => `\\${c}`)}%`))));
+  const bySku = (text: string) => exists(db.select({ x: sql`1` }).from(supplyVariants).where(and(eq(supplyVariants.productId, supplyProducts.id), ilike(supplyVariants.sku, `%${likeEscape(text)}%`))));
   const where = and(trash === 'only' ? inTrash : sql`not ${inTrash}`, q ? or(containsText(supplyProducts.searchText, q), bySku(q)) : undefined);
   const rows = await db.select().from(supplyProducts).where(where).orderBy(desc(supplyProducts.updatedAt), desc(supplyProducts.id)).limit(50).offset((page - 1) * 50);
   const vars = rows.length

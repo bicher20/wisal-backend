@@ -13,7 +13,7 @@ import type { GeoFilters } from '../geo/geo.schema.js';
 import { createLead, type GuestContact } from '../leads/leads.service.js';
 import type { Rubric } from '../leads/leads.schema.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
-import { publishingOrganization, recordChosenOrganization } from '../organizations/organizations.members.js';
+import { assertManagesForStaff, publishingOrganization, recordChosenOrganization } from '../organizations/organizations.members.js';
 import { getSetting } from '../settings/settings.service.js';
 import { imageFileKeys, imageOptions, processImage, publicVariants, putImage, type PublicVariant } from '../uploads/images.js';
 import { closeAllAccess } from '../transfer/transfer.access.js';
@@ -112,9 +112,12 @@ export async function createListing(
   ownerId: string,
   data: ListingData,
   extraTuples: (listingId: string) => { user: string; relation: string; object: string }[] = () => [],
+  /** Membre de l'équipe qui crée l'annonce pour ce compte : c'est lui qui a choisi la structure. */
+  staffId?: string,
 ): Promise<Listing> {
   const { rest, location } = locationValues(data);
   return db.transaction(async (tx) => {
+    if (staffId && data.organizationId) await assertManagesForStaff(tx, ownerId, data.organizationId);
     const organizationId = await publishingOrganization(tx, ownerId, data.organizationId, rubric === 'transfer');
     // Cession anonyme : le contact passe toujours par l'équipe Wisal, quel que soit le réglage par défaut
     const contactMode = rubric === 'transfer' ? ('wisal' as const) : await getSetting(tx, 'listings.defaultContactMode');
@@ -138,7 +141,7 @@ export async function createListing(
       })
       .returning();
     const listing = l!;
-    if (data.organizationId) await recordChosenOrganization(tx, ownerId, listing.id, data.organizationId);
+    if (data.organizationId) await recordChosenOrganization(tx, staffId ?? ownerId, listing.id, data.organizationId);
     await enqueueTuples(tx, {
       writes: [
         { user: PLATFORM, relation: 'platform', object: listingRef(listing.id) },

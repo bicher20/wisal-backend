@@ -23,8 +23,10 @@ import {
 import { sendMail } from '../../shared/email/mailer.js';
 import { renderMail } from '../emails/emails.templates.js';
 import { storage } from '../../shared/storage/storage.js';
+import { likeEscape } from '../search/search.sql.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { slugify, uniqueSlug } from '../../shared/utils/slug.js';
+import { assertNotImitating } from '../organizations/organizations.imitation.js';
 import { env } from '../../config/env.js';
 import { audit } from '../audit/audit.service.js';
 import { deleteDocument, getDocument, releaseDocumentFiles, supprimerDocuments } from '../documents/documents.service.js';
@@ -95,7 +97,7 @@ export async function searchPros(
   if (f.service) where.push(arrayContains(proProfiles.services, [f.service]));
   if (f.verified) where.push(eq(organizations.verificationStatus, 'approved'));
   if (f.q) {
-    const like = `%${f.q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
+    const like = `%${likeEscape(f.q)}%`;
     where.push(or(ilike(organizations.name, like), ilike(proProfiles.headline, like), ilike(proProfiles.description, like))!);
   }
   const cond = and(...where);
@@ -210,6 +212,7 @@ export async function createProfile(db: Db, userId: string, input: ProfileInput)
       if (!(PRO_ORG_TYPES as readonly string[]).includes(m.type)) throw AppError.badRequest('ORG_TYPE', 'Cette structure n’est pas un cabinet de conception ni une entreprise de travaux.');
     } else {
       const type = input.rubrics.includes('design') ? 'design_firm' : 'contractor';
+      await assertNotImitating(tx, organizationName!);
       const [org] = await tx.insert(organizations).values({ type, name: organizationName!, city: input.cities[0] ?? null }).returning();
       orgId = org!.id;
       await tx.insert(memberships).values({ userId, organizationId: orgId, role: 'owner' });

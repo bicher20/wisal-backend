@@ -1395,6 +1395,12 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   cabinet et un laboratoire ; pour une autre structure, le badge reste et l'équipe est avisée. Première ville connue (premier cabinet d'un praticien vérifié) : badge gardé, équipe
   avisée. Un champ venu d'une autre table (ville du cabinet, nom de la structure, nom du vendeur) change aussi la version de la fiche en attente. Noms de structure mêlant deux
   alphabets refusés partout, équipe comprise.
+- **Équipe**. Liste des annonces filtrable « en attente d'attribution » (`held`), avec la structure concernée. Une invitation de structure se renvoie ou s'annule aussi depuis l'admin,
+  avec les mêmes limites et la même réponse ; le renvoi accepte la clé d’envoi.
+- **Suites** (Y1 à Y5). Verrous dans le même ordre partout : personnes, partenaires de la structure, structure, fiches ; un avis n'attend plus une personne verrouillée. La date de modification d'un compte ne change
+  qu'avec un champ montré à l'équipe : ni mot de passe, ni double authentification, ni enregistrement identique. Un changement fait par un collègue change la version, sans rien
+  relancer. Toute fiche professionnelle suit sa structure, suspendue comprise. Signes ajoutés sur les lettres retirés, lettres décoratives refusées, pour une structure et une
+  personne. Différence d'accent seul : badge gardé, équipe avisée.
 - **Version lue** (409). `updatedAt` facultatif : structure, praticien, laboratoire, fiche professionnelle, formation, produit d'équipement, publicité, « À la une ». `revision` : codes promo et
   ventes flash. Une connexion, un affichage ou un clic ne changent plus la date de modification.
 - **Conservation à 3 ans** : purge écrite et DÉSACTIVÉE (`privacy.retention`). L'activer demande la référence d'un avis juridique et un essai à blanc de moins de 7 jours. [juriste] : point
@@ -1402,6 +1408,12 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **CRM**. L'étape « Transmise » est refusée en lot (400 `TRANSFER_ONE_BY_ONE`) : une transmission nomme son partenaire. Un membre à qui une demande est confiée lit les étapes et les
   motifs de perte ; les modifier reste réservé au droit commercial.
 - **Champs vidés** : `null` vide un champ facultatif d'une offre d'emploi. Une modification sans aucun champ répond 400.
+- **Annonce créée par l'équipe au nom d'une structure** : le compte choisi en est propriétaire ou administrateur au moment de l'écriture, comme
+  s'il publiait lui-même. Une annonce déjà rattachée reste modifiable. Même contrôle, dans la transaction, pour une demande de cession.
+- **Noms** : les lettres des vraies langues sont acceptées (vietnamien, turc, azéri, amazighe, langues d'Afrique de l'Ouest) ; ε et γ grecs
+  dans un nom latin deviennent ɛ et ɣ. Dans une structure, un symbole grec isolé est accepté (« α-Dent »), sauf si le nom se lit alors comme
+  celui d'une structure vérifiée. Restent refusés : lettres décoratives, alphabets mêlés. Un nom inchangé n'est jamais recontrôlé.
+- **Nom donné par Google** : même règle que l'inscription ; absent ou refusé, la personne le saisit, sans compte bloqué.
 
 ## Durcissement de la base, compte des e-mails et clé d'envoi — 24/12/2026 (lot B8, migration 0061)
 

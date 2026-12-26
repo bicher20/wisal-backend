@@ -163,6 +163,7 @@ describe('chaque route', () => {
       { ag: p.boss, url: `/api/admin/accounts/users/${p.moi.id}/invite`, statut: 204, effet: mails('account_invite') },
       { ag: p.dr, url: `/api/account/organizations/${p.org.id}/members`, corps: { email: 'autre@example.ma', role: 'member' }, statut: 202, effet: mails('organization_invite') },
       { ag: p.dr, url: `/api/account/organizations/${p.org.id}/invitations/${p.invitation.id}/resend`, statut: 202, effet: mails('organization_invite') },
+      { ag: p.boss, url: `/api/admin/accounts/organizations/${p.org.id}/invitations/${p.invitation.id}/resend`, statut: 202, effet: mails('organization_invite') },
       { ag: p.boss, url: `/api/admin/accounts/organizations/${p.org.id}/members`, corps: { userId: '', role: 'member' }, statut: 202, effet: mails('organization_invite'), methode: 'put' },
       { ag: p.dr, url: '/api/account/organizations', corps: { type: 'cabinet', name: 'Second cabinet' }, statut: 201, effet: lignes(organizations) },
       { ag: p.boss, url: '/api/admin/accounts/organizations', corps: { type: 'agency', name: 'Agence', ownerId: p.moi.id }, statut: 201, effet: lignes(organizations) },

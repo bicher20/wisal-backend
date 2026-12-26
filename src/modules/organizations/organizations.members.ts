@@ -49,6 +49,17 @@ export async function publishingOrganization(tx: DbOrTx, userId: string, chosen?
   return mine.find((m) => m.role === 'owner')?.organizationId ?? (mine.length === 1 ? mine[0]!.organizationId : null);
 }
 
+/**
+ * L'équipe publie au nom d'une structure pour un compte : il en est propriétaire ou administrateur, comme s'il publiait lui-même (A22, Q1).
+ * Simple membre, il ne peut pas y rattacher une vente que ses responsables liraient. Rôle lu sous verrou : un changement simultané attend,
+ * ou est déjà visible ici.
+ */
+export async function assertManagesForStaff(tx: DbOrTx, userId: string, organizationId: string): Promise<void> {
+  const [m] = await tx.select({ role: memberships.role }).from(memberships).where(and(eq(memberships.userId, userId), eq(memberships.organizationId, organizationId))).for('share');
+  if (!m) throw AppError.badRequest('ORGANIZATION_MISMATCH', 'Ce compte n’est pas membre de cette structure.');
+  if (m.role === 'member') throw AppError.badRequest('ORGANIZATION_NOT_MANAGED', 'Ce compte est simple membre de cette structure : il ne peut pas publier en son nom. Choisissez un de ses responsables, ou publiez en son nom propre.');
+}
+
 type OrgListing = Pick<typeof listings.$inferSelect, 'id' | 'title' | 'rubric' | 'status' | 'slug'>;
 export type Doubt = 'cession' | 'possede_une_autre_structure' | 'structure_sans_responsable_actif';
 
@@ -165,8 +176,13 @@ async function reportDoubt(tx: DbOrTx, orgId: string, userId: string, heirId: st
  */
 export async function attributeListing(db: Db, listingId: string, to: 'organization' | 'person', actorId: string, ip?: string) {
   const { after, wasLive } = await db.transaction(async (tx) => {
+    // Personne avant annonce, comme la suppression d'un compte : l'ordre inverse les ferait s'attendre sans fin (Z1)
+    const [seen] = await tx.select({ ownerId: listings.ownerId }).from(listings).where(eq(listings.id, listingId));
+    if (!seen) throw AppError.notFound('Annonce introuvable.');
+    const [author] = await tx.select({ status: users.status }).from(users).where(eq(users.id, seen.ownerId)).for('share');
     const [l] = await tx.select().from(listings).where(eq(listings.id, listingId)).for('update');
     if (!l) throw AppError.notFound('Annonce introuvable.');
+    if (l.ownerId !== seen.ownerId) throw AppError.conflict('LISTING_CHANGED', 'Cette annonce vient de changer de responsable : rechargez-la avant de décider.');
     let hold = holdOf(l);
     if (!hold && l.organizationId) {
       const [member] = await tx.select({ id: memberships.userId }).from(memberships).where(and(eq(memberships.organizationId, l.organizationId), eq(memberships.userId, l.ownerId)));
@@ -179,10 +195,7 @@ export async function attributeListing(db: Db, listingId: string, to: 'organizat
     if (!hold) throw AppError.conflict('NOTHING_TO_ATTRIBUTE', 'Cette annonce n’attend aucune décision.');
     const heir = to === 'organization' && hold.organizationId ? await heirOf(tx, hold.organizationId, hold.memberId) : null;
     if (to === 'organization' && !heir) throw AppError.conflict('NO_ACTIVE_MANAGER', 'Cette structure n’a aucun responsable actif : l’annonce ne peut pas lui être attribuée.');
-    if (to === 'person') {
-      const [member] = await tx.select({ status: users.status }).from(users).where(eq(users.id, hold.memberId)).for('share');
-      if (member?.status !== 'active') throw AppError.conflict('MEMBER_INACTIVE', 'Ce compte n’est plus actif : l’annonce ne peut pas lui être attribuée, son dossier serait effacé.');
-    }
+    if (to === 'person' && author?.status !== 'active') throw AppError.conflict('MEMBER_INACTIVE', 'Ce compte n’est plus actif : l’annonce ne peut pas lui être attribuée, son dossier serait effacé.');
     const ownerId = heir?.id ?? hold.memberId;
     const organizationId = heir ? hold.organizationId : null;
     const [u] = await tx.update(listings).set({ status: 'archived', ownerId, organizationId, ...NOT_HELD, ...KEEP_DATE }).where(eq(listings.id, l.id)).returning();

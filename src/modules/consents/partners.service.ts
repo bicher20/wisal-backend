@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { Db } from '../../db/client.js';
 import { leadConsents, organizations, partners } from '../../db/schema.js';
 import { structureName } from '../../shared/validation/noms.js';
+import { likeEscape } from '../search/search.sql.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
 import { LEAD_RUBRICS } from '../leads/leads.schema.js';
@@ -34,7 +35,7 @@ export async function listPartners(db: Db) {
 /** Structure à lier à un partenaire : nom et ville seulement, le droit commercial n'ouvre pas la fiche des structures. */
 export const partnerOrganizationsQuery = z.object({ q: z.string().trim().min(2).max(100) });
 export async function searchPartnerOrganizations(db: Db, q: string) {
-  const like = `%${q.replace(/[%_\\]/g, '')}%`;
+  const like = `%${likeEscape(q)}%`;
   return db.select({ id: organizations.id, name: organizations.name, city: organizations.city }).from(organizations).where(or(ilike(organizations.name, like), ilike(organizations.city, like))).orderBy(asc(organizations.name), asc(organizations.id)).limit(20);
 }
 

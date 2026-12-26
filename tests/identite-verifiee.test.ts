@@ -4,8 +4,8 @@ import { db } from '../src/db/client.js';
 import { academyCourses, adCampaigns, equipCategories, products, emailDeliveries, leadConsents, leads, memberships, organizations, partners, proProfiles, staffNotifications, users } from '../src/db/schema.js';
 import { anonymizeAccount } from '../src/modules/account/account.service.js';
 import { deliverMail, devOutbox } from '../src/shared/email/mailer.js';
-import { account, makeListing, reload } from './annonces.helpers.js';
-import { agent, flushOutbox, login, registeredAgent, resetDb, staffAgent, validUser } from './helpers.js';
+import { account, jpeg, makeListing, reload } from './annonces.helpers.js';
+import { agent, flushOutbox, joinOrg, login, registeredAgent, resetDb, staffAgent, validUser, verrouTenu } from './helpers.js';
 
 /** Identité vérifiée puis modifiée (H1), décisions sur la version lue, et suites du contrôle A21 (W1 à W7). */
 beforeEach(resetDb);
@@ -168,6 +168,111 @@ describe('précisions du contrôle A21 (X1 à X5)', () => {
     expect(code(await dr.post('/api/account/organizations', { type: 'cabinet', name: faux }))).toEqual([400, 'VALIDATION_ERROR']);
     const inscription = await (await agent()).post('/api/auth/register', validUser({ email: 'faux@example.ma', organizationName: faux }));
     expect(code(inscription)).toEqual([400, 'VALIDATION_ERROR']);
+  });
+});
+
+describe('dernières précisions du contrôle A21 (Y1 à Y5)', () => {
+  const mdp = 'MotDePasse2026';
+  const compte = async (id: string) => (await db.select().from(users).where(eq(users.id, id)))[0]!;
+  const enAttente = (id: string) => db.update(users).set({ professionalVerification: 'pending', professionalNumber: 'ORD-1' }).where(eq(users.id, id));
+  const fiche = async (orgId: string, status: 'pending' | 'suspended' = 'pending') => (await db.insert(proProfiles).values({ organizationId: orgId, slug: `f-${Math.random()}`, rubrics: ['design'], headline: 'h', status } as typeof proProfiles.$inferInsert).returning())[0]!;
+  const notifier = (userId: string) => [`insert into notifications (user_id, type, title) values ($1, 'x', 'x')`, [userId]] as const;
+
+  it('vendeur qui change de nom pendant la décision sur sa revente : aucun interblocage (Y1)', async () => {
+    const u = await account('vendeur@example.ma');
+    const [cat] = await db.select().from(equipCategories).limit(1);
+    const [p] = await db.insert(products).values({ name: 'Autoclave', slug: 'a', description: '', categoryId: cat!.id, sku: 'A-1', sellerType: 'practitioner', sellerId: u.id, status: 'pending_review' } as typeof products.$inferInsert).returning();
+    // Verrous de verifyResale : la revente, puis l'avis au vendeur
+    const r = await verrouTenu(
+      (k) => k.query('select 1 from products where id = $1 for update', [p!.id]),
+      () => send(u, 'patch', '/api/account/profile', { lastName: 'Nouveau' }).then((x) => x),
+      (k) => k.query(...(notifier(u.id) as unknown as [string, unknown[]])),
+    );
+    expect(r.status).toBe(200);
+  });
+
+  it('cabinet qui change de nom et de ville pendant la décision sur sa fiche : aucun interblocage (Y1)', async () => {
+    const dr = await account('dr.amal@example.ma', { city: 'Rabat' });
+    const orgId = await orgDe(dr.id);
+    await enAttente(dr.id);
+    const f = await fiche(orgId);
+    const r = await verrouTenu(
+      (k) => k.query('select 1 from pro_profiles where id = $1 for update', [f.id]),
+      () => send(dr, 'patch', `/api/account/organizations/${orgId}`, { name: 'Cabinet Neuf', city: 'Tanger' }).then((x) => x),
+      (k) => k.query(...(notifier(dr.id) as unknown as [string, unknown[]])),
+    );
+    expect(r.status).toBe(200);
+  });
+
+  it('même numéro, profil identique, mot de passe : la version lue reste bonne ; téléphone : non (Y2)', async () => {
+    const dr = await account('dr.amal@example.ma', { firstName: 'Amal', lastName: 'Bennani' });
+    await enAttente(dr.id);
+    const lu = (await compte(dr.id)).updatedAt;
+    await dr.post('/api/account/verification', { professionalNumber: 'ORD-1' }).expect(202);
+    await send(dr, 'patch', '/api/account/profile', { firstName: 'Amal', lastName: 'Bennani' }).expect(200);
+    await dr.post('/api/account/password', { currentPassword: mdp, newPassword: 'AutreMotDePasse2026' }).expect((r) => expect(r.status, JSON.stringify(r.body)).toBeLessThan(300));
+    expect((await compte(dr.id)).updatedAt).toEqual(lu);
+    await send(dr, 'patch', '/api/account/profile', { phone: '0661999999' }).expect(200);
+    expect((await compte(dr.id)).updatedAt).not.toEqual(lu);
+  });
+
+  it('changement fait par un collègue : version changée aussi, sans relancer la vérification (Y3)', async () => {
+    const boss = (await staffAgent('sara@wisal.ma', 'super_admin')) as Ag;
+    const dr = await account('dr.amal@example.ma', { city: 'Rabat' });
+    const associe = await account('associe@example.ma', { city: 'Rabat' });
+    const orgId = await orgDe(dr.id);
+    await enAttente(dr.id);
+    let f = await fiche(orgId);
+    const relire = async () => (await db.select().from(proProfiles).where(eq(proProfiles.id, f.id)))[0]!;
+    const refus = async () => {
+      const [a, b] = [await boss.post(`/api/admin/designbuild/profiles/${f.id}/moderate`, { decision: 'approve', updatedAt: f.updatedAt.toISOString() }), await boss.post(`/api/admin/verifications/${dr.id}`, { decision: 'approve', updatedAt: lu.toISOString() })];
+      return [a.body.code, b.body.code];
+    };
+    let lu = (await compte(dr.id)).updatedAt;
+    await send(boss, 'patch', `/api/admin/accounts/organizations/${orgId}`, { name: 'Cabinet Corrigé', city: 'Tanger' }).expect(200);
+    expect(await refus()).toEqual(['PROFILE_CHANGED', 'VERIFICATION_CHANGED']);
+    // Photo ajoutée puis retirée par l'équipe
+    f = await relire();
+    await boss.a.post(`/api/admin/content/pros/${f.id}/photos`).set('X-CSRF-Token', boss.csrf).attach('photos', await jpeg(), 'p.jpg').expect((r) => expect(r.status, JSON.stringify(r.body)).toBe(201));
+    expect((await refus())[0]).toBe('PROFILE_CHANGED');
+    // Cabinet passé à l'associé : la ville d'exercice de l'ancien propriétaire n'est plus celle-là
+    lu = (await compte(dr.id)).updatedAt;
+    await joinOrg(orgId, 'associe@example.ma', 'admin');
+    await send(boss, 'put', `/api/admin/accounts/organizations/${orgId}/members`, { userId: associe.id, role: 'owner' }).expect(204);
+    expect((await refus())[1]).toBe('VERIFICATION_CHANGED');
+    // Praticien vérifié : une correction de l'équipe ne relance rien
+    await db.update(users).set({ professionalVerification: 'approved' }).where(eq(users.id, associe.id));
+    await send(boss, 'patch', `/api/admin/accounts/organizations/${await orgDe(associe.id)}`, { city: 'Oujda' }).expect(200);
+    expect((await compte(associe.id)).professionalVerification).toBe('approved');
+  });
+
+  it('fiche professionnelle suspendue puis structure renommée : la version lue ne vaut plus (Y4)', async () => {
+    const dr = await account('dr.amal@example.ma');
+    const orgId = await orgDe(dr.id);
+    const f = await fiche(orgId, 'suspended');
+    await send(dr, 'patch', `/api/account/organizations/${orgId}`, { name: 'Cabinet Neuf' }).expect(200);
+    const mod = await staffAgent('nadia@wisal.ma', 'moderator');
+    expect(code(await mod.post(`/api/admin/designbuild/profiles/${f.id}/moderate`, { decision: 'approve', updatedAt: f.updatedAt.toISOString() }))).toEqual([409, 'PROFILE_CHANGED']);
+  });
+
+  it('lettres barrées retirées, lettres de fantaisie refusées ; accent seul : badge gardé, équipe avisée (Y5)', async () => {
+    const dr = await account('dr.amal@example.ma', { firstName: 'Rose', lastName: 'Bennani', organizationName: 'Cabinet Agdal' });
+    const orgId = await orgDe(dr.id);
+    await db.update(organizations).set({ verificationStatus: 'approved', verifiedAt: new Date() });
+    await db.update(users).set({ professionalVerification: 'approved' }).where(eq(users.id, dr.id));
+    const nommer = async (name: string) => { const r = await send(dr, 'patch', `/api/account/organizations/${orgId}`, { name }); return [r.status, r.body.name ?? r.body.code]; };
+    expect(await nommer('C\u0336a\u0336b\u0336inet A\u0308gdal')).toEqual([200, 'Cabinet Ägdal']);
+    expect(await nommer('𝓒𝓪𝓫𝓲𝓷𝓮𝓽 Ⓐgdal')).toEqual([200, 'Cabinet Agdal']);
+    expect(await nommer('ᴄᴀʙɪɴᴇᴛ Agdal')).toEqual([400, 'VALIDATION_ERROR']);
+    // Noms d'ici et d'ailleurs : acceptés
+    for (const n of ['Clinique Łódź', 'Aẓẓayri Ɣer', 'عيادة أكدال', 'Σωτήρ']) expect((await nommer(n))[0], n).toBe(200);
+    expect(code(await send(dr, 'patch', '/api/account/profile', { lastName: 'ʙennani' }))).toEqual([400, 'VALIDATION_ERROR']);
+    const avis = async () => (await db.select().from(staffNotifications)).filter((n) => (n.payload as { kind?: string }).kind === 'identity_notice').length;
+    const avant = await avis();
+    await send(dr, 'patch', '/api/account/profile', { firstName: 'Rosé' }).expect(200);
+    expect([(await compte(dr.id)).professionalVerification, (await avis()) - avant]).toEqual(['approved', 1]);
+    await send(dr, 'patch', '/api/account/profile', { firstName: 'ROSÉ' }).expect(200);
+    expect((await avis()) - avant).toBe(1);
   });
 });
 

@@ -5,6 +5,7 @@ import type { Db, DbOrTx } from '../../db/client.js';
 import { leadEvents, leadLostReasons, leadRoutingRules, leads, leadStages, organizations, staffGrants, staffRoleMembers, staffRoles, users, type Lead } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
 import { guestLeadAckEmail, leadAckEmail, leadAlertEmail, leadEscalationEmail, leadRecontactEmail } from './leads.emails.js';
+import { likeEscape } from '../search/search.sql.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { addBusinessMinutes } from '../../shared/utils/businessHours.js';
 import { mailTeam, notifyTeam, recordTeamEvent } from '../team-notifications/team-notifications.service.js';
@@ -127,6 +128,9 @@ export async function saleData(db: Db, userId: string | null, sent: Record<strin
   const [org] = await db.select({ name: organizations.name }).from(organizations).where(eq(organizations.id, organizationId));
   return { ...data, onBehalfOf: 'organization', organizationId, organizationName: org!.name };
 }
+
+/** Rôle relu dans la transaction de la demande : retiré entre-temps, la demande n'est pas enregistrée au nom de la structure. */
+export const assertSellsFor = async (tx: DbOrTx, userId: string, organizationId: string): Promise<void> => void (await publishingOrganization(tx, userId, organizationId, true));
 
 /** Coordonnées d'un visiteur sans compte. */
 export type GuestContact = { name: string; email: string; phone: string };
@@ -575,7 +579,7 @@ export async function listLeads(
   if (f.label) where.push(sql`exists (select 1 from crm_label_links cl where cl.lead_id = ${leads.id} and cl.label_id = ${f.label}::uuid)`);
   if (f.overdue) where.push(and(isNull(leads.firstContactAt), isNull(leads.closedAt), lt(leads.slaDueAt, new Date()))!);
   if (f.q) {
-    const like = `%${f.q.replace(/[%_]/g, '')}%`;
+    const like = `%${likeEscape(f.q)}%`;
     where.push(or(ilike(leads.reference, like), ilike(users.lastName, like), ilike(users.email, like), ilike(users.phone, like), ilike(leads.guestName, like), ilike(leads.guestEmail, like), ilike(leads.guestPhone, like))!);
   }
   const cond = where.length ? and(...where) : undefined;

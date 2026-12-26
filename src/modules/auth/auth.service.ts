@@ -5,6 +5,7 @@ import type { Db, DbOrTx } from '../../db/client.js';
 import { memberships, organizations, users, type User } from '../../db/schema.js';
 import { env } from '../../config/env.js';
 import { sendMail } from '../../shared/email/mailer.js';
+import { personName } from '../../shared/validation/noms.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { generateReferralCode, generateToken } from '../../shared/utils/crypto.js';
 import type { GoogleProfile } from './google.js';
@@ -16,6 +17,8 @@ import { getSetting } from '../settings/settings.service.js';
 import { renderMail } from '../emails/emails.templates.js';
 import { ORG_FOR_ACCOUNT, type RegisterInput } from './auth.schema.js';
 import { consumeOtp, issueOtp, otpBlocked, type Purpose } from './otp.service.js';
+import { assertNotImitating } from '../organizations/organizations.imitation.js';
+import { KEEP_VERSION } from '../organizations/organizations.practice.js';
 import { hashPassword, verifyPassword } from './password.js';
 import { createSession, revokeAllSessions, type LoginStep, type Tokens } from './session.service.js';
 import { forgetDevices, isTrustedDevice, trustDevice } from './devices.service.js';
@@ -98,6 +101,7 @@ async function insertUserWithOrg(tx: DbOrTx, input: NewAccount, ctx: Ctx): Promi
   const u = user!;
   const orgType = ORG_FOR_ACCOUNT[input.accountType as keyof typeof ORG_FOR_ACCOUNT];
   if (orgType && input.organizationName) {
+    await assertNotImitating(tx, input.organizationName);
     const [org] = await tx.insert(organizations).values({ type: orgType, name: input.organizationName, city: input.city ?? null }).returning({ id: organizations.id });
     await tx.insert(memberships).values({ userId: u.id, organizationId: org!.id, role: 'owner' });
     await enqueueTuples(tx, {
@@ -225,7 +229,7 @@ export async function login(db: Db, email: string, password: string, ctx: Ctx & 
 async function openSession(db: Db, user: User, ctx: Ctx, mfaVerifiedAt: Date | null) {
   return db.transaction(async (tx) => {
     // Date de modification gardée : une connexion ne change pas la fiche qu'un modérateur a lue
-    await tx.update(users).set({ lastLoginAt: new Date(), updatedAt: sql`${users.updatedAt}` }).where(eq(users.id, user.id));
+    await tx.update(users).set({ lastLoginAt: new Date(), ...KEEP_VERSION }).where(eq(users.id, user.id));
     await audit(tx, { actorId: user.id, action: 'auth.login', targetType: 'user', targetId: user.id, ip: ctx.ip, meta: { mfa: Boolean(mfaVerifiedAt) } });
     return { user, tokens: await createSession(tx, user, ctx, undefined, mfaVerifiedAt) };
   });
@@ -318,7 +322,7 @@ export async function verifyLoginCode(db: Db, email: string, code: string, ctx: 
   }
   return db.transaction(async (tx) => {
     // Date de modification gardée : une connexion ne change pas la fiche qu'un modérateur a lue
-    await tx.update(users).set({ lastLoginAt: new Date(), updatedAt: sql`${users.updatedAt}` }).where(eq(users.id, user.id));
+    await tx.update(users).set({ lastLoginAt: new Date(), ...KEEP_VERSION }).where(eq(users.id, user.id));
     await audit(tx, { actorId: user.id, action: 'auth.login', targetType: 'user', targetId: user.id, ip: ctx.ip, meta: { method: 'email_code', mfa: false } });
     const tokens = await createSession(tx, user, ctx);
     return { kind: 'session' as const, user, tokens, deviceToken: await trustDevice(tx, user.id, ctx.userAgent) };
@@ -344,7 +348,7 @@ export async function resetPassword(db: Db, email: string, code: string, newPass
   await consumeOtp(db, user.id, 'reset_password', code).catch(hideLock);
   const passwordHash = await hashPassword(newPassword);
   await db.transaction(async (tx) => {
-    await tx.update(users).set({ passwordHash }).where(eq(users.id, user.id));
+    await tx.update(users).set({ passwordHash, ...KEEP_VERSION }).where(eq(users.id, user.id));
     await revokeAllSessions(tx, user.id);
     await forgetDevices(tx, user.id);
     await audit(tx, { actorId: user.id, action: 'auth.password_reset', targetType: 'user', targetId: user.id, ip: ctx.ip });
@@ -400,7 +404,7 @@ export async function acceptTerms(db: Db, userId: string, ip?: string) {
     const [u] = await tx.select().from(users).where(eq(users.id, userId)).for('update');
     if (!u) throw AppError.unauthorized();
     const version = await currentTermsVersion(tx);
-    await tx.update(users).set({ termsAcceptedAt: new Date(), termsVersion: version }).where(eq(users.id, userId));
+    await tx.update(users).set({ termsAcceptedAt: new Date(), termsVersion: version, ...KEEP_VERSION }).where(eq(users.id, userId));
     await audit(tx, { actorId: userId, action: 'auth.terms_accepted', targetType: 'user', targetId: userId, ip, meta: { version, previous: u.termsVersion ?? null, firstAcceptance: !u.termsAcceptedAt } });
   });
   return getProfile(db, userId);
@@ -456,7 +460,7 @@ export async function loginWithGoogle(db: Db, profile: GoogleProfile, ctx: Ctx):
       .set({
         googleSub: profile.sub,
         // Une connexion ne change pas la fiche qu'un modérateur a lue
-        updatedAt: sql`${users.updatedAt}`,
+        ...KEEP_VERSION,
         lastLoginAt: new Date(),
         ...(wasPending ? { status: 'active' as const, emailVerifiedAt: new Date(), passwordHash: await hashPassword(generateToken(32)) } : {}),
       })
@@ -472,6 +476,9 @@ export async function loginWithGoogle(db: Db, profile: GoogleProfile, ctx: Ctx):
   });
 }
 
+/** Prénom ou nom donné par Google, s'il suit la règle de l'inscription. */
+export const nameFromGoogle = (value: string | undefined): string | null => personName.safeParse(value).data ?? null;
+
 /** Première connexion Google : le praticien complète son type de compte, téléphone et structure. */
 export async function completeGoogleSignup(
   db: Db,
@@ -479,13 +486,15 @@ export async function completeGoogleSignup(
   input: Omit<RegisterInput, 'email' | 'password' | 'firstName' | 'lastName'> & { firstName?: string | undefined; lastName?: string | undefined },
   ctx: Ctx,
 ) {
+  // Nom donné par Google : même règle que l'inscription. Absent ou refusé, la personne le saisit, avec le même jeton (Z5)
+  const [firstName, lastName] = [input.firstName ?? nameFromGoogle(profile.givenName), input.lastName ?? nameFromGoogle(profile.familyName)];
+  if (!firstName || !lastName) throw AppError.badRequest('NAME_REQUIRED', 'Saisissez votre prénom et votre nom.');
   if (await findByEmail(db, profile.email)) throw AppError.conflict('ACCOUNT_EXISTS', 'Un compte existe déjà : reconnectez-vous avec Google.');
   const passwordHash = await hashPassword(generateToken(32));
   return db.transaction(async (tx) => {
     const u = await insertUserWithOrg(
       tx,
-      { ...input, email: profile.email, // rien-en-dur: prénom enregistré par défaut (donnée du compte, modifiable par l'utilisateur)
-      firstName: input.firstName ?? profile.givenName ?? 'Praticien', lastName: input.lastName ?? profile.familyName ?? '', passwordHash, status: 'active', googleSub: profile.sub },
+      { ...input, email: profile.email, firstName, lastName, passwordHash, status: 'active', googleSub: profile.sub },
       ctx,
     );
     await rewardNewAccount(tx, u);

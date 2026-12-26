@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/db/client.js';
-import { auditLogs, documents, listings, memberships, notifications, staffNotifications, users } from '../src/db/schema.js';
+import { auditLogs, documents, listings, memberships, notifications, organizations, staffNotifications, users } from '../src/db/schema.js';
 import { repairDepartedMembers } from '../src/modules/organizations/organizations.members.js';
 import { equipe, rattachee, sale, send, URL, type Ag } from './cession.helpers.js';
 import { flushOutbox, resetDb, staffAgent } from './helpers.js';
@@ -60,6 +60,28 @@ describe('départ sans choix explicite', () => {
     for (const n of avis) expect(`${n.title} ${n.body} ${n.link ?? ''}`).not.toMatch(/omnipratique|cession|céder|Rabat/i);
     const [t] = await db.select().from(staffNotifications).where(eq(staffNotifications.category, 'moderation_queue')).orderBy(desc(staffNotifications.createdAt)).limit(1);
     expect(t!.payload).toMatchObject({ kind: 'listings_on_hold', organizationId: c.orgId, memberId: c.karimId, listings: [c.id] });
+  });
+
+  it('liste de l’équipe : filtre « en attente d’attribution », avec la structure concernée', async () => {
+    const c = await rattachee();
+    const liste = async (q: string) => (await c.mod.get(`/api/admin/content/listings?${q}`).expect(200)).body as { items: { id: string; heldOrganizationName: string | null }[]; total: number };
+    expect(await liste('held=true')).toMatchObject({ items: [], total: 0 });
+    await c.partir();
+    const [org] = await db.select({ name: organizations.name }).from(organizations).where(eq(organizations.id, c.orgId));
+    expect(await liste('held=true')).toMatchObject({ items: [{ id: c.id, heldOrganizationName: org!.name }], total: 1 });
+    expect((await liste('held=false')).items.map((l) => l.id)).not.toContain(c.id);
+    await c.trancher('person').expect(200);
+    expect((await liste('held=true')).total).toBe(0);
+    expect((await c.mod.get(`/api/admin/content/listings/${c.id}`)).body.heldOrganizationName).toBeNull();
+  });
+
+  it('déjà à la corbeille au départ de son auteur : dans la même liste (A22, N5)', async () => {
+    const c = await rattachee();
+    await send(c.mod as Ag, 'delete', `/api/admin/content/listings/${c.id}`).expect((r) => expect(r.status, JSON.stringify(r.body)).toBeLessThan(300));
+    await c.partir();
+    const { items } = (await c.mod.get('/api/admin/content/listings?held=true').expect(200)).body as { items: { id: string; trashId: string | null }[] };
+    expect(items).toMatchObject([{ id: c.id, trashId: expect.any(String) }]);
+    await c.trancher('person').expect(200);
   });
 
   it('ni corbeille, ni remise en ligne, ni changement de structure avant la décision', async () => {

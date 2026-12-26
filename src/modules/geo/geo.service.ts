@@ -1,6 +1,7 @@
 import { and, asc, eq, ilike, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { listings, neighborhoods } from '../../db/schema.js';
+import { likeEscape } from '../search/search.sql.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { slugify } from '../../shared/utils/slug.js';
 import { audit } from '../audit/audit.service.js';
@@ -73,7 +74,7 @@ const neighborhoodColumns = {
 export async function listNeighborhoods(db: Db, f: { city?: string | undefined; q?: string | undefined; withGeometry?: boolean }) {
   const where: SQL[] = [];
   if (f.city) where.push(sql`lower(${neighborhoods.city}) = ${f.city.toLowerCase()}`);
-  if (f.q) where.push(ilike(neighborhoods.nameFr, `%${f.q.replace(/[%_\\]/g, '')}%`));
+  if (f.q) where.push(ilike(neighborhoods.nameFr, `%${likeEscape(f.q)}%`));
   const rows = await db
     .select({
       ...neighborhoodColumns,

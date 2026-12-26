@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { structureName } from '../../shared/validation/noms.js';
+import { personName, structureName } from '../../shared/validation/noms.js';
 
 export const email = z
   .string()
@@ -60,8 +60,8 @@ export const registerSchema = z
   .strictObject({
     email,
     password,
-    firstName: z.string().trim().min(1).max(80),
-    lastName: z.string().trim().min(1).max(80),
+    firstName: personName,
+    lastName: personName,
     phone: moroccanPhone,
     accountType: z.enum(PUBLIC_ACCOUNT_TYPES),
     organizationName: structureName.optional(),
@@ -91,8 +91,8 @@ export const googleSchema = z.strictObject({ credential: z.string().min(20).max(
 export const googleCompleteSchema = z
   .strictObject({
     token: z.string().min(20).max(2000),
-    firstName: z.string().trim().min(1).max(80).optional(),
-    lastName: z.string().trim().min(1).max(80).optional(),
+    firstName: personName.optional(),
+    lastName: personName.optional(),
     phone: moroccanPhone,
     accountType: z.enum(PUBLIC_ACCOUNT_TYPES),
     organizationName: structureName.optional(),

@@ -26,6 +26,8 @@ export const INVITATION_DAYS = INVITATION_JOURS;
 const KEEP_DAYS = 30;
 
 type InviteRole = 'admin' | 'member';
+/** Geste de l'équipe Wisal : sans contrôle de rôle dans la structure, journalisé avec son adresse IP comme ses autres gestes. */
+type StaffAction = { byStaff?: boolean; ip?: string | undefined };
 const open = and(isNull(organizationInvitations.acceptedAt), isNull(organizationInvitations.cancelledAt));
 /** Destinataire dans le journal d'audit : compté, jamais lisible. */
 const mark = (email: string) => hashToken(`invitation:${email}`).slice(0, 32);
@@ -58,7 +60,7 @@ async function mayMail(tx: DbOrTx, orgId: string, email: string, limits: Limits)
 type Outgoing = { email: string; token: string; organization: string } | null;
 
 /** Écrit (ou renouvelle) l'invitation et son envoi. Le jeton précédent ne vaut plus rien. */
-async function issue(tx: DbOrTx, orgId: string, email: string, role: InviteRole, actorId: string): Promise<Outgoing> {
+async function issue(tx: DbOrTx, orgId: string, email: string, role: InviteRole, actorId: string, ip?: string): Promise<Outgoing> {
   await lockMembers(tx, orgId);
   // Deux structures qui écrivent au même destinataire comptent ses envois l'une après l'autre
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`wisal.invitation:${mark(email)}`}, 0))`);
@@ -80,7 +82,7 @@ async function issue(tx: DbOrTx, orgId: string, email: string, role: InviteRole,
   const [row] = current
     ? await tx.update(organizationInvitations).set({ ...fields, sendCount: sql`${organizationInvitations.sendCount} + 1` }).where(eq(organizationInvitations.id, current.id)).returning()
     : await tx.insert(organizationInvitations).values({ organizationId: orgId, email, ...fields, tokenHash: hashToken(token) }).returning();
-  await audit(tx, { actorId, action: mail ? SENT : 'organization.invitation_withheld', targetType: 'organization', targetId: orgId, meta: { invitationId: row!.id, role, to: mark(email) } });
+  await audit(tx, { actorId, action: mail ? SENT : 'organization.invitation_withheld', targetType: 'organization', targetId: orgId, meta: { invitationId: row!.id, role, to: mark(email) }, ip });
   return mail ? { email, token, organization: org.name } : null;
 }
 
@@ -97,10 +99,10 @@ async function send(db: Db, m: NonNullable<Outgoing>): Promise<void> {
 }
 
 /** Invitation par un responsable de la structure, ou par l'équipe Wisal (`byStaff`). */
-export async function invite(db: Db, actorId: string, orgId: string, rawEmail: string, role: InviteRole, opts: { byStaff?: boolean } = {}): Promise<void> {
+export async function invite(db: Db, actorId: string, orgId: string, rawEmail: string, role: InviteRole, opts: StaffAction = {}): Promise<void> {
   const email = rawEmail.trim().toLowerCase();
   if (!opts.byStaff) await assertMayInvite(db, orgId, actorId, role);
-  await deliver(db, await db.transaction((tx) => issue(tx, orgId, email, role, actorId)));
+  await deliver(db, await db.transaction((tx) => issue(tx, orgId, email, role, actorId, opts.ip)));
 }
 
 async function ofOrg(db: DbOrTx, orgId: string, id: string): Promise<OrganizationInvitation> {
@@ -109,19 +111,20 @@ async function ofOrg(db: DbOrTx, orgId: string, id: string): Promise<Organizatio
   return i;
 }
 
-export async function resendInvitation(db: Db, actorId: string, orgId: string, id: string): Promise<void> {
-  await assertMayInvite(db, orgId, actorId, 'member');
+/** Renvoi par un responsable, ou par l'équipe Wisal (`byStaff`) : mêmes limites, même réponse. L'invitation vaut alors au nom de qui la renvoie. */
+export async function resendInvitation(db: Db, actorId: string, orgId: string, id: string, opts: StaffAction = {}): Promise<void> {
+  if (!opts.byStaff) await assertMayInvite(db, orgId, actorId, 'member');
   const i = await ofOrg(db, orgId, id);
-  await invite(db, actorId, orgId, i.email, i.role as InviteRole);
+  await invite(db, actorId, orgId, i.email, i.role as InviteRole, opts);
 }
 
-export async function cancelInvitation(db: Db, actorId: string, orgId: string, id: string): Promise<void> {
-  await assertMayInvite(db, orgId, actorId, 'member');
+export async function cancelInvitation(db: Db, actorId: string, orgId: string, id: string, opts: StaffAction = {}): Promise<void> {
+  if (!opts.byStaff) await assertMayInvite(db, orgId, actorId, 'member');
   await db.transaction(async (tx) => {
     const i = await ofOrg(tx, orgId, id);
     const gone = await tx.update(organizationInvitations).set({ cancelledAt: new Date() }).where(and(eq(organizationInvitations.id, i.id), open)).returning({ id: organizationInvitations.id });
     if (!gone.length) throw AppError.notFound('Invitation introuvable.');
-    await audit(tx, { actorId, action: 'organization.invitation_cancelled', targetType: 'organization', targetId: orgId, meta: { invitationId: i.id } });
+    await audit(tx, { actorId, action: 'organization.invitation_cancelled', targetType: 'organization', targetId: orgId, meta: { invitationId: i.id }, ip: opts.ip });
   });
 }
 
@@ -165,13 +168,14 @@ export async function acceptInvitation(db: Db, userId: string, token: string) {
     const [found] = await tx.select().from(organizationInvitations).where(eq(organizationInvitations.tokenHash, hashToken(token)));
     if (!found) throw invalid();
     // Membres avant l'invitation, comme pour un départ (detachMember)
-    const members = await lockMembers(tx, found.organizationId);
+    await lockMembers(tx, found.organizationId);
     const [i] = await tx.select().from(organizationInvitations).where(and(eq(organizationInvitations.id, found.id), eq(organizationInvitations.tokenHash, found.tokenHash))).for('update');
     const [u] = await tx.select().from(users).where(eq(users.id, userId));
     if (!i || !u) throw invalid();
     if (u.email.toLowerCase() !== i.email || !u.emailVerifiedAt || u.kind !== 'customer') throw new AppError(403, 'INVITATION_OTHER_ADDRESS', 'Cette invitation est liée à une autre adresse : connectez-vous avec le compte de l’adresse qui a reçu l’e-mail.');
     const result = { organizationId: i.organizationId };
-    const already = members.some((m) => m.userId === userId);
+    // Lu une fois les verrous obtenus : la liste rendue par `lockMembers` date d'avant l'attente, sans l'adhésion du premier de deux clics simultanés
+    const [already] = await tx.select({ userId: memberships.userId }).from(memberships).where(and(eq(memberships.organizationId, i.organizationId), eq(memberships.userId, userId)));
     if (i.acceptedAt && already) return result;
     if (i.acceptedAt || i.cancelledAt || i.expiresAt <= new Date() || !(await stillBacked(tx, i))) throw invalid();
     await tx.update(organizationInvitations).set({ acceptedAt: new Date() }).where(eq(organizationInvitations.id, i.id));
