@@ -7,6 +7,7 @@ import { db } from '../../db/client.js';
 import { listLabels, refreshContentCache } from '../content/content.service.js';
 import { optionalAuth, requireAuth } from '../../shared/middlewares/auth.js';
 import { valuationLimiter } from '../../shared/middlewares/rateLimit.js';
+import { memoireBornee } from '../../shared/middlewares/reception.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { PLATFORM, requireRelation } from '../authz/authz.service.js';
@@ -31,8 +32,8 @@ import * as svc from './transfer.service.js';
 
 export const transferRouter = Router();
 const idParams = z.object({ id: z.uuid() });
-const photoUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_IMAGE_BYTES, files: 10, fields: 5 } });
-const docUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_DOCUMENT_BYTES, files: 1, fields: 5 } });
+const photoUpload = multer({ storage: memoireBornee(), limits: { fileSize: MAX_IMAGE_BYTES, files: 10, fields: 5 } });
+const docUpload = multer({ storage: memoireBornee(), limits: { fileSize: MAX_DOCUMENT_BYTES, files: 1, fields: 5 } });
 const PUBLISHER_TYPES = new Set(['practitioner', 'buyer']);
 
 async function loadEditable(id: string, userId: string) {

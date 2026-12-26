@@ -8,7 +8,7 @@ import { check, enqueueTuples, userRef } from '../authz/authz.service.js';
 import { createLead } from '../leads/leads.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
-import { getListingOr404 } from '../listings/listings.service.js';
+import { getListingOr404, mayEdit } from '../listings/listings.service.js';
 import { assertNotHeld, assertStillThere, holdOf, notHeld, visibleTo } from '../listings/listings.hold.js';
 import { actsForTeam, closedBySql, closureSql, lastStepSql, notifyAccepted, reopenableSql, requestStatusSql, resubmittedSql, roomOpen, roomRef } from './transfer.access.js';
 import { NDA_VERSION } from './transfer.nda.js';
@@ -191,7 +191,7 @@ export async function reopenAccess(db: Db, requestId: string, actorId: string, l
 /** Accès en lecture à la data room (liste et lien d'un document) : propriétaire, éditeurs autorisés, ou repreneur approuvé tant que le dossier est ouvert (roomOpen). */
 export async function assertRoomAccess(db: Db, listing: Listing, userId: string): Promise<'editor' | 'viewer'> {
   if (holdOf(listing)) return visibleTo(listing, userId).then(() => 'editor');
-  if (listing.ownerId === userId || (await check(userId, 'can_edit', `listing:${listing.id}`))) return 'editor';
+  if (await mayEdit(listing, userId)) return 'editor';
   // Cession retirée : dossier fermé à tous les repreneurs, y compris pour un accès ouvert avant cette règle
   if (listing.status === 'archived') throw AppError.forbidden('Accès au dossier réservé aux repreneurs approuvés.');
   const [req] = await db
@@ -205,7 +205,8 @@ export async function assertRoomAccess(db: Db, listing: Listing, userId: string)
   }
   // Demande refusée ou accès fermé : refus immédiat, sans attendre le retrait du droit par la file (outbox)
   if (req) throw AppError.forbidden('Accès au dossier réservé aux repreneurs approuvés.');
-  if (await check(userId, 'can_view', roomRef(listing.id))) {
+  // Droit de lecture propre au dossier : pas celui d'une personne partie de la structure, qu'OpenFGA ne sait pas encore (mayEdit l'a refusée)
+  if ((await check(userId, 'can_view', roomRef(listing.id))) && !(await check(userId, 'can_manage', roomRef(listing.id)))) {
     if (!roomOpen(listing)) throw suspended();
     return 'viewer';
   }

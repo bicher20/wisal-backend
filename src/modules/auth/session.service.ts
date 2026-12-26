@@ -52,6 +52,8 @@ export async function createSession(
   mfaVerifiedAt: Date | null = null,
   replaces?: string,
 ): Promise<Tokens> {
+  // Ouverture : une désactivation simultanée attend, ou est déjà visible ici. Sinon la session revivrait à la réactivation du compte
+  if (!replaces && (await lockUser(db, user.id))?.status !== 'active') throw AppError.unauthorized('Session expirée. Reconnectez-vous.');
   const id = randomUUID();
   const refreshToken = replaces ? successorToken(replaces, id) : generateToken(48);
   const [row] = await db
@@ -172,20 +174,23 @@ export async function markSessionMfa(db: DbOrTx, sessionId: string): Promise<voi
 
 export type LoginStep = 'email_otp' | 'totp';
 
-export async function signLoginChallenge(userId: string, step: LoginStep): Promise<string> {
-  return new SignJWT({ purpose: 'login_challenge', step })
+/** Empreinte du mot de passe avec lequel l'étape a commencé : changé depuis, l'étape ne vaut plus rien. */
+export const passwordMark = (passwordHash: string) => hashToken(`login_challenge:${passwordHash}`).slice(0, 32);
+
+export async function signLoginChallenge(user: { id: string; passwordHash: string }, step: LoginStep): Promise<string> {
+  return new SignJWT({ purpose: 'login_challenge', step, pwd: passwordMark(user.passwordHash) })
     .setProtectedHeader({ alg: 'HS256' })
-    .setSubject(userId)
+    .setSubject(user.id)
     .setIssuer(ISSUER)
     .setIssuedAt()
     .setExpirationTime('10m')
     .sign(secret);
 }
 
-export async function verifyLoginChallenge(token: string): Promise<{ userId: string; step: LoginStep }> {
+export async function verifyLoginChallenge(token: string): Promise<{ userId: string; step: LoginStep; passwordMark: string }> {
   const { payload } = await jwtVerify(token, secret, { issuer: ISSUER, algorithms: ['HS256'] });
-  if (payload.purpose !== 'login_challenge' || !payload.sub || (payload.step !== 'email_otp' && payload.step !== 'totp')) throw new Error('défi invalide');
-  return { userId: payload.sub, step: payload.step };
+  if (payload.purpose !== 'login_challenge' || !payload.sub || (payload.step !== 'email_otp' && payload.step !== 'totp') || typeof payload.pwd !== 'string') throw new Error('défi invalide');
+  return { userId: payload.sub, step: payload.step, passwordMark: payload.pwd };
 }
 
 export async function revokeSession(db: DbOrTx, sessionId: string): Promise<void> {

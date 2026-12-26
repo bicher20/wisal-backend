@@ -60,7 +60,19 @@ export function relever(racine) {
       if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && n.parent.parent.parent === s) noter(constantes, n.name.text, n);
     });
 
-  const nomDe = (fn) => fn.name?.text ?? (ts.isVariableDeclaration(fn.parent) && ts.isIdentifier(fn.parent.name) ? fn.parent.name.text : undefined);
+  /** Enveloppes sans effet sur les appels : parenthèses, « as », useCallback(fonction, […]). */
+  const enveloppe = (n) => ts.isParenthesizedExpression(n) || ts.isAsExpression(n) || ts.isSatisfiesExpression(n);
+  const memorise = (n) => ts.isCallExpression(n) && /^(React\.)?useCallback$/.test(n.expression.getText());
+  function fonctionDe(e) {
+    while (e && (enveloppe(e) || memorise(e))) e = enveloppe(e) ? e.expression : e.arguments[0];
+    return e && (ts.isArrowFunction(e) || ts.isFunctionExpression(e)) ? e : undefined;
+  }
+  function nomDe(fn) {
+    if (ts.isFunctionDeclaration(fn)) return fn.name?.text;
+    let p = fn.parent;
+    while (enveloppe(p) || memorise(p)) p = p.parent;
+    return ts.isVariableDeclaration(p) && ts.isIdentifier(p.name) && fonctionDe(p.initializer) === fn ? p.name.text : fn.name?.text;
+  }
 
   /** Déclaration visible d'un nom : constante, paramètre ou champ de paramètre, du plus proche au plus large. */
   function declaration(id) {
@@ -142,9 +154,25 @@ export function relever(racine) {
   };
   /** Fichier qui a sa propre fonction, ou constante, de ce nom : ses appels ne visent pas celle d'un autre fichier. */
   const aLaSienne = (s, nom) => s.statements.some((st) => (ts.isFunctionDeclaration(st) && st.name?.text === nom) || (ts.isVariableStatement(st) && st.declarationList.declarations.some((d) => ts.isIdentifier(d.name) && d.name.text === nom)));
+  /** Fonction de ce nom déclarée dans un bloc autour de l'appel (`const post = …` dans un composant) : elle cache toutes les autres. */
+  function fonctionLocale(appel, nom) {
+    for (let p = appel.parent; p && !ts.isSourceFile(p); p = p.parent) {
+      if (!ts.isBlock(p)) continue;
+      for (const st of p.statements) {
+        if (ts.isFunctionDeclaration(st) && st.name?.text === nom) return st;
+        const d = ts.isVariableStatement(st) ? st.declarationList.declarations.find((x) => ts.isIdentifier(x.name) && x.name.text === nom) : undefined;
+        const fn = fonctionDe(d?.initializer);
+        if (fn) return fn;
+      }
+    }
+    return undefined;
+  }
   /** Appels qui visent vraiment cette fonction : deux fichiers peuvent en avoir chacun une du même nom (`post`). */
   function appelants(fn, nom) {
-    return (appelsDe.get(nom) ?? []).filter((c) => c.getSourceFile() === fn.getSourceFile() || !aLaSienne(c.getSourceFile(), nom));
+    return (appelsDe.get(nom) ?? []).filter((c) => {
+      const locale = fonctionLocale(c, nom);
+      return locale ? locale === fn : c.getSourceFile() === fn.getSourceFile() || !aLaSienne(c.getSourceFile(), nom);
+    });
   }
   /** Expressions passées par les appelants pour un paramètre (ou un champ de son objet, attributs JSX compris). */
   function arguments_({ fn, i, champ }) {

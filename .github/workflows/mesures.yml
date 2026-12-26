@@ -1,0 +1,267 @@
+name: Mesures
+
+# Mesures de performance (e2e/mesures/README.md), lancées à la main seulement : jamais sur une PR, jamais exigées pour fusionner.
+# Lecture seule, aucun secret, données fictives, toujours une machine GitHub : rien ne touche au serveur partagé.
+on:
+  workflow_dispatch:
+    inputs:
+      mesure:
+        description: "Mesure à lancer (« toutes » : sauf la comparaison)"
+        type: choice
+        options: [toutes, api, plans, worker, recherche, site, admin, comparer]
+        default: toutes
+      comparer:
+        description: "Comparer : branche ou commit de l'API à essayer"
+        type: string
+        default: ""
+      avec:
+        description: "Comparer : version de référence"
+        type: string
+        default: main
+      routes:
+        description: "Comparer : motif sur le nom des routes"
+        type: string
+        default: "texte|Suggestions"
+      echelle:
+        description: "Volume des données : 1 = 50 000 annonces, 0.1 = dix fois moins"
+        type: string
+        default: "1"
+      duree:
+        description: "Durée de chaque phase à 20 utilisateurs, en secondes (240 au plus)"
+        type: string
+        default: "150"
+      site:
+        description: "Branche ou commit du site"
+        type: string
+        default: main
+      admin:
+        description: "Branche ou commit de l'admin"
+        type: string
+        default: main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mesures-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mesurer:
+    if: contains(fromJSON('["toutes","api","plans","worker","recherche"]'), inputs.mesure)
+    name: ${{ matrix.mesure }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      # Chaque mesure a sa machine et sa base : l'une ne ralentit pas l'autre, et un échec n'arrête pas les autres
+      fail-fast: false
+      matrix:
+        mesure: ${{ fromJSON(inputs.mesure == 'toutes' && '["api","plans","worker","recherche"]' || format('["{0}"]', inputs.mesure)) }}
+    env:
+      DATABASE_URL: postgresql://postgres@127.0.0.1:5432/wisal_mesures
+      REDIS_URL: redis://127.0.0.1:6379/1
+      OPENFGA_API_URL: http://127.0.0.1:8080
+      MESURES_SORTIE: ${{ github.workspace }}/sortie
+      MESURES_CONTENEUR: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Réglages
+        env:
+          ECHELLE: ${{ inputs.echelle }}
+          DUREE: ${{ inputs.duree }}
+        run: |
+          [[ "$ECHELLE" =~ ^(1|0\.[0-9]{1,2})$ ]] || { echo "::error::Volume attendu : 1, ou un nombre entre 0.01 et 0.99"; exit 1; }
+          [[ "$DUREE" =~ ^[0-9]{1,3}$ ]] && [ "$DUREE" -ge 10 ] && [ "$DUREE" -le 240 ] || { echo "::error::Durée attendue : de 10 à 240 secondes"; exit 1; }
+          echo "ECHELLE=$ECHELLE" >> "$GITHUB_ENV"
+          echo "MESURES_DUREE_S=$DUREE" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Construire l'API
+        run: npm ci --no-audit --no-fund && npm run build
+      - name: Services aux limites de la production
+        run: bash e2e/mesures/services.sh
+      - name: Base migrée
+        run: node dist/src/db/migrate.js
+        env:
+          # Exigées par la configuration de l'API ; valeurs factices, sans usage ici
+          WEB_URL: http://localhost:3000
+          ADMIN_URL: http://localhost:3200
+          MEDIA_PUBLIC_URL: http://localhost:4000/media
+          JWT_SECRET: valeur-factice-pour-la-migration-seulement
+          TOKEN_PEPPER: valeur-factice-pour-la-migration-seulement
+      - name: Données synthétiques
+        run: node e2e/mesures/remplir.mjs "$ECHELLE"
+      - name: Mesurer
+        env:
+          MESURE: ${{ matrix.mesure }}
+        run: |
+          case "$MESURE" in
+            plans) node --import tsx e2e/mesures/plans.mts ;;
+            *) node "e2e/mesures/$MESURE.mjs" ;;
+          esac
+      # Tableaux, plans complets et journaux masqués ; données fictives
+      - name: Résultats
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mesures-${{ matrix.mesure }}-${{ github.run_attempt }}
+          path: sortie
+          if-no-files-found: ignore
+          retention-days: 30
+
+  ecrans:
+    if: contains(fromJSON('["toutes","site","admin"]'), inputs.mesure)
+    # Site et admin construits comme en production, dans Chrome avec un téléphone moyen en 4G
+    name: ${{ matrix.appli }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        appli: ${{ fromJSON(inputs.mesure == 'toutes' && '["site","admin"]' || format('["{0}"]', inputs.mesure)) }}
+    env:
+      DATABASE_URL: postgresql://postgres@127.0.0.1:5432/wisal_mesures
+      REDIS_URL: redis://127.0.0.1:6379/1
+      OPENFGA_API_URL: http://127.0.0.1:8080
+      MESURES_SORTIE: ${{ github.workspace }}/sortie
+      MESURES_ESSAIS: "4"
+      SITE_DIR: ${{ github.workspace }}/site
+      ADMIN_DIR: ${{ github.workspace }}/admin
+    steps:
+      # Dossiers côte à côte : un package-lock.json au-dessus du site changerait la racine que Next.js calcule
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: api
+          persist-credentials: false
+      - if: matrix.appli == 'site'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: bicher20/wisal-front
+          ref: ${{ inputs.site }}
+          path: site
+          persist-credentials: false
+      - if: matrix.appli == 'admin'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: bicher20/wisal-admin
+          ref: ${{ inputs.admin }}
+          path: admin
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: "*/package-lock.json"
+      - name: Construire l'API
+        run: npm ci --no-audit --no-fund && npm run build && npm ci --no-audit --no-fund --prefix e2e
+        working-directory: api
+      - name: Dépendances de l'application
+        run: npm ci --no-audit --no-fund
+        working-directory: ${{ matrix.appli }}
+      - name: Services aux limites de la production
+        run: bash api/e2e/mesures/services.sh
+      - name: Base migrée et données synthétiques
+        # Cinq fois moins de données : les écrans affichent les mêmes listes, et le job reste sous 25 minutes
+        run: node dist/src/db/migrate.js && node e2e/mesures/remplir.mjs 0.2
+        working-directory: api
+        env:
+          WEB_URL: http://localhost:3000
+          ADMIN_URL: http://localhost:3200
+          MEDIA_PUBLIC_URL: http://localhost:4000/media
+          JWT_SECRET: valeur-factice-pour-la-migration-seulement
+          TOKEN_PEPPER: valeur-factice-pour-la-migration-seulement
+      - name: Mesurer
+        run: node e2e/mesures/ecrans.mjs "${{ matrix.appli }}"
+        working-directory: api
+      - name: Résultats
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mesures-${{ matrix.appli }}-${{ github.run_attempt }}
+          path: sortie
+          if-no-files-found: ignore
+          retention-days: 30
+
+  comparer:
+    # Deux versions de l'API sur la même machine et la même base, en alternant : la vitesse des machines GitHub varie du simple au double
+    if: inputs.mesure == 'comparer'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      DATABASE_URL: postgresql://postgres@127.0.0.1:5432/wisal_mesures
+      REDIS_URL: redis://127.0.0.1:6379/1
+      OPENFGA_API_URL: http://127.0.0.1:8080
+      MESURES_SORTIE: ${{ github.workspace }}/sortie
+      MESURES_CONTENEUR: "1"
+      VERSION_A: ${{ github.workspace }}/a
+      VERSION_B: ${{ github.workspace }}/b
+      # Dépendances des outils (pg, ioredis) : celles de la version de référence
+      BACKEND_DIR: ${{ github.workspace }}/a
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: outils
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.avec }}
+          path: a
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.comparer }}
+          path: b
+          persist-credentials: false
+      - name: Réglages
+        env:
+          COMPARER: ${{ inputs.comparer }}
+          AVEC: ${{ inputs.avec }}
+          ROUTES: ${{ inputs.routes }}
+          ECHELLE: ${{ inputs.echelle }}
+          DUREE: ${{ inputs.duree }}
+        run: |
+          [[ "$ECHELLE" =~ ^(1|0\.[0-9]{1,2})$ ]] || { echo "::error::Volume attendu : 1, ou un nombre entre 0.01 et 0.99"; exit 1; }
+          [[ "$DUREE" =~ ^[0-9]{1,3}$ ]] && [ "$DUREE" -ge 10 ] && [ "$DUREE" -le 240 ] || { echo "::error::Durée attendue : de 10 à 240 secondes"; exit 1; }
+          echo "ECHELLE=$ECHELLE" >> "$GITHUB_ENV"
+          echo "MESURES_DUREE_S=$DUREE" >> "$GITHUB_ENV"
+          [ -n "$COMPARER" ] && [ -n "$AVEC" ] || { echo "::error::Donner la version à essayer et la version de référence"; exit 1; }
+          [[ "$COMPARER$AVEC$ROUTES" != *$'\n'* ]] || { echo "::error::Saisie sur plusieurs lignes refusée"; exit 1; }
+          # Quatre passages : trois fois plus courts qu'une mesure simple
+          echo "MESURES_DUREE_S=$((DUREE / 3))" >> "$GITHUB_ENV"
+          echo "MESURES_ROUTES=$ROUTES" >> "$GITHUB_ENV"
+          echo "VERSION_A_NOM=$AVEC ($(git -C a rev-parse --short HEAD))" >> "$GITHUB_ENV"
+          echo "VERSION_B_NOM=$COMPARER ($(git -C b rev-parse --short HEAD))" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: "*/package-lock.json"
+      - name: Construire les deux versions
+        run: for v in a b; do (cd "$v" && npm ci --no-audit --no-fund && npm run build); done
+      - name: Services aux limites de la production
+        run: bash outils/e2e/mesures/services.sh
+      - name: Base migrée
+        run: node dist/src/db/migrate.js
+        working-directory: a
+        env:
+          WEB_URL: http://localhost:3000
+          ADMIN_URL: http://localhost:3200
+          MEDIA_PUBLIC_URL: http://localhost:4000/media
+          JWT_SECRET: valeur-factice-pour-la-migration-seulement
+          TOKEN_PEPPER: valeur-factice-pour-la-migration-seulement
+      - name: Données synthétiques
+        run: node outils/e2e/mesures/remplir.mjs "$ECHELLE"
+      - name: Comparer
+        run: node outils/e2e/mesures/comparer.mjs
+      - name: Résultats
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mesures-comparaison-${{ github.run_attempt }}
+          path: sortie
+          if-no-files-found: ignore
+          retention-days: 30

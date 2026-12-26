@@ -48,7 +48,7 @@ import { publicLeadData } from '../leads/leads.service.js';
 import { getEmailQueue } from '../../shared/jobs/queues.js';
 import { borner } from '../../shared/jobs/producteur.js';
 import { retirerAnnules } from '../emails/emails.reprise.js';
-import { effacerAnciennesAdresses } from '../emails/emails.adresse.js';
+import { effacerAnciennesAdresses, effacerContenusCitant } from '../emails/emails.adresse.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { setRegistrationStatus } from '../academy/academy.service.js';
 import { myUnlocks } from '../career/career.service.js';
@@ -56,8 +56,8 @@ import { followRename, lockPartnersOf } from '../consents/consents.service.js';
 import { cancelInvitationsBy } from '../organizations/organizations.invitations.js';
 import { noticeIdentity, reportIdentityChange, touchPending, verifiedIdentities } from '../organizations/organizations.identity.js';
 import { assertNotImitating } from '../organizations/organizations.imitation.js';
-import { followPracticeCity, KEEP_VERSION, LOCK_PERSON, lockPractitioners, ownersOf, practiceCity, practiceCityOf, practicesOf, practitionerIdentity } from '../organizations/organizations.practice.js';
-import { detachMember } from '../organizations/organizations.members.js';
+import { assertNotErased, followPracticeCity, KEEP_VERSION, LOCK_PERSON, lockPractitioners, ownersOf, practiceCity, practiceCityOf, practicesOf, practitionerIdentity } from '../organizations/organizations.practice.js';
+import { detachMember, lockMembers } from '../organizations/organizations.members.js';
 import { closeAllAccess } from '../transfer/transfer.access.js';
 import { getMyProject } from '../designbuild/designbuild.service.js';
 import { myQuotes, orderView } from '../supply/supply.service.js';
@@ -88,8 +88,12 @@ export async function changePassword(db: Db, userId: string, sessionId: string, 
   if (!u || !(await verifyPassword(u.passwordHash, current))) throw AppError.badRequest('INVALID_PASSWORD', 'Mot de passe actuel incorrect.');
   const passwordHash = await hashPassword(next);
   await db.transaction(async (tx) => {
-    await tx.update(users).set({ passwordHash, ...KEEP_VERSION }).where(eq(users.id, userId));
-    await tx.update(sessions).set({ revokedAt: new Date() }).where(and(eq(sessions.userId, userId), ne(sessions.id, sessionId), isNull(sessions.revokedAt)));
+    // Réinitialisé depuis la vérification : l'ancien mot de passe ne permet plus rien
+    const [same] = await tx.update(users).set({ passwordHash, ...KEEP_VERSION }).where(and(eq(users.id, userId), eq(users.passwordHash, u.passwordHash))).returning({ id: users.id });
+    if (!same) throw AppError.badRequest('INVALID_PASSWORD', 'Mot de passe actuel incorrect.');
+    // Connexion gardée entière : la session a pu être renouvelée par un autre onglet depuis le début de cette requête
+    const [current] = await tx.select({ familyId: sessions.familyId }).from(sessions).where(eq(sessions.id, sessionId));
+    await tx.update(sessions).set({ revokedAt: new Date() }).where(and(eq(sessions.userId, userId), current ? ne(sessions.familyId, current.familyId) : undefined, isNull(sessions.revokedAt)));
     await forgetDevices(tx, userId);
     await audit(tx, { actorId: userId, action: 'account.password_changed', targetType: 'user', targetId: userId });
   });
@@ -139,6 +143,7 @@ export async function createOrganization(db: Db, userId: string, input: { type: 
   if (!u || !(ORG_TYPES_BY_ACCOUNT[u.accountType] ?? []).includes(input.type)) throw AppError.forbidden('Type de structure non autorisé pour votre compte.');
   await assertNotImitating(db, input.name);
   return db.transaction(async (tx) => {
+    await assertNotErased(tx, userId);
     const doctors = input.type === 'cabinet' ? await practicesOf(tx, await lockPractitioners(tx, eq(users.id, userId))) : [];
     const [org] = await tx.insert(organizations).values({ type: input.type as 'cabinet', name: input.name, city: input.city ?? null }).returning();
     await tx.insert(memberships).values({ userId, organizationId: org!.id, role: 'owner' });
@@ -430,12 +435,17 @@ async function cancelCommitments(db: Db, userId: string, actorId: string | null)
  */
 export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, actorId: string | null, meta?: Record<string, unknown>) {
   const userId = u.id;
-  const owned = await db.select({ orgId: memberships.organizationId }).from(memberships).where(and(eq(memberships.userId, userId), eq(memberships.role, 'owner')));
-  if (owned.length) {
-    const others = await db.select({ n: sql<number>`count(*)::int` }).from(memberships).where(and(inArray(memberships.organizationId, owned.map((o) => o.orgId)), ne(memberships.userId, userId)));
-    if ((others[0]?.n ?? 0) > 0) throw AppError.conflict('TRANSFER_OWNERSHIP', 'Transférez d’abord la propriété de vos structures aux autres membres.');
+  const ownedBy = (d: DbOrTx) => d.select({ orgId: memberships.organizationId }).from(memberships).where(and(eq(memberships.userId, userId), eq(memberships.role, 'owner'))).orderBy(memberships.organizationId);
+  const transferFirst = () => AppError.conflict('TRANSFER_OWNERSHIP', 'Transférez d’abord la propriété de vos structures aux autres membres.');
+  const before = (await ownedBy(db)).map((o) => o.orgId);
+  if (before.length) {
+    const [others] = await db.select({ n: sql<number>`count(*)::int` }).from(memberships).where(and(inArray(memberships.organizationId, before), ne(memberships.userId, userId)));
+    if (others!.n > 0) throw transferFirst();
   }
   const removed = await db.transaction(async (tx) => {
+    // Double envoi, ou équipe et titulaire en même temps : la seconde demande attend la première, puis ne refait rien
+    const [now] = await tx.select({ deletedAt: users.deletionRequestedAt }).from(users).where(eq(users.id, userId)).for(LOCK_PERSON);
+    if (!now || now.deletedAt) return null;
     await tx
       .update(users)
       .set({
@@ -452,10 +462,12 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
         deletionRequestedAt: new Date(),
       })
       .where(eq(users.id, userId));
+    // Relu sous verrou : un membre arrivé pendant la demande compte, sinon la structure resterait sans propriétaire
+    const owned = await ownedBy(tx);
+    for (const { orgId } of owned) if ((await lockMembers(tx, orgId)).length > 1) throw transferFirst();
     await revokeAllSessions(tx, userId);
     await tx.delete(trustedDevices).where(eq(trustedDevices.userId, userId));
     await tx.delete(favorites).where(eq(favorites.userId, userId));
-    await tx.delete(notifications).where(eq(notifications.userId, userId));
     // Structures dont il était simple membre ou administrateur : même départ qu'un retrait, ses annonces de structure passent au
     // responsable et restent en ligne (décision du 23/12/2026)
     const left = await tx.select({ orgId: memberships.organizationId }).from(memberships).where(and(eq(memberships.userId, userId), ne(memberships.role, 'owner'))).orderBy(memberships.organizationId);
@@ -463,8 +475,13 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
       const gone = await detachMember(tx, orgId, userId);
       await audit(tx, { actorId, action: 'organization.member_account_deleted', targetType: 'organization', targetId: orgId, meta: { memberId: userId, listings: gone.listings, kept: gone.kept, held: gone.held } });
     }
+    // Après les verrous des structures : un membre qui supprime son compte au même instant efface son nom des avis reçus ici, structure
+    // déjà verrouillée ; l'ordre inverse les ferait s'attendre sans fin
+    await tx.delete(notifications).where(eq(notifications.userId, userId));
     // Structures dont il était le seul membre : plus personne pour répondre, leurs fiches quittent les annuaires (A04-4)
     const orgIds = owned.map((o) => o.orgId);
+    // Structure avant ses fiches, ordre commun : l'équipe peut la renommer au même instant
+    if (orgIds.length) await tx.select({ id: organizations.id }).from(organizations).where(inArray(organizations.id, orgIds)).orderBy(organizations.id).for('update');
     for (const orgId of orgIds) await cancelInvitationsBy(tx, orgId);
     // Invitations reçues à son adresse confirmée
     if (u.emailVerifiedAt) await tx.delete(organizationInvitations).where(eq(organizationInvitations.email, u.email.toLowerCase()));
@@ -483,12 +500,16 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
     // Journal des e-mails (tech-07) : l'adresse est remplacée par celle du compte anonymisé (ligne gardée pour les
     // statistiques d'envoi) et le contenu conservé pour le renvoi est effacé.
     const erased = `supprime-${u.id}@wisal.invalid`;
+    // Une suppression à la fois sur le journal : deux personnes qui se sont écrit effacent chacune son nom des e-mails de l'autre
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('wisal.effacement.emails', 0))`);
     const mail = u.email.toLowerCase();
     await tx
       .update(emailDeliveries)
       .set({ recipients: sql`(select array_agg(case when lower(r) = ${mail} then ${erased} else r end) from unnest(${emailDeliveries.recipients}) r)`, payload: null })
       .where(sql`exists (select 1 from unnest(${emailDeliveries.recipients}) r where lower(r) = ${mail})`);
     await effacerAnciennesAdresses(tx, userId, erased);
+    // Adresse jamais confirmée : rien ne prouve que ces messages parlent de lui (S7)
+    if (u.emailVerifiedAt) await effacerContenusCitant(tx, u);
     // Structures dont ce compte était le seul membre (admin-19) : retirées de la file « à valider » (plus personne pour
     // répondre à la vérification) ; elles restent rattachées aux demandes et commandes passées.
     const alone = await tx
@@ -504,6 +525,7 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
     await audit(tx, { actorId, action: actorId === null ? 'account.anonymized_inactive' : 'account.deleted', targetType: 'user', targetId: userId, ...(actorId !== null && actorId !== userId ? { meta: { byStaff: true, ...(meta ?? {}) } } : {}) });
     return { live, files, tags: [...(labs.length ? RUBRIC_WRITE_TAGS.lab : []), ...(pros.length ? RUBRIC_WRITE_TAGS.designbuild : [])] };
   });
+  if (!removed) return;
   // Fichiers effacés seulement une fois la suppression validée (R9). Un échec ne l'annule pas : reprise la nuit
   if (removed.files) await eraseFiles(db, removed.files).catch((err: unknown) => logger.error({ err, userId }, 'Compte supprimé : fichiers à reprendre'));
   await cancelCommitments(db, userId, actorId);

@@ -8,7 +8,6 @@
  * - rappel tardif d'un paiement expiré → « FAILURE » : la pré-autorisation n'est pas capturée, le client n'est pas débité ;
  * - statut d'un paiement consultable seulement par son titulaire (compte ou email), pas par la seule référence.
  */
-import { randomBytes } from 'node:crypto';
 import { textOf } from '../content/content.service.js';
 import { and, count, desc, eq, ilike, inArray, lt, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
@@ -19,7 +18,7 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
 import { getSetting } from '../settings/settings.service.js';
-import { buildCmiForm, cmiConfig, sanitizeParams, verifyHash, type CmiForm } from './cmi.js';
+import { buildCmiForm, cmiConfig, nouvelleReference, sanitizeParams, verifyHash, type CmiForm } from './cmi.js';
 import { trackServerEvent } from '../stats/stats.collect.js';
 
 export type Payment = typeof payments.$inferSelect;
@@ -55,11 +54,6 @@ export function registerPayable(type: PayableType, handler: PayableHandler): voi
 
 export const isCardPaymentAvailable = () => cmiConfig().configured;
 
-function newReference(): string {
-  // Référence envoyée à la banque (oid) : préfixe lisible + 12 caractères aléatoires
-  return `WP${Date.now().toString(36).toUpperCase()}${randomBytes(6).toString('hex').toUpperCase()}`;
-}
-
 /** Crée un paiement « en attente » dans la transaction de l'objet payable, et prépare le formulaire de la banque. */
 export async function createPayment(
   tx: DbOrTx,
@@ -71,7 +65,7 @@ export async function createPayment(
   const [payment] = await tx
     .insert(payments)
     .values({
-      reference: newReference(),
+      reference: nouvelleReference(),
       payableType: input.payableType,
       payableId: input.payableId,
       userId: input.userId,
@@ -106,6 +100,10 @@ export function amountToCents(v: string | undefined): number | null {
   return Number(i) * 100 + Number((d + '00').slice(0, 2));
 }
 
+const accepteParBanque = (params: Record<string, string>) => params.ProcReturnCode === '00' && (params.Response ?? '').toLowerCase() === 'approved';
+/** Rappel de la capture déjà enregistrée (même transaction de la banque) : elle peut capturer. */
+const memeCapture = (p: Payment, params: Record<string, string>) => p.status === 'paid' && accepteParBanque(params) && (!p.providerTransId || !params.TransId || p.providerTransId === params.TransId);
+
 /**
  * Rappel serveur à serveur du CMI. Renvoie `true` si la banque doit capturer le paiement.
  * Idempotent : un second rappel identique d'un paiement déjà payé renvoie `true` sans rien refaire.
@@ -128,10 +126,10 @@ export async function handleCallback(db: Db, params: Record<string, string>): Pr
       return false;
     }
     await tx.update(payments).set({ callbackCount: sql`${payments.callbackCount} + 1` }).where(eq(payments.id, p.id));
-    const approved = params.ProcReturnCode === '00' && (params.Response ?? '').toLowerCase() === 'approved';
+    const approved = accepteParBanque(params);
     if (p.status === 'paid') {
       await logEvent(tx, { paymentId: p.id, reference, source: 'callback', hashValid, outcome: 'duplicate', payload: params });
-      return approved && (!p.providerTransId || !params.TransId || p.providerTransId === params.TransId);
+      return memeCapture(p, params);
     }
     if (p.status !== 'created') {
       // Expiré / annulé / refusé : on ne capture pas (la pré-autorisation sera libérée par la banque)
@@ -175,6 +173,12 @@ export async function handleCallback(db: Db, params: Record<string, string>): Pr
     await handler.onPaid(tx, p.payableId, paid!);
     await logEvent(tx, { paymentId: p.id, reference, source: 'callback', hashValid, outcome: 'paid', payload: params });
     paidNow = paid!;
+    return true;
+  }).catch(async (err: unknown) => {
+    // Connexion coupée pendant la validation : elle a pu réussir. La base fait foi (le verrou attend la fin de l'autre transaction)
+    const [p] = await db.select().from(payments).where(eq(payments.reference, reference)).for('update');
+    if (!p || !memeCapture(p, params)) throw err;
+    logger.warn({ err, reference }, 'Rappel CMI : réponse de la base perdue, paiement bien enregistré');
     return true;
   });
   const done = paidNow as Payment | null;

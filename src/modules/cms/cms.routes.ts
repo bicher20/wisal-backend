@@ -4,6 +4,7 @@ import multer from 'multer';
 import { z } from 'zod';
 import { db } from '../../db/client.js';
 import { optionalAuth, requireAuth } from '../../shared/middlewares/auth.js';
+import { memoireBornee } from '../../shared/middlewares/reception.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { check, PLATFORM, requireRelation } from '../authz/authz.service.js';
@@ -57,7 +58,7 @@ cmsRouter.get('/sitemap', async (_req, res) => {
 export const adminCmsRouter = Router();
 adminCmsRouter.use(requireAuth, requireRelation('can_edit_content', () => PLATFORM));
 const idParams = z.object({ id: z.uuid() });
-const mediaUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_IMAGE_BYTES, files: 1, fields: 5 } });
+const mediaUpload = multer({ storage: memoireBornee(), limits: { fileSize: MAX_IMAGE_BYTES, files: 1, fields: 5 } });
 
 adminCmsRouter.get('/pages', validate({ query: z.object({ type: z.enum(types).optional(), locale: z.enum(LOCALES).optional() }) }), async (req, res) => {
   const q = req.validatedQuery as { type?: (typeof types)[number]; locale?: Locale };

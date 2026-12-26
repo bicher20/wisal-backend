@@ -36,7 +36,11 @@ describe('alertes de recherche', () => {
     const o = await account('proprio@example.ma', { accountType: 'owner', organizationName: undefined });
     const bbox = '-7.7,33.5,-7.5,33.6';
     const polygon = JSON.stringify(POLYGON);
-    const a = await u.post('/api/alerts', { rubric: 'immo', name: 'Zone', filters: { bbox, maxPrice: '20000' } });
+    // Réponse perdue puis nouvel essai de la même clé d'envoi : une seule alerte
+    const creer = () => u.a.post('/api/alerts').set('X-CSRF-Token', u.csrf).set('Idempotency-Key', 'essai-alerte-zone-1').send({ rubric: 'immo', name: 'Zone', filters: { bbox, maxPrice: '20000' } });
+    const a = await creer();
+    expect((await creer()).body.id).toBe(a.body.id);
+    expect((await u.get('/api/alerts')).body.items).toHaveLength(1);
     expect(a.status).toBe(201);
     expect(a.body.filters).toEqual({ bbox, maxPrice: 20_000 });
     expect((await u.post('/api/alerts', { rubric: 'immo', name: 'Contour', filters: { polygon } })).body.filters).toEqual({ polygon });

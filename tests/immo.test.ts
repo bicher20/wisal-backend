@@ -210,12 +210,17 @@ describe('recherche, détail, contact', () => {
     await dr.post(`/api/immo/listings/${l.id}/favorite`).expect(204);
     await dr.post(`/api/immo/listings/${l.id}/favorite`).expect(204); // idempotent
     expect((await dr.get('/api/favorites')).body.items).toHaveLength(1);
-    await dr.post(`/api/immo/listings/${l.id}/report`, { reason: 'already_rented' }).expect(202);
+    // Double clic : la modération ne reçoit qu'un signalement
+    for (const r of await Promise.all([1, 2, 3].map(() => dr.post(`/api/immo/listings/${l.id}/report`, { reason: 'already_rented' })))) expect(r.status).toBe(202);
     const open = await mod.get('/api/admin/moderation/reports');
     expect(open.body.items).toHaveLength(1);
     await mod.post(`/api/admin/moderation/reports/${open.body.items[0].id}`, { status: 'resolved' }).expect(200);
     const [r] = await db.select().from(reports);
     expect(r?.status).toBe('resolved');
+    // Déjà traité, ou autre motif : un nouveau signalement
+    await dr.post(`/api/immo/listings/${l.id}/report`, { reason: 'already_rented' }).expect(202);
+    await dr.post(`/api/immo/listings/${l.id}/report`, { reason: 'fraud' }).expect(202);
+    expect(await db.select().from(reports)).toHaveLength(3);
   });
 });
 
@@ -224,7 +229,8 @@ describe('cycle de vie', () => {
     const owner = await registeredAgent({ accountType: 'owner', organizationName: undefined, email: 'p@example.ma' });
     const mod = await staffAgent('nadia@wisal.ma', 'moderator');
     const l = await publishedListing(owner, mod);
-    await db.update(listings).set({ expiresAt: new Date(Date.now() + 3 * 24 * 3600_000) }).where(eq(listings.id, l.id));
+    // Une minute de marge : écrite et relue dans la même milliseconde, l'échéance était à trois jours pile, donc pas encore à rappeler
+    await db.update(listings).set({ expiresAt: new Date(Date.now() + 3 * 24 * 3600_000 - 60_000) }).where(eq(listings.id, l.id));
     devOutbox.length = 0;
     expect(await runListingLifecycle(db)).toEqual({ reminded: 1, expired: 0 });
     expect(await runListingLifecycle(db)).toEqual({ reminded: 0, expired: 0 }); // un seul rappel

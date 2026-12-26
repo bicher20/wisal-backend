@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { db } from '../../db/client.js';
 import { optionalAuth, requireAuth } from '../../shared/middlewares/auth.js';
 import { guestContactEmailLimiter, guestContactIpLimiter } from '../../shared/middlewares/rateLimit.js';
+import { memoireBornee } from '../../shared/middlewares/reception.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { check, peut, PLATFORM, requireRelation } from '../authz/authz.service.js';
@@ -30,8 +31,8 @@ import { archiveProduct, deleteProduct, republishProduct } from '../listings/lis
 import * as trashSvc from '../admin-content/admin-content.catalog.js';
 
 const idParams = z.object({ id: z.uuid() });
-const photoUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_IMAGE_BYTES, files: 10, fields: 5 } });
-const importUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1, fields: 5 } });
+const photoUpload = multer({ storage: memoireBornee(), limits: { fileSize: MAX_IMAGE_BYTES, files: 10, fields: 5 } });
+const importUpload = multer({ storage: memoireBornee(), limits: { fileSize: 10 * 1024 * 1024, files: 1, fields: 5 } });
 
 // ------------------------------------------------------------ Public
 export const equipRouter = Router();

@@ -216,7 +216,8 @@ export const memberships = pgTable(
     role: memberRole('role').notNull(),
     createdAt: createdAt(),
   },
-  (t) => [primaryKey({ columns: [t.userId, t.organizationId] })],
+  // La clé commence par la personne : sans cet index, lire les membres d'UNE structure parcourt toute la table
+  (t) => [primaryKey({ columns: [t.userId, t.organizationId] }), index('memberships_organization_idx').on(t.organizationId)],
 );
 
 // ---------------------------------------------------------------- Crédits
@@ -310,7 +311,11 @@ export const outbox = pgTable(
     acknowledgedAt: timestamp('acknowledged_at', { withTimezone: true }),
     acknowledgedById: uuid('acknowledged_by_id').references(() => users.id, { onDelete: 'set null' }),
   },
-  (t) => [index('outbox_pending_idx').on(t.status, t.availableAt)],
+  (t) => [
+    index('outbox_pending_idx').on(t.status, t.availableAt),
+    // « Ce droit est-il changé par un message plus récent ? » (outbox.processor.ts) ; sans liste d'attente : elle serait relue à chaque message
+    index('outbox_payload_gin').using('gin', t.payload.op('jsonb_path_ops')).with({ fastupdate: false }),
+  ],
 );
 
 export type User = typeof users.$inferSelect;
@@ -582,6 +587,8 @@ export const listings = pgTable(
     index('listings_search_vector_gin').using('gin', t.searchVector),
     index('listings_search_text_trgm').using('gin', t.searchText.op('gin_trgm_ops')),
     index('listings_search_idx').on(t.rubric, t.status, t.city),
+    // Filtre par ville, le plus courant : la recherche compare lower(city)
+    index('listings_ville_idx').on(t.rubric, sql`lower(${t.city})`, t.publishedAt.desc().nullsFirst(), t.id.desc().nullsFirst()).where(sql`${t.status} = 'published'`),
     index('listings_owner_idx').on(t.ownerId),
     index('listings_published_idx').on(t.publishedAt),
     index('listings_price_idx').on(t.price),

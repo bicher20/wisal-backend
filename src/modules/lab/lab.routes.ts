@@ -10,6 +10,7 @@ import { documents } from '../../db/schema.js';
 import { requireAuth } from '../../shared/middlewares/auth.js';
 import { labOrderLimiter } from '../../shared/middlewares/rateLimit.js';
 import { cleEnvoi, envoiUnique } from '../../shared/envoi-unique.js';
+import { memoireBornee } from '../../shared/middlewares/reception.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { deleteDocument, documentMaxBytes, getDocument, signedLink, storeDocument } from '../documents/documents.service.js';
@@ -44,8 +45,8 @@ import { fmt } from '../../shared/utils/message.js';
 /** Wisal Lab : annuaire public, fiches des laboratoires, bons de travail et leur suivi. */
 export const labRouter = Router();
 
-const photoUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_IMAGE_BYTES, files: 1, fields: 2 } });
-const fileUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: LAB_MAX_FILE_BYTES, files: 1, fields: 2 } });
+const photoUpload = multer({ storage: memoireBornee(), limits: { fileSize: MAX_IMAGE_BYTES, files: 1, fields: 2 } });
+const fileUpload = multer({ storage: memoireBornee(), limits: { fileSize: LAB_MAX_FILE_BYTES, files: 1, fields: 2 } });
 const id = z.object({ id: z.uuid() });
 const orgParams = z.object({ orgId: z.uuid() });
 
@@ -114,10 +115,11 @@ labRouter.delete('/my-labs/:orgId/photos/:photoId', requireAuth, validate({ para
 
 // ------------------------------------------------------------------ Bons de travail
 
-labRouter.post('/orders', requireAuth, labOrderLimiter, validate({ body: createOrderSchema }), async (req, res) => {
+// Réponse perdue puis nouvel essai : le même bon, jamais une seconde fabrication (clé d'envoi)
+labRouter.post('/orders', requireAuth, labOrderLimiter, validate({ body: createOrderSchema }), cleEnvoi, (req, res) => envoiUnique(req, res, async (db) => {
   const order = await createOrder(db, req.auth!.userId, req.body);
-  res.status(201).json({ id: order.id, reference: order.reference });
-});
+  return { status: 201, body: { id: order.id, reference: order.reference } };
+}));
 
 labRouter.get('/orders', requireAuth, validate({ query: ordersQuery }), async (req, res) => {
   res.json(await listOrders(db, req.auth!.userId, req.validatedQuery as z.infer<typeof ordersQuery>));

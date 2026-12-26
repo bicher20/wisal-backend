@@ -3,7 +3,8 @@ import { listLabels, textOf } from '../content/content.service.js';
 import { and, arrayOverlaps, asc, desc, eq, exists, gt, gte, ilike, inArray, isNull, lt, lte, or, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { leadEvents, leadLostReasons, leadRoutingRules, leads, leadStages, organizations, staffGrants, staffRoleMembers, staffRoles, users, type Lead } from '../../db/schema.js';
-import { sendMail } from '../../shared/email/mailer.js';
+import { panneBase } from '../../db/panne.js';
+import { envoyerInscrits, inscrireMail, type Mail } from '../../shared/email/mailer.js';
 import { guestLeadAckEmail, leadAckEmail, leadAlertEmail, leadEscalationEmail, leadRecontactEmail } from './leads.emails.js';
 import { likeEscape } from '../search/search.sql.js';
 import { AppError } from '../../shared/utils/AppError.js';
@@ -257,10 +258,16 @@ export async function createLead(db: Db, who: string | GuestContact, input: Lead
 
   for (const o of opts.shareWith ?? []) await ensurePartner(db, o.organizationId);
 
-  const { lead, repeated } = await db.transaction(async (tx) => {
+  const contact = { name: displayName, email: requester?.email ?? guest!.email, phone: guest?.phone ?? null };
+  const { lead, repeated, inscrites } = await db.transaction(async (tx) => {
+    // Compte supprimé depuis sa lecture : son nom et son adresse ne sont pas réécrits après l'effacement
+    if (!guest) {
+      const [u] = await tx.select({ supprime: users.deletionRequestedAt }).from(users).where(eq(users.id, requesterId!)).for('share');
+      if (!u || u.supprime) throw AppError.unauthorized();
+    }
     const share = await resolveShare(tx, input.rubric, input, opts.shareWith);
     const previous = repeatHours ? await joinRepeated(tx, guest ?? requesterId!, input, share, repeatHours, opts.repeat || undefined) : null;
-    if (previous) return { lead: previous, repeated: true };
+    if (previous) return { lead: previous, repeated: true, inscrites: null };
     const stage = await firstStage(tx);
     const assigneeId = await routeAssignee(tx, input.rubric, input.city);
     const [created] = await tx
@@ -313,49 +320,69 @@ export async function createLead(db: Db, who: string | GuestContact, input: Lead
     });
     if (share) await grantConsents(tx, { ...l, assigneeId }, share, { origin: 'form', userId: typeof who === 'string' ? who : null });
     await opts.within?.(tx, l);
-    return { lead: l, repeated: false };
+    return { lead: l, repeated: false, inscrites: await inscrireSuites(tx, l, requester, contact, opts.silentAck ?? false) };
   });
   // Déjà accusée, signalée à l'équipe et comptée la première fois
   if (repeated) return lead;
 
   // Après validation de la transaction : emails et contrôle SLA planifié
-  const contact = { name: displayName, email: requester?.email ?? guest!.email, phone: guest?.phone ?? null };
-  await afterLeadCreated(db, lead, requester, contact, opts.silentAck ?? false);
+  await afterLeadCreated(db, lead, requester, contact, inscrites!);
   // Mesure d'audience : toute demande (toutes rubriques et routes), sans aucune donnée du demandeur
   trackServerEventInScope('demande_envoyee', { rubrique: lead.rubric, type: lead.type, invite: !requesterId });
   return lead;
 }
 
+type Demandeur = { id: string; email: string; firstName: string } | null;
+type Contact = { name: string; email: string; phone: string | null };
+type Inscrites = { accuse: Mail | null; alerte: Awaited<ReturnType<typeof recordTeamEvent>> | null };
+
+/**
+ * Accusé et alerte de l'équipe écrits avec la demande : API arrêtée ou base coupée juste après la validation, l'accusé part du journal
+ * (emails.reprise.ts) et l'équipe voit la demande dans ses notifications. Chacun dans son point de reprise : un modèle d'e-mail en erreur ne
+ * fait pas perdre la demande.
+ */
+async function inscrireSuites(tx: DbOrTx, lead: Lead, requester: Demandeur, contact: Contact, silentAck: boolean): Promise<Inscrites> {
+  const essayer = <T>(suite: string, faire: (sp: DbOrTx) => Promise<T>): Promise<T | null> =>
+    tx.transaction(faire).catch((err: unknown) => {
+      // Base coupée : la demande n'est pas enregistrée non plus, la personne reçoit 503
+      if (panneBase(err)) throw err;
+      logger.error({ err, leadId: lead.id, suite }, 'Suites de création du lead');
+      return null;
+    });
+  return {
+    // Sans accusé : le parcours d'origine a déjà confirmé par e-mail (commande, inscription)
+    accuse: silentAck ? null : await essayer('accuse', (sp) => acknowledgeLead(sp, lead, requester, contact)),
+    alerte: await essayer('equipe', async (sp) => recordTeamEvent(sp, 'new_lead', await teamEvent(sp, lead, !!requester, contact))),
+  };
+}
+
 /** Trois suites indépendantes : l'échec de l'une ne prive ni le demandeur ni l'équipe des autres (A06-4). Ne lève jamais. */
-async function afterLeadCreated(...args: Parameters<typeof acknowledgeLead>): Promise<void> {
-  const [db, lead] = args;
-  const suites = { accuse: () => acknowledgeLead(...args), equipe: () => alertTeam(db, lead, args[2], args[3]), delai: () => scheduleSlaCheck(lead.id, lead.slaDueAt) };
+async function afterLeadCreated(db: Db, lead: Lead, requester: Demandeur, contact: Contact, { accuse, alerte }: Inscrites): Promise<void> {
+  const suites = { accuse: () => envoyerInscrits(accuse ? [accuse] : []), equipe: async () => alerte && mailLeadAlert(db, lead, !!requester, contact, alerte), delai: () => scheduleSlaCheck(lead.id, lead.slaDueAt) };
   for (const [suite, run] of Object.entries(suites)) await run().catch((err: unknown) => logger.error({ err, leadId: lead.id, suite }, 'Suites de création du lead'));
 }
 
-async function acknowledgeLead(db: Db, lead: Lead, requester: { id: string; email: string; firstName: string } | null, contact: { name: string; email: string; phone: string | null }, silentAck: boolean) {
-  // Sans accusé : le parcours d'origine a déjà confirmé par e-mail (commande, inscription)
-  if (silentAck) return;
-  if (requester) {
-    await sendMail({ to: requester.email, ...(await leadAckEmail(db, { firstName: requester.firstName, reference: lead.reference, rubric: lead.rubric })), tag: 'lead_ack', userId: requester.id });
-  } else {
-    // Visiteur sans compte : accusé de réception + invitation à créer un compte pour suivre la demande
-    const link = `${env.WEB_URL}/inscription`;
-    await sendMail({ to: contact.email, ...(await guestLeadAckEmail(db, { name: contact.name, reference: lead.reference, rubric: lead.rubric, link, consentLink: consentLink(lead) ?? '' })), tag: 'guest_lead_ack', userId: null });
-  }
+async function acknowledgeLead(tx: DbOrTx, lead: Lead, requester: Demandeur, contact: Contact): Promise<Mail | null> {
+  if (requester) return inscrireMail(tx, { to: requester.email, ...(await leadAckEmail(tx, { firstName: requester.firstName, reference: lead.reference, rubric: lead.rubric })), tag: 'lead_ack', userId: requester.id });
+  // Visiteur sans compte : accusé de réception + invitation à créer un compte pour suivre la demande
+  const link = `${env.WEB_URL}/inscription`;
+  return inscrireMail(tx, { to: contact.email, ...(await guestLeadAckEmail(tx, { name: contact.name, reference: lead.reference, rubric: lead.rubric, link, consentLink: consentLink(lead) ?? '' })), tag: 'guest_lead_ack', userId: null });
 }
 
-async function alertTeam(db: Db, lead: Lead, requester: { email: string } | null, contact: { name: string; email: string; phone: string | null }) {
+const teamEvent = async (tx: DbOrTx, lead: Lead, hasAccount: boolean, contact: Contact) => ({
+  ...(await teamText(tx, hasAccount ? 'equipe.nouveau_lead' : 'equipe.nouveau_lead_invite', { rubrique: RUBRIC_LABELS[lead.rubric], reference: lead.reference, nom: contact.name })),
+  link: `/crm/leads/${lead.id}`,
+  payload: { leadId: lead.id, reference: lead.reference, rubric: lead.rubric, hasAccount },
+});
+
+async function mailLeadAlert(db: Db, lead: Lead, hasAccount: boolean, contact: Contact, alerte: NonNullable<Inscrites['alerte']>) {
   const extra: string[] = [];
   if (lead.assigneeId) {
     const [a] = await db.select({ email: users.email }).from(users).where(eq(users.id, lead.assigneeId));
     if (a) extra.push(a.email);
   }
-  await notifyTeam(db, 'new_lead', {
-    ...(await teamText(db, requester ? 'equipe.nouveau_lead' : 'equipe.nouveau_lead_invite', { rubrique: RUBRIC_LABELS[lead.rubric], reference: lead.reference, nom: contact.name })),
-    link: `/crm/leads/${lead.id}`,
-    payload: { leadId: lead.id, reference: lead.reference, rubric: lead.rubric, hasAccount: !!requester },
-    email: { ...(await leadAlertEmail(db, { reference: lead.reference, rubric: lead.rubric, leadId: lead.id, slaDueAt: lead.slaDueAt, contact, hasAccount: !!requester })), tag: 'lead_alert' },
+  await mailTeam(db, 'new_lead', alerte, {
+    email: { ...(await leadAlertEmail(db, { reference: lead.reference, rubric: lead.rubric, leadId: lead.id, slaDueAt: lead.slaDueAt, contact, hasAccount })), tag: 'lead_alert' },
     extraRecipients: extra,
   });
 }
@@ -663,6 +690,16 @@ export function publicLeadData(data: unknown): Record<string, unknown> {
   return out;
 }
 
+/**
+ * Données d'une demande envoyées par le navigateur : le prix d'une cession n'y est jamais repris, seul le serveur l'écrit
+ * (« Financer cette reprise »). Sinon, une demande recopiée avec un prix deviné rejoindrait la vraie (`joinRepeated`, même
+ * référence) seulement quand le prix est juste : le prix masqué se devinerait par essais.
+ */
+export function clientLeadData(sent: Record<string, unknown>): Record<string, unknown> {
+  const { askingPrice: _p, askingPriceVisible: _v, ...data } = sent;
+  return data;
+}
+
 export async function listMyLeads(db: Db, requesterId: string) {
   const rows = await db
     .select({ id: leads.id, reference: leads.reference, rubric: leads.rubric, type: leads.type, data: leads.data, stage: leadStages.key, kind: leadStages.kind, firstContactAt: leads.firstContactAt, createdAt: leads.createdAt })
@@ -786,7 +823,13 @@ export async function firstResponseStats(db: Db, from: Date, to: Date) {
     .where(and(gte(leads.createdAt, from), lte(leads.createdAt, to)));
   const group = <K extends string>(key: (r: (typeof rows)[number]) => K) => {
     const m = new Map<K, typeof rows>();
-    for (const r of rows) m.set(key(r), [...(m.get(key(r)) ?? []), r]);
+    // Ajout au tableau en place : le recopier à chaque demande figeait l'API plusieurs secondes sur une longue période
+    for (const r of rows) {
+      const k = key(r);
+      const deja = m.get(k);
+      if (deja) deja.push(r);
+      else m.set(k, [r]);
+    }
     return [...m.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
   };
   return {

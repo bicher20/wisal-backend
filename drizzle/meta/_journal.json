@@ -435,6 +435,13 @@
       "when": 1798120358223,
       "tag": "0061_durcissement_envois",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1798296676636,
+      "tag": "0062_index_structure_ville",
+      "breakpoints": true
     }
   ]
 }

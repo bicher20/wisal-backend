@@ -37,13 +37,19 @@ describe('limite renforcée par IP et par compte', () => {
     expect((await send('y')).status).toBe(204);
   });
 
+  it('seconde étape de connexion : un email différent dans chaque envoi ne donne pas un compteur neuf', async () => {
+    const app = appWith(2);
+    const send = (n: number) => request(app).post('/code').set('X-Challenge-User', 'x').send({ email: `leurre${n}@example.ma` });
+    expect([(await send(1)).status, (await send(2)).status, (await send(3)).status]).toEqual([204, 204, 429]);
+  });
+
   it('sans identité (ni email, ni session, ni défi valide) : compteur commun à l’IP, comme avant', async () => {
     const app = appWith(2);
     const send = () => request(app).post('/code').send({ code: '123456' });
     expect([(await send()).status, (await send()).status, (await send()).status]).toEqual([204, 204, 429]);
   });
 
-  it('clé : email prioritaire (normalisé), puis session, puis défi ; un défi illisible ne casse rien', async () => {
+  it('clé : défi signé, puis email (normalisé), puis session ; un défi illisible ne casse rien', async () => {
     const req = (o: Record<string, unknown>) => ({ ip: '203.0.113.7', body: {}, ...o }) as never;
     expect(await authLimitKey(req({ body: { email: ' Dr@Wisal.ma ' } }))).toBe('203.0.113.7|dr@wisal.ma');
     expect(await authLimitKey(req({ auth: { userId: 'u1' } }))).toBe('203.0.113.7|u:u1');

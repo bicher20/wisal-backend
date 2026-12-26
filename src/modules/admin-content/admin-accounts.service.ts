@@ -5,12 +5,12 @@
  * (anonymisation existante, super admin), structures (nom, ville, type, membres, transfert de propriété), export CSV.
  * Les comptes de l'équipe restent gérés par le super admin (écran Équipe) : ils sont exclus d'ici.
  */
-import { and, asc, count, desc, eq, ilike, inArray, ne, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, ilike, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { checkedPerson, checkedStructure, nameEdit, personName, structureName } from '../../shared/validation/noms.js';
 import { env } from '../../config/env.js';
 import type { Db, DbOrTx } from '../../db/client.js';
-import { auditLogs, listings, memberships, organizations, organizationType, users } from '../../db/schema.js';
+import { auditLogs, listings, memberships, organizations, organizationType, otpCodes, users } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
 import { logger } from '../../shared/utils/logger.js';
 import { likeEscape } from '../search/search.sql.js';
@@ -20,6 +20,7 @@ import { anonymizeAccount } from '../account/account.service.js';
 import { email, moroccanPhone, ORG_FOR_ACCOUNT, PUBLIC_ACCOUNT_TYPES } from '../auth/auth.schema.js';
 import { issueOtp } from '../auth/otp.service.js';
 import { hashPassword } from '../auth/password.js';
+import { forgetDevices } from '../auth/devices.service.js';
 import { revokeAllSessions } from '../auth/session.service.js';
 import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
 import { followRename, lockPartnersOf } from '../consents/consents.service.js';
@@ -29,7 +30,7 @@ import { renderMail } from '../emails/emails.templates.js';
 import { revalidateListings } from '../listings/listings.revalidate.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { touchPending } from '../organizations/organizations.identity.js';
-import { followPracticeCity, KEEP_VERSION, lockPractitioners, ownersOf, practicesOf } from '../organizations/organizations.practice.js';
+import { assertNotErased, followPracticeCity, KEEP_VERSION, LOCK_PERSON, lockPractitioners, ownersOf, practicesOf } from '../organizations/organizations.practice.js';
 import { cancelAdminInvitationsBy, cancelInvitationsBy, cancelInvitationsFrom, invite, listInvitations } from '../organizations/organizations.invitations.js';
 import { detachMember, lockMembers } from '../organizations/organizations.members.js';
 import { auditChange } from './admin-content.audit.js';
@@ -256,20 +257,26 @@ export async function updateUser(db: Db, id: string, sent: z.infer<typeof update
   const emailChanged = !!data.email && data.email.toLowerCase() !== before.email.toLowerCase();
   let invitationAnnulee = false;
   const after = await db.transaction(async (tx) => {
+    await assertNotErased(tx, id);
     const [u] = await tx
       .update(users)
       .set({ ...data, ...(emailChanged ? { googleSub: null } : {}), ...((['email', 'firstName', 'lastName', 'phone'] as const).every((k) => data[k] === undefined || data[k] === before[k]) ? KEEP_VERSION : {}) })
       .where(eq(users.id, id))
       .returning();
-    if (emailChanged) invitationAnnulee = await suivreAdresse(tx, id, before.email, u!.email);
+    if (emailChanged) {
+      invitationAnnulee = await suivreAdresse(tx, id, before.email, u!.email);
+      // Avec l'adresse : ce que l'ancienne boîte a reçu ou approuvé ne sert plus (codes, appareils), sessions fermées. Codes échus plutôt
+      // qu'utilisés : le délai entre deux envois continue de compter
+      await tx.update(otpCodes).set({ expiresAt: new Date() }).where(and(eq(otpCodes.userId, id), isNull(otpCodes.consumedAt)));
+      await forgetDevices(tx, id);
+      await revokeAllSessions(tx, id);
+    }
     if (u!.firstName !== before.firstName || u!.lastName !== before.lastName) await touchPending(tx, 'userId', id);
     return u!;
   });
   const pick = (u: typeof before) => ({ email: u.email, firstName: u.firstName, lastName: u.lastName, phone: u.phone, accountType: u.accountType });
   await auditChange(db, { actorId, action: 'user.updated_by_staff', targetType: 'user', targetId: id, before: pick(before), after: pick(after!), ip });
-  // Changement d'adresse : sessions fermées (la connexion se refait avec la nouvelle adresse), client prévenu dans son espace
   if (emailChanged) {
-    await revokeAllSessions(db, id);
     // L'ancienne adresse est prévenue : seul moyen pour le titulaire de découvrir une prise de contrôle. Le changement est déjà fait : un échec d'envoi ne l'annule pas
     await warnFormerAddress(db, before, after!.email).catch((err: unknown) => logger.error({ err, userId: id }, 'Ancienne adresse non prévenue du changement'));
     // Adresse mal saisie à la création : l'invitation qui attendait repart à la bonne. Impossible tout de suite : l'équipe est prévenue
@@ -287,6 +294,7 @@ export async function setUserStatus(db: Db, id: string, status: 'active' | 'disa
   const before = await customerOr404(db, id);
   if (before.deletionRequestedAt) throw AppError.conflict('ERASED', 'Ce compte a été anonymisé.');
   await db.transaction(async (tx) => {
+    await assertNotErased(tx, id);
     await tx.update(users).set({ status, ...KEEP_VERSION }).where(eq(users.id, id));
     if (status === 'disabled') {
       await revokeAllSessions(tx, id);
@@ -373,6 +381,7 @@ export async function createOrg(db: Db, input: z.infer<typeof createOrgBody>, ac
   const owner = await customerOr404(db, input.ownerId);
   if (owner.status === 'disabled' || owner.deletionRequestedAt) throw AppError.badRequest('OWNER_DISABLED', 'Ce compte est désactivé.');
   return db.transaction(async (tx) => {
+    await assertNotErased(tx, owner.id);
     // Premier cabinet d'un praticien en attente : la version lue par un collègue ne vaut plus (Z2)
     const doctors = await practicesOf(tx, await lockPractitioners(tx, eq(users.id, owner.id)));
     const [org] = await tx.insert(organizations).values({ type: input.type, name: input.name, city: input.city ?? null }).returning();
@@ -429,11 +438,16 @@ export async function setMember(db: Db, orgId: string, input: z.infer<typeof mem
     return { invited: true };
   }
   await db.transaction(async (tx) => {
+    // Personnes relues sous verrou, avant les membres : un compte supprimé ou désactivé entre-temps ne reçoit aucun rôle
+    const locked = await tx.select({ id: users.id, status: users.status }).from(users).where(inArray(users.id, [u.id, ...now.filter((m) => m.role === 'owner').map((m) => m.userId)])).orderBy(users.id).for(LOCK_PERSON);
+    if (locked.find((x) => x.id === u.id)?.status !== 'active') throw AppError.badRequest('USER_NOT_ACTIVE', 'Ce compte n’est pas actif.');
     // Propriété transférée : la ville d'exercice de l'ancien et du nouveau propriétaire peut changer (Y3)
     const people = input.role === 'owner' ? await lockPractitioners(tx, inArray(users.id, [u.id, ...now.filter((m) => m.role === 'owner').map((m) => m.userId)])) : [];
     const members = await lockMembers(tx, orgId);
     const doctors = await practicesOf(tx, people);
     const current = members.find((m) => m.userId === u.id);
+    // Partie entre-temps, ou structure qui vient d'avoir son premier propriétaire : une entrée passe de nouveau par son accord
+    if (!current && members.some((m) => m.role === 'owner')) throw AppError.conflict('INVITE_FIRST', 'Cette personne n’est pas encore membre : invitez-la, puis transférez-lui la propriété.');
     if (current?.role === 'owner' && input.role !== 'owner') throw AppError.badRequest('OWNER_REQUIRED', 'Désignez d’abord un autre propriétaire (transfert de propriété).');
     if (input.role === 'owner') {
       const owners = members.filter((m) => m.role === 'owner' && m.userId !== u.id);

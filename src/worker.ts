@@ -17,15 +17,15 @@ import { executerGeneration } from './modules/visuels/visuels.service.js';
 import type { Mail } from './shared/email/mailer.js';
 import { borner } from './shared/jobs/producteur.js';
 import { cadenceEmails, closeQueues, getEmailQueue, QUEUES } from './shared/jobs/queues.js';
-import { bullConnection } from './shared/jobs/redis.js';
+import { bullConnection, journaliserErreurs } from './shared/jobs/redis.js';
 import { closeSiteQueue, SITE_QUEUE, siteQueue, traiterOrdre } from './shared/revalidate.js';
 import { logger } from './shared/utils/logger.js';
 import { arreterDans } from './worker.arret.js';
 import { BATTEMENT_JOB, garderPlanifications, traiterTache } from './worker.jobs.js';
 
 /**
- * Processus séparé du serveur web : emails, outbox (droits OpenFGA), et plus tard
- * relances, alertes, routage des leads, résumés quotidiens.
+ * Processus séparé du serveur web : emails, outbox (droits OpenFGA), relances, alertes,
+ * routage des leads et résumés quotidiens.
  */
 const MIN = 60_000;
 // Seuils du témoin de santé : durée sans aucune prise quand des tâches attendent, durée maximale d'une tâche
@@ -65,6 +65,8 @@ visuelsWorker.on('failed', (job, err) => logger.error({ err, jobId: job?.id }, '
 const siteWorker = new Worker<{ tags: string[] }>(SITE_QUEUE, suivi.suivre(SITE_QUEUE, nomTache, async (job: Job<{ tags: string[] }>) => traiterOrdre(job.name, job.data.tags)), { connection: bullConnection, concurrency: SITE_CONCURRENCE });
 siteWorker.on('failed', (job, err) => logger.warn({ err, jobId: job?.id }, 'Échec revalidation du site'));
 leadsWorker.on('failed', (job, err) => logger.error({ err, jobId: job?.id, name: job?.name }, 'Échec tâche leads'));
+
+for (const w of [emailWorker, leadsWorker, visuelsWorker, siteWorker]) journaliserErreurs(w, w.name);
 
 let stopping = false;
 async function outboxLoop() {

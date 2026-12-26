@@ -284,20 +284,25 @@ export const ROUTE_EVENTS: RouteEvent[] = [
   { method: 'POST', path: /^\/api\/newsletter\/subscribe$/, event: 'newsletter', props: () => ({}) },
 ];
 
-/** Requête en cours (pour les événements émis depuis un service, ex. createLead). */
-const requestScope = new AsyncLocalStorage<Request>();
+/**
+ * Requête en cours (pour les événements émis depuis un service, ex. createLead). Oubliée à la fin de la réponse : Node garde ce contexte dans tout
+ * ce qui s'ouvre pendant la requête (connexion à la base, connexion gardée ouverte), donc la requête et ses fichiers, jusqu'à 100 Mo.
+ */
+const requestScope = new AsyncLocalStorage<{ req: Request | undefined }>();
 
 /**
  * Événement émis par un service métier APRÈS validation de sa transaction (ex. lead créé, quelle que soit la rubrique
  * ou la route) : rattaché au visiteur de la requête en cours s'il y en a une.
  */
 export function trackServerEventInScope(name: StatsEventName, props: Record<string, unknown>): void {
-  trackServerEvent(name, props, requestScope.getStore());
+  trackServerEvent(name, props, requestScope.getStore()?.req);
 }
 
 export const serverEventsMiddleware: RequestHandler = (req, res, next) => {
   if (req.method !== 'POST' && req.method !== 'PUT') return next();
-  requestScope.run(req, () => routeEvents(req, res, next));
+  const encours: { req: Request | undefined } = { req };
+  res.once('close', () => (encours.req = undefined));
+  requestScope.run(encours, () => routeEvents(req, res, next));
 };
 
 function routeEvents(req: Request, res: Response, next: NextFunction) {

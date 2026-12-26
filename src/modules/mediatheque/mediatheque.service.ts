@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { and, desc, eq, ilike, inArray, lt, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, ilike, inArray, lt, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
-import { adCampaigns, cmsPages, mediaAssets, settings } from '../../db/schema.js';
+import { adCampaigns, auditLogs, cmsPages, mediaAssets, settings } from '../../db/schema.js';
 import { cmsTags, requestSiteRevalidation } from '../../shared/revalidate.js';
 import { storage } from '../../shared/storage/storage.js';
 import { likeEscape } from '../search/search.sql.js';
@@ -148,6 +148,26 @@ async function citesAilleurs(db: DbOrTx, assets: Pick<Asset, 'key'>[]): Promise<
   return new Set(assets.filter((a) => refs.has(uuidDe(a.key))).map((a) => a.key));
 }
 
+const cles = (...valeurs: unknown[]) => new Set(JSON.stringify(valeurs).match(MEDIA_KEY_RE) ?? []);
+
+/**
+ * À appeler dans la transaction qui enregistre un contenu (page, brouillon, publicité), avant de l'écrire : les médias qu'il cite ne
+ * peuvent plus être supprimés jusqu'à sa validation, et la suppression voit ensuite le contenu enregistré. Un média choisi dans
+ * l'éditeur mais supprimé depuis est refusé au lieu de laisser une image cassée ; `avant` : contenu actuel, dont les médias déjà
+ * absents n'empêchent pas une correction.
+ */
+export async function retenirMedias(tx: DbOrTx, apres: unknown, avant: unknown = null): Promise<void> {
+  const cites = [...cles(apres)];
+  if (!cites.length) return;
+  const gardes = new Set((await tx.select({ key: mediaAssets.key }).from(mediaAssets).where(inArray(mediaAssets.key, cites)).orderBy(asc(mediaAssets.id)).for('share')).map((r) => r.key));
+  const deja = cles(avant);
+  const absents = cites.filter((k) => !gardes.has(k) && !deja.has(k));
+  if (!absents.length) return;
+  const liste = sql`array[${sql.join(absents.map((k) => sql`${k}`), sql`, `)}]::text[]`;
+  const [supprime] = await tx.select({ id: auditLogs.id }).from(auditLogs).where(and(eq(auditLogs.targetType, 'media'), inArray(auditLogs.action, ['media.deleted', 'media.cleanup']), or(sql`${auditLogs.meta}->>'key' = any(${liste})`, sql`${auditLogs.meta}->'keys' ?| ${liste}`))).limit(1);
+  if (supprime) throw AppError.conflict('MEDIA_GONE', 'Une image ou une vidéo choisie vient d’être supprimée de la médiathèque : choisissez-en une autre avant d’enregistrer.');
+}
+
 // ------------------------------------------------------------------ Médiathèque (admin)
 
 export async function listAssets(db: Db, f: { key?: string | undefined; q?: string | undefined; kind?: 'image' | 'video' | undefined; unused?: boolean | undefined; page: number; perPage: number }) {
@@ -256,16 +276,33 @@ async function removeFiles(a: Pick<Asset, 'key' | 'kind'>) {
 
 /** Suppression refusée tant que le média est utilisé (jamais d'image cassée sur le site). */
 export async function deleteAsset(db: Db, id: string, actorId: string) {
-  const a = await getAsset(db, id);
+  // Verrou d'abord : un contenu en cours d'enregistrement qui cite ce média est attendu, puis vu (`retenirMedias`)
+  const a = await db.transaction(async (tx) => {
+    await tx.select({ id: mediaAssets.id }).from(mediaAssets).where(eq(mediaAssets.id, id)).for('update');
+    const asset = await getAsset(tx, id);
+    await assertInutilise(tx, asset);
+    await tx.delete(mediaAssets).where(eq(mediaAssets.id, id));
+    await audit(tx, { actorId, action: 'media.deleted', targetType: 'media', targetId: id, meta: { key: asset.key } });
+    return asset;
+  });
+  await removeFiles(a);
+}
+
+async function assertInutilise(db: DbOrTx, a: Asset): Promise<void> {
   const u = await usagesOf(db, a.key);
   const visibles = u.pages.filter((p) => p.lieux.some((l) => l !== 'version')).length;
   if (visibles) throw AppError.conflict('MEDIA_IN_USE', visibles > 1 ? fmt('Média utilisé ({n} pages) : retirez-le de ces pages ou remplacez-le.', { n: visibles }) : fmt('Média utilisé ({n} page) : retirez-le de ces pages ou remplacez-le.', { n: visibles }));
   if (u.publicites.length) throw AppError.conflict('MEDIA_IN_USE', fmt('Média utilisé par la publicité « {titre} » : changez son image ou remplacez le média.', { titre: u.publicites[0]!.title }));
   if (u.pages.length) throw AppError.conflict('MEDIA_IN_USE', fmt('Média cité par une ancienne version de la page « {titre} », encore restaurable : remplacez-le au lieu de le supprimer.', { titre: u.pages[0]!.title }));
   if (u.count || (await citesAilleurs(db, [a])).size) throw AppError.conflict('MEDIA_IN_USE', 'Média utilisé dans les réglages ou un autre contenu : retirez-le ou remplacez-le.');
-  await db.delete(mediaAssets).where(eq(mediaAssets.id, id));
-  await removeFiles(a);
-  await audit(db, { actorId, action: 'media.deleted', targetType: 'media', targetId: id, meta: { key: a.key } });
+}
+
+/** Parmi ces médias, ceux que rien ne cite. */
+async function inutilises(db: DbOrTx, rows: Asset[]): Promise<Asset[]> {
+  const counts = await usageCounts(db, rows.map((r) => r.key));
+  const candidats = rows.filter((r) => !counts.get(r.key));
+  const ailleurs = await citesAilleurs(db, candidats);
+  return candidats.filter((r) => !ailleurs.has(r.key));
 }
 
 /**
@@ -274,15 +311,18 @@ export async function deleteAsset(db: Db, id: string, actorId: string) {
  * storage.retention.unusedMediaDays, acteur null) : un seul mécanisme.
  */
 export async function cleanupUnused(db: Db, actorId: string | null, dryRun: boolean, olderThanMs = 24 * 3600_000) {
-  const rows = await db.select().from(mediaAssets).where(lt(mediaAssets.createdAt, new Date(Date.now() - olderThanMs)));
-  const counts = await usageCounts(db, rows.map((r) => r.key));
-  const candidats = rows.filter((r) => !counts.get(r.key));
-  const ailleurs = await citesAilleurs(db, candidats);
-  const unused = candidats.filter((r) => !ailleurs.has(r.key));
+  let unused = await inutilises(db, await db.select().from(mediaAssets).where(lt(mediaAssets.createdAt, new Date(Date.now() - olderThanMs))));
   if (!dryRun && unused.length) {
-    await db.delete(mediaAssets).where(inArray(mediaAssets.id, unused.map((r) => r.id)));
+    unused = await db.transaction(async (tx) => {
+      // Recomptés sous verrou : un média cité par un contenu en cours d'enregistrement (`retenirMedias`) est passé, donc gardé
+      const verrouilles = await tx.select().from(mediaAssets).where(inArray(mediaAssets.id, unused.map((r) => r.id))).orderBy(asc(mediaAssets.id)).for('update', { skipLocked: true });
+      const libres = await inutilises(tx, verrouilles);
+      if (!libres.length) return libres;
+      await tx.delete(mediaAssets).where(inArray(mediaAssets.id, libres.map((r) => r.id)));
+      await audit(tx, { actorId, action: 'media.cleanup', targetType: 'media', meta: { count: libres.length, bytes: libres.reduce((s, r) => s + r.bytes, 0), keys: libres.map((r) => r.key) } });
+      return libres;
+    });
     for (const a of unused) await removeFiles(a);
-    await audit(db, { actorId, action: 'media.cleanup', targetType: 'media', meta: { count: unused.length, bytes: unused.reduce((s, r) => s + r.bytes, 0) } });
   }
   return { count: unused.length, bytes: unused.reduce((s, r) => s + r.bytes, 0), items: unused.map((r) => ({ id: r.id, title: r.title, kind: r.kind, ...mediaUrls(r) })) };
 }

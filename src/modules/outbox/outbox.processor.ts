@@ -26,14 +26,14 @@ class ArretDemande extends Error {}
  */
 export async function tuplesDepasses(tx: DbOrTx, id: number, tuples: Tuple[]): Promise<(t: Tuple) => boolean> {
   if (!tuples.length) return () => false;
-  const liste = (champ: string) => sql`case when jsonb_typeof(${outbox.payload}->${champ}::text) = 'array' then ${outbox.payload}->${champ}::text else '[]'::jsonb end`;
-  const { rows } = await tx.execute<{ cle: string }>(sql`
-    select distinct c.cle
-    from ${outbox}
-    cross join lateral jsonb_array_elements(${liste('writes')} || ${liste('deletes')}) as t(v)
-    cross join lateral (select concat(t.v->>'user', '|', t.v->>'relation', '|', t.v->>'object') as cle) c
-    where ${outbox.id} > ${id} and ${outbox.topic} = 'authz.tuples'
-      and c.cle in (select jsonb_array_elements_text(${JSON.stringify(tuples.map(tupleKey))}::jsonb))`);
+  // `@>` passe par l'index GIN du contenu : le coût dépend des messages qui citent ces droits, plus de tout ce qui attend derrière. Avant, un
+  // arriéré (longue panne d'OpenFGA) coûtait le carré de sa taille. Une branche par droit, valeurs écrites dans la requête et `offset 0` :
+  // sans cela, PostgreSQL parcourt les numéros suivants un par un
+  const branches = tuples.map((t) => {
+    const cite = (champ: 'writes' | 'deletes') => sql`${outbox.payload} @> ${JSON.stringify({ [champ]: [{ user: t.user, relation: t.relation, object: t.object }] })}::jsonb`;
+    return sql`select ${tupleKey(t)}::text as cle where exists (select 1 from (select ${outbox.id} as id from ${outbox} where (${cite('writes')} or ${cite('deletes')}) and ${outbox.topic} = 'authz.tuples' offset 0) as m where m.id > ${id})`;
+  });
+  const { rows } = await tx.execute<{ cle: string }>(sql.join(branches, sql` union all `));
   const depasses = new Set(rows.map((r) => r.cle));
   return (t) => depasses.has(tupleKey(t));
 }

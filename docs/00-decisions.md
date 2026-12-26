@@ -1486,6 +1486,65 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
   Demande renvoyée sous le nouveau nom : l'ancien accord est daté, sans annonce ni fermeture (B8-4). Retrait d'un nom : il vaut pour la structure, sous tous ses noms.
   Retour à l'ancien nom : le premier partenaire est rouvert. Second partenaire actif pour une structure : 409 `ORGANIZATION_HAS_PARTNER`.
 
+## Mesures de performance — 24/12/2026 (lot PERF)
+
+- **Mesurer avant de corriger.** Un index ou une réécriture n'est proposé qu'avec une mesure avant et après, sur des volumes réalistes (50 000 annonces, 20 000 produits, 30 000 demandes, 20 000 comptes).
+- **Où.** Workflow « Mesures », lancé à la main sur une machine GitHub, services aux limites de mémoire de la production. Jamais sur une PR, jamais exigé pour fusionner. Mode d'emploi : `e2e/mesures/README.md`.
+- **Données.** Synthétiques et reproductibles, refusées hors d'une base locale dont le nom contient « mesures ». Aucune donnée réelle.
+- **Objectifs** (`e2e/mesures/objectifs.mjs`) : proposés, à valider par le client. Un objectif sans mesure est dit « non mesuré ».
+
+## Confidentialité avant préproduction — 26/12/2026 (lot confidentialité)
+
+- **Prix de cession masqué** : le prix joint à une demande de financement (`askingPrice`, `askingPriceVisible`) n'est écrit que par le serveur. Envoyé par le navigateur sur
+  `POST /api/leads`, il est ignoré : une demande recopiée avec un prix deviné rejoignait la vraie, donc rendait la même référence, seulement quand le prix était juste.
+- **CV, adresse signée** : le droit est relu à chaque téléchargement. Candidature retirée, départ, rôle changé, CV remplacé : l'adresse déjà reçue est refusée tout de suite. Pour les CV,
+  cela remplace le risque accepté le 24/12/2026 (R9, cinq minutes). Il reste accepté pour les autres pièces (dossier de cession, projet, financement, laboratoire).
+- **Départ et rôle changé** : les droits tenus d'une structure (annonces, dossier de cession, candidatures) sont confirmés en base après OpenFGA. Le retrait compte tout de suite, même si
+  la file qui prévient OpenFGA est en retard ou arrêtée.
+- **Compte supprimé, e-mails partis chez d'autres** (recruteur, équipe) : le contenu gardé 30 jours pour un renvoi est effacé s'il porte son nom ou son adresse. Deux suppressions
+  simultanées du même compte n'en font qu'une.
+- **Médiathèque** : enregistrer une page, un brouillon ou une publicité retient les médias cités ; le ménage et la suppression recomptent sous verrou. Média choisi puis supprimé avant
+  l'enregistrement : 409 `MEDIA_GONE`, rien n'est écrit.
+
+## Paiement CMI : formulaire sans valeur détournable — 26/12/2026 (lot argent)
+- La signature du CMI couvre les valeurs, pas les noms des champs. Le code pays « 504 » (`BillToCountry`), ou un nom ou une adresse réduits à un nombre, pouvaient être renommés « amount » par le client : 504 MAD payés pour une commande de 4 000 MAD. Le code pays n'est plus envoyé, et une coordonnée sans deux lettres qui se suivent est laissée de côté.
+- À vérifier en mode test du CMI avant la mise en ligne : paiement accepté sans `BillToCountry`, rappel reçu et accepté.
+
+## Accès et valeurs refusées par la base — 26/12/2026 (lot droits)
+
+- **Une étape de connexion suit le mot de passe.** Code e-mail ou application demandés avec un mot de passe changé depuis : à recommencer. Une session ne s'ouvre que si le mot de passe et le compte sont encore ceux qui ont été vérifiés.
+- **Adresse changée par l'équipe** : les codes déjà envoyés à l'ancienne et ses appareils de confiance ne servent plus.
+- **Membres d'une structure** : toute lecture avant changement passe par `lockMembers` (verrou de la structure, puis liste).
+- **Personne partie ou compte supprimé pendant un changement de rôle par l'équipe** : refusé (`INVITE_FIRST`, `USER_NOT_ACTIVE`). On ne redevient membre que par une invitation acceptée (A07-7).
+- **Code, mot de passe ou compte Google vérifié pendant que l'équipe change l'adresse ou désactive le compte** : refusé, le compte est relu dans l'écriture qui suit.
+- **Valeur que la base refuse** : 400 `INVALID_VALUE` ; lien vers une ligne absente : 409 `LINKED_ITEM_MISSING`. Jamais « Erreur interne ». Journalisé en avertissement.
+- **Journaux** : une erreur de base garde la requête, le code et la contrainte, jamais les valeurs.
+- **Route ajoutée** : essayée d'office par `tests/matrice-droits.test.ts` (rôles, CSRF) et `tests/acces-croise.test.ts` (données d'un autre compte).
+
+## Pannes jouées pour de vrai — 26/12/2026 (lot « pannes », sans migration)
+
+- **Fichiers reçus : 240 Mo au plus en même temps** pour toute l'API (`shared/middlewares/reception.ts`, `MEMOIRE_MO.envois`). Rien ne bornait les envois simultanés : quarante documents de 24 Mo montaient l'API à 1,7 Go pour 1 Go permis. Chaque envoi réserve la taille qu'il annonce ; budget plein, il attend 90 secondes au plus, puis 503 `SERVICE_BUSY`. Une route qui reçoit un fichier utilise `memoireBornee()`, jamais `multer.memoryStorage()` (vérifié par un test).
+- **Mémoire rendue après les photos :** `MALLOC_ARENA_MAX=2` dans l'image (API et worker). Quarante photos de 12 Mpx laissaient l'API à 800 Mo ; 430 Mo ensuite, à vitesse égale.
+- **Mémoire de l'API, contre-expertise :** API seule dans un vrai conteneur de 1 Go : tuée (code 137) quand des photos, des vidéos et des PDF arrivaient ensemble, malgré les deux points précédents. Deux causes. La mesure d'audience gardait la requête finie, avec ses fichiers, tant qu'une connexion ouverte pendant ce temps le restait (208 Mo gardés au repos) : elle l'oublie à la fin de la réponse. glibc gardait la mémoire des photos : `MALLOC_MMAP_THRESHOLD_` et `MALLOC_TRIM_THRESHOLD_` dans l'image. Même essai ensuite : 700 Mo au plus, 250 au repos, jamais tuée.
+- **Arrêt de l'API (mise en ligne) :** dès SIGTERM, chaque réponse porte `Connection: close`. Traefik et le site gardent leurs connexions ouvertes : l'arrêt durait quinze secondes, puis coupait des écritures.
+- **Stockage plein, en lecture seule ou absent :** 503 « envois momentanément suspendus » pour les photos comme pour les documents, au lieu d'une erreur interne.
+- **Panne de la base ou de la messagerie : aucun essai d'e-mail consommé.** Cinq essais ne duraient que deux minutes et demie : une panne plus longue perdait tout ce qui attendait. L'e-mail est reporté (dix secondes, puis jusqu'à cinq minutes) pendant 23 heures, durée de la clé d'unicité de Resend. Un refus (4xx) reste compté ; un code périmé n'est jamais envoyé. Messagerie muette : abandon de l'appel après 20 secondes.
+- **Demande enregistrée : son accusé et l'alerte de l'équipe le sont avec elle**, dans la même transaction. API arrêtée ou base coupée juste après la validation, ils étaient perdus ; l'accusé est maintenant repris depuis le journal des e-mails.
+- **Redis arrêté :** une ligne de journal par minute et par connexion, au format structuré.
+- **Rejouer :** `e2e/pannes/` (mode d'emploi dans `e2e/README.md`).
+
+## Envois en double et volume — 26/12/2026 (réunion des lots, migration 0062)
+
+- **Bon de laboratoire et alerte de recherche** : la clé d'envoi (`Idempotency-Key`) est lue. Réponse perdue puis nouvel essai : le même bon, jamais une seconde fabrication.
+- **Signalement d'une annonce** : même personne, même annonce, même texte, encore à traiter : un seul à la modération. Un visiteur sans compte n'est pas reconnu.
+- **Statistiques du CRM** : regroupement sans recopie. Avant, 60 000 demandes sur la période figeaient l'API 4,7 s.
+- **Relecture indépendante de la réunion.** Annonce reprise par la structure : la personne partie ne peut plus la supprimer. Formation et bon de laboratoire : le droit tenu d'une structure
+  est relu en base, comme pour les annonces. Compte supprimé pendant un geste de l'équipe : refusé (`ERASED`), rien n'est rétabli. Inscription payée : la demande est liée dans sa propre
+  transaction et chaque e-mail a sa clé, donc la reprise après un arrêt n'envoie que ce qui manque.
+- **Ordre des verrous, partout** : personnes, partenaires, adhésions, structure, annonces et fiches, puis journal des e-mails (une suppression de compte à la fois).
+- **Migration 0062** : trois index de lecture (annonces en ligne par ville, membres par structure, contenu de la file des droits), aucune donnée modifiée. Mesuré à 50 000 annonces : 20 → 2,5 ms pour l'immobilier ;
+  export de 6 000 structures : 1 170 → 13 ms.
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.

@@ -3,6 +3,7 @@ import multer from 'multer';
 import { z } from 'zod';
 import { db } from '../../db/client.js';
 import { requireAuth } from '../../shared/middlewares/auth.js';
+import { memoireBornee } from '../../shared/middlewares/reception.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { createSessionSchema, cancelSessionSchema, updateSessionSchema } from '../academy/academy.schema.js';
@@ -40,7 +41,7 @@ const guardCourse = async (req: import('express').Request, courseId: string) => 
 const WISAL_TRASH_TYPES = ['cms_page', 'academy_course', 'product', 'supply_product', 'campus_event'];
 
 const idParams = z.object({ id: z.uuid() });
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_IMAGE_BYTES, files: 10, fields: 5 } });
+const upload = multer({ storage: memoireBornee(), limits: { fileSize: MAX_IMAGE_BYTES, files: 10, fields: 5 } });
 
 const sendCsv = (res: import('express').Response, name: string, csv: string) => {
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');

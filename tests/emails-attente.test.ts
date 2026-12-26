@@ -1,6 +1,6 @@
 import { Queue, Worker, type Job } from 'bullmq';
 import { eq } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../src/db/client.js';
 import { automationSends, emailDeliveries, staffNotifications, supplyOrders, users } from '../src/db/schema.js';
 import { anonymizeAccount } from '../src/modules/account/account.service.js';
@@ -8,7 +8,7 @@ import { updateUser } from '../src/modules/admin-content/admin-accounts.service.
 import { resendDelivery } from '../src/modules/emails/emails.service.js';
 import { reconcilierEmails } from '../src/modules/emails/emails.reprise.js';
 import { apresEchecEmail, traiterEmail } from '../src/modules/emails/emails.worker.js';
-import { deliverMail, devOutbox, setMailTransport, type Mail } from '../src/shared/email/mailer.js';
+import { deliverMail, devOutbox, ProviderError, repriseApresPanne, setMailTransport, type Mail } from '../src/shared/email/mailer.js';
 import { fileEmails } from '../src/shared/jobs/queues.js';
 import { registeredAgent, resetDb, staffAgent } from './helpers.js';
 import { jusqua, redisReserve } from './tools/processus.js';
@@ -293,5 +293,65 @@ describe('adresse changée par l’équipe pendant l’attente (F9)', () => {
     // La newsletter suit l'inscription, faite avec l'ancienne adresse : elle n'est pas transférée
     expect((await lire(lettre.id)).recipients).toEqual(['ancienne@example.ma']);
     expect((await lire(code.id)).payload).toBeNull();
+  });
+});
+
+describe('panne plus longue que les cinq essais (lot « pannes », 26/12/2026)', () => {
+  /** Rend tout de suite les tâches reportées, comme si leur date était passée. */
+  const avancer = async () => {
+    for (const j of await queue.getDelayed()) await j.promote();
+    await vider();
+  };
+
+  it('messagerie en erreur, injoignable ou muette : reporté sans compter d’essai, puis envoyé une fois ; un refus reste un échec', async () => {
+    const m = await enFile('lead_ack');
+    let appels = 0;
+    try {
+      for (const [code, statut] of [['internal_server_error', 500], ['application_error', null], ['timeout', null], ['service_unavailable', 503]] as const) {
+        setMailTransport(() => (appels++, Promise.reject(new ProviderError(code, 'panne', statut))));
+        await avancer();
+        const l = await lire(m.id);
+        expect([l.status, l.attempts, l.deferredUntil!.getTime() > Date.now()]).toEqual(['deferred', 0, true]);
+      }
+      expect(appels).toBe(4);
+      setMailTransport();
+      await avancer();
+      expect([(await lire(m.id)).status, devOutbox.length]).toEqual(['sent', 1]);
+      const refuse = await enFile('lead_ack');
+      setMailTransport(() => Promise.reject(new ProviderError('validation_error', 'adresse refusée', 422)));
+      await vider();
+      expect((await lire(refuse.id)).status).toBe('failed');
+      // Plus de 23 heures : la messagerie oublie la clé d'unicité, l'échec devient visible
+      const vieux = await enFile('lead_ack', { ageMs: 23.5 * 3600_000 });
+      setMailTransport(() => Promise.reject(new ProviderError('internal_server_error', 'panne', 500)));
+      await vider();
+      expect((await lire(vieux.id)).status).toBe('failed');
+    } finally {
+      setMailTransport();
+    }
+  });
+
+  it('base coupée : reporté, puis envoyé une fois', async () => {
+    const m = await enFile('lead_ack');
+    const coupee = vi.spyOn(db, 'select').mockImplementation(() => {
+      throw Object.assign(new Error('terminating connection'), { code: '57P01' });
+    });
+    try {
+      await vider();
+    } finally {
+      coupee.mockRestore();
+    }
+    expect([await (await queue.getJob(m.id))!.getState(), devOutbox.length]).toEqual(['delayed', 0]);
+    await avancer();
+    expect([(await lire(m.id)).status, devOutbox.length]).toEqual(['sent', 1]);
+  });
+
+  it('attente : dix secondes au début, cinq minutes au plus', () => {
+    const t = Date.now();
+    const s = (ageMin: number) => Math.floor((repriseApresPanne(t - ageMin * MIN, t).getTime() - t) / 1000);
+    expect(s(0)).toBeGreaterThanOrEqual(10);
+    expect(s(0)).toBeLessThanOrEqual(15);
+    expect(s(10)).toBeGreaterThanOrEqual(120);
+    expect(s(600)).toBeLessThanOrEqual(305);
   });
 });

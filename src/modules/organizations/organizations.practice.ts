@@ -1,6 +1,7 @@
 import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import type { DbOrTx } from '../../db/client.js';
 import { users } from '../../db/schema.js';
+import { AppError } from '../../shared/utils/AppError.js';
 import { sameName } from '../../shared/validation/noms.js';
 import { noticeIdentity, reportIdentityChange } from './organizations.identity.js';
 
@@ -10,6 +11,12 @@ export const KEEP_VERSION = { updatedAt: sql`${users.updatedAt}` };
 /** Verrou d'un compte dont on change l'identité ; « no key » : un avis écrit à cette personne pendant ce temps n'attend pas (Y1). */
 // rien-en-dur: mode de verrou PostgreSQL, jamais affiché
 export const LOCK_PERSON = 'no key update' as const;
+
+/** Relu sous verrou : le compte a pu être supprimé depuis sa lecture ; écrire par-dessus rétablirait des données effacées. */
+export async function assertNotErased(tx: DbOrTx, id: string) {
+  const [u] = await tx.select({ deletedAt: users.deletionRequestedAt }).from(users).where(eq(users.id, id)).for(LOCK_PERSON);
+  if (!u || u.deletedAt) throw AppError.conflict('ERASED', 'Ce compte a été anonymisé.');
+}
 
 /** Ce que la vérification d'un praticien atteste. */
 export const practitionerIdentity = (u: { firstName: string; lastName: string; professionalNumber: string | null }, city: string | null) => ({ firstName: u.firstName, lastName: u.lastName, professionalNumber: u.professionalNumber, city });

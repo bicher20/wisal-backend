@@ -113,13 +113,37 @@ async function unlink(tx: DbOrTx, ids: string[], orgId: string): Promise<void> {
   }
 }
 
+// ------------------------------------------------------------------ Droit relu en base
+
+/**
+ * Droit tenu d'une structure et accordé par OpenFGA, confirmé par la base : un départ, un changement de rôle ou un droit de
+ * recruteur retiré compte tout de suite, sans attendre que la file l'ait transmis à OpenFGA. N'ouvre jamais rien : à appeler
+ * après `check`. `member` : un simple membre suffit (bons de travail). Équipe Wisal : ses droits ne viennent pas d'une structure, `check` suffit.
+ */
+export async function stillActsFor(db: DbOrTx, organizationId: string | null, userId: string, opts: { recruiter?: boolean; member?: boolean } = {}): Promise<boolean> {
+  const [u] = await db.select({ kind: users.kind }).from(users).where(eq(users.id, userId));
+  if (u?.kind === 'staff') return true;
+  if (!organizationId) return false;
+  const [m] = await db.select({ role: memberships.role }).from(memberships).where(and(eq(memberships.organizationId, organizationId), eq(memberships.userId, userId)));
+  if (m?.role === 'owner' || m?.role === 'admin') return true;
+  if (m && opts.member) return true;
+  if (!m || !opts.recruiter) return false;
+  const [r] = await db.select({ id: organizationRecruiters.userId }).from(organizationRecruiters).where(and(eq(organizationRecruiters.organizationId, organizationId), eq(organizationRecruiters.userId, userId)));
+  return !!r;
+}
+
 // ------------------------------------------------------------------ Départ d'un membre
 
 /**
  * Membres de la structure, lus sous verrou et toujours dans le même ordre. À appeler avant tout changement de rôle ou retrait :
  * les droits à retirer se déduisent de l'état lu ici ; un état périmé laisserait un droit ouvert dans OpenFGA (B3, E7).
+ * Verrou de la structure d'abord, dans sa propre requête : la liste, lue ensuite, contient un membre ajouté pendant l'attente, et une
+ * structure encore sans membre est protégée aussi. Le verrou des lignes seul rendait la liste d'avant l'attente.
  */
-export const lockMembers = (tx: DbOrTx, orgId: string) => tx.select().from(memberships).where(eq(memberships.organizationId, orgId)).orderBy(memberships.userId).for('update');
+export async function lockMembers(tx: DbOrTx, orgId: string) {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`wisal.members:${orgId}`}, 0))`);
+  return tx.select().from(memberships).where(eq(memberships.organizationId, orgId)).orderBy(memberships.userId).for('update');
+}
 
 /**
  * Départ d'un membre, seul chemin de retrait (espace client et équipe Wisal). Tout ce que la personne tenait de la structure

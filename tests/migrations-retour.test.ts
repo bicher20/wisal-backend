@@ -60,6 +60,7 @@ describe('scripts de retour arrière', () => {
   });
 
   it('0061 derrière une transaction longue : elle rend ses verrous après 5 s, réessaie, et finit (B8-7)', async () => {
+    await pool.query(await script('0062_index_structure_ville.down.sql')); // de la plus récente à la 0061
     await pool.query(await script('0061_durcissement_envois.down.sql'));
     const bloquant = await pool.connect();
     let fini = false;
@@ -82,6 +83,7 @@ describe('scripts de retour arrière', () => {
       await runMigrations();
     }
     expect((await pool.query("select to_regclass('idempotency_keys')::text as t")).rows[0].t).toBe('idempotency_keys');
+    expect((await pool.query("select to_regclass('listings_ville_idx')::text as v, to_regclass('memberships_organization_idx')::text as m")).rows[0]).toEqual({ v: 'listings_ville_idx', m: 'memberships_organization_idx' });
     expect((await pool.query('show lock_timeout')).rows[0].lock_timeout).toBe('0');
   });
 

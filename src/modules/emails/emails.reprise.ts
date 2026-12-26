@@ -2,7 +2,7 @@ import type { Queue } from 'bullmq';
 import { and, asc, eq, gt, inArray, isNotNull, lt, or, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { emailDeliveries } from '../../db/schema.js';
-import { optionsEnvoi, type DeliverResult, type Mail } from '../../shared/email/mailer.js';
+import { optionsEnvoi, REPRISE_MAX_MS, type DeliverResult, type Mail } from '../../shared/email/mailer.js';
 import { normalizePriority } from '../../shared/email/policy.js';
 import { logger } from '../../shared/utils/logger.js';
 import { signalerInvitation } from './emails.invitations.js';
@@ -13,7 +13,7 @@ const DELAI_MS = 15 * 60_000;
  * Resend oublie la clé d'unicité après 24 heures : une reprise plus tardive pourrait envoyer deux fois (marge d'une heure).
  * Au-delà, l'e-mail n'est plus envoyé tout seul : il est marqué « échec » et l'équipe peut le renvoyer depuis l'admin.
  */
-const AGE_MAX_MS = 23 * 3600_000;
+const AGE_MAX_MS = REPRISE_MAX_MS;
 const PAGE = 200;
 
 type Ligne = typeof emailDeliveries.$inferSelect;
