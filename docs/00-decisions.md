@@ -1545,6 +1545,14 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
 - **Migration 0062** : trois index de lecture (annonces en ligne par ville, membres par structure, contenu de la file des droits), aucune donnée modifiée. Mesuré à 50 000 annonces : 20 → 2,5 ms pour l'immobilier ;
   export de 6 000 structures : 1 170 → 13 ms.
 
+## Accueil par projet et listes plus denses — 26/12/2026 (demande de Marouane, migration 0063)
+
+- **Accueil** : après le bandeau, « Quel est votre projet ? » (s'installer, reprendre ou céder, recruter, s'équiper), puis les dernières annonces, les 12 rubriques en grille dense et
+  « Pourquoi passer par Wisal ? ». Les chiffres clés, déjà dits dans le bandeau, sont retirés. Un accueil modifié par l'équipe n'est pas touché.
+- **Bloc « Cartes »** : icône = clé d'une rubrique avec un lien, carte au ton de la rubrique ; icône `verifie`, `confidentiel`, `coordonnees` ou `rappel` sans lien, engagement ; sinon, carte simple.
+- **Engagements** : seulement ce que l'API et l'équipe tiennent déjà. Ni témoignage, ni partenaire, ni chiffre inventé.
+- **Listes sur téléphone** : filtres et tri sur une ligne. Cession sans photo : plus de grand cadre vide.
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.

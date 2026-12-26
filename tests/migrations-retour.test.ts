@@ -60,6 +60,7 @@ describe('scripts de retour arrière', () => {
   });
 
   it('0061 derrière une transaction longue : elle rend ses verrous après 5 s, réessaie, et finit (B8-7)', async () => {
+    await pool.query(await script('0063_accueil_par_projet.down.sql'));
     await pool.query(await script('0062_index_structure_ville.down.sql')); // de la plus récente à la 0061
     await pool.query(await script('0061_durcissement_envois.down.sql'));
     const bloquant = await pool.connect();
