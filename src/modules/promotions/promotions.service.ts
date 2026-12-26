@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { and, count, desc, eq, gte, inArray, lte, sql, type SQL } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { listingPromotions, listings, promotionExposures } from '../../db/schema.js';
+import { apresValidation } from '../../shared/envoi-contexte.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
 import { revalidateListingIds } from '../listings/listings.revalidate.js';
@@ -85,7 +86,7 @@ export async function createPromotion(db: Db, input: PromotionInput, actorId: st
     .values({ listingId: input.listingId, kind: input.kind, priority: input.priority, startsAt, endsAt: input.endsAt, note: input.note ?? null, createdById: actorId })
     .returning();
   await audit(db, { actorId, action: 'promotion.created', targetType: 'listing_promotion', targetId: p!.id, meta: { listingId: input.listingId, kind: input.kind, priority: input.priority, startsAt, endsAt: input.endsAt }, ip });
-  await revalidateListingIds(db, [input.listingId]);
+  await apresValidation(db, (d) => revalidateListingIds(d, [input.listingId]));
   return p!;
 }
 

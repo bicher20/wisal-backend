@@ -29,6 +29,8 @@ export const envObjet = z.object({
   REVALIDATE_TOKEN: z.string().min(32, 'REVALIDATE_TOKEN : 32 caractères minimum').optional().or(z.literal('').transform(() => undefined)),
 
   DATABASE_URL: z.string().startsWith('postgres'),
+  /** API : délai maximal d'une connexion ou d'une requête à la base (millisecondes), ensuite 503. Sans effet sur le worker ni les migrations. */
+  DATABASE_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120_000).default(10_000),
   REDIS_URL: z.string().startsWith('redis'),
 
   JWT_SECRET: z.string().min(32, 'JWT_SECRET : 32 caractères minimum'),

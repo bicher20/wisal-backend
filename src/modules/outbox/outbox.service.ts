@@ -9,7 +9,7 @@ import { outbox } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
-import { fga, normalizeTuples } from '../authz/fga.js';
+import { lireFga, normalizeTuples } from '../authz/fga.js';
 import { renderMail } from '../emails/emails.templates.js';
 import { teamText } from '../notifications/notifications.service.js';
 import { notifyTeam } from '../team-notifications/team-notifications.service.js';
@@ -97,7 +97,7 @@ export async function acquitter(db: Db, id: number, input: { actorId: string; mo
       const depasses = await tuplesDepasses(tx, id, deletes);
       for (const t of deletes.filter((d) => !depasses(d))) {
         // OpenFGA injoignable : l'erreur remonte, rien n'est acquitté
-        if (((await fga().read(t)).tuples ?? []).length) throw AppError.conflict('ACCESS_STILL_OPEN', 'Le droit à retirer est toujours actif dans OpenFGA : rejouez ce message au lieu de l’acquitter.');
+        if (((await lireFga((c, options) => c.read(t, options))).tuples ?? []).length) throw AppError.conflict('ACCESS_STILL_OPEN', 'Le droit à retirer est toujours actif dans OpenFGA : rejouez ce message au lieu de l’acquitter.');
       }
     }
     await tx.update(outbox).set({ acknowledgedAt: new Date(), acknowledgedById: input.actorId }).where(eq(outbox.id, id));

@@ -8,7 +8,7 @@ import { optionalAuth, requireAuth } from '../../shared/middlewares/auth.js';
 import { guestContactEmailLimiter, guestContactIpLimiter } from '../../shared/middlewares/rateLimit.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
-import { check, PLATFORM, requireRelation } from '../authz/authz.service.js';
+import { check, peut, PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { MAX_IMAGE_BYTES } from '../uploads/images.js';
 import { importCatalog, templateCsv } from './equip.import.js';
 import {
@@ -47,7 +47,7 @@ equipRouter.get('/products', validate({ query: catalogQuery }), async (req, res)
 });
 
 equipRouter.get('/products/:slug', optionalAuth, validate({ params: z.object({ slug: z.string().regex(/^[a-z0-9-]{2,200}$/) }) }), async (req, res) => {
-  const [canManage, canReview] = req.auth ? await Promise.all((['can_manage_catalog', 'can_moderate'] as const).map((r) => check(req.auth!.userId, r, PLATFORM))) : [];
+  const [canManage, canReview] = req.auth ? await Promise.all((['can_manage_catalog', 'can_moderate'] as const).map((r) => peut(req.auth!.userId, r, PLATFORM))) : [];
   const viewer = req.auth ? { id: req.auth.userId, canManage: canManage === true, canReview: canReview === true } : undefined;
   res.json(await svc.getProduct(db, String(req.params.slug), viewer));
 });

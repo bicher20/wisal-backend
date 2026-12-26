@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { db } from '../../db/client.js';
 import { adCampaigns } from '../../db/schema.js';
 import { requireAuth } from '../../shared/middlewares/auth.js';
+import { cleEnvoi, envoiUnique } from '../../shared/envoi-unique.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { auMoinsUnChamp } from '../../shared/validation/au-moins-un-champ.js';
 import { storage } from '../../shared/storage/storage.js';
@@ -90,11 +91,11 @@ const createCampaign = z
 adminAdsRouter.get('/', async (_req, res) => {
   res.json({ placements: AD_PLACEMENTS, items: await db.select().from(adCampaigns).orderBy(asc(adCampaigns.placement), desc(adCampaigns.startsAt)) });
 });
-adminAdsRouter.post('/', validate({ body: createCampaign }), async (req, res) => {
+adminAdsRouter.post('/', validate({ body: createCampaign }), cleEnvoi, (req, res) => envoiUnique(req, res, async (db) => {
   const [c] = await db.insert(adCampaigns).values({ ...req.body, createdById: req.auth!.userId }).returning();
   await audit(db, { actorId: req.auth!.userId, action: 'ads.campaign_created', targetType: 'ad_campaign', targetId: c!.id });
-  res.status(201).json(c);
-});
+  return { status: 201, body: c };
+}));
 /** `updatedAt` : version affichée ; publicité modifiée depuis : 409 CAMPAIGN_CHANGED (affichages et clics ne comptent pas). */
 const updateCampaign = auMoinsUnChamp(z.strictObject({ ...campaignFields, updatedAt: z.coerce.date() }).partial());
 adminAdsRouter.patch('/:id', validate({ params: z.object({ id: z.uuid() }), body: updateCampaign }), async (req, res) => {

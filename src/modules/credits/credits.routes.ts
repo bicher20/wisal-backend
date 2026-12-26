@@ -6,6 +6,7 @@ import { db } from '../../db/client.js';
 import { leads, leadStages, users } from '../../db/schema.js';
 import { createLead } from '../leads/leads.service.js';
 import { requireAuth } from '../../shared/middlewares/auth.js';
+import { cleEnvoi, envoiUnique } from '../../shared/envoi-unique.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
@@ -75,7 +76,8 @@ adminCreditsRouter.post(
       note: z.string().trim().min(3, 'Précisez la raison (référence du virement, échange…).').max(500),
     }),
   }),
-  async (req, res) => {
+  cleEnvoi,
+  (req, res) => envoiUnique(req, res, async (db) => {
     const userId = String(req.params.id);
     const [u] = await db.select({ id: users.id, status: users.status }).from(users).where(eq(users.id, userId));
     if (!u || u.status !== 'active') throw AppError.notFound('Compte introuvable ou inactif.');
@@ -87,6 +89,6 @@ adminCreditsRouter.post(
     const balance = await adjustCredits(db, { userId, amount, reason: packKey ? 'purchase' : 'admin_adjustment', referenceId: `admin:${randomUUID()}`, note, channel, createdById: req.auth!.userId });
     await notify(db, { userId, type: 'credits.updated', ...(await notifText(db, amount > 1 ? 'credits_ajoutes' : amount === 1 ? 'credit_ajoute' : 'credits_ajustes', { nombre: amount })), link: '/espace/credits' });
     await audit(db, { actorId: req.auth!.userId, action: 'credits.adjusted', targetType: 'user', targetId: userId, meta: { amount, channel, packKey: packKey ?? null }, ip: req.ip });
-    res.status(201).json({ balance });
-  },
+    return { status: 201, body: { balance } };
+  }),
 );

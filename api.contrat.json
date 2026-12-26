@@ -2372,6 +2372,17 @@
     ],
     "x-wisal-acces": "compte",
     "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{16,128}$"
+      }
+     }
+    ],
     "requestBody": {
      "required": true,
      "content": {
@@ -2570,6 +2581,15 @@
        "type": "string",
        "format": "uuid"
       }
+     },
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{16,128}$"
+      }
      }
     ],
     "responses": {
@@ -2628,6 +2648,15 @@
       "schema": {
        "type": "string",
        "format": "uuid"
+      }
+     },
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{16,128}$"
       }
      }
     ],
@@ -3215,6 +3244,17 @@
      "can_manage_accounts"
     ],
     "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{16,128}$"
+      }
+     }
+    ],
     "requestBody": {
      "required": true,
      "content": {
@@ -3492,6 +3532,15 @@
       "schema": {
        "type": "string",
        "format": "uuid"
+      }
+     },
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{16,128}$"
       }
      }
     ],
@@ -4115,6 +4164,15 @@
        "type": "string",
        "format": "uuid"
       }
+     },
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{16,128}$"
+      }
      }
     ],
     "requestBody": {
@@ -4234,6 +4292,17 @@
      "can_edit_content"
     ],
     "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{16,128}$"
+      }
+     }
+    ],
     "requestBody": {
      "required": true,
      "content": {
@@ -6023,6 +6092,15 @@
       "schema": {
        "type": "string",
        "format": "uuid"
+      }
+     },
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{16,128}$"
       }
      }
     ],
@@ -13295,6 +13373,15 @@
        "type": "string",
        "format": "uuid"
       }
+     },
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{16,128}$"
+      }
      }
     ],
     "requestBody": {
@@ -14893,6 +14980,15 @@
       "schema": {
        "type": "string",
        "format": "uuid"
+      }
+     },
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{16,128}$"
       }
      }
     ],
@@ -16592,6 +16688,15 @@
       "schema": {
        "type": "string",
        "format": "uuid"
+      }
+     },
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{16,128}$"
       }
      }
     ],
@@ -21776,6 +21881,15 @@
        "type": "string",
        "format": "uuid"
       }
+     },
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{16,128}$"
+      }
      }
     ],
     "requestBody": {
@@ -21933,6 +22047,17 @@
      "can_manage_promotions"
     ],
     "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{16,128}$"
+      }
+     }
+    ],
     "requestBody": {
      "required": true,
      "content": {
@@ -22776,6 +22901,15 @@
       "schema": {
        "type": "string",
        "format": "uuid"
+      }
+     },
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{16,128}$"
       }
      }
     ],
@@ -28398,10 +28532,15 @@
          "properties": {
           "csrfToken": {
            "type": "string"
+          },
+          "idempotency": {
+           "type": "boolean",
+           "const": true
           }
          },
          "required": [
-          "csrfToken"
+          "csrfToken",
+          "idempotency"
          ]
         }
        }
@@ -32606,6 +32745,17 @@
     ],
     "x-wisal-acces": "compte",
     "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{16,128}$"
+      }
+     }
+    ],
     "requestBody": {
      "required": true,
      "content": {
@@ -32723,6 +32873,15 @@
       "schema": {
        "type": "string",
        "format": "uuid"
+      }
+     },
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{16,128}$"
       }
      }
     ],
@@ -38902,6 +39061,15 @@
       "schema": {
        "type": "string",
        "format": "uuid"
+      }
+     },
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{16,128}$"
       }
      }
     ],

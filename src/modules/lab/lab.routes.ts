@@ -9,6 +9,7 @@ import { db } from '../../db/client.js';
 import { documents } from '../../db/schema.js';
 import { requireAuth } from '../../shared/middlewares/auth.js';
 import { labOrderLimiter } from '../../shared/middlewares/rateLimit.js';
+import { cleEnvoi, envoiUnique } from '../../shared/envoi-unique.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { deleteDocument, documentMaxBytes, getDocument, signedLink, storeDocument } from '../documents/documents.service.js';
@@ -139,8 +140,9 @@ labRouter.get('/orders/:id/messages', requireAuth, validate({ params: id }), asy
   res.json(await listMessages(db, req.auth!.userId, String(req.params.id)));
 });
 
-labRouter.post('/orders/:id/messages', requireAuth, validate({ params: id, body: messageSchema }), async (req, res) => {
-  res.status(201).json(await postMessage(db, req.auth!.userId, String(req.params.id), req.body.body));
+labRouter.post('/orders/:id/messages', requireAuth, validate({ params: id, body: messageSchema }), cleEnvoi, async (req, res) => {
+  const found = await loadOrderAsParty(db, req.auth!.userId, String(req.params.id));
+  await envoiUnique(req, res, async (db) => ({ status: 201, body: await postMessage(db, req.auth!.userId, found, req.body.body) }));
 });
 
 /** Pièces jointes : empreintes 3D (STL/PLY), photos, PDF. Déposées par le praticien ou le laboratoire, analysées par l'antivirus. */

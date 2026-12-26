@@ -92,10 +92,12 @@ export const emailDeliveries = pgTable(
     payload: jsonb('payload').$type<{ subject: string; html: string; text: string; headers?: Record<string, string> } | null>(),
     /** Ligne d'origine quand l'e-mail est un renvoi depuis l'admin. */
     resentFromId: uuid('resent_from_id'),
+    /** Compte destinataire. Nul : visiteur, adresse de l'équipe ou invité ; ligne d'avant la migration 0061 : inconnu. */
+    userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [index('email_deliveries_provider_idx').on(t.providerId), index('email_deliveries_created_idx').on(t.createdAt), index('email_deliveries_status_idx').on(t.status, t.createdAt), index('email_deliveries_category_idx').on(t.category, t.createdAt)],
+  (t) => [index('email_deliveries_provider_idx').on(t.providerId), index('email_deliveries_created_idx').on(t.createdAt), index('email_deliveries_status_idx').on(t.status, t.createdAt), index('email_deliveries_category_idx').on(t.category, t.createdAt), index('email_deliveries_user_idx').on(t.userId)],
 );
 
 // ---------------------------------------------------------------- Mises en avant « À la une »

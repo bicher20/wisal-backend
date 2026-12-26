@@ -261,7 +261,7 @@ async function notifySessionChanged(db: Db, c: AcademyCourse, s: AcademySession,
   const { title } = await notifText(db, 'formation_session_modifiee');
   await notify(db, regs.filter((r) => !alreadyTold.includes(r.id)).map((r) => ({ userId: r.userId, type: 'academy.session_updated', title, body: c.title, link: '/espace/academy' })));
   for (const r of regs) {
-    await sendMail({ to: r.email, ...(await mails.sessionChangedEmail(db, { firstName: r.firstName, course: c, session: s, status: r.status, choice: alreadyTold.includes(r.id) })), tag: 'academy_session_changed' }).catch((err: unknown) =>
+    await sendMail({ to: r.email, ...(await mails.sessionChangedEmail(db, { firstName: r.firstName, course: c, session: s, status: r.status, choice: alreadyTold.includes(r.id) })), tag: 'academy_session_changed', userId: r.userId }).catch((err: unknown) =>
       logger.error({ err, registrationId: r.id }, 'E-mail de modification de session'),
     );
   }
@@ -308,7 +308,7 @@ export async function commitSessionCancellation(db: Db, userId: string, sessionI
     const nt = await notifText(tx, 'formation_session_annulee');
     await notify(tx, regs.map((r) => ({ userId: r.userId, type: 'academy.session_cancelled', title: nt.title, body: c.title, link: '/espace/academy' })));
     for (const r of regs) {
-      const mail = await inscrireMail(tx, { to: r.email, ...(await mails.sessionCancelledEmail(tx, { firstName: r.firstName, course: c, session: s, reason })), tag: 'academy_session_cancelled' });
+      const mail = await inscrireMail(tx, { to: r.email, ...(await mails.sessionCancelledEmail(tx, { firstName: r.firstName, course: c, session: s, reason })), tag: 'academy_session_cancelled', userId: r.userId });
       if (mail) outgoing.push(mail);
     }
     await audit(tx, { actorId: userId, action: 'academy.session_cancelled', targetType: 'academy_session', targetId: sessionId, meta: { reason, registrants: regs.length, paidOnline: paid.length } });
@@ -423,7 +423,7 @@ export async function getCourse(db: Db, slug: string, viewerId?: string) {
     .where(eq(academyCourses.slug, slug));
   if (!row) throw AppError.notFound('Formation introuvable.');
   const c = row.c;
-  const manager = viewerId ? await canManageCourse(viewerId, c) : false;
+  const manager = viewerId ? await canManageCourse(viewerId, c).catch(() => false) : false;
   if (c.status !== 'published' && !manager) throw AppError.notFound('Formation introuvable.');
 
   const sessions = await db
@@ -543,10 +543,23 @@ export async function contactNotice(db: Db, courseId: string): Promise<{ name: s
 const noticeRead = async (tx: DbOrTx, c: AcademyCourse, input: RegisterInput) => (input.contactNoticeVersion ? { contactNoticeAt: new Date(), contactNoticeVersion: await keepText(tx, 'academy_contact', await organizerName(tx, c), input.contactNoticeVersion) } : {});
 
 /**
+ * On ne s'inscrit pas à une formation que l'on gère. Pour un client, la base suffit : responsable de l'organisme. OpenFGA arrêté, il s'inscrit
+ * donc quand même (B8-6). Membre de l'équipe : droit contrôlé, 503 s'il est illisible. À appeler avant la transaction, jamais dedans.
+ */
+async function assertNotOwnCourse(db: Db, userId: string, c: Pick<AcademyCourse, 'organizationId'>): Promise<void> {
+  const [u] = await db.select({ kind: users.kind }).from(users).where(eq(users.id, userId));
+  const own = (await isOrganizer(db, userId, c)) || (u?.kind === 'staff' && (await canManageCourse(userId, c)));
+  if (own) throw AppError.badRequest('OWN_COURSE', 'Vous gérez cette formation : vous ne pouvez pas vous y inscrire.');
+}
+const isOrganizer = async (db: DbOrTx, userId: string, c: Pick<AcademyCourse, 'organizationId'>): Promise<boolean> => (await courseManagers(db, c)).some((m) => m.id === userId);
+
+/**
  * Inscription à une session. Formation payante avec paiement en ligne : la place est réservée (« en attente de paiement »)
  * jusqu'à l'expiration du paiement ; seul le rappel signé de la banque confirme l'inscription.
  */
 export async function registerToSession(db: Db, userId: string, sessionId: string, input: RegisterInput): Promise<RegistrationResult> {
+  const [aimed] = await db.select({ organizationId: academyCourses.organizationId }).from(academySessions).innerJoin(academyCourses, eq(academyCourses.id, academySessions.courseId)).where(eq(academySessions.id, sessionId));
+  if (aimed) await assertNotOwnCourse(db, userId, aimed);
   const result = await db.transaction(async (tx) => {
     const [s] = await tx.select().from(academySessions).where(eq(academySessions.id, sessionId)).for('update');
     if (!s) throw AppError.notFound('Session introuvable.');
@@ -555,7 +568,8 @@ export async function registerToSession(db: Db, userId: string, sessionId: strin
     const now = new Date();
     if (s.status !== 'scheduled' || s.startsAt <= now) throw AppError.conflict('SESSION_CLOSED', 'Les inscriptions à cette session sont fermées.');
     if (s.registrationDeadline && s.registrationDeadline <= now) throw AppError.conflict('DEADLINE_PASSED', 'La date limite d’inscription est dépassée.');
-    if (await canManageCourse(userId, c)) throw AppError.badRequest('OWN_COURSE', 'Vous gérez cette formation : vous ne pouvez pas vous y inscrire.');
+    // Relu en base : nommé responsable entre-temps
+    if (await isOrganizer(tx, userId, c)) throw AppError.badRequest('OWN_COURSE', 'Vous gérez cette formation : vous ne pouvez pas vous y inscrire.');
     const [existing] = await tx
       .select({ id: academyRegistrations.id })
       .from(academyRegistrations)
@@ -584,7 +598,7 @@ export async function registerToSession(db: Db, userId: string, sessionId: strin
 export async function enrollElearning(db: Db, userId: string, courseId: string, input: RegisterInput): Promise<RegistrationResult> {
   const c = await courseOr404(db, courseId);
   if (c.status !== 'published' || c.format !== 'elearning') throw AppError.notFound('Formation introuvable.');
-  if (await canManageCourse(userId, c)) throw AppError.badRequest('OWN_COURSE', 'Vous gérez cette formation : vous ne pouvez pas vous y inscrire.');
+  await assertNotOwnCourse(db, userId, c);
   const online = await onlinePaymentFor(db, c.elearningPrice);
   let res: { r: typeof academyRegistrations.$inferSelect; payment: RegistrationResult['payment'] };
   try {
@@ -653,7 +667,7 @@ export async function afterRegistration(db: Db, userId: string, c: AcademyCourse
     logger.error({ err, registrationId: r.id }, 'Lead d’inscription Academy');
   }
   const [u] = await db.select().from(users).where(eq(users.id, userId));
-  if (u) await sendMail({ to: u.email, ...(await mails.registrationEmail(db, { firstName: u.firstName, course: c, session: s, status: r.status, paidOnline: r.paidOnline })), tag: 'academy_registration' });
+  if (u) await sendMail({ to: u.email, ...(await mails.registrationEmail(db, { firstName: u.firstName, course: c, session: s, status: r.status, paidOnline: r.paidOnline })), tag: 'academy_registration', userId: u.id });
   const managers = await courseManagers(db, c);
   const nt = await notifText(db, r.status === 'waitlisted' ? 'formation_inscrit_attente' : 'formation_inscrit');
   await notify(
@@ -661,7 +675,7 @@ export async function afterRegistration(db: Db, userId: string, c: AcademyCourse
     managers.map((m) => ({ userId: m.id, type: 'academy.registration', title: nt.title, body: c.title, link: `/espace/academy/organisateur/${c.id}` })),
   );
   for (const m of managers) {
-    await sendMail({ to: m.email, ...(await mails.organizerNewRegistrationEmail(db, { firstName: m.firstName, course: c, session: s, status: r.status, attendee: u ? `${u.firstName} ${u.lastName}` : '', paidOnline: r.paidOnline })), tag: 'academy_organizer_registration' });
+    await sendMail({ to: m.email, ...(await mails.organizerNewRegistrationEmail(db, { firstName: m.firstName, course: c, session: s, status: r.status, attendee: u ? `${u.firstName} ${u.lastName}` : '', paidOnline: r.paidOnline })), tag: 'academy_organizer_registration', userId: m.id });
   }
 }
 
@@ -719,7 +733,7 @@ export async function notifyPromoted(db: Db, list: Promoted[]) {
       .where(eq(academyRegistrations.id, p.registrationId));
     if (!row) continue;
     await notify(db, { userId: p.userId, type: 'academy.promoted', title: (await notifText(db, p.payBy ? 'formation_place_a_payer' : 'formation_place')).title, body: row.c.title, link: '/espace/academy' });
-    await sendMail({ to: row.u.email, ...(await mails.promotedEmail(db, { firstName: row.u.firstName, course: row.c, session: row.s, payBy: p.payBy })), tag: 'academy_promoted' });
+    await sendMail({ to: row.u.email, ...(await mails.promotedEmail(db, { firstName: row.u.firstName, course: row.c, session: row.s, payBy: p.payBy })), tag: 'academy_promoted', userId: p.userId });
   }
 }
 
@@ -733,7 +747,7 @@ export async function notifyRegistrationCancelled(db: Db, r: typeof academyRegis
   const [s] = r.sessionId ? await db.select().from(academySessions).where(eq(academySessions.id, r.sessionId)) : [];
   if (u) {
     const mail = await mails.registrationCancelledEmail(db, { firstName: u.firstName, course: c, session: s ?? null, paidOnline: r.paidOnline, refunded: !!opts.refund });
-    await sendMail({ to: u.email, ...mail, tag: 'academy_registration_cancelled', ...(opts.refund ? { cle: `remboursement:${opts.refund}` } : {}) }).catch((err: unknown) => logger.error({ err, registrationId: r.id }, 'E-mail d’inscription annulée'));
+    await sendMail({ to: u.email, ...mail, tag: 'academy_registration_cancelled', userId: r.userId, ...(opts.refund ? { cle: `remboursement:${opts.refund}` } : {}) }).catch((err: unknown) => logger.error({ err, registrationId: r.id }, 'E-mail d’inscription annulée'));
   }
   if (!opts.silent) await notify(db, { userId: r.userId, type: 'academy.registration_cancelled', title: (await notifText(db, 'formation_inscription_annulee')).title, body: c.title, link: '/espace/academy' });
 }
@@ -750,7 +764,7 @@ async function tellOthers(db: Db, c: AcademyCourse, r: typeof academyRegistratio
     await notify(db, { userId: r.userId, type: 'academy.registration_confirmed', title: (await notifText(db, 'formation_inscription_confirmee')).title, body: c.title, link: '/espace/academy' });
     const [u] = await db.select({ email: users.email, firstName: users.firstName }).from(users).where(eq(users.id, r.userId));
     const [s] = r.sessionId ? await db.select().from(academySessions).where(eq(academySessions.id, r.sessionId)) : [];
-    if (u) await sendMail({ to: u.email, ...(await mails.registrationEmail(db, { firstName: u.firstName, course: c, session: s ?? null, status: r.status, paidOnline: r.paidOnline })), tag: 'academy_registration' });
+    if (u) await sendMail({ to: u.email, ...(await mails.registrationEmail(db, { firstName: u.firstName, course: c, session: s ?? null, status: r.status, paidOnline: r.paidOnline })), tag: 'academy_registration', userId: r.userId });
   }
 }
 
@@ -917,7 +931,7 @@ export async function decide(db: Db, staffId: string, courseId: string, decision
   const [author] = await db.select().from(users).where(eq(users.id, c.createdById));
   if (author) {
     await notify(db, { userId: author.id, type: 'academy.moderation', title: (await notifText(db, decision === 'approve' ? 'formation_publish' : 'formation_request_changes')).title, body: c.title, link: `/espace/academy/organisateur/${c.id}` });
-    await sendMail({ to: author.email, ...(await mails.moderationEmail(db, { firstName: author.firstName, course: u, approved: decision === 'approve', reason })), tag: 'academy_moderation' });
+    await sendMail({ to: author.email, ...(await mails.moderationEmail(db, { firstName: author.firstName, course: u, approved: decision === 'approve', reason })), tag: 'academy_moderation', userId: author.id });
   }
   return u;
 }
@@ -973,6 +987,7 @@ export async function runReminders(db: Db, now = new Date()): Promise<{ d7: numb
             to: r.email,
             ...(await mails.reminderEmail(db, { firstName: r.firstName, course: c, session: s, daysBefore: kind === 'd7' ? firstDays : lastDays })),
             tag: `academy_reminder_${kind}`,
+            userId: r.id,
             cle: `rappel:${kind}:${s.id}:${s.startsAt.getTime()}:${r.id}`,
           });
           envoyes[kind]++;

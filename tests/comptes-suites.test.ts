@@ -1,8 +1,8 @@
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../src/db/client.js';
-import { compterFautives, REGLES_DURCISSEMENT } from '../src/db/durcissement.js';
-import { auditLogs, automationSends, candidateProfiles, cmsPages, documents, jobApplications, labOrders, labProfiles, leadEvents, leads, leadStages, listings, notifications, organizations, supplyFlashSales, supplyPromoCodes, users } from '../src/db/schema.js';
+import { compterFautives, refuserFautives, REGLES_DURCISSEMENT } from '../src/db/durcissement.js';
+import { auditLogs, automationSends, candidateProfiles, cmsPages, creditPackOrders, documents, jobApplications, labOrders, labProfiles, leadEvents, leads, leadStages, listings, notifications, organizations, payments, supplyFlashSales, supplyPromoCodes, users } from '../src/db/schema.js';
 import { purgeExpiredTrash } from '../src/modules/admin-content/admin-content.service.js';
 import { runRule } from '../src/modules/automations/automations.service.js';
 import { storeDocument } from '../src/modules/documents/documents.service.js';
@@ -282,7 +282,54 @@ describe('avant la migration de durcissement (A08-6)', () => {
     }
   });
 
-  it('comptage : chaque règle est lisible, les lignes fautives sont nommées, rien n’est modifié', async () => {
+  /** Base d'avant la migration 0061 : sans ses contraintes, remises ensuite. */
+  async function sansContraintes(essai: () => Promise<void>) {
+    for (const r of REGLES_DURCISSEMENT) await db.execute(sql.raw(`alter table ${r.table} drop constraint ${r.nom}`));
+    try {
+      await essai();
+    } finally {
+      await db.delete(supplyFlashSales);
+      await db.delete(supplyPromoCodes);
+      for (const r of REGLES_DURCISSEMENT) await db.execute(sql.raw(`alter table ${r.table} add constraint ${r.nom} check (${r.regle})`));
+    }
+  }
+
+  it('la base refuse une ligne hors de chaque règle, et accepte une valeur absente', async () => {
+    const debut = new Date();
+    const flash = (over: object) => db.insert(supplyFlashSales).values({ name: 'F', discountPercent: 10, startsAt: debut, endsAt: new Date(debut.getTime() + D), ...over });
+    const code = (over: object) => db.insert(supplyPromoCodes).values({ code: `C${Math.random()}`, kind: 'percent', value: 10, ...over });
+    const refus = (nom: string) => ({ cause: { code: '23514', constraint: nom } });
+    for (const v of [0, 91]) await expect(flash({ discountPercent: v })).rejects.toMatchObject(refus('supply_flash_sales_discount_ck'));
+    await expect(flash({ endsAt: debut })).rejects.toMatchObject(refus('supply_flash_sales_dates_ck'));
+    await expect(code({ value: 0 })).rejects.toMatchObject(refus('supply_promo_codes_value_ck'));
+    await expect(code({ value: 91 })).rejects.toMatchObject(refus('supply_promo_codes_percent_ck'));
+    await expect(code({ startsAt: debut, expiresAt: debut })).rejects.toMatchObject(refus('supply_promo_codes_dates_ck'));
+    await expect(code({ minSubtotalCents: -1 })).rejects.toMatchObject(refus('supply_promo_codes_min_ck'));
+    await registeredAgent();
+    const moi = await userId('dr.amal@example.ma');
+    await expect(db.insert(listings).values(annonce(moi, 'prix', { price: -1 }))).rejects.toMatchObject(refus('listings_price_ck'));
+    await expect(db.insert(listings).values(annonce(moi, 'surface', { surfaceM2: -1 }))).rejects.toMatchObject(refus('listings_surface_ck'));
+    const pack = (over: object) => db.insert(creditPackOrders).values({ userId: moi, packKey: 'p', label: 'P', credits: 1, priceCents: 0, ...over });
+    await expect(pack({ credits: 0 })).rejects.toMatchObject(refus('credit_pack_orders_credits_ck'));
+    await expect(pack({ priceCents: -1 })).rejects.toMatchObject(refus('credit_pack_orders_price_ck'));
+    await expect(pack({ status: 'inconnu' })).rejects.toMatchObject(refus('credit_pack_orders_status_ck'));
+    await expect(db.insert(payments).values({ reference: 'R1', payableType: 'credit_pack', payableId: moi, payerEmail: 'a@example.ma', amountCents: 1, currency: 'EUR', expiresAt: debut })).rejects.toMatchObject(refus('payments_currency_ck'));
+    await code({});
+    await db.insert(listings).values(annonce(moi, 'sans-prix'));
+    await db.delete(supplyPromoCodes);
+  });
+
+  it('mise à jour : une ligne fautive l’arrête avant la première instruction, avec sa table, sa règle et son identifiant', async () => {
+    await sansContraintes(async () => {
+      const [f] = await db.insert(supplyPromoCodes).values({ code: 'TROP', kind: 'percent', value: 95 }).returning();
+      await expect(refuserFautives(db)).rejects.toThrow(new RegExp(`supply_promo_codes : 1 ligne.*supply_promo_codes_percent_ck.*${f!.id}`));
+      await db.delete(supplyPromoCodes);
+      await expect(refuserFautives(db)).resolves.toBeUndefined();
+    });
+    await expect(refuserFautives(db)).resolves.toBeUndefined();
+  });
+
+  it('comptage : chaque règle est lisible, les lignes fautives sont nommées, rien n’est modifié', () => sansContraintes(async () => {
     const saines = await compterFautives(db);
     expect(saines).toHaveLength(REGLES_DURCISSEMENT.length);
     expect(saines.filter((r) => r.fautives)).toEqual([]);
@@ -293,7 +340,5 @@ describe('avant la migration de durcissement (A08-6)', () => {
     expect(Object.keys(r).sort()).toEqual(['supply_flash_sales_dates_ck', 'supply_flash_sales_discount_ck', 'supply_promo_codes_percent_ck']);
     expect(r.supply_flash_sales_dates_ck).toMatchObject({ table: 'supply_flash_sales', fautives: 1, exemples: [f!.id] });
     expect(await db.select().from(auditLogs).where(inArray(auditLogs.targetType, ['supply_flash_sale']))).toEqual([]);
-    await db.delete(supplyFlashSales);
-    await db.delete(supplyPromoCodes);
-  });
+  }));
 });

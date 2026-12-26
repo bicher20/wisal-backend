@@ -2,6 +2,7 @@ import { and, desc, eq, gt, isNull, sql } from 'drizzle-orm';
 import type { DbOrTx } from '../../db/client.js';
 import { otpCodes } from '../../db/schema.js';
 import { CODE_VALIDITE_MIN } from '../../shared/email/policy.js';
+import { repriseEnvoi } from '../../shared/envoi-contexte.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { generateOtp, hashToken, safeEqual } from '../../shared/utils/crypto.js';
 import { fmt } from '../../shared/utils/message.js';
@@ -28,7 +29,7 @@ export async function issueOtp(db: DbOrTx, userId: string, purpose: Purpose): Pr
     .orderBy(desc(otpCodes.createdAt))
     .limit(1);
   // Délai anti-spam seulement si le dernier code est encore utilisable : un code déjà utilisé ne doit pas bloquer l'envoi d'un nouveau
-  if (last && !last.consumedAt && Date.now() - last.createdAt.getTime() < OTP_RESEND_COOLDOWN_SEC * 1000) {
+  if (!repriseEnvoi() && last && !last.consumedAt && Date.now() - last.createdAt.getTime() < OTP_RESEND_COOLDOWN_SEC * 1000) {
     throw AppError.tooMany(fmt('Patientez {secondes} secondes avant de demander un nouveau code.', { secondes: OTP_RESEND_COOLDOWN_SEC }));
   }
   await db

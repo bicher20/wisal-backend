@@ -257,14 +257,14 @@ export async function resendDelivery(db: Db, id: string, actorId: string, ip?: s
   const [row] = await db.select().from(emailDeliveries).where(eq(emailDeliveries.id, id));
   if (!row) throw AppError.notFound('Envoi introuvable.');
   if (!row.payload) throw AppError.conflict('NOT_RESENDABLE', 'Renvoi impossible : les codes à usage unique ne sont pas conservés (l’utilisateur doit en demander un nouveau), et le contenu est effacé après 30 jours.');
-  const to = await adresseDeRenvoi(db, row);
+  const { to, userId } = await adresseDeRenvoi(db, row);
   const { sendMail } = await import('../../shared/email/mailer.js');
   const { retablirLiens } = await import('./emails.liens.js');
   const masked = masquerLiens(row.payload);
   const content = await retablirLiens(db, masked, to);
   const [created] = await db
     .insert(emailDeliveries)
-    .values({ template: row.template, category: row.category, recipients: [to], subject: row.subject, maxAttempts: row.maxAttempts, priority: row.priority, audience: row.audience, payload: masked, resentFromId: row.id })
+    .values({ template: row.template, category: row.category, recipients: [to], subject: row.subject, maxAttempts: row.maxAttempts, priority: row.priority, audience: row.audience, payload: masked, resentFromId: row.id, userId })
     .returning({ id: emailDeliveries.id });
   await audit(db, { actorId, action: 'emails.resent', targetType: 'email_delivery', targetId: row.id, meta: { newId: created!.id, ...(to === row.recipients[0] ? {} : { currentAddress: true }) }, ip });
   try {
@@ -279,6 +279,7 @@ export async function resendDelivery(db: Db, id: string, actorId: string, ip?: s
       ...(row.payload.headers ? { headers: row.payload.headers } : {}),
       prepared: true,
       deliveryId: created!.id,
+      userId,
     });
   } catch (err) {
     logger.error({ err, deliveryId: created!.id }, 'Renvoi : échec');

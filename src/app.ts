@@ -57,6 +57,7 @@ import { adminDemoRouter } from './modules/demo/demo.routes.js';
 import { revalidateOnWrite, RUBRIC_WRITE_TAGS } from './shared/revalidate.js';
 import { adminAccountsRouter, adminJournalRouter, adminOpsRouter } from './modules/admin-content/admin-ops.routes.js';
 import { siteRouter } from './modules/site/site.routes.js';
+import { ENTETE_CLE, ENTETE_REJOUE } from './shared/envoi-unique.js';
 import { requireTermsForWrites } from './shared/middlewares/terms.js';
 import { searchRouter } from './modules/search/search.routes.js';
 import { adminPartnersRouter, consentsRouter } from './modules/consents/consents.routes.js';
@@ -92,7 +93,8 @@ export function createApp() {
       origin: [env.WEB_URL, env.ADMIN_URL],
       credentials: true,
       methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'],
-      allowedHeaders: ['Content-Type', 'X-CSRF-Token', 'X-Request-Id', 'X-Cart-Token', 'X-Wisal-Page'], // X-Wisal-Internal n'est jamais envoyé par un navigateur
+      allowedHeaders: ['Content-Type', 'X-CSRF-Token', 'X-Request-Id', 'X-Cart-Token', 'X-Wisal-Page', ENTETE_CLE], // X-Wisal-Internal n'est jamais envoyé par un navigateur
+      exposedHeaders: [ENTETE_REJOUE, 'Retry-After'],
       maxAge: 600,
     }),
   );

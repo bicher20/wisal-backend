@@ -46,7 +46,7 @@ export async function notifyRefundDue(tx: DbOrTx, payableType: PayableType, paya
     if (!envoi.recipients.length) continue;
     const contenu = await renderMail(tx, 'refund_review', { reference: p.reference, object, amount: mad(p.amountCents), reason: opts.reason ?? '', link: `${env.ADMIN_URL}/paiements` });
     for (const to of envoi.recipients) {
-      const m = await inscrireMail(tx, { to, ...contenu, tag: 'refund_review' }, 'payment_refund');
+      const m = await inscrireMail(tx, { to, ...contenu, tag: 'refund_review', userId: null }, 'payment_refund');
       if (m) mails.push(m);
     }
   }

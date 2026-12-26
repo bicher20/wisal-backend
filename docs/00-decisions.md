@@ -1337,7 +1337,7 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **Fichiers**. Effacés après la validation de la suppression. Leur liste est écrite dans la même transaction (`account.files_pending`) : un échec est repris chaque
   nuit avec la purge de la corbeille (`resumeErasures`), jusqu'à `account.files_erased`. Ce passage reprend aussi les comptes supprimés avant cette règle.
 - **Export du compte**. Ajout des bons de laboratoire et messages, projets et devis, liste des documents, échanges avec l'équipe, commandes et devis Fournitures.
-- **Avant la migration de durcissement** (A08-6). `scripts/controle-durcissement.ts` compte, en lecture seule, les lignes que chaque contrainte refuserait. Un code
+- **Avant la migration de durcissement** (A08-6, posée par la 0061). `scripts/controle-durcissement.ts` compte, en lecture seule, les lignes que chaque contrainte refuserait. Un code
   promo refusé par la base donne le message de la règle concernée, plus toujours celui du plafond d'utilisations.
 - **Cession archivée** (A19, E7). `reopenable` est faux tant que la cession est retirée : l'API refusait déjà la réouverture (`LISTING_ARCHIVED`).
 - **Textes du site** (lot F2). Ses clés sont modifiables dans l'admin. Règles du site ajoutées le 23/12/2026 : voir `docs/decisions-front.md` du site
@@ -1367,8 +1367,8 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   (décision du 17/12/2026) ; elle lui reste quand ses autres accès changent.
 - **Partenaire déjà accepté** (U1). Dès le premier accord, même retiré, son nom et sa structure ne changent plus : 409 `PARTNER_ACCEPTED`, créer un autre partenaire et
   désactiver l'ancien. Seconde barrière : les coordonnées ne s'ouvrent que si la structure actuelle est celle gardée dans l'événement de l'accord. Un professionnel jamais
-  accepté suit le nom de sa structure ; ensuite, le nom accepté reste affiché. Limite : une structure n'a qu'un partenaire (index unique), donc une structure qui change de
-  nom garde l'ancien nom dans ses accords ; en ouvrir un second demande une migration.
+  accepté suit le nom de sa structure ; ensuite, le nom accepté reste affiché. Une structure qui change de
+  nom ouvre un second partenaire : voir « Structure renommée » (lot B8, migration 0061).
 - **Liens signés** (U3). Le journal des e-mails garde la demande concernée, jamais le jeton. Reprise ou renvoi : lien recalculé, seulement vers l'adresse actuelle de la
   demande. Invitation dans une structure et confirmation de la newsletter : contenu jamais gardé, donc non renvoyable depuis le journal. Ce ne sont pas des codes de
   10 minutes : elles partent même en retard, et ne suivent pas un changement d'adresse.
@@ -1402,6 +1402,56 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
 - **CRM**. L'étape « Transmise » est refusée en lot (400 `TRANSFER_ONE_BY_ONE`) : une transmission nomme son partenaire. Un membre à qui une demande est confiée lit les étapes et les
   motifs de perte ; les modifier reste réservé au droit commercial.
 - **Champs vidés** : `null` vide un champ facultatif d'une offre d'emploi. Une modification sans aucun champ répond 400.
+
+## Durcissement de la base, compte des e-mails et clé d'envoi — 24/12/2026 (lot B8, migration 0061)
+
+- **12 contraintes CHECK** (A08-6), posées directement : toutes les migrations en attente passent dans une seule transaction, donc `NOT VALID` puis `VALIDATE` garderait
+  les mêmes verrous. La même règle sert au schéma, au contrôle et à la base (`src/db/durcissement.ts`). Une ligne fautive arrête la mise à jour **avant** la première
+  instruction, avec sa table, sa règle et son identifiant ; rien n'est modifié, l'API en place continue. Mesuré sur 50 000 annonces, 200 000 e-mails et 20 000 comptes :
+  2,3 s ; annonces bloquées 0,3 s, comptes en écriture et journal des e-mails 1,3 s. À lancer hors sauvegarde. Un verrou occupé plus de 5 s (`lock_timeout` dans la 0061) ou un
+  interblocage annule tout ; `migrate` attend et recommence, cinq fois au plus, puis s'arrête en le disant (B8-7).
+- **Compte de chaque e-mail** : `email_deliveries.user_id`. Chaque appel de `sendMail` ou `inscrireMail` fournit `userId`, ou `null` (visiteur, équipe, invité) ; un test
+  le vérifie. L'ancienne déduction (modèle, journal d'audit) ne sert plus qu'aux lignes d'avant la 0061. Commande : compte seulement si elle part à son adresse. L'avis de
+  changement d'adresse reste à l'ancienne adresse, et s'efface avec le compte.
+- **Partenaires** : un seul partenaire **actif** par structure (index unique partiel).
+- **Clé d'envoi** (J1, pratique de Stripe) : en-tête `Idempotency-Key`, 16 à 128 caractères `A-Z a-z 0-9 - _`, une par geste, gardée pour les nouveaux essais. Même
+  compte, route, clé et contenu : la première réponse, avec `Idempotent-Replayed: true`. Autre contenu : 422 `IDEMPOTENCY_KEY_REUSED`. Premier envoi en cours : 409
+  `IDEMPOTENCY_IN_PROGRESS`. Mal formée : 400 `IDEMPOTENCY_KEY_INVALID`. Absente : comme avant. Gardée 24 heures, purgée chaque heure, effacée avec le compte.
+  - `GET /api/auth/csrf` rend `idempotency: true` : l'écran n'envoie l'en-tête que sur ce signe, une API plus ancienne le refuserait (CORS).
+  - La clé et l'effet sont écrits dans **une seule transaction** (`src/shared/envoi-unique.ts`) ; la clé en cours est un verrou de PostgreSQL, rendu même si l'API
+    s'arrête. Un refus (4xx, 5xx) ne garde pas la clé.
+  - Après la validation, il ne reste que la mise en file. Arrêt à cet instant : un e-mail dont le contenu est au journal est repris. Un code ou un lien d'invitation n'est
+    jamais gardé : tant qu'il n'est pas parti, la clé reste « à terminer » (`idempotency_keys.state`). Un second envoi reçoit 409, puis refait le geste avec un code neuf,
+    sans attendre le délai entre deux codes ; il ne répond jamais « fait » à tort (B8-3). Une invitation perdue est aussi signalée à l'équipe après 15 minutes.
+  - Aucun appel réseau dans la transaction : le droit se contrôle avant `envoiUnique`, la transaction relit l'accès et le statut en base (B8-1). Un oubli fait échouer les tests.
+  - Ne sont jamais gardés : le contenu envoyé (seulement son empreinte), ni une réponse qui aurait un champ jeton, secret ou mot de passe (refusée).
+  - Achats par carte (packs, « À la une » en ligne) : non couverts, leur réponse contient le formulaire signé de la banque ; un second envoi ne fait qu'une commande non payée.
+  - Nouvelle route : `cleEnvoi` puis `envoiUnique` ; le service n'écrit qu'avec la base reçue, et remet à `apresValidation` ce qui sort de la base ou dont l'échec est toléré.
+
+## Pannes de la base et d'OpenFGA, structure renommée — 24/12/2026 (lot B8, seconde partie)
+
+- **Base coupée ou figée** (T4) : 503 `SERVICE_UNAVAILABLE` sur toute route, jamais 500 ni silence. L'API borne chaque connexion et chaque requête par
+  `DATABASE_TIMEOUT_MS` (10 s par défaut) ; une connexion sans réponse est fermée, pas rendue au pool. Ni le worker ni les migrations ne sont bornés.
+- **Déconnexion, base coupée** : cookies effacés et 503. Ce navigateur est déconnecté ; la session n'est pas fermée côté serveur, et expire à son terme (30 jours) ou par « déconnecter partout ».
+- **OpenFGA arrêté** : une action protégée répond 503, plus 403 ni 404 (la personne croyait avoir perdu ses droits). L'accès reste refusé. Les pages publiques qui montrent
+  seulement plus à l'équipe (produit, formation) sont servies comme à un visiteur (`peut`).
+  Un client s'inscrit à une formation sans OpenFGA : « vous gérez cette formation » se lit en base (B8-6).
+  `GET /api/auth/me` d'un membre de l'équipe répond aussi 503, jamais une liste de droits vide ; un client n'en dépend pas.
+- **Ce 503 arrive vite** (26/12/2026). Avec les reprises par défaut du SDK, chaque contrôle de droits attendait environ 2 s OpenFGA arrêté, et 42 s
+  OpenFGA figé (mesuré). Une lecture (`lireFga` : contrôle, liste d'objets, relecture avant acquittement) fait maintenant trois essais au plus, de 4 s
+  chacun, et s'arrête à 6 s en tout, même si OpenFGA demande d'attendre plus (« Retry-After »). Une coupure de moins d'une demi-seconde, un 429 ou un 5xx isolé
+  restent repris sans que personne le voie. Au-delà : 503, jamais un refus ni un accès. Une coupure de 1 à 2 s, que les anciennes reprises pouvaient couvrir, donne
+  désormais un 503. Les écritures ne changent pas : un essai, repris par l'outbox.
+- **`/health/ready`** : `checks.openfga`, `ok` ou `ko` (arrêté, figé, clé refusée, magasin absent), sans effet sur `status` ni sur le code HTTP.
+- **Droits refusés par OpenFGA** (T2) : la demande est coupée en deux jusqu'à isoler le droit invalide. Cent droits dont un refusé : quinze appels au plus, au lieu de 101. Un arrêt
+  demandé pendant un message rend la main tout de suite, sans compter d'échec.
+- **Adresse corrigée alors qu'une invitation attend** (T3) : l'invitation repart à la nouvelle adresse avec un code neuf ; si c'est impossible, l'équipe est prévenue.
+- **Structure renommée après un accord** : quand le nouveau nom est vérifié (décision de l'équipe, ou correction faite par elle), l'ancien partenaire est désactivé et un nouveau s'ouvre au
+  nom actuel, dans les mêmes rubriques. Les accords donnés ne changent pas et valent toujours pour leur demande, car la structure est la même : coordonnées ouvertes, rien n'est
+  redemandé, et le retrait les referme quel que soit le nom. Jamais accepté : renommé sur place. Nom commercial choisi par l'équipe : inchangé. Désactivé par l'équipe : le reste.
+  Structure approuvée renommée par son responsable : à vérifier de nouveau (H1) ; jusqu'à la décision, le client lit les deux noms. Autre écriture du même nom (accents) : suivie tout de suite.
+  Demande renvoyée sous le nouveau nom : l'ancien accord est daté, sans annonce ni fermeture (B8-4). Retrait d'un nom : il vaut pour la structure, sous tous ses noms.
+  Retour à l'ancien nom : le premier partenaire est rouvert. Second partenaire actif pour une structure : 409 `ORGANIZATION_HAS_PARTNER`.
 
 ## Liens et ressources du projet
 

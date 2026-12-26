@@ -9,7 +9,31 @@ export const pool = new pg.Pool({ connectionString: env.DATABASE_URL, max: 10 })
 pool.on('error', (err) => logger.error({ err }, 'Connexion PostgreSQL au repos coupée'));
 // Connexion coupée pendant une transaction ou une requête : le pool ne l'écoute plus à ce moment-là. L'appelant reçoit l'erreur
 // de sa requête, le pool retire la connexion ; cet écouteur évite seulement l'arrêt du processus
-pool.on('connect', (c) => c.on('error', (err) => logger.error({ err }, 'Connexion PostgreSQL coupée')));
+pool.on('connect', (c) => {
+  c.on('error', (err) => logger.error({ err }, 'Connexion PostgreSQL coupée'));
+  fermerSiFigee(c);
+});
+
+/**
+ * Délai dépassé sans réponse : la requête occupe toujours la connexion. Fermée tout de suite : l'annulation de la transaction n'attend
+ * pas un second délai, et le pool ne prête pas une connexion bloquée à la requête suivante.
+ */
+function fermerSiFigee(c: pg.PoolClient): void {
+  const query = c.query.bind(c) as (...args: unknown[]) => unknown;
+  (c as { query: unknown }).query = (...args: unknown[]) => {
+    const r = query(...args);
+    if (r instanceof Promise) r.catch((err: Error) => err.message === 'Query read timeout' && void (c as unknown as pg.Client).end().catch(() => undefined));
+    return r;
+  };
+}
+
+/**
+ * Délais de l'API (T4) : une base figée rend 503 au lieu de laisser la requête sans réponse. À appeler avant la première connexion. Ni le
+ * worker (rapports, nettoyage de la base) ni les migrations ne sont bornés. PostgreSQL arrête lui-même la requête juste avant.
+ */
+export function bornerRequetes(ms = env.DATABASE_TIMEOUT_MS): void {
+  Object.assign(pool.options, { connectionTimeoutMillis: ms, query_timeout: ms, statement_timeout: Math.max(1, ms - 500) });
+}
 export const db = drizzle(pool, { schema, casing: 'snake_case' });
 
 export type Db = NodePgDatabase<typeof schema>;

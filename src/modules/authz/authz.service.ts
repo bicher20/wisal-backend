@@ -2,37 +2,60 @@ import { sql } from 'drizzle-orm';
 import type { RequestHandler } from 'express';
 import type { DbOrTx } from '../../db/client.js';
 import { outbox } from '../../db/schema.js';
-import { AppError } from '../../shared/utils/AppError.js';
+import { isTest } from '../../config/env.js';
+import { transactionEnvoi } from '../../shared/envoi-contexte.js';
+import { AppError, indisponible } from '../../shared/utils/AppError.js';
 import { db } from '../../db/client.js';
 import { getSetting } from '../settings/settings.service.js';
 import { logger } from '../../shared/utils/logger.js';
 import { requestContext } from '../../shared/utils/requestContext.js';
-import { fga, lots, MAX_TUPLES, normalizeTuples, tupleKey, type Tuple } from './fga.js';
+import { lireFga, lots, MAX_TUPLES, normalizeTuples, tupleKey, type Tuple } from './fga.js';
 
 export const PLATFORM = 'platform:wisal';
 export const userRef = (id: string) => `user:${id}`;
 export const orgRef = (id: string) => `organization:${id}`;
 
 /**
+ * Dans une écriture à clé d'envoi, un droit se contrôle AVANT la transaction : OpenFGA figé, elle garderait sa connexion et dix envois
+ * bloqueraient toute l'API (B8-1). La transaction relit seulement ce qui est en base (accès, statut). Vu en test ; journalisé en production.
+ */
+function horsEnvoi(): void {
+  if (!transactionEnvoi()) return;
+  const err = new Error('Droit contrôlé dans la transaction d’une écriture à clé d’envoi');
+  if (isTest) throw err;
+  logger.error({ err }, 'À corriger : contrôler le droit avant envoiUnique');
+}
+
+/**
  * Point d'entrée unique des contrôles de droits.
- * Refus par défaut : si OpenFGA ne répond pas, l'accès est refusé (et l'incident est journalisé).
+ * Refus par défaut : si OpenFGA ne répond pas, 503 (et l'incident est journalisé). Jamais 403 ni 404 : la personne croirait avoir perdu ses
+ * droits. Page publique qui montre seulement plus à l'équipe : `peut`.
  */
 export async function check(userId: string, relation: string, object: string): Promise<boolean> {
+  horsEnvoi();
   if (await staffWithoutMfa(userId)) return false;
   try {
-    const res = await fga().check({ user: userRef(userId), relation, object });
+    const res = await lireFga((c, options) => c.check({ user: userRef(userId), relation, object }, options));
     return res.allowed === true;
   } catch (err) {
     logger.error({ err, relation, object }, 'OpenFGA indisponible : accès refusé par défaut');
-    return false;
+    throw indisponible();
   }
 }
 
+/** Même contrôle pour une page lisible par tous : droits non vérifiables, elle est servie comme à un visiteur. */
+export const peut = (userId: string, relation: string, object: string): Promise<boolean> => check(userId, relation, object).catch(() => false);
+
 /** Liste les objets d'un type sur lesquels l'utilisateur a une relation (filtrer une liste). */
 export async function listObjects(userId: string, relation: string, type: string): Promise<string[]> {
+  horsEnvoi();
   if (await staffWithoutMfa(userId)) return [];
-  const res = await fga().listObjects({ user: userRef(userId), relation, type });
-  return res.objects ?? [];
+  try {
+    return (await lireFga((c, options) => c.listObjects({ user: userRef(userId), relation, type }, options))).objects ?? [];
+  } catch (err) {
+    logger.error({ err, relation, type }, 'OpenFGA indisponible : liste refusée');
+    throw indisponible();
+  }
 }
 
 /**

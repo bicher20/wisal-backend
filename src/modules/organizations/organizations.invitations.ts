@@ -3,6 +3,7 @@ import { env } from '../../config/env.js';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { auditLogs, memberships, organizationInvitations, organizations, users, type OrganizationInvitation } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
+import { apresValidation } from '../../shared/envoi-contexte.js';
 import { INVITATION_JOURS } from '../../shared/email/policy.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { generateToken, hashToken } from '../../shared/utils/crypto.js';
@@ -85,9 +86,14 @@ async function issue(tx: DbOrTx, orgId: string, email: string, role: InviteRole,
 
 async function deliver(db: Db, m: Outgoing): Promise<void> {
   if (!m) return;
+  // Après la validation. Échec jamais dit à la personne (il révélerait qu'un e-mail devait partir) ; avec une clé d'envoi, le même geste renvoyé le refait
+  await apresValidation(db, (d) => send(d, m), 'refaire').catch((err: unknown) => logger.error({ err }, 'E-mail d’invitation non envoyé : à renvoyer depuis la liste'));
+}
+
+async function send(db: Db, m: NonNullable<Outgoing>): Promise<void> {
   // Après « # » : le jeton n'arrive ni au serveur du site, ni dans ses journaux
   const link = `${env.WEB_URL}/invitation#${m.token}`;
-  await sendMail({ to: m.email, ...(await renderMail(db, 'organization_invite', { organization: m.organization, days: INVITATION_DAYS, link })), tag: 'organization_invite' }).catch((err: unknown) => logger.error({ err }, 'E-mail d’invitation non envoyé : à renvoyer depuis la liste'));
+  await sendMail({ to: m.email, ...(await renderMail(db, 'organization_invite', { organization: m.organization, days: INVITATION_DAYS, link })), tag: 'organization_invite', userId: null });
 }
 
 /** Invitation par un responsable de la structure, ou par l'équipe Wisal (`byStaff`). */
