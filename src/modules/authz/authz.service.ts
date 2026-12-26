@@ -9,7 +9,7 @@ import { db } from '../../db/client.js';
 import { getSetting } from '../settings/settings.service.js';
 import { logger } from '../../shared/utils/logger.js';
 import { requestContext } from '../../shared/utils/requestContext.js';
-import { fga, lots, MAX_TUPLES, normalizeTuples, tupleKey, type Tuple } from './fga.js';
+import { lireFga, lots, MAX_TUPLES, normalizeTuples, tupleKey, type Tuple } from './fga.js';
 
 export const PLATFORM = 'platform:wisal';
 export const userRef = (id: string) => `user:${id}`;
@@ -35,7 +35,7 @@ export async function check(userId: string, relation: string, object: string): P
   horsEnvoi();
   if (await staffWithoutMfa(userId)) return false;
   try {
-    const res = await fga().check({ user: userRef(userId), relation, object });
+    const res = await lireFga((c, options) => c.check({ user: userRef(userId), relation, object }, options));
     return res.allowed === true;
   } catch (err) {
     logger.error({ err, relation, object }, 'OpenFGA indisponible : accès refusé par défaut');
@@ -51,7 +51,7 @@ export async function listObjects(userId: string, relation: string, type: string
   horsEnvoi();
   if (await staffWithoutMfa(userId)) return [];
   try {
-    return (await fga().listObjects({ user: userRef(userId), relation, type })).objects ?? [];
+    return (await lireFga((c, options) => c.listObjects({ user: userRef(userId), relation, type }, options))).objects ?? [];
   } catch (err) {
     logger.error({ err, relation, type }, 'OpenFGA indisponible : liste refusée');
     throw indisponible();

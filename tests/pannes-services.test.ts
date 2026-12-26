@@ -7,6 +7,7 @@ import { env } from '../src/config/env.js';
 import { db } from '../src/db/client.js';
 import { emailDeliveries, sessions, staffNotifications, users } from '../src/db/schema.js';
 import { eq } from 'drizzle-orm';
+import { listObjects } from '../src/modules/authz/authz.service.js';
 import { resetFgaClient } from '../src/modules/authz/fga.js';
 import { agent, app, login, registeredAgent, resetDb, staffAgent } from './helpers.js';
 import { attendre, jusqua, lancerApi, mandataireRedis, type Mandataire } from './tools/processus.js';
@@ -162,6 +163,78 @@ describe('OpenFGA', () => {
     expect((await boss.get('/api/admin/crm/leads')).status).toBe(200);
     expect((await boss.get('/api/auth/me')).body.staffPermissions).toContain('can_manage_leads');
     expect((await dr.get('/api/admin/crm/leads')).status).toBe(403);
+  });
+
+  /** Serveur devant le vrai OpenFGA : `panne` traite l'essai n° n et rend vrai, sinon l'appel est transmis. */
+  async function devant<T>(panne: (n: number, res: http.ServerResponse) => boolean, action: (essais: () => number) => Promise<T>): Promise<T> {
+    let n = 0;
+    const serveur = http.createServer((req, res) => {
+      const corps: Buffer[] = [];
+      req.on('data', (d: Buffer) => corps.push(d)).on('end', () => {
+        if (panne(++n, res)) return;
+        void fetch(`${reglages.url}${req.url}`, { method: req.method!, headers: { 'content-type': 'application/json' }, body: Buffer.concat(corps) })
+          .then(async (r) => res.writeHead(r.status, { 'content-type': 'application/json' }).end(await r.text()));
+      });
+    });
+    await new Promise<void>((r) => serveur.listen(0, '127.0.0.1', r));
+    regler({ url: `http://127.0.0.1:${(serveur.address() as AddressInfo).port}` });
+    try {
+      return await action(() => n);
+    } finally {
+      regler({});
+      serveur.closeAllConnections();
+      serveur.close();
+    }
+  }
+  const couper = (res: http.ServerResponse) => !!res.destroy();
+  const repondre = (statut: number, entetes = {}) => (res: http.ServerResponse) => !!res.writeHead(statut, { 'content-type': 'application/json', ...entetes }).end('{"code":"x","message":"x"}');
+
+  it('panne qui dure : trois essais au plus, 503 en quelques secondes, même figé ou s’il demande d’attendre', async () => {
+    await resetDb();
+    const boss = await staffAgent('sara@wisal.ma', 'super_admin');
+    // Le nombre d'essais ne dépend pas de la vitesse de la machine ; la durée, si : 6 s attendues, plus de 30 s sans borne
+    for (const [nom, panne] of [
+      ['coupé', couper],
+      ['erreur 503', repondre(503)],
+      ['limité', repondre(429)],
+      ['limité, attendre 30 s', repondre(429, { 'retry-after': '30' })],
+      ['figé', () => true],
+    ] as const) {
+      await devant((_n, res) => panne(res), async (essais) => {
+        const debut = Date.now();
+        const r = await boss.get('/api/admin/crm/leads');
+        const ms = Date.now() - debut;
+        expect.soft([nom, ...vu(r)]).toEqual([nom, ...INDISPONIBLE]);
+        expect.soft(essais(), nom).toBeLessThanOrEqual(3);
+        expect.soft(ms, nom).toBeLessThan(20_000);
+      });
+    }
+  }, 180_000);
+
+  it('incident bref (coupure, 503, 429) : repris sans que personne le voie ; un refus reste un refus', async () => {
+    await resetDb();
+    const boss = await staffAgent('sara@wisal.ma', 'super_admin');
+    const dr = await registeredAgent();
+    for (const [nom, panne] of [
+      ['coupé', couper],
+      ['erreur 503', repondre(503)],
+      ['limité', repondre(429)],
+      ['limité, attendre 1 s', repondre(429, { 'retry-after': '1' })],
+    ] as const) {
+      for (const [ag, statut] of [[boss, 200], [dr, 403]] as const) {
+        await devant((n, res) => n === 1 && panne(res), async (essais) => {
+          expect([nom, (await ag.get('/api/admin/crm/leads')).status]).toEqual([nom, statut]);
+          expect(essais(), nom).toBeGreaterThan(1);
+        });
+      }
+    }
+  });
+
+  it('liste d’objets : même borne, 503 et jamais une liste vide', async () => {
+    await devant((_n, res) => couper(res), async (essais) => {
+      await expect(listObjects('personne', 'can_view', 'lead')).rejects.toMatchObject({ status: 503, code: 'SERVICE_UNAVAILABLE' });
+      expect(essais()).toBe(3);
+    });
   });
 });
 

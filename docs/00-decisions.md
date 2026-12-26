@@ -1437,6 +1437,11 @@ Demande de Marouane : l'équipe Wisal gère de A à Z, depuis l'admin, les caté
   seulement plus à l'équipe (produit, formation) sont servies comme à un visiteur (`peut`).
   Un client s'inscrit à une formation sans OpenFGA : « vous gérez cette formation » se lit en base (B8-6).
   `GET /api/auth/me` d'un membre de l'équipe répond aussi 503, jamais une liste de droits vide ; un client n'en dépend pas.
+- **Ce 503 arrive vite** (26/12/2026). Avec les reprises par défaut du SDK, chaque contrôle de droits attendait environ 2 s OpenFGA arrêté, et 42 s
+  OpenFGA figé (mesuré). Une lecture (`lireFga` : contrôle, liste d'objets, relecture avant acquittement) fait maintenant trois essais au plus, de 4 s
+  chacun, et s'arrête à 6 s en tout, même si OpenFGA demande d'attendre plus (« Retry-After »). Une coupure de moins d'une demi-seconde, un 429 ou un 5xx isolé
+  restent repris sans que personne le voie. Au-delà : 503, jamais un refus ni un accès. Une coupure de 1 à 2 s, que les anciennes reprises pouvaient couvrir, donne
+  désormais un 503. Les écritures ne changent pas : un essai, repris par l'outbox.
 - **`/health/ready`** : `checks.openfga`, `ok` ou `ko` (arrêté, figé, clé refusée, magasin absent), sans effet sur `status` ni sur le code HTTP.
 - **Droits refusés par OpenFGA** (T2) : la demande est coupée en deux jusqu'à isoler le droit invalide. Cent droits dont un refusé : quinze appels au plus, au lieu de 101. Un arrêt
   demandé pendant un message rend la main tout de suite, sans compter d'échec.
