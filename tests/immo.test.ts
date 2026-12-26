@@ -229,7 +229,8 @@ describe('cycle de vie', () => {
     const owner = await registeredAgent({ accountType: 'owner', organizationName: undefined, email: 'p@example.ma' });
     const mod = await staffAgent('nadia@wisal.ma', 'moderator');
     const l = await publishedListing(owner, mod);
-    await db.update(listings).set({ expiresAt: new Date(Date.now() + 3 * 24 * 3600_000) }).where(eq(listings.id, l.id));
+    // Une minute de marge : écrite et relue dans la même milliseconde, l'échéance était à trois jours pile, donc pas encore à rappeler
+    await db.update(listings).set({ expiresAt: new Date(Date.now() + 3 * 24 * 3600_000 - 60_000) }).where(eq(listings.id, l.id));
     devOutbox.length = 0;
     expect(await runListingLifecycle(db)).toEqual({ reminded: 1, expired: 0 });
     expect(await runListingLifecycle(db)).toEqual({ reminded: 0, expired: 0 }); // un seul rappel
