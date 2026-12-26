@@ -4,7 +4,7 @@
  * devis des professionnels et galerie d'inspiration.
  */
 import { sql } from 'drizzle-orm';
-import { check, index, integer, jsonb, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid, boolean } from 'drizzle-orm/pg-core';
+import { type AnyPgColumn, check, index, integer, jsonb, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid, boolean } from 'drizzle-orm/pg-core';
 // Import direct du fichier principal : les tables partagées y sont définies
 import { leads, organizations, users } from '../schema.js';
 
@@ -101,6 +101,9 @@ export const projectRequests = pgTable(
     /** Professionnels souhaités par le praticien (simple souhait : l'équipe décide de la transmission). */
     wishedProfileIds: uuid('wished_profile_ids').array().notNull().default(sql`'{}'::uuid[]`),
     status: projectStatus('status').notNull().default('received'),
+    /** Proposition retenue par le praticien (une transmission de cette demande) ; ne vaut jamais accord de partage de ses coordonnées. */
+    chosenForwardId: uuid('chosen_forward_id').references((): AnyPgColumn => projectForwards.id, { onDelete: 'set null' }),
+    chosenAt: timestamp('chosen_at', { withTimezone: true }),
     completedAt: timestamp('completed_at', { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),

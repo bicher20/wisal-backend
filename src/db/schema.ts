@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  type AnyPgColumn,
   bigint,
   bigserial,
   boolean,
@@ -23,6 +24,7 @@ import { geographyPoint } from './geo-types.js';
 import { searchText, searchVector } from './search-types.js';
 import { taxonomyTerms } from './schema/taxonomy.js';
 import { neighborhoods } from './schema/geo.js';
+import { cabinetProjects } from './schema/projets.js';
 
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 const updatedAt = () =>
@@ -427,12 +429,22 @@ export const leads = pgTable(
      * changement d'étape. Le balayage `leads-recontact` rouvre le lead à l'échéance (décision du 22/12/2026).
      */
     recontactAt: timestamp('recontact_at', { withTimezone: true }),
+    /** Rappel posé par l'équipe sur une demande ouverte (« rappeler jeudi ») : notifié une fois au responsable, puis `followUpNotifiedAt`. */
+    followUpAt: timestamp('follow_up_at', { withTimezone: true }),
+    followUpNote: text('follow_up_note'),
+    followUpNotifiedAt: timestamp('follow_up_notified_at', { withTimezone: true }),
+    /** Priorité choisie par l'équipe : 1 haute, 0 normale. */
+    priority: integer('priority').notNull().default(0),
+    /** Projet de cabinet auquel le demandeur a rattaché cette demande (jamais d'office : voir schema/projets.ts). */
+    cabinetProjectId: uuid('cabinet_project_id').references((): AnyPgColumn => cabinetProjects.id, { onDelete: 'set null' }),
     /** Donnée d'exemple (démo client) : badge « Exemple », supprimée par `seed:demo -- --supprimer` ou depuis l'admin. */
     isExample: boolean('is_example').notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [
+    index('leads_cabinet_project_idx').on(t.cabinetProjectId).where(sql`${t.cabinetProjectId} is not null`),
+    index('leads_follow_up_idx').on(t.followUpAt).where(sql`${t.followUpAt} is not null`),
     index('leads_recontact_idx').on(t.recontactAt).where(sql`${t.recontactAt} is not null`),
     uniqueIndex('leads_reference_uq').on(t.reference),
     index('leads_stage_idx').on(t.stageId),
@@ -1192,6 +1204,7 @@ export * from './schema/lab.js';
 export * from './schema/geo.js';
 
 export * from './schema/designbuild.js';
+export * from './schema/projets.js';
 export * from './schema/payments.js';
 export * from './schema/supply.js';
 
