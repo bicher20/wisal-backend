@@ -1493,6 +1493,15 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
 - **Données.** Synthétiques et reproductibles, refusées hors d'une base locale dont le nom contient « mesures ». Aucune donnée réelle.
 - **Objectifs** (`e2e/mesures/objectifs.mjs`) : proposés, à valider par le client. Un objectif sans mesure est dit « non mesuré ».
 
+## Accès et valeurs refusées par la base — 26/12/2026 (lot droits)
+
+- **Une étape de connexion suit le mot de passe.** Code e-mail ou application demandés avec un mot de passe changé depuis : à recommencer. Une session ne s'ouvre que si le mot de passe et le compte sont encore ceux qui ont été vérifiés.
+- **Adresse changée par l'équipe** : les codes déjà envoyés à l'ancienne et ses appareils de confiance ne servent plus.
+- **Membres d'une structure** : toute lecture avant changement passe par `lockMembers` (verrou de la structure, puis liste).
+- **Valeur que la base refuse** : 400 `INVALID_VALUE` ; lien vers une ligne absente : 409 `LINKED_ITEM_MISSING`. Jamais « Erreur interne ». Journalisé en avertissement.
+- **Journaux** : une erreur de base garde la requête, le code et la contrainte, jamais les valeurs.
+- **Route ajoutée** : essayée d'office par `tests/matrice-droits.test.ts` (rôles, CSRF) et `tests/acces-croise.test.ts` (données d'un autre compte).
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.
