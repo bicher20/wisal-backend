@@ -244,7 +244,7 @@ for (const [i, x] of D.IMMO.entries()) {
   const [lat, lng] = coords(x.city, i);
   const input = createImmoSchema.parse({ transaction: x.t, category: x.c, title: x.title, description: `${x.text}\n\n${NOTE}`, city: x.city, district: x.district, lat, lng, locationConfirmed: true, price: x.price, priceUnit: x.unit, surfaceM2: x.m2, details: { dentalSuitable: true, ...x.d } });
   const l = await createListing(db, 'immo', A(x.by).user.id, input as never);
-  if (x.status !== 'rejected') await addPhotos(db, l, [await illustration('local', i), await illustration('local', i + 1), await illustration('local', i + 2)]);
+  if (x.status !== 'rejected') await addPhotos(db, l, [await illustration('lieu', i), await illustration('lieu', i + 1), await illustration('lieu', i + 2)]);
   await markListing(l.id, x.status ?? 'published', i, x.status === 'rejected' ? 'Ajoutez au moins trois photos et précisez les arrivées d’eau et l’électricité.' : undefined);
   n++;
 }
@@ -352,16 +352,16 @@ for (const [i, e] of D.EVENTS.entries()) {
 }
 ok(`Campus : ${n} événement(s) créé(s) (${D.EVENTS.length} au total)`);
 
-async function examplePage(type: 'guide' | 'article', slug: string, title: string, excerpt: string, rubric: string, html: string, cover: number) {
+async function examplePage(type: 'guide' | 'article', slug: string, title: string, excerpt: string, rubric: string, html: string, cover: number, theme: string) {
   const [found] = await db.select({ id: cmsPages.id }).from(cmsPages).where(and(eq(cmsPages.type, type), eq(cmsPages.slug, slug)));
   if (found) return { id: found.id, created: false };
-  const img = await uploadMedia(db, await illustration('couverture', cover), redaction.id);
+  const img = await uploadMedia(db, await illustration('theme', cover, theme), redaction.id);
   const page = await createPage(db, { type, slug, title, excerpt, rubric: rubric as 'media', city: null, coverKey: img.key, blocks: [{ type: 'rich_text', html: cleanHtml(`${html}<p><em>Contenu d’exemple rédigé pour la démonstration de Wisal.</em></p>`) }], seo: { noindex: true }, isExample: true } as never, redaction.id);
   await setPublication(db, page.id, 'publish', undefined, redaction.id);
   return { id: page.id, created: true };
 }
 n = 0;
-for (const [i, g] of D.CAMPUS_GUIDES.entries()) if ((await examplePage('guide', g.slug, g.title, g.excerpt, 'campus', g.html, i)).created) n++;
+for (const [i, g] of D.CAMPUS_GUIDES.entries()) if ((await examplePage('guide', g.slug, g.title, g.excerpt, 'campus', g.html, i, 'formation')).created) n++;
 ok(`Campus : ${n} guide(s) créé(s) (${D.CAMPUS_GUIDES.length} au total)`);
 
 // ------------------------------------------------------------------ Formation
@@ -444,7 +444,7 @@ for (const [i, p] of D.EQUIP.entries()) {
   if (found) continue;
   const v = createProductSchema.parse({ sku: `EX-${String(i + 1).padStart(3, '0')}`, categoryId: catId, name: p.name, brand: p.brand, model: p.model, description: `${p.text}\n\nProduit d’exemple pour la démonstration de Wisal.`, specs: p.specs, condition: p.condition, ...(p.warranty !== undefined ? { warrantyMonths: p.warranty } : {}), priceMode: p.priceMode, ...(p.price !== undefined ? { basePrice: p.price } : {}), services: p.services, featured: i % 7 === 0 });
   const prod = await createProduct(db, { ...v, status: 'published', sellerType: 'wisal', isExample: true } as never, redaction.id);
-  await addProductPhotos(db, prod, [await illustration('objet', i), await illustration('objet', i + 3)]);
+  await addProductPhotos(db, prod, [await illustration('materiel', i, p.cat), await illustration('materiel', i + 2, p.cat)]);
   n++;
 }
 for (const [i, r] of D.RESALES.entries()) {
@@ -453,7 +453,7 @@ for (const [i, r] of D.RESALES.entries()) {
   const v = resaleSchema.parse({ categoryId: cats.get(r.cat)!, name: r.name, brand: r.brand, description: `${r.text} Revente d’exemple pour la démonstration de Wisal.`, condition: r.condition, basePrice: r.price, yearOfPurchase: r.year });
   const { yearOfPurchase, ...rest } = v;
   const prod = await createProduct(db, { ...rest, specs: { ...rest.specs, 'Année d’achat': String(yearOfPurchase) }, priceMode: 'shown', sellerType: 'practitioner', sellerId: A(r.by).user.id, status: r.pending ? 'pending_review' : 'published', isExample: true } as never, A(r.by).user.id);
-  await addProductPhotos(db, prod, [await illustration('objet', 20 + i)]);
+  await addProductPhotos(db, prod, [await illustration('materiel', 20 + i, r.cat)]);
   n++;
 }
 ok(`Équipement : ${n} produit(s) créé(s) (${D.EQUIP.length} au catalogue, ${D.RESALES.length} reventes)`);
@@ -486,7 +486,7 @@ for (const [ci, c] of D.SUPPLY.entries()) {
     });
     const p = (await supplyAdmin.createProduct(db, v, redaction.id)) as { id: string };
     await db.update(supplyProducts).set({ isExample: true }).where(eq(supplyProducts.id, p.id));
-    await supplyAdmin.addImages(db, p.id, [await illustration('objet', ci * 3 + pi)], redaction.id);
+    await supplyAdmin.addImages(db, p.id, [await illustration('fourniture', ci * 3 + pi, it.name)], redaction.id);
     await setContentTags(db, 'product', p.id, { manual: await resolveStaffTags(db, 'product', SUPPLY_TAGS[c.slug] ?? [], 'clinical_use', redaction.id) });
     supplyIds.push(p.id);
     n++;
@@ -519,7 +519,7 @@ for (const [i, l] of D.LABS.entries()) {
   const slug = `exemple-${l.local.replace('.', '-')}`;
   await db.insert(labProfiles).values({ ...v, organizationId: a.orgId!, slug, isExample: true });
   await addLabPhoto(db, a.user.id, a.orgId!, await illustration('logo', i, l.name));
-  await addLabPhoto(db, a.user.id, a.orgId!, await illustration('objet', 30 + i));
+  await addLabPhoto(db, a.user.id, a.orgId!, await illustration('prothese', i));
   n++;
 }
 ok(`Laboratoires : ${n} laboratoire(s) créé(s) (${D.LABS.length} au total)`);
@@ -558,7 +558,7 @@ for (const [i, p] of D.PROS.entries()) {
   await db.update(organizations).set({ isExample: true, verificationStatus: 'approved', verifiedAt: new Date() }).where(eq(organizations.id, row!.organizationId));
   await grantOwner(a.user.id, row!.organizationId);
   await addProPhotos(db, a.user.id, prof.id, [
-    { buffer: await illustration(p.rubrics.includes('design') ? 'local' : 'chantier', i), caption: 'Réalisation d’exemple' },
+    { buffer: await illustration(p.rubrics.includes('design') ? 'lieu' : 'chantier', i), caption: 'Réalisation d’exemple' },
     { buffer: await illustration('chantier', i + 2), caption: 'Chantier d’exemple' },
   ]);
   // Des photos ajoutées à une fiche publiée la renvoient en vérification : sans cela, l'annuaire d'exemple resterait vide
@@ -573,7 +573,7 @@ for (const [i, s] of D.INSPIRATIONS.entries()) {
   if (found) continue;
   const v = inspirationSchema.parse({ rubric: s.rubric, title: s.title, description: `${s.text} Inspiration d’exemple.`, tags: s.tags, ...(s.pro && proIds.get(s.pro) ? { profileId: proIds.get(s.pro) } : {}), position: i });
   const ins = (await createInspiration(db, redaction.id, v as never)) as { id: string };
-  await setInspirationImage(db, redaction.id, ins.id, await illustration(s.rubric === 'design' ? 'local' : 'chantier', 40 + i));
+  await setInspirationImage(db, redaction.id, ins.id, await illustration(s.rubric === 'design' ? 'lieu' : 'chantier', i));
   await db.update(inspirations).set({ status: 'published', publishedAt: new Date(), isExample: true }).where(eq(inspirations.id, ins.id));
   n++;
 }
@@ -600,7 +600,7 @@ n = 0;
 const slugify = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 70);
 for (const [i, a] of [...D.ARTICLES.map((x) => ({ ...x, type: 'article' as const })), ...D.MEDIA_GUIDES.map((x) => ({ ...x, type: 'guide' as const }))].entries()) {
   const slug = `exemple-${slugify(a.title)}`;
-  const r = await examplePage(a.type, slug, a.title, a.excerpt, 'media', a.body.map((p) => `<p>${p}</p>`).join(''), i);
+  const r = await examplePage(a.type, slug, a.title, a.excerpt, 'media', a.body.map((p) => `<p>${p}</p>`).join(''), i, 'cat' in a ? a.cat : 'installation');
   if (!r.created) continue;
   await setMeta(db, r.id, { categoryId: mediaCats.get(a.cat) ?? null, tags: a.tags, sources: [], featured: i === 0 }, redaction.id);
   n++;
