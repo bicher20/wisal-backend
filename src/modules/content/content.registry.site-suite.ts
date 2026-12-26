@@ -198,4 +198,18 @@ export const SITE_SUITE_DEFS: ContentDef[] = [
   text('site.invitation.role_et_date', 'fiches', 'Invitation dans une structure : « Votre rôle : {role}. Invitation valable jusqu’au {date}. »', 'Votre rôle : {role}. Invitation valable jusqu’au {date}.', { max: 120, vars: ['role', 'date'] }),
   text('site.invitation.texte', 'fiches', 'Invitation dans une structure : « « {structure} » vous invite à rejoindre sa structure sur Wisal. »', '« {structure} » vous invite à rejoindre sa structure sur Wisal.', { max: 120, vars: ['structure'] }),
   text('site.invitation.titre', 'fiches', 'Invitation dans une structure : « Invitation à rejoindre une structure »', 'Invitation à rejoindre une structure', { max: 120 }),
+  // Site, PR #50 (décembre 2026) : reprise d'une saisie, deux versions d'un brouillon, texte légal indisponible
+  text('espace.profil.aucun_changement', 'espace', 'Profil : « Aucun changement à enregistrer. »', 'Aucun changement à enregistrer.', { max: 120, path: '/espace/profil' }),
+  text('form.immo.version_repere', 'forms', 'Dépôt d’annonce Immobilier : « repère posé »', 'repère posé', { max: 120, path: '/immo/publier' }),
+  text('form.immo.version_transaction_prix', 'forms', 'Dépôt d’annonce Immobilier : « Type de transaction et prix »', 'Type de transaction et prix', { max: 120, path: '/immo/publier' }),
+  text('form.immo.version_ville_position', 'forms', 'Dépôt d’annonce Immobilier : « Ville et position sur la carte »', 'Ville et position sur la carte', { max: 120, path: '/immo/publier' }),
+  text('site.commun.deux_versions', 'fiches', 'Commun au site : « Pendant votre absence, une autre version a été enregistrée. Elle… »', 'Pendant votre absence, une autre version a été enregistrée. Elle est gardée ; choisissez si vous voulez reprendre la vôtre.', { max: 260 }),
+  text('site.commun.deux_versions_garder', 'fiches', 'Commun au site : « Garder la version enregistrée »', 'Garder la version enregistrée', { max: 120 }),
+  text('site.commun.deux_versions_garder_nom', 'fiches', 'Commun au site : « Garder la version enregistrée : {champ} »', 'Garder la version enregistrée : {champ}', { max: 120, vars: ['champ'] }),
+  text('site.commun.deux_versions_la_votre', 'fiches', 'Commun au site : « Votre version : {texte} »', 'Votre version : {texte}', { max: 120, vars: ['texte'] }),
+  text('site.commun.deux_versions_reprendre', 'fiches', 'Commun au site : « Reprendre ma version »', 'Reprendre ma version', { max: 120 }),
+  text('site.commun.deux_versions_reprendre_nom', 'fiches', 'Commun au site : « Reprendre ma version : {champ} »', 'Reprendre ma version : {champ}', { max: 120, vars: ['champ'] }),
+  text('site.commun.deux_versions_vide', 'fiches', 'Commun au site : « champ vidé »', 'champ vidé', { max: 120 }),
+  text('site.commun.recharger', 'fiches', 'Commun au site : « Recharger »', 'Recharger', { max: 120 }),
+  text('site.formation.texte_indisponible', 'fiches', 'Formation : « Le texte à lire avant l’inscription n’a pas pu être chargé. L’in… »', 'Le texte à lire avant l’inscription n’a pas pu être chargé. L’inscription est possible dès qu’il s’affiche.', { max: 230, path: '/academy' }),
 ];
