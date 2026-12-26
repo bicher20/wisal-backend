@@ -45,7 +45,7 @@ import { adminPromotionsRouter, promotionEventsRouter, promotionsRouter } from '
 import { adminLabRouter, labRouter } from './modules/lab/lab.routes.js';
 import { errorHandler, notFound } from './shared/middlewares/errorHandler.js';
 import { globalLimiter } from './shared/middlewares/rateLimit.js';
-import { logger, safeLogUrl, safeRequestId } from './shared/utils/logger.js';
+import { logger, safeError, safeLogUrl, safeRequestId } from './shared/utils/logger.js';
 import { adminPaymentsRouter, cmiPublicRouter, paymentsRouter } from './modules/payments/payments.routes.js';
 import { adminSupplyRouter, supplyRouter } from './modules/supply/supply.routes.js';
 import { adminCrmLabelsRouter, adminTagsRouter, tagsRouter } from './modules/tags/tags.routes.js';
@@ -79,6 +79,7 @@ export function createApp() {
       // Identifiant fourni par le client accepté seulement s'il est court et sans caractère spécial (pas d'injection dans les journaux)
       genReqId: (req) => safeRequestId(req.headers['x-request-id']) ?? randomUUID(),
       serializers: {
+        err: safeError,
         req: pino.stdSerializers.wrapRequestSerializer((r) => {
           r.url = safeLogUrl(r.url) ?? r.url;
           return r;

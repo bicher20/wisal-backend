@@ -24,7 +24,24 @@ export const REDACT_PATHS = [
   '*.credential',
 ];
 
+/**
+ * Erreur écrite au journal. Drizzle recopie les valeurs de la requête dans son message, sa pile et `params` (adresse e-mail, téléphone,
+ * empreinte du mot de passe…), PostgreSQL celle qui le gêne dans `detail` : la requête, le code et la contrainte suffisent.
+ */
+export function safeError(err: unknown): unknown {
+  if (!(err instanceof Error)) return err;
+  const { params: _p, detail: _d, where: _w, ...out } = pino.stdSerializers.err(err) as ReturnType<typeof pino.stdSerializers.err> & Record<string, unknown>;
+  for (let e: unknown = err, i = 0; e instanceof Error && i < 5; e = e.cause, i++) {
+    const { params } = e as { params?: unknown };
+    if (!Array.isArray(params)) continue;
+    const values = `\nparams: ${String(params)}`;
+    for (const k of ['message', 'stack'] as const) if (typeof out[k] === 'string') out[k] = out[k].split(values).join('\nparams: [masqué]');
+  }
+  return out;
+}
+
 export const logger = pino({
+  serializers: { err: safeError },
   level: isTest ? 'silent' : isProd ? 'info' : 'debug',
   base: { service: 'wisal-backend', env: env.NODE_ENV },
   redact: { paths: REDACT_PATHS, censor: '[masqué]' },
