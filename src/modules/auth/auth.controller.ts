@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express';
+import type { z } from 'zod';
 import { db } from '../../db/client.js';
 import { generateToken } from '../../shared/utils/crypto.js';
 import * as service from './auth.service.js';
@@ -6,8 +7,9 @@ import { CHALLENGE_COOKIE, clearAuthCookies, clearChallengeCookie, DEVICE_COOKIE
 import { signLoginChallenge, verifyLoginChallenge, markSessionMfa } from './session.service.js';
 import { enableTotp, setupTotp } from '../mfa/mfa.service.js';
 import { dureeUniforme } from './duree.js';
+import type { refreshQuery } from './auth.schema.js';
 import { signGoogleSignup, verifyGoogleCredential, verifyGoogleSignup } from './google.js';
-import { revokeAllSessions, revokeSession, revokeSessionByRefresh, rotateSession } from './session.service.js';
+import { REFRESH_RETRY_MS, RefreshAgain, renewedAlready, revokeAllSessions, revokeSession, revokeSessionByRefresh, rotateSession } from './session.service.js';
 import { sessionUnavailable } from '../../shared/middlewares/auth.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
@@ -111,10 +113,18 @@ export async function refresh(req: Request, res: Response) {
   const token = req.cookies?.[REFRESH_COOKIE];
   try {
     if (typeof token !== 'string' || !token) throw AppError.unauthorized('Session expirée. Reconnectez-vous.');
-    const tokens = await rotateSession(db, token, ctx(req));
+    // `reprise` : le navigateur recommence après un renouvellement croisé, avec ses cookies du moment
+    const second = (req.validatedQuery as z.infer<typeof refreshQuery>).reprise !== undefined;
+    if (second && (await renewedAlready(db, token, ctx(req)))) return void res.json({ ok: true });
+    const tokens = await rotateSession(db, token, ctx(req), !second);
     setAuthCookies(res, tokens.accessToken, tokens.refreshToken);
     res.json({ ok: true });
   } catch (err) {
+    if (err instanceof RefreshAgain) {
+      await new Promise((ok) => setTimeout(ok, REFRESH_RETRY_MS));
+      // 307 : même méthode et mêmes en-têtes, mais les cookies sont relus par le navigateur ; ni le site ni l'admin n'ont à changer
+      return void res.redirect(307, 'refresh?reprise=1');
+    }
     // Session finie : cookies effacés, le visiteur continue sans jeton expiré. Panne : gardés, la session est peut-être bonne
     if (!(err instanceof AppError)) throw sessionUnavailable(err);
     if (err.status === 401) clearAuthCookies(res);

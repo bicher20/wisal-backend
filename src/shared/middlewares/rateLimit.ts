@@ -1,7 +1,8 @@
+import { jwtVerify } from 'jose';
 import { ipKeyGenerator, MemoryStore, rateLimit, type ClientRateLimitInfo, type Logger, type Options, type Store } from 'express-rate-limit';
 import { RedisStore, type RedisReply } from 'rate-limit-redis';
 import { timingSafeEqual } from 'node:crypto';
-import type { Request } from 'express';
+import type { Request, RequestHandler } from 'express';
 import { env, isTest } from '../../config/env.js';
 import { redis } from '../jobs/redis.js';
 import { AppError } from '../utils/AppError.js';
@@ -135,23 +136,47 @@ export function isInternalRequest(req: Request, token: string | undefined = env.
 }
 
 /**
- * Limite globale sur toute l'API, par IP du visiteur. Les requêtes internes du site en sont exemptées :
+ * Compte connecté, d'après la signature du jeton d'accès (15 min) et sans lire la base : le compteur global passe avant tout le reste.
+ * Jeton absent, faux ou expiré : l'adresse IP compte. Une session révoquée garde son compteur jusqu'à l'expiration, sans autre droit.
+ */
+const accessKey = new TextEncoder().encode(env.JWT_SECRET);
+async function accountOf(req: Request): Promise<string | undefined> {
+  const token: unknown = req.cookies?.wisal_at;
+  if (typeof token !== 'string' || !token) return undefined;
+  return jwtVerify(token, accessKey, { issuer: 'wisal', algorithms: ['HS256'] }).then(({ payload }) => (typeof payload.sid === 'string' ? payload.sub : undefined), () => undefined);
+}
+
+/** Lectures et écritures par quart d'heure : raisons des nombres dans docs/00-decisions.md (27/12/2026). */
+export const GLOBAL_READS = 3000;
+export const GLOBAL_WRITES = 600;
+
+/**
+ * Limite globale sur toute l'API, par compte connecté, sinon par IP du visiteur ; lectures et écritures comptées à part, pour qu'une
+ * série de pages ne bloque ni un formulaire ni toute une équipe derrière la même adresse. Les requêtes internes du site en sont exemptées :
  * toutes ses pages rendues côté serveur viennent de la même IP (le conteneur du site) et
  * brideraient sinon le site entier.
  */
-export function createGlobalLimiter(limit = 600, token?: string, send?: SendCommand) {
+export function createGlobalLimiter(writes = GLOBAL_WRITES, token?: string, send?: SendCommand, reads = writes): RequestHandler {
+  const forWrites = globalCounter('global', writes, token, send);
+  const forReads = globalCounter('global-read', reads, token, send);
+  return (req, res, next) => void (['GET', 'HEAD', 'OPTIONS'].includes(req.method) ? forReads : forWrites)(req, res, next);
+}
+function globalCounter(name: string, limit: number, token: string | undefined, send: SendCommand | undefined) {
   return rateLimit({
     windowMs: 15 * 60 * 1000,
     limit,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     message,
-    ...redisBacked('global', 'open', send),
+    ...redisBacked(name, 'open', send),
     skip: (req) => isInternalRequest(req, token ?? env.API_INTERNAL_TOKEN),
-    keyGenerator: (req) => ipKeyGenerator(req.ip ?? ''),
+    keyGenerator: async (req) => {
+      const userId = await accountOf(req);
+      return userId ? `u:${userId}` : ipKeyGenerator(req.ip ?? '');
+    },
   });
 }
-export const globalLimiter = createGlobalLimiter();
+export const globalLimiter = createGlobalLimiter(GLOBAL_WRITES, undefined, undefined, GLOBAL_READS);
 
 /** Estimation de valeur d'un cabinet (Transfer) : limite dédiée, indépendante de la connexion. */
 export const valuationLimiter = rateLimit({
@@ -264,7 +289,7 @@ export const geoUsageLimiter = rateLimit({
 });
 
 /**
- * Connexion par code e-mail (sans mot de passe) : limites séparées par IP et par adresse email,
+ * Connexion par code e-mail et autres envois sans connexion : limites séparées par IP et par adresse email,
  * en plus de `authLimiter`. La demande de code est la plus surveillée (envoi d'emails), la vérification
  * est en plus bornée par les 5 essais par code.
  */
@@ -273,7 +298,7 @@ const loginCodeTestStores: MemoryStore[] = [];
 export async function resetLoginCodeLimitsForTests() {
   await Promise.all(loginCodeTestStores.map((s) => s.resetAll()));
 }
-export function createLoginCodeLimiter(name: string, windowMs: number, limit: number, by: 'ip' | 'email', send?: SendCommand) {
+export function createLoginCodeLimiter(name: string, windowMs: number, limit: number, by: 'ip' | 'email', send?: SendCommand, mode: StoreFailureMode = 'closed') {
   let testStore: MemoryStore | undefined;
   if (isTest && !send) loginCodeTestStores.push((testStore = new MemoryStore()));
   return rateLimit({
@@ -282,7 +307,7 @@ export function createLoginCodeLimiter(name: string, windowMs: number, limit: nu
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     message,
-    ...redisBacked(name, 'closed', send),
+    ...redisBacked(name, mode, send),
     ...(testStore && !send ? { store: testStore } : {}),
     keyGenerator: (req) =>
       by === 'ip' ? ipKeyGenerator(req.ip ?? '') : typeof req.body?.email === 'string' ? req.body.email.toLowerCase().trim().slice(0, 254) : 'sans-email',
@@ -292,9 +317,19 @@ const HOUR = 60 * 60 * 1000;
 /** 5 codes demandés par heure et par email ; 30 par heure et par IP. */
 export const loginCodeRequestEmailLimiter = createLoginCodeLimiter('login-code-req-email', HOUR, 5, 'email');
 export const loginCodeRequestIpLimiter = createLoginCodeLimiter('login-code-req-ip', HOUR, 30, 'ip');
+/**
+ * Toute route sans connexion qui envoie un e-mail à une adresse saisie : inscription, code renvoyé, mot de passe oublié, lettre
+ * d'information. Par adresse IP seule : `authLimiter` donne un compteur neuf à chaque adresse e-mail inventée.
+ */
+export const emailIpLimiter = createLoginCodeLimiter('email-ip', HOUR, 30, 'ip');
+/** Connexion par mot de passe (qui peut envoyer un code) : un même mot de passe essayé sur beaucoup de comptes. */
+export const loginIpLimiter = createLoginCodeLimiter('login-ip', HOUR, 100, 'ip');
 /** 10 vérifications par heure et par email ; 60 par heure et par IP. */
 export const loginCodeVerifyEmailLimiter = createLoginCodeLimiter('login-code-verify-email', HOUR, 10, 'email');
 export const loginCodeVerifyIpLimiter = createLoginCodeLimiter('login-code-verify-ip', HOUR, 60, 'ip');
+
+/** Signalements d'un visiteur sans compte : compteur à part, pour que signaler n'empêche pas de contacter. */
+export const guestReportIpLimiter = createLoginCodeLimiter('guest-report-ip', HOUR, 10, 'ip', undefined, 'open');
 
 /** Suggestions de recherche (une requête par frappe après délai côté site) → 60 par minute et par IP ; le site (SSR) en est exempté. */
 export const searchSuggestLimiter = rateLimit({

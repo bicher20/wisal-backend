@@ -27,7 +27,8 @@ async function connected() {
     const r = request(app)[method](url).set('Cookie', [...Object.entries(cookies).map(([k, v]) => `${k}=${v}`), `wisal_csrf=${ag.csrf}`]).set('X-CSRF-Token', ag.csrf);
     return ua ? r.set('User-Agent', ua) : r;
   };
-  const refresh = (rt: string, ua?: string) => send('post', '/api/auth/refresh', { wisal_rt: rt }, ua);
+  // Comme un navigateur : la redirection d'un renouvellement croisé est suivie, ici toujours avec l'ancien jeton (réponse perdue ou vol)
+  const refresh = (rt: string, ua?: string) => send('post', '/api/auth/refresh', { wisal_rt: rt }, ua).redirects(1);
   return { at: value(res, 'wisal_at')!, rt: value(res, 'wisal_rt')!, send, refresh };
 }
 
@@ -106,6 +107,50 @@ async function connected2() {
   const ag = await agent();
   return value(await login(ag, EMAIL, 'MotDePasse2026'), 'wisal_rt')!;
 }
+
+describe('site et admin ouverts ensemble', () => {
+  const journal = () => db.select({ action: auditLogs.action }).from(auditLogs).where(sql`${auditLogs.action} like 'auth.refresh%'`);
+
+  it('dix renouvellements croisés : toujours connecté, aucun rejeu compté', async () => {
+    await registeredAgent();
+    await db.delete(sessions);
+    const ag = await agent();
+    await login(ag, EMAIL, 'MotDePasse2026');
+    // Même porte-cookies pour les deux onglets, comme dans un navigateur
+    const tab = () => ag.a.post('/api/auth/refresh').set('X-CSRF-Token', ag.csrf).redirects(1);
+    for (let i = 0; i < 10; i++) {
+      const both = await Promise.all([tab(), tab()]);
+      expect(both.map((r) => r.status)).toEqual([200, 200]);
+      await ag.get('/api/auth/me').expect(200);
+    }
+    expect(await active()).toHaveLength(1);
+    expect(await journal()).toEqual([]);
+  }, 30_000);
+
+  it('un jeton volé rejoué ne reçoit rien au premier essai ; il insiste : compté, puis tout est révoqué au quatrième', async () => {
+    const { rt, send, refresh } = await connected();
+    let current = rt;
+    for (let i = 1; i <= 4; i++) {
+      const victim = await refresh(current).expect(200);
+      const probe = await send('post', '/api/auth/refresh', { wisal_rt: current });
+      expect([probe.status, value(probe, 'wisal_rt'), value(probe, 'wisal_at')]).toEqual([307, undefined, undefined]);
+      // `reprise` ne contourne rien : l'ancien jeton reste un rejeu compté
+      const insists = await send('post', '/api/auth/refresh?reprise=1', { wisal_rt: current });
+      expect(insists.status).toBe(i < 4 ? 200 : 401);
+      current = value(victim, 'wisal_rt')!;
+    }
+    expect(await active()).toHaveLength(0);
+  });
+
+  it('`reprise` avec le jeton neuf : aucun jeton rendu ; passé 30 s, renouvellement ordinaire', async () => {
+    const { rt, send, refresh } = await connected();
+    const next = value(await refresh(rt).expect(200), 'wisal_rt')!;
+    const again = () => send('post', '/api/auth/refresh?reprise=1', { wisal_rt: next });
+    expect(value(await again().expect(200), 'wisal_rt')).toBeUndefined();
+    await db.update(sessions).set({ createdAt: new Date(Date.now() - 31_000) }).where(isNull(sessions.revokedAt));
+    expect(value(await again().expect(200), 'wisal_rt')).toBeDefined();
+  });
+});
 
 describe('rejeux limités et révocations simultanées (B5, E1 et E9)', () => {
   const trace = async (action: string) => (await db.select().from(auditLogs).where(eq(auditLogs.action, action))).length;

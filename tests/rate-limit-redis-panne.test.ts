@@ -57,7 +57,7 @@ describe('Redis indisponible : limites « fail-open » (API publique)', () => {
     const lignes = err.mock.calls.filter((c) => String(c[1]).includes('fail-open'));
     // Journalisée, mais une fois par minute et par limite au plus (pas une ligne par requête)
     expect(lignes).toHaveLength(1);
-    expect(lignes[0]?.[0]).toMatchObject({ limiter: 'global', mode: 'open' });
+    expect(lignes[0]?.[0]).toMatchObject({ limiter: 'global-read', mode: 'open' });
   });
 
   it('Redis figé (aucune réponse) : la requête passe après le délai borné, sans attendre indéfiniment', async () => {

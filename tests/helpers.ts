@@ -9,6 +9,7 @@ import { eq } from 'drizzle-orm';
 import { leads, memberships, partners, proProfiles, projectForwards, projectRequests, rubric, taxonomyTerms, users } from '../src/db/schema.js';
 import { consentText, grantConsents, keepText, ensurePartner } from '../src/modules/consents/consents.service.js';
 import { enqueueTuples, orgRef, PLATFORM, userRef } from '../src/modules/authz/authz.service.js';
+import { resetLoginCodeLimitsForTests } from '../src/shared/middlewares/rateLimit.js';
 import { hotp, base32Decode, currentCounter } from '../src/shared/utils/totp.js';
 
 export const app = createApp();
@@ -44,6 +45,7 @@ export async function resetDb() {
   const rows = [...catalogTerms].sort((x, y) => Number(Boolean(x.parentId)) - Number(Boolean(y.parentId)));
   for (const r of rows) await db.insert(taxonomyTerms).values({ ...r, createdById: null, mergedIntoId: null, extra: {} }).onConflictDoNothing();
   devOutbox.length = 0;
+  await resetLoginCodeLimitsForTests();
 }
 
 /** Dernier code OTP envoyé à une adresse (lu dans la boîte d'envoi de test). */
