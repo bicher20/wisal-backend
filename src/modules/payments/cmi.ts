@@ -41,6 +41,21 @@ function decodeEntities(v: string): string {
     .replace(/&amp;/g, '&');
 }
 
+/** Valeur telle que la banque l'a signée. */
+const valeurSignee = (v: string) => decodeEntities(v.replace(/\n$/, ''));
+
+/** Référence d'un paiement, envoyée à la banque (« oid ») : préfixe lisible, date, puis 12 caractères aléatoires. */
+export const nouvelleReference = () => `WP${Date.now().toString(36).toUpperCase()}${randomBytes(6).toString('hex').toUpperCase()}`;
+const REFERENCES = /WP[0-9A-Z]{18,}/g;
+
+/**
+ * Le hash du CMI ne couvre que les valeurs, triées par nom de champ : les noms ne sont pas signés. Des champs renommés sans changer
+ * l'ordre gardent donc une signature juste, et une référence saisie dans une adresse pourrait devenir « oid ». La vraie référence, elle,
+ * reste toujours parmi les valeurs signées : une autre que « oid » trahit un message détourné.
+ * HASHPARAMSVAL colle les valeurs sans séparateur : « oid » peut y être suivi d'autres caractères.
+ */
+const uneSeuleReference = (params: Record<string, string>) => Object.values(params).every((v) => (valeurSignee(v).match(REFERENCES) ?? []).every((r) => r.startsWith(params.oid ?? '')));
+
 export function computeHash(params: Record<string, string>, storeKey: string, opts: { decode?: boolean } = {}): string {
   const keys = Object.keys(params)
     .filter((k) => {
@@ -50,9 +65,8 @@ export function computeHash(params: Record<string, string>, storeKey: string, op
     .sort(natCompare);
   let plain = '';
   for (const k of keys) {
-    let v = params[k] ?? '';
-    if (opts.decode) v = decodeEntities(v.replace(/\n$/, ''));
-    plain += `${esc(v)}|`;
+    const v = params[k] ?? '';
+    plain += `${esc(opts.decode ? valeurSignee(v) : v)}|`;
   }
   plain += esc(storeKey);
   return createHash('sha512').update(plain, 'utf8').digest('base64');
@@ -62,7 +76,7 @@ export function verifyHash(params: Record<string, string>, storeKey: string): bo
   const entry = Object.entries(params).find(([k]) => k.toLowerCase() === 'hash');
   const received = entry?.[1] ?? '';
   if (!received || !storeKey) return false;
-  return safeEqual(received, computeHash(params, storeKey, { decode: true }));
+  return safeEqual(received, computeHash(params, storeKey, { decode: true })) && uneSeuleReference(params);
 }
 
 export const stripAccents = (s: string) =>
@@ -87,6 +101,12 @@ export function cmiConfig() {
   };
 }
 
+/**
+ * Coordonnée envoyée à la banque seulement si elle ne peut pas se lire comme un nombre (« 10 », « 1e1 ») : les noms des champs n'étant pas
+ * signés, le client pourrait la renommer « amount », payer ce petit montant, puis rendre au message signé ses vrais noms.
+ */
+const texteSeul = (s: string) => (/[a-z]{2}/i.test(s) ? s : '');
+
 export type CmiForm = { action: string; method: 'POST'; fields: Record<string, string> };
 
 /** Champs du formulaire auto-soumis vers la page de paiement sécurisée du CMI. */
@@ -109,10 +129,10 @@ export function buildCmiForm(p: { reference: string; amountCents: number; email:
     rnd: randomBytes(8).toString('hex'),
     email: p.email,
     tel: (p.phone ?? '').replace(/[^\d+]/g, ''),
-    BillToName: stripAccents(p.name),
-    BillToStreet1: stripAccents(p.address ?? ''),
-    BillToCity: stripAccents(p.city ?? ''),
-    BillToCountry: '504',
+    BillToName: texteSeul(stripAccents(p.name)),
+    BillToStreet1: texteSeul(stripAccents(p.address ?? '')),
+    BillToCity: texteSeul(stripAccents(p.city ?? '')),
+    // Pas de BillToCountry (facultatif) : son code « 504 » pouvait servir de montant, voir texteSeul
   };
   const fields: Record<string, string> = {};
   for (const [k, v] of Object.entries(raw)) if (v !== '') fields[k] = v;

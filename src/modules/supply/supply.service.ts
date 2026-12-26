@@ -6,9 +6,11 @@
 import { historyText, listLabels, textOf } from '../content/content.service.js';
 import { tagFilterConditions } from '../tags/tags.service.js';
 import { createHash, randomBytes, randomInt } from 'node:crypto';
-import { and, asc, avg, count, desc, eq, gte, ilike, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, avg, count, desc, eq, gte, ilike, inArray, isNull, lt, lte, notExists, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import {
+  leads,
+  payments,
   staffNotifications,
   supplyCartItems,
   supplyCarts,
@@ -759,8 +761,37 @@ async function expireUnpaidOrders(db: Db, now: Date): Promise<number> {
   return n;
 }
 
+/**
+ * Commandes payées sans demande au CRM : API arrêtée entre la capture et ses suites, ou demande refusée. Reprises pendant 24 heures ;
+ * l'e-mail « Commande reçue » a une clé d'unicité, il ne part pas deux fois.
+ */
+async function reprendreSuites(db: Db, now: Date): Promise<void> {
+  const rows = await db
+    .selectDistinct({ id: supplyOrders.id })
+    .from(supplyOrders)
+    .innerJoin(payments, and(eq(payments.payableType, 'supply_order'), sql`${payments.payableId} = ${supplyOrders.id}::text`, eq(payments.status, 'paid')))
+    .where(
+      and(
+        eq(supplyOrders.status, 'confirmed'),
+        eq(supplyOrders.paymentState, 'paid'),
+        gte(payments.paidAt, new Date(now.getTime() - 24 * 3600_000)),
+        lt(payments.paidAt, new Date(now.getTime() - 5 * 60_000)),
+        notExists(db.select({ id: leads.id }).from(leads).where(and(eq(leads.subjectType, 'supply_order'), sql`${leads.subjectId} = ${supplyOrders.id}::text`))),
+      ),
+    )
+    .limit(200);
+  for (const { id } of rows) {
+    const [o] = await db.select().from(supplyOrders).where(eq(supplyOrders.id, id));
+    logger.warn({ code: o!.code }, 'Commande payée dont les suites manquaient : reprises');
+    await afterOrderConfirmedForTeam(db, o!);
+  }
+}
+
 registerPayable('supply_order', {
-  sweep: expireUnpaidOrders,
+  async sweep(db, now) {
+    await expireUnpaidOrders(db, now);
+    await reprendreSuites(db, now);
+  },
   async canCapture(tx, orderId) {
     const [o] = await tx.select().from(supplyOrders).where(eq(supplyOrders.id, orderId)).for('update');
     return !!o && isPayable(o);

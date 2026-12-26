@@ -11,6 +11,7 @@ import { commitSessionCancellation, runReminders } from '../src/modules/academy/
 import { computeHash } from '../src/modules/payments/cmi.js';
 import type { Queue } from 'bullmq';
 import { reconcilierEmails } from '../src/modules/emails/emails.reprise.js';
+import { expireAbandonedPayments } from '../src/modules/payments/payments.service.js';
 import { setSetting } from '../src/modules/settings/settings.service.js';
 import { FOOTER_SLOT } from '../src/shared/email/design/shell.js';
 import { deliverMail, devOutbox, setMailTransport, type Mail } from '../src/shared/email/mailer.js';
@@ -122,6 +123,24 @@ describe('Academy : ordre des verrous (A15-8)', () => {
         expect(await refundAlerts(r.reference)).toHaveLength(1);
       } else expect((await reg(r.id)).status).toBe('cancelled');
     }
+  });
+});
+
+describe('Academy : suites d’un paiement interrompues', () => {
+  it('API arrêtée juste après la capture : demande au CRM et e-mails partent au passage suivant, une seule fois', async () => {
+    const { sessionId } = await course();
+    const dr = await attendee();
+    const r = await register(dr, sessionId);
+    // Ce que laisse un arrêt entre la validation de la transaction et ses suites
+    await db.update(payments).set({ status: 'paid', paidAt: new Date(Date.now() - 20 * 60_000), providerTransId: 'T1' }).where(eq(payments.reference, r.reference));
+    await db.update(academyRegistrations).set({ status: 'confirmed', paidOnline: true, paymentDueAt: null }).where(eq(academyRegistrations.id, r.id));
+    await db.execute(sql`delete from email_deliveries`);
+    devOutbox.length = 0;
+    await expireAbandonedPayments(db);
+    await expireAbandonedPayments(db);
+    expect((await reg(r.id)).leadId).not.toBeNull();
+    expect(devOutbox.filter((m) => m.tag === 'academy_registration')).toHaveLength(1);
+    expect(devOutbox.filter((m) => m.tag === 'academy_organizer_registration')).toHaveLength(1);
   });
 });
 
