@@ -48,10 +48,11 @@ describe('membre d’une structure promu pendant son retrait', () => {
       await enqueueTuples(tx, { deletes: [{ user: userRef(c.karim), relation: 'member', object: orgRef(c.orgId) }] });
     };
     const res = await during(remove, () => c.mod.a.put(c.url.staff).set('X-CSRF-Token', c.mod.csrf).send({ userId: c.karim, role: 'admin' }).then((r) => r));
-    expect(res.status).toBe(204);
+    // Partie entre-temps : elle ne revient que par une invitation, avec son accord (A07-7)
+    expect([res.status, res.body.code]).toEqual([409, 'INVITE_FIRST']);
     await flushOutbox();
-    const [m] = await db.select().from(memberships).where(eq(memberships.userId, c.karim));
-    expect(await check(c.karim, 'admin', orgRef(c.orgId))).toBe(m?.role === 'admin');
+    expect(await db.select().from(memberships).where(eq(memberships.userId, c.karim))).toHaveLength(0);
+    expect(await check(c.karim, 'can_view', orgRef(c.orgId))).toBe(false);
   });
 });
 

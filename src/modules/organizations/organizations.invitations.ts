@@ -14,6 +14,7 @@ import { renderMail } from '../emails/emails.templates.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { lockMembers } from './organizations.members.js';
+import { LOCK_PERSON } from './organizations.practice.js';
 
 /**
  * Invitations dans une structure (A07-7, décision du 23/12/2026) : à accepter, 7 jours, liées à l'adresse invitée. Aucune réponse ne dit
@@ -168,8 +169,8 @@ export async function acceptInvitation(db: Db, userId: string, token: string) {
     const [found] = await tx.select().from(organizationInvitations).where(eq(organizationInvitations.tokenHash, hashToken(token)));
     if (!found) throw invalid();
     // Personnes, puis membres, puis l'invitation : l'ordre d'une suppression de compte (anonymizeAccount), sinon les deux s'attendraient sans fin
-    // rien-en-dur: mode de verrou PostgreSQL, jamais affiché
-    await tx.select({ id: users.id }).from(users).where(inArray(users.id, [userId, ...(found.invitedById ? [found.invitedById] : [])])).orderBy(users.id).for('key share');
+    // Même verrou qu'une suppression ou une désactivation : elle attend, et voit l'adhésion ; un simple « key share » la laissait passer
+    await tx.select({ id: users.id }).from(users).where(inArray(users.id, [userId, ...(found.invitedById ? [found.invitedById] : [])])).orderBy(users.id).for(LOCK_PERSON);
     await lockMembers(tx, found.organizationId);
     const [i] = await tx.select().from(organizationInvitations).where(and(eq(organizationInvitations.id, found.id), eq(organizationInvitations.tokenHash, found.tokenHash))).for('update');
     const [u] = await tx.select().from(users).where(eq(users.id, userId));

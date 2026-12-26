@@ -30,7 +30,7 @@ import { renderMail } from '../emails/emails.templates.js';
 import { revalidateListings } from '../listings/listings.revalidate.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { touchPending } from '../organizations/organizations.identity.js';
-import { followPracticeCity, KEEP_VERSION, lockPractitioners, ownersOf, practicesOf } from '../organizations/organizations.practice.js';
+import { followPracticeCity, KEEP_VERSION, LOCK_PERSON, lockPractitioners, ownersOf, practicesOf } from '../organizations/organizations.practice.js';
 import { cancelAdminInvitationsBy, cancelInvitationsBy, cancelInvitationsFrom, invite, listInvitations } from '../organizations/organizations.invitations.js';
 import { detachMember, lockMembers } from '../organizations/organizations.members.js';
 import { auditChange } from './admin-content.audit.js';
@@ -435,11 +435,16 @@ export async function setMember(db: Db, orgId: string, input: z.infer<typeof mem
     return { invited: true };
   }
   await db.transaction(async (tx) => {
+    // Personnes relues sous verrou, avant les membres : un compte supprimé ou désactivé entre-temps ne reçoit aucun rôle
+    const locked = await tx.select({ id: users.id, status: users.status }).from(users).where(inArray(users.id, [u.id, ...now.filter((m) => m.role === 'owner').map((m) => m.userId)])).orderBy(users.id).for(LOCK_PERSON);
+    if (locked.find((x) => x.id === u.id)?.status !== 'active') throw AppError.badRequest('USER_NOT_ACTIVE', 'Ce compte n’est pas actif.');
     // Propriété transférée : la ville d'exercice de l'ancien et du nouveau propriétaire peut changer (Y3)
     const people = input.role === 'owner' ? await lockPractitioners(tx, inArray(users.id, [u.id, ...now.filter((m) => m.role === 'owner').map((m) => m.userId)])) : [];
     const members = await lockMembers(tx, orgId);
     const doctors = await practicesOf(tx, people);
     const current = members.find((m) => m.userId === u.id);
+    // Partie entre-temps, ou structure qui vient d'avoir son premier propriétaire : une entrée passe de nouveau par son accord
+    if (!current && members.some((m) => m.role === 'owner')) throw AppError.conflict('INVITE_FIRST', 'Cette personne n’est pas encore membre : invitez-la, puis transférez-lui la propriété.');
     if (current?.role === 'owner' && input.role !== 'owner') throw AppError.badRequest('OWNER_REQUIRED', 'Désignez d’abord un autre propriétaire (transfert de propriété).');
     if (input.role === 'owner') {
       const owners = members.filter((m) => m.role === 'owner' && m.userId !== u.id);

@@ -1498,6 +1498,8 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
 - **Une étape de connexion suit le mot de passe.** Code e-mail ou application demandés avec un mot de passe changé depuis : à recommencer. Une session ne s'ouvre que si le mot de passe et le compte sont encore ceux qui ont été vérifiés.
 - **Adresse changée par l'équipe** : les codes déjà envoyés à l'ancienne et ses appareils de confiance ne servent plus.
 - **Membres d'une structure** : toute lecture avant changement passe par `lockMembers` (verrou de la structure, puis liste).
+- **Personne partie ou compte supprimé pendant un changement de rôle par l'équipe** : refusé (`INVITE_FIRST`, `USER_NOT_ACTIVE`). On ne redevient membre que par une invitation acceptée (A07-7).
+- **Code, mot de passe ou compte Google vérifié pendant que l'équipe change l'adresse ou désactive le compte** : refusé, le compte est relu dans l'écriture qui suit.
 - **Valeur que la base refuse** : 400 `INVALID_VALUE` ; lien vers une ligne absente : 409 `LINKED_ITEM_MISSING`. Jamais « Erreur interne ». Journalisé en avertissement.
 - **Journaux** : une erreur de base garde la requête, le code et la contrainte, jamais les valeurs.
 - **Route ajoutée** : essayée d'office par `tests/matrice-droits.test.ts` (rôles, CSRF) et `tests/acces-croise.test.ts` (données d'un autre compte).

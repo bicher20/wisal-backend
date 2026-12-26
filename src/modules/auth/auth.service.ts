@@ -1,4 +1,4 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, sql } from 'drizzle-orm';
 import { textOf } from '../content/content.service.js';
 import { attachGuestLeads } from '../leads/leads.service.js';
 import type { Db, DbOrTx } from '../../db/client.js';
@@ -46,6 +46,12 @@ async function findByEmail(db: Db, email: string): Promise<User | undefined> {
   const [u] = await db.select().from(users).where(sql`lower(${users.email}) = ${email.toLowerCase()}`);
   return u;
 }
+
+/**
+ * Compte resté tel qu'il a été lu : à mettre dans l'écriture qui suit une vérification (code, mot de passe, Google). L'équipe a pu changer
+ * l'adresse ou désactiver le compte entre les deux : ce que l'ancienne boîte a prouvé ne vaut plus.
+ */
+const unchanged = (u: User) => and(eq(users.id, u.id), eq(users.email, u.email), eq(users.status, u.status));
 
 /**
  * Envoie un code tout juste créé. Plafond quotidien d'essais atteint : le code serait refusé, l'e-mail l'explique à sa place. Seul
@@ -134,7 +140,7 @@ export async function register(db: Db, input: RegisterInput, ctx: Ctx) {
     if (existing.status === 'pending_email') {
       // Compte jamais confirmé : c'est la dernière personne qui s'inscrit (et qui recevra le code) qui fixe le mot de passe.
       // Sinon un tiers pourrait créer le compte avec l'adresse d'autrui et garder SON mot de passe après la confirmation.
-      await db.update(users).set({ passwordHash: await hashPassword(input.password) }).where(eq(users.id, existing.id));
+      await db.update(users).set({ passwordHash: await hashPassword(input.password) }).where(unchanged(existing));
       await resendVerification(db, input.email).catch(() => undefined);
     } else {
       // Même coût de calcul qu'une vraie inscription : le temps de réponse ne révèle pas que l'adresse a un compte
@@ -185,17 +191,18 @@ export async function verifyEmail(db: Db, email: string, code: string, ctx: Ctx)
     const [active] = await tx
       .update(users)
       .set({ status: 'active', emailVerifiedAt: new Date(), lastLoginAt: new Date() })
-      .where(eq(users.id, user.id))
+      .where(unchanged(user))
       .returning();
+    if (!active) throw codeRefused();
 
     await rewardNewAccount(tx, user);
-    await attachGuestLeads(tx, active!);
+    await attachGuestLeads(tx, active);
 
     await audit(tx, { actorId: user.id, action: 'auth.email_verified', targetType: 'user', targetId: user.id, ip: ctx.ip });
-    const tokens = await createSession(tx, active!, ctx);
+    const tokens = await createSession(tx, active, ctx);
     // L'appareil qui vient de prouver l'accès à l'email devient de confiance
     const deviceToken = await trustDevice(tx, user.id, ctx.userAgent);
-    return { user: active!, tokens, deviceToken };
+    return { user: active, tokens, deviceToken };
   });
 }
 
@@ -236,9 +243,9 @@ export async function login(db: Db, email: string, password: string, ctx: Ctx & 
 
 async function openSession(db: Db, user: User, ctx: Ctx, mfaVerifiedAt: Date | null) {
   return db.transaction(async (tx) => {
-    // Date de modification gardée : une connexion ne change pas la fiche qu'un modérateur a lue. Mot de passe relu sous verrou :
-    // réinitialisé depuis sa vérification, l'ancien n'ouvre pas une session que la réinitialisation n'a pas vue
-    const [same] = await tx.update(users).set({ lastLoginAt: new Date(), ...KEEP_VERSION }).where(and(eq(users.id, user.id), eq(users.passwordHash, user.passwordHash))).returning({ id: users.id });
+    // Date de modification gardée : une connexion ne change pas la fiche qu'un modérateur a lue. Compte relu sous verrou :
+    // mot de passe, adresse ou double authentification changés depuis leur vérification, aucune session que ce changement n'a pas vue
+    const [same] = await tx.update(users).set({ lastLoginAt: new Date(), ...KEEP_VERSION }).where(and(unchanged(user), eq(users.passwordHash, user.passwordHash), mfaVerifiedAt ? isNotNull(users.totpEnabledAt) : undefined)).returning({ id: users.id });
     if (!same) throw AppError.unauthorized('Session expirée. Reconnectez-vous.');
     await audit(tx, { actorId: user.id, action: 'auth.login', targetType: 'user', targetId: user.id, ip: ctx.ip, meta: { mfa: Boolean(mfaVerifiedAt) } });
     return { user, tokens: await createSession(tx, user, ctx, undefined, mfaVerifiedAt) };
@@ -333,7 +340,8 @@ export async function verifyLoginCode(db: Db, email: string, code: string, ctx: 
   }
   return db.transaction(async (tx) => {
     // Date de modification gardée : une connexion ne change pas la fiche qu'un modérateur a lue
-    await tx.update(users).set({ lastLoginAt: new Date(), ...KEEP_VERSION }).where(eq(users.id, user.id));
+    const [same] = await tx.update(users).set({ lastLoginAt: new Date(), ...KEEP_VERSION }).where(unchanged(user)).returning({ id: users.id });
+    if (!same) throw codeRefused();
     await audit(tx, { actorId: user.id, action: 'auth.login', targetType: 'user', targetId: user.id, ip: ctx.ip, meta: { method: 'email_code', mfa: false } });
     const tokens = await createSession(tx, user, ctx);
     return { kind: 'session' as const, user, tokens, deviceToken: await trustDevice(tx, user.id, ctx.userAgent) };
@@ -359,7 +367,8 @@ export async function resetPassword(db: Db, email: string, code: string, newPass
   await consumeOtp(db, user.id, 'reset_password', code).catch(hideLock);
   const passwordHash = await hashPassword(newPassword);
   await db.transaction(async (tx) => {
-    await tx.update(users).set({ passwordHash, ...KEEP_VERSION }).where(eq(users.id, user.id));
+    const [same] = await tx.update(users).set({ passwordHash, ...KEEP_VERSION }).where(unchanged(user)).returning({ id: users.id });
+    if (!same) throw codeRefused();
     await revokeAllSessions(tx, user.id);
     await forgetDevices(tx, user.id);
     await audit(tx, { actorId: user.id, action: 'auth.password_reset', targetType: 'user', targetId: user.id, ip: ctx.ip });
@@ -475,15 +484,16 @@ export async function loginWithGoogle(db: Db, profile: GoogleProfile, ctx: Ctx):
         lastLoginAt: new Date(),
         ...(wasPending ? { status: 'active' as const, emailVerifiedAt: new Date(), passwordHash: await hashPassword(generateToken(32)) } : {}),
       })
-      .where(eq(users.id, user.id))
+      .where(and(unchanged(user), user.googleSub ? eq(users.googleSub, user.googleSub) : undefined))
       .returning();
+    if (!u) throw AppError.unauthorized('Session expirée. Reconnectez-vous.');
     if (wasPending) {
       await rewardNewAccount(tx, user);
-      await attachGuestLeads(tx, u!);
+      await attachGuestLeads(tx, u);
     }
     await audit(tx, { actorId: user.id, action: 'auth.login_google', targetType: 'user', targetId: user.id, ip: ctx.ip });
-    const tokens = await createSession(tx, u!, ctx);
-    return { kind: 'session' as const, user: u!, tokens, deviceToken: await trustDevice(tx, user.id, ctx.userAgent) };
+    const tokens = await createSession(tx, u, ctx);
+    return { kind: 'session' as const, user: u, tokens, deviceToken: await trustDevice(tx, user.id, ctx.userAgent) };
   });
 }
 

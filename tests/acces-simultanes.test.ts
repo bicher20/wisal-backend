@@ -2,15 +2,18 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { type DbOrTx, db } from '../src/db/client.js';
 import { memberships, organizations, sessions, users } from '../src/db/schema.js';
-import { setMember } from '../src/modules/admin-content/admin-accounts.service.js';
+import { anonymizeAccount } from '../src/modules/account/account.service.js';
+import { resetStaffMfa } from '../src/modules/admin/admin.service.js';
+import { setMember, setUserStatus, updateUser } from '../src/modules/admin-content/admin-accounts.service.js';
+import { loginWithGoogle } from '../src/modules/auth/auth.service.js';
 import { hashPassword } from '../src/modules/auth/password.js';
 import { forgetDevices } from '../src/modules/auth/devices.service.js';
 import { revokeAllSessions, rotateSession } from '../src/modules/auth/session.service.js';
 import { check, orgRef } from '../src/modules/authz/authz.service.js';
-import { lockMembers } from '../src/modules/organizations/organizations.members.js';
+import { detachMember, lockMembers } from '../src/modules/organizations/organizations.members.js';
 import { acceptInvitation } from '../src/modules/organizations/organizations.invitations.js';
 import { devOutbox } from '../src/shared/email/mailer.js';
-import { agent, flushOutbox, lastOtpFor, login, registeredAgent, resetDb, staffAgent, totpCode } from './helpers.js';
+import { agent, flushOutbox, lastOtpFor, login, registeredAgent, resetDb, staffAgent, totpCode, validUser } from './helpers.js';
 import { during } from './simultane.js';
 
 /**
@@ -106,6 +109,72 @@ describe('connexion pendant un changement d’accès', () => {
   });
 });
 
+/** Code vérifié juste avant le changement : l'état du compte est relu sous verrou, avec lui. */
+describe('code ou compte Google présentés pendant un changement du compte', () => {
+  const changerAdresse = (id: string) => (tx: DbOrTx) => updateUser(tx as typeof db, id, { email: 'amal.nouvelle@example.ma' }, id);
+
+  it('adresse changée : le code reçu à l’ancienne ne réinitialise pas le mot de passe', async () => {
+    const ag = await registeredAgent();
+    const id = await idDe(EMAIL);
+    await ag.post('/api/auth/forgot-password', { email: EMAIL }).expect(202);
+    const code = lastOtpFor(EMAIL);
+    const res = await during(changerAdresse(id), () => ag.post('/api/auth/reset-password', { email: EMAIL, code, password: 'ChoixDuVoleur2027' }).then((r) => r));
+    expect(res.status).toBe(400);
+    expect((await login(await agent(), 'amal.nouvelle@example.ma', ANCIEN)).status).toBe(200);
+  });
+
+  it('adresse changée : le code de connexion reçu à l’ancienne n’ouvre pas de session', async () => {
+    await registeredAgent();
+    const id = await idDe(EMAIL);
+    const ag = await agent();
+    await ag.post('/api/auth/login/code', { email: EMAIL }).expect(202);
+    const code = lastOtpFor(EMAIL);
+    const res = await during(changerAdresse(id), () => ag.post('/api/auth/login/code/verify', { email: EMAIL, code }).then((r) => r));
+    expect(res.status).toBe(400);
+    expect(await ouvertes(id)).toHaveLength(0);
+  });
+
+  it('adresse changée : l’ancien compte Google n’est pas relié de nouveau', async () => {
+    await registeredAgent();
+    const id = await idDe(EMAIL);
+    await db.update(users).set({ googleSub: 'google-ancien' }).where(eq(users.id, id));
+    const profil = { sub: 'google-ancien', email: EMAIL, emailVerified: true } as never;
+    await during(changerAdresse(id), () => loginWithGoogle(db, profil, {}).catch(() => undefined));
+    expect((await db.select().from(users).where(eq(users.id, id)))[0]!.googleSub).toBeNull();
+    expect(await ouvertes(id)).toHaveLength(0);
+  });
+
+  it('compte en attente désactivé par l’équipe pendant sa confirmation : il reste désactivé', async () => {
+    const ag = await agent();
+    await ag.post('/api/auth/register', validUser()).expect(202);
+    const id = await idDe(EMAIL);
+    const code = lastOtpFor(EMAIL);
+    const res = await during((tx) => setUserStatus(tx as typeof db, id, 'disabled', undefined, id), () => ag.post('/api/auth/verify-email', { email: EMAIL, code }).then((r) => r));
+    expect(res.status).toBe(400);
+    expect((await db.select().from(users).where(eq(users.id, id)))[0]!.status).toBe('disabled');
+  });
+
+  it('inscription d’un tiers pendant que le titulaire confirme : son mot de passe ne remplace pas celui du compte actif', async () => {
+    const ag = await agent();
+    await ag.post('/api/auth/register', validUser()).expect(202);
+    const id = await idDe(EMAIL);
+    await during(
+      (tx) => tx.update(users).set({ status: 'active', emailVerifiedAt: new Date() }).where(eq(users.id, id)),
+      () => ag.post('/api/auth/register', validUser({ password: 'ChoixDuVoleur2027' })).then((r) => r),
+    );
+    expect((await login(await agent(), EMAIL, ANCIEN)).status).toBe(200);
+  });
+
+  it('double authentification remise à zéro pendant la connexion : l’ancien appareil n’ouvre pas de session', async () => {
+    const boss = await staffAgent('sara@wisal.ma', 'super_admin');
+    const ag = await agent();
+    await ag.post('/api/auth/login', { email: 'sara@wisal.ma', password: ANCIEN }).expect(202);
+    const res = await during((tx) => resetStaffMfa(tx as typeof db, boss.id, boss.id), () => ag.post('/api/auth/login/verify', { code: totpCode(boss.totpSecret, 1) }).then((r) => r));
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect(await ouvertes(boss.id)).toHaveLength(0);
+  });
+});
+
 it('inscription envoyée deux fois en même temps : même réponse deux fois, un seul compte', async () => {
   const ag = await agent();
   const corps = { email: 'double@example.ma', password: ANCIEN, firstName: 'Lina', lastName: 'Bennani', phone: '0612345678', accountType: 'candidate' };
@@ -141,14 +210,43 @@ describe('liste des membres lue avant l’attente du verrou', () => {
     expect((await db.select().from(users).where(eq(users.email, EMAIL)))[0]?.status).toBe('active');
   });
 
-  it('structure sans membre, deux premiers propriétaires désignés en même temps : un seul propriétaire, droits identiques', async () => {
+  it('invité qui supprime son compte pendant que son acceptation se termine : il ne reste pas membre', async () => {
+    const c = await cabinet();
+    const res = await during(c.accepter, () => c.karim.a.delete('/api/account').set('X-CSRF-Token', c.karim.csrf).send({ password: ANCIEN, confirm: 'SUPPRIMER' }).then((r) => r));
+    expect(res.status).toBe(204);
+    expect(await roles(c.orgId)).toEqual(['owner']);
+    await flushOutbox();
+    expect(await check(c.karimId, 'member', orgRef(c.orgId))).toBe(false);
+  });
+
+  it('propriété donnée par l’équipe à un membre qui supprime son compte : refusée, l’ancien propriétaire reste', async () => {
+    const c = await cabinet();
+    await db.transaction(c.accepter);
+    const [karim] = await db.select().from(users).where(eq(users.id, c.karimId));
+    const code = await during((tx) => anonymizeAccount(tx as typeof db, karim!, c.karimId), () => setMember(db, c.orgId, { userId: c.karimId, role: 'owner' }, c.karimId).then(() => 'fait', (e: { code?: string }) => e.code));
+    expect(code).toBe('USER_NOT_ACTIVE');
+    expect(await roles(c.orgId)).toEqual(['owner']);
+  });
+
+  it('rôle changé par l’équipe pendant que la personne est retirée : elle ne redevient pas membre sans son accord', async () => {
+    const c = await cabinet();
+    await db.transaction(c.accepter);
+    const code = await during((tx) => detachMember(tx, c.orgId, c.karimId), () => setMember(db, c.orgId, { userId: c.karimId, role: 'admin' }, c.karimId).then(() => 'fait', (e: { code?: string }) => e.code));
+    expect(code).toBe('INVITE_FIRST');
+    expect(await roles(c.orgId)).toEqual(['owner']);
+    await flushOutbox();
+    expect(await check(c.karimId, 'admin', orgRef(c.orgId))).toBe(false);
+  });
+
+  it('structure sans membre, deux premiers propriétaires désignés en même temps : la seconde personne passe par une invitation', async () => {
     const c = await cabinet();
     await db.delete(memberships).where(eq(memberships.organizationId, c.orgId));
     const amalId = await idDe(EMAIL);
-    await during(
+    const code = await during(
       (tx) => lockMembers(tx, c.orgId).then(() => tx.insert(memberships).values({ userId: amalId, organizationId: c.orgId, role: 'owner' })),
-      () => setMember(db, c.orgId, { userId: c.karimId, role: 'owner' }, amalId),
+      () => setMember(db, c.orgId, { userId: c.karimId, role: 'owner' }, amalId).then(() => 'fait', (e: { code?: string }) => e.code),
     );
-    expect(await roles(c.orgId)).toEqual(['admin', 'owner']);
+    expect(code).toBe('INVITE_FIRST');
+    expect(await roles(c.orgId)).toEqual(['owner']);
   });
 });
