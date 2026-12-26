@@ -1,7 +1,7 @@
 import { and, eq, isNull } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { type DbOrTx, db } from '../src/db/client.js';
-import { memberships, organizations, sessions, users } from '../src/db/schema.js';
+import { memberships, notifications, organizations, sessions, users } from '../src/db/schema.js';
 import { anonymizeAccount } from '../src/modules/account/account.service.js';
 import { resetStaffMfa } from '../src/modules/admin/admin.service.js';
 import { setMember, setUserStatus, updateUser } from '../src/modules/admin-content/admin-accounts.service.js';
@@ -13,7 +13,7 @@ import { check, orgRef } from '../src/modules/authz/authz.service.js';
 import { detachMember, lockMembers } from '../src/modules/organizations/organizations.members.js';
 import { acceptInvitation } from '../src/modules/organizations/organizations.invitations.js';
 import { devOutbox } from '../src/shared/email/mailer.js';
-import { agent, flushOutbox, lastOtpFor, login, registeredAgent, resetDb, staffAgent, totpCode, validUser } from './helpers.js';
+import { agent, flushOutbox, lastOtpFor, login, registeredAgent, resetDb, staffAgent, totpCode, validUser, verrouTenu } from './helpers.js';
 import { during } from './simultane.js';
 
 /**
@@ -217,6 +217,20 @@ describe('liste des membres lue avant l’attente du verrou', () => {
     expect(await roles(c.orgId)).toEqual(['owner']);
     await flushOutbox();
     expect(await check(c.karimId, 'member', orgRef(c.orgId))).toBe(false);
+  });
+
+  it('deux membres suppriment leur compte au même instant : aucun n’attend l’autre sans fin', async () => {
+    const c = await cabinet();
+    await db.transaction(c.accepter);
+    await db.insert(notifications).values({ userId: c.karimId, type: 'organization.invitation_accepted', title: 'Avis', body: 'Nom de l’autre' });
+    // L'autre suppression tient la structure, puis efface son nom des avis de Karim
+    const res = await verrouTenu(
+      (pg) => pg.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`wisal.members:${c.orgId}`]),
+      () => c.karim.a.delete('/api/account').set('X-CSRF-Token', c.karim.csrf).send({ password: ANCIEN, confirm: 'SUPPRIMER' }).then((r) => r),
+      (pg) => pg.query('update notifications set body = null where user_id = $1', [c.karimId]),
+    );
+    expect(res.status).toBe(204);
+    expect(await roles(c.orgId)).toEqual(['owner']);
   });
 
   it('propriété donnée par l’équipe à un membre qui supprime son compte : refusée, l’ancien propriétaire reste', async () => {

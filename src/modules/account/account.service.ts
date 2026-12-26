@@ -464,7 +464,6 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
     await revokeAllSessions(tx, userId);
     await tx.delete(trustedDevices).where(eq(trustedDevices.userId, userId));
     await tx.delete(favorites).where(eq(favorites.userId, userId));
-    await tx.delete(notifications).where(eq(notifications.userId, userId));
     // Structures dont il était simple membre ou administrateur : même départ qu'un retrait, ses annonces de structure passent au
     // responsable et restent en ligne (décision du 23/12/2026)
     const left = await tx.select({ orgId: memberships.organizationId }).from(memberships).where(and(eq(memberships.userId, userId), ne(memberships.role, 'owner'))).orderBy(memberships.organizationId);
@@ -472,6 +471,9 @@ export async function anonymizeAccount(db: Db, u: typeof users.$inferSelect, act
       const gone = await detachMember(tx, orgId, userId);
       await audit(tx, { actorId, action: 'organization.member_account_deleted', targetType: 'organization', targetId: orgId, meta: { memberId: userId, listings: gone.listings, kept: gone.kept, held: gone.held } });
     }
+    // Après les verrous des structures : un membre qui supprime son compte au même instant efface son nom des avis reçus ici, structure
+    // déjà verrouillée ; l'ordre inverse les ferait s'attendre sans fin
+    await tx.delete(notifications).where(eq(notifications.userId, userId));
     // Structures dont il était le seul membre : plus personne pour répondre, leurs fiches quittent les annuaires (A04-4)
     const orgIds = owned.map((o) => o.orgId);
     for (const orgId of orgIds) await cancelInvitationsBy(tx, orgId);
