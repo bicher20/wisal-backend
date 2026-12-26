@@ -21,6 +21,8 @@ afterAll(() => queue.close());
 beforeEach(async () => {
   await resetDb();
   await queue.obliterate({ force: true });
+  // `obliterate` laisse le compteur de cadence : la seconde ouverte par un test entamerait celle du suivant
+  await queue.removeRateLimitKey();
 });
 
 /** Traite la file avec `traiter`, jusqu'à ce qu'elle soit vide. */
@@ -44,7 +46,7 @@ describe('ordre de passage (A09-6)', () => {
 });
 
 describe('cadence (PERF)', () => {
-  it.each([1, 5, 10])('%i par seconde : atteinte même si chaque envoi dure presque une seconde, jamais dépassée', async (parSeconde) => {
+  it.each([1, 5, 10])('%i par seconde : autant d’envois à la fois, le suivant seulement une seconde après le premier', async (parSeconde) => {
     await queue.addBulk(Array.from({ length: parSeconde * 2 }, (_, n) => ({ name: 'send', data: { n } })));
     const debuts: number[] = [];
     let ouvrir = () => {};
