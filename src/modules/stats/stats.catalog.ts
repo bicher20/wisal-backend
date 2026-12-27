@@ -1,10 +1,12 @@
 import { z } from 'zod';
 import { RUBRICS } from '../leads/leads.schema.js';
+import { KINDS, STEPS } from '../projets/projets.constants.js';
 
 /**
  * Plan de marquage de Wisal (docs/rubriques/statistiques.md) : SEULE liste des événements acceptés et de leurs
- * propriétés. Tout événement ou propriété absent de ce catalogue est ignoré (liste blanche) : aucune donnée personnelle
- * (nom, e-mail, téléphone, identifiant de compte, texte libre de formulaire) ne peut atteindre l'outil de mesure.
+ * propriétés. Tout événement ou propriété absent de ce catalogue est ignoré (liste blanche) : ni e-mail, ni téléphone, ni identifiant
+ * de compte, ni texte de formulaire n'atteint l'outil de mesure. Seul texte libre : le terme cherché, qui peut contenir un nom tapé par
+ * erreur ; l'admin ne montre que les termes vus au moins 3 fois (`TERM_MIN`).
  *
  * - `client` : envoyé par le site (navigateur) via POST /api/stats/collect ;
  * - `server` : envoyé par l'API après une action réussie (conversion fiable : non bloquable, jamais en double).
@@ -18,6 +20,9 @@ const bool = z.union([z.boolean(), z.enum(['true', 'false']).transform((v) => v 
 const rubrique = z.enum(RUBRICS);
 /** Chemin d'une page publique du site (fiche, catégorie) : jamais de paramètres. */
 const path = z.string().trim().max(160).regex(/^\/[a-z0-9/_-]*$/);
+const etape = z.enum(STEPS);
+/** Étapes d'un projet de cabinet, séparées par des virgules. */
+const etapes = z.string().max(100).refine((v) => v.split(',').every((s) => (STEPS as readonly string[]).includes(s)));
 const count = z.coerce.number().int().min(0).max(1_000_000);
 
 /**
@@ -85,7 +90,7 @@ export const STATS_EVENTS = {
     label: 'Contact',
     source: 'client',
     funnel: 'contact',
-    description: 'Clic sur « Appeler », WhatsApp, e-mail, ouverture d’un formulaire de contact ou de la messagerie.',
+    description: 'Numéro affiché, clic sur « Appeler », WhatsApp ou e-mail, formulaire envoyé, conversation ouverte. Même visiteur, même page, même canal : compté une fois par demi-heure.',
     props: { ...common, canal: z.enum(['telephone', 'whatsapp', 'email', 'formulaire', 'messagerie']), fiche: path },
   },
   partage: {
@@ -105,6 +110,30 @@ export const STATS_EVENTS = {
     source: 'client',
     description: 'Simulation de financement ou estimation de cabinet calculée.',
     props: { rubrique, type: slug },
+  },
+  etape_suivante: {
+    label: 'Étape suivante choisie',
+    source: 'client',
+    description: 'Clic sur une étape suivante proposée sur une fiche : rubrique de départ, étape choisie.',
+    props: { rubrique, vers: slug },
+  },
+  formulaire_commence: {
+    label: 'Formulaire commencé',
+    source: 'client',
+    description: 'Première saisie dans un formulaire, une fois par affichage (rubrique, formulaire) ; jamais ce qui est saisi.',
+    props: { rubrique, formulaire: slug },
+  },
+  formulaire_abandonne: {
+    label: 'Formulaire abandonné',
+    source: 'client',
+    description: 'Page quittée après une première saisie, sans envoi réussi (rubrique, formulaire, numéro de la dernière étape vue).',
+    props: { rubrique, formulaire: slug, etape: count },
+  },
+  video_lue: {
+    label: 'Vidéo regardée',
+    source: 'client',
+    description: 'Vidéo lancée avec le son par le visiteur : rubrique et origine (YouTube, Vimeo ou fichier de Wisal).',
+    props: { rubrique, source: z.enum(['youtube', 'vimeo', 'fichier']) },
   },
   connexion: {
     label: 'Connexion',
@@ -167,6 +196,24 @@ export const STATS_EVENTS = {
     funnel: 'lead',
     description: 'Bon de travail envoyé à un laboratoire.',
     props: { rubrique },
+  },
+  projet_cree: {
+    label: 'Projet de cabinet créé',
+    source: 'server',
+    description: 'Projet de cabinet créé (type, étapes gardées : celles qui ne sont pas « pas concerné »).',
+    props: { type: z.enum(KINDS), etapes },
+  },
+  projet_etape: {
+    label: 'Projet de cabinet : étape marquée',
+    source: 'server',
+    description: 'Étape marquée par le praticien : réglée, pas concernée, ou rouverte.',
+    props: { etape, marque: z.enum(['done', 'skipped', 'rouverte']) },
+  },
+  projet_demande_rattachee: {
+    label: 'Projet de cabinet : demande rattachée',
+    source: 'server',
+    description: 'Demande ou commande rattachée à un projet, dès le formulaire ou ensuite (étape).',
+    props: { etape },
   },
   commande_creee: {
     label: 'Commande',

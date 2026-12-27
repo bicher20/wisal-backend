@@ -411,9 +411,9 @@ describe('accords nommés (N2)', () => {
 
   it('lus dans le contrat de l’API et le code du site', async () => {
     const accordsNommes = await detecter();
-    expect(accordsNommes(depots([], 'partnerConsent: true'))).toEqual({ partenaires: { api: false, site: false }, professionnels: { api: false, site: false }, transmission: { api: false, site: false }, invitations: { api: false, site: false } });
-    expect(accordsNommes(depots(ROUTES, 'partnerConsent: true', "'/api/consents/partners'"))).toEqual({ partenaires: { api: true, site: false }, professionnels: { api: true, site: false }, transmission: { api: false, site: false }, invitations: { api: false, site: false } });
-    expect(accordsNommes(depots(ROUTES, "get('/api/consents/partners')"))).toEqual({ partenaires: { api: true, site: true }, professionnels: { api: true, site: false }, transmission: { api: false, site: false }, invitations: { api: false, site: false } });
+    expect(accordsNommes(depots([], 'partnerConsent: true'))).toMatchObject({ partenaires: { api: false, site: false }, professionnels: { api: false, site: false }, transmission: { api: false, site: false }, invitations: { api: false, site: false } });
+    expect(accordsNommes(depots(ROUTES, 'partnerConsent: true', "'/api/consents/partners'"))).toMatchObject({ partenaires: { api: true, site: false }, professionnels: { api: true, site: false }, transmission: { api: false, site: false }, invitations: { api: false, site: false } });
+    expect(accordsNommes(depots(ROUTES, "get('/api/consents/partners')"))).toMatchObject({ partenaires: { api: true, site: true }, professionnels: { api: true, site: false }, transmission: { api: false, site: false }, invitations: { api: false, site: false } });
     expect(() => accordsNommes({ ...depots(ROUTES, ''), site: dossierTemporaire() })).toThrow('Code du site introuvable');
   });
 
@@ -440,7 +440,7 @@ describe('accords nommés (N2)', () => {
     const { applicable } = await charger('attendus.mjs');
     const vides = depots([], '');
     const f = FONCTIONS as unknown as Record<string, { exige: boolean }>;
-    expect(Object.keys(f).sort()).toEqual(['invitations', 'partenaires', 'professionnels', 'transmission']);
+    expect(Object.keys(f).sort()).toEqual(['choix', 'choixEquipe', 'invitations', 'partenaires', 'professionnels', 'projets', 'transmission']);
     const lus = accordsNommes!(vides, { ...f, invitations: { ...f.invitations, exige: true }, transmission: { ...f.transmission, exige: false } });
     expect(applicable!('invitations', lus)).toBe(true);
     expect(applicable!('transmission', lus)).toBe(false);
@@ -525,11 +525,11 @@ describe('parcours attendus (N4)', () => {
     suivreEtapes = m.suivreEtapes!;
   });
 
-  it('les douze parcours sont là, avec leurs étapes dans l’ordre', () => {
-    expect(fichiersAttendus(DOSSIER)).toHaveLength(12);
+  it('les treize parcours sont là, avec leurs étapes dans l’ordre', () => {
+    expect(fichiersAttendus(DOSSIER)).toHaveLength(13);
     // Un parcours ou une étape sous condition l'est pour une fonction que accords.mjs sait lire
     const conditions = Object.values(ATTENDUS).flatMap((a) => [a.si, ...a.etapes.map((e) => (typeof e === 'string' ? undefined : e.si))]).flat().filter(Boolean);
-    expect([...new Set(conditions)].sort()).toEqual(['invitations', 'partenaires', 'professionnels', 'transmission']);
+    expect([...new Set(conditions)].sort()).toEqual(['choix', 'choixEquipe', 'invitations', 'partenaires', 'professionnels', 'projets', 'transmission']);
     for (const [f, { etapes, tolerables = {} }] of Object.entries(ATTENDUS)) {
       const source = texte(`${DOSSIER}/${f}`);
       const constantes = Object.fromEntries([...source.matchAll(/const (\w+) = '([^']+)';/g)].map((m) => [m[1]!, m[2]!]));

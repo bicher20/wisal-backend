@@ -288,6 +288,19 @@ const DEFS: EmailDef[] = [
     button: { label: 'Ouvrir le lead', url: '{{link}}' },
   },
   {
+    key: 'lead_update',
+    group: 'leads',
+    label: 'Équipe : nouvelle étape d’une demande sans responsable',
+    when: 'Devis reçu, demande déclinée, proposition retenue ou rappel échu, quand aucun responsable n’est attribué.',
+    audience: 'team',
+    vars: [REF, RUBRIC, v('title', 'Titre de la notification', 'Devis reçu : WSL-2612-0042'), v('summary', 'Texte de la notification', 'Atelier Concept : 280 000 MAD.'), v('link', 'Lien du lead dans le CRM (fixé par le code)', 'https://admin.wisal.ma/crm/leads/42')],
+    subject: '{{title}}',
+    body: `<p>{{summary}}</p>
+<p>Demande <strong>{{reference}}</strong> ({{rubric}}), sans responsable.</p>
+<p>{{bouton}}</p>`,
+    button: { label: 'Ouvrir la demande', url: '{{link}}' },
+  },
+  {
     key: 'daily_digest',
     group: 'leads',
     label: 'Équipe : résumé quotidien des leads',
@@ -555,7 +568,7 @@ const DEFS: EmailDef[] = [
     label: 'Aménagement et travaux : nouveau devis (demandeur inscrit)',
     when: 'Un professionnel répond par un devis à une demande de projet.',
     audience: 'user',
-    vars: [FIRST, REF, v('link', 'Lien du projet (fixé par le code)', 'https://wisal.ma/espace/projets/1')],
+    vars: [FIRST, REF, v('link', 'Lien du projet (fixé par le code)', 'https://wisal.ma/espace/projets/demandes/1')],
     subject: 'Nouveau devis pour votre demande {{reference}}',
     body: '<p>Bonjour {{firstName}},</p><p>Un professionnel sélectionné par l’équipe Wisal a répondu à votre demande <strong>{{reference}}</strong>.</p><p>{{bouton}}</p>',
     button: { label: 'Voir le devis', url: '{{link}}' },

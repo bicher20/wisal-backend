@@ -104,3 +104,34 @@ export function summarizeResponses(rows: ResponseRow[], targetMinutes: number) {
     withinTargetRate: enoughRate ? Math.round((withinTarget / rateBase) * 100) : null,
   };
 }
+
+const rate = (n: number, base: number) => (base >= RESPONSE_MIN_SAMPLE ? Math.round((n / base) * 100) : null);
+
+/**
+ * Qui répond, sur la période (exemples exclus, taux nul sous `RESPONSE_MIN_SAMPLE`) :
+ * - professionnels (aménagement, travaux) : demandes transmises dans la période, lues, puis suivies d'un devis ou d'un refus ;
+ * - partenaires : demandes dont l'équipe a enregistré la première transmission dans la période, puis passées à « Devis / offre » ou « Gagné ».
+ *   Le partenaire ne répond pas dans Wisal : c'est la réponse que l'équipe a constatée, jamais plus.
+ */
+export async function partnerResponses(db: DbOrTx, from: Date, to: Date) {
+  const pros = await db.execute<{ sent: number; viewed: number; responded: number; median: number | null }>(sql`
+    select count(*)::int as sent, count(*) filter (where f.viewed_at is not null or f.responded_at is not null)::int as viewed, count(f.responded_at)::int as responded,
+      round((percentile_cont(0.5) within group (order by extract(epoch from (f.responded_at - f.created_at)) / 3600))::numeric)::int as median
+    from project_forwards f join project_requests p on p.id = f.request_id join leads l on l.id = p.lead_id
+    where not l.is_example and f.created_at between ${from} and ${to}`);
+  const others = await db.execute<{ sent: number; responded: number }>(sql`
+    with t as (
+      select e.lead_id, min(e.created_at) as at from lead_events e join leads l on l.id = e.lead_id
+      where e.type = 'transferred_to_partner' and coalesce(e.meta->>'kind', '') <> 'project_forwarded' and not l.is_example group by e.lead_id
+    )
+    select count(*)::int as sent, count(*) filter (where exists (
+      select 1 from lead_events r where r.lead_id = t.lead_id and r.type = 'stage_changed' and r.meta->>'stage' in ('offer', 'won') and r.created_at >= t.at
+    ))::int as responded from t where t.at between ${from} and ${to}`);
+  const p = pros.rows[0]!;
+  const o = others.rows[0]!;
+  return {
+    minSample: RESPONSE_MIN_SAMPLE,
+    professionals: { sent: p.sent, viewed: p.viewed, responded: p.responded, rate: rate(p.responded, p.sent), medianHours: p.responded >= RESPONSE_MIN_SAMPLE ? p.median : null },
+    partners: { sent: o.sent, responded: o.responded, rate: rate(o.responded, o.sent) },
+  };
+}

@@ -7,16 +7,20 @@ import { hasard } from './routes.mjs';
 export const agent = new http.Agent({ keepAlive: true, maxSockets: 64 });
 let envoyees = 0;
 const passage = Date.now() % 1_000_000;
-/** Une requête, comme derrière le proxy de production : chaque visiteur a son adresse, les limites de tentatives comptent pour de vrai. */
-export function demander(api, route, r, sessions) {
+/**
+ * Une requête, comme derrière le proxy de production : chaque visiteur a son adresse, les limites de tentatives comptent pour de vrai.
+ * `sessions.equipe` : un compte, ou plusieurs qui se partagent le travail (la limite par compte vaut pour une personne, pas pour une équipe).
+ */
+export async function demander(api, route, r, sessions) {
   const n = (envoyees += 1);
-  const session = route.equipe ? sessions.equipe : sessions.visiteur;
+  const comptes = [sessions.equipe].flat(), session = route.equipe ? comptes[n % comptes.length] : sessions.visiteur;
+  const cookies = () => [...session.jar].map(([k, v]) => `${k}=${v}`).join('; ');
   const corps = route.corps ? JSON.stringify(route.corps(r, passage * 1000 + n)) : null;
   const headers = { Accept: 'application/json', 'X-Forwarded-For': `10.${(n >> 16) & 255}.${(n >> 8) & 255}.${n & 255}` };
-  if (route.equipe || corps) headers.Cookie = [...session.jar].map(([k, v]) => `${k}=${v}`).join('; ');
+  if (route.equipe || corps) headers.Cookie = cookies();
   if (corps) Object.assign(headers, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(corps), 'X-CSRF-Token': session.csrf });
   const url = route.url(r);
-  return new Promise((fini) => {
+  const envoyer = () => new Promise((fini) => {
     const debut = performance.now();
     const rendre = (statut, octets, texte) => fini({ ms: performance.now() - debut, statut, octets, url, texte });
     const req = http.request(api + url, { method: route.methode ?? 'GET', headers, agent, timeout: 60_000 }, (res) => {
@@ -30,6 +34,11 @@ export function demander(api, route, r, sessions) {
     req.on('error', (e) => rendre(0, 0, e.message));
     req.end(corps);
   });
+  const premiere = await envoyer();
+  // Session renouvelée pendant le trajet : le site et l'admin recommencent une fois avec les cookies du moment. Tout autre 401 est une erreur
+  if (premiere.statut !== 401 || !route.equipe || headers.Cookie === cookies()) return premiere;
+  headers.Cookie = cookies();
+  return { ...(await envoyer()), reprise: true };
 }
 
 /** Mémoire et connexions, relevées pendant une phase. */

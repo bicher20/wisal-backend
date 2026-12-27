@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto';
-import { listLabels, textOf } from '../content/content.service.js';
+import { listLabels, refreshContentCache, textOf } from '../content/content.service.js';
 import { and, arrayOverlaps, asc, desc, eq, exists, gt, gte, ilike, inArray, isNull, lt, lte, or, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { leadEvents, leadLostReasons, leadRoutingRules, leads, leadStages, organizations, staffGrants, staffRoleMembers, staffRoles, users, type Lead } from '../../db/schema.js';
@@ -19,10 +19,16 @@ import { getSetting } from '../settings/settings.service.js';
 import { scheduleSlaCheck } from './leads.jobs.js';
 import { LEAD_TYPE_LABELS, RUBRIC_LABELS, type CreateLeadInput, type LeadRubric as Rubric, type StageInput } from './leads.schema.js';
 import { listDocuments } from '../documents/documents.service.js';
-import { activeConsents, askHolder, assertConsented, consentLink, consentsOf, ensurePartner, grantConsents, resolveShare, withdrawConsents, type Share } from '../consents/consents.service.js';
+import { activeConsents, askHolder, assertConsented, consentAskedSql, consentLink, consentsOf, ensurePartner, grantConsents, resolveShare, withdrawConsents, type Share } from '../consents/consents.service.js';
+import { attachLead, lockOpenProject } from '../projets/projets.attach.js';
 import { env } from '../../config/env.js';
-import { businessMinutesSql, firstResponses, RESPONSE_MIN_SAMPLE, summarizeResponses, toDate } from './leads.response.js';
+import { businessMinutesSql, firstResponses, partnerResponses, RESPONSE_MIN_SAMPLE, summarizeResponses, toDate } from './leads.response.js';
 import { trackServerEventInScope } from '../stats/stats.collect.js';
+import { closedRequest, isClosed, projectForLead, syncProject } from '../designbuild/designbuild.lien.js';
+import { projectForStaff } from '../projets/projets.service.js';
+import { closingReason, financeDetail, followUpFilters, leadHistory, NO_FOLLOW_UP, recontactDate, requestClosedSql, transmittedSql } from './leads.suivi.js';
+
+export { recontactDate } from './leads.suivi.js';
 
 const leadRef = (id: string) => `lead:${id}`;
 
@@ -282,15 +288,17 @@ export async function createLead(db: Db, who: string | GuestContact, input: Lead
   for (const o of opts.shareWith ?? []) await ensurePartner(db, o.organizationId);
 
   const contact = { name: displayName, email: guest?.email ?? requester!.email, phone: guest?.phone ?? null };
-  const { lead, repeated, inscrites } = await db.transaction(async (tx) => {
+  const { lead, repeated, inscrites, etape } = await db.transaction(async (tx) => {
     // Compte supprimé depuis sa lecture : son nom et son adresse ne sont pas réécrits après l'effacement
     if (!guest) {
       const [u] = await tx.select({ supprime: users.deletionRequestedAt }).from(users).where(eq(users.id, requesterId!)).for('share');
       if (!u || u.supprime) throw AppError.unauthorized();
     }
+    // Verrouillé avant la demande. Pas de compte, pas le sien ou archivé : 404, rien n'est créé
+    const project = input.cabinetProjectId ? await lockOpenProject(tx, guest ? null : requesterId, input.cabinetProjectId) : null;
     const share = await resolveShare(tx, input.rubric, input, opts.shareWith);
     const previous = repeatHours ? await joinRepeated(tx, guest ?? requesterId!, input, share, held, repeatHours, opts.repeat || undefined) : null;
-    if (previous) return { lead: previous, repeated: true, inscrites: null };
+    if (previous) return { lead: previous, repeated: true, inscrites: null, etape: project && (await attachLead(tx, project, previous)) };
     const stage = await firstStage(tx);
     const assigneeId = await routeAssignee(tx, input.rubric, input.city);
     const [created] = await tx
@@ -344,8 +352,10 @@ export async function createLead(db: Db, who: string | GuestContact, input: Lead
     if (share && held) await askHolder(tx, l, share);
     else if (share) await grantConsents(tx, { ...l, assigneeId }, share, { origin: 'form', userId: typeof who === 'string' ? who : null });
     await opts.within?.(tx, l);
-    return { lead: l, repeated: false, inscrites: await inscrireSuites(tx, l, requester, contact, opts.silentAck ?? false) };
+    const etape = project && (await attachLead(tx, project, l));
+    return { lead: l, repeated: false, etape, inscrites: await inscrireSuites(tx, l, requester, contact, opts.silentAck ?? false) };
   });
+  if (etape) trackServerEventInScope('projet_demande_rattachee', { etape });
   // Déjà accusée, signalée à l'équipe et comptée la première fois
   if (repeated) return lead;
 
@@ -427,13 +437,6 @@ export async function attachGuestLeads(tx: DbOrTx, user: { id: string; email: st
   return attached.length;
 }
 
-const DAY_MS = 24 * 3600_000;
-
-/** Date de relance d'un lead perdu : maintenant + N jours, ou null si le motif ne prévoit pas de relance. */
-export function recontactDate(from: Date, days: number | null): Date | null {
-  return days && days > 0 ? new Date(from.getTime() + days * DAY_MS) : null;
-}
-
 /**
  * Étape du pipeline créée ou modifiée. Une étape dont le code dépend (`is_system`) ou qui contient des demandes ouvertes ne se
  * désactive pas : les demandes seraient refusées ou disparaîtraient du pipeline (A10-1). Le type (ouverte, gagnée, perdue)
@@ -482,12 +485,12 @@ export async function changeStage(
     let lostReasonId: string | null = null;
     let recontactAfterDays: number | null = null;
     if (stage.kind === 'lost') {
-      if (!input.lostReason) throw AppError.badRequest('LOST_REASON_REQUIRED', 'Indiquez le motif de perte.');
-      const [reason] = await tx.select().from(leadLostReasons).where(and(eq(leadLostReasons.key, input.lostReason), eq(leadLostReasons.active, true)));
-      if (!reason) throw AppError.badRequest('UNKNOWN_LOST_REASON', 'Motif de perte inconnu.');
+      const reason = await closingReason(tx, input.lostReason);
       lostReasonId = reason.id;
       recontactAfterDays = reason.recontactAfterDays;
     }
+    // Aménagement et travaux : la demande du praticien suit, dans la même transaction
+    await syncProject(tx, lead, stage.kind, input.actorId);
     const now = new Date();
     // Relance programmée : J+N pour un motif « Relancer après N jours » ; tout autre changement d'étape l'annule
     const recontactAt = recontactDate(now, recontactAfterDays);
@@ -499,6 +502,7 @@ export async function changeStage(
         firstContactAt: lead.firstContactAt ?? (stage.countsAsContact ? now : null),
         closedAt: stage.kind === 'open' ? null : now,
         recontactAt,
+        ...(stage.kind === 'open' ? {} : NO_FOLLOW_UP),
       })
       .where(eq(leads.id, lead.id))
       .returning();
@@ -600,6 +604,10 @@ const leadColumns = {
   invoicedAt: leads.invoicedAt,
   /** Relance programmée d'un lead perdu (null sinon). */
   recontactAt: leads.recontactAt,
+  /** Rappel daté et priorité d'une demande ouverte. */
+  followUpAt: leads.followUpAt,
+  followUpNote: leads.followUpNote,
+  priority: leads.priority,
   createdAt: leads.createdAt,
   requester: { id: users.id, firstName: users.firstName, lastName: users.lastName, email: users.email, phone: users.phone },
   guest: { name: leads.guestName, email: leads.guestEmail, phone: leads.guestPhone },
@@ -633,13 +641,13 @@ export type LeadSort = 'created_desc' | 'first_response_asc' | 'first_response_d
 
 export async function listLeads(
   db: Db,
-  f: { stage?: string; rubric?: Rubric; assignee?: string; overdue?: boolean; q?: string; label?: string; sort?: LeadSort; limit: number; offset: number },
+  f: { stage?: string; rubric?: Rubric; assignee?: string; overdue?: boolean; q?: string; label?: string; sort?: LeadSort; followUp?: 'due' | 'planned'; priority?: number; limit: number; offset: number },
   restrictToAssignee?: string,
 ) {
   const hours = await getSetting(db, 'leads.responseHours');
   const fr = firstResponses(db);
   const minutes = businessMinutesSql(leads.createdAt, fr.at, hours);
-  const where: SQL[] = [];
+  const where: SQL[] = followUpFilters(f);
   if (restrictToAssignee) where.push(eq(leads.assigneeId, restrictToAssignee));
   if (f.stage) where.push(eq(leadStages.key, f.stage));
   if (f.rubric) where.push(eq(leads.rubric, f.rubric));
@@ -677,10 +685,11 @@ export async function listLeads(
   return { items: rows.map((r) => ({ ...withResponse(r, hours.targetMinutes), contact: crmContact(r) })), total: count?.n ?? 0 };
 }
 
-export async function getLead(db: Db, leadId: string) {
+/** `files` : droit d'ouvrir les pièces du projet (droit CRM). */
+export async function getLead(db: Db, leadId: string, files = true) {
   const hours = await getSetting(db, 'leads.responseHours');
   const fr = firstResponses(db);
-  const [row] = await db
+  const [found] = await db
     .select({
       ...leadColumns,
       message: leads.message,
@@ -688,6 +697,8 @@ export async function getLead(db: Db, leadId: string) {
       source: leads.source,
       partnerConsentAt: leads.partnerConsentAt,
       lostReasonId: leads.lostReasonId,
+      requesterId: leads.requesterId,
+      cabinetProjectId: leads.cabinetProjectId,
       firstResponseAt: fr.at,
       firstResponseMinutes: businessMinutesSql(leads.createdAt, fr.at, hours),
     })
@@ -696,14 +707,24 @@ export async function getLead(db: Db, leadId: string) {
     .leftJoin(users, eq(users.id, leads.requesterId))
     .leftJoin(fr, eq(fr.leadId, leads.id))
     .where(eq(leads.id, leadId));
-  if (!row) throw AppError.notFound('Lead introuvable.');
-  const events = await db.select().from(leadEvents).where(eq(leadEvents.leadId, leadId)).orderBy(asc(leadEvents.createdAt));
+  if (!found) throw AppError.notFound('Lead introuvable.');
+  const { requesterId, cabinetProjectId, ...row } = found;
   const { generalConsentAt: _g, ...accords } = await consentsOf(db, row);
-  return { ...withResponse(row, hours.targetMinutes), contact: crmContact(row), ...accords, events };
+  const projectRequest = await projectForLead(db, leadId, files);
+  return {
+    ...withResponse(row, hours.targetMinutes),
+    contact: crmContact(row),
+    ...accords,
+    events: await leadHistory(db, { id: leadId, requesterId }),
+    projectRequest,
+    /** Fiche ouverte dans le CRM (relance automatique), demande d'aménagement du praticien toujours close : « Rouvrir la demande ». */
+    clientRequestClosed: !row.closedAt && projectRequest !== null && isClosed(projectRequest.status),
+    cabinetProject: cabinetProjectId ? await projectForStaff(db, cabinetProjectId) : null,
+  };
 }
 
 /** Vue praticien : ses demandes avec un statut simple. */
-function leadTitle(r: { rubric: Rubric; type: string; data: unknown }) {
+export function leadTitle(r: { rubric: Rubric; type: string; data: unknown }) {
   const d = (r.data ?? {}) as { listingTitle?: unknown; products?: { name?: unknown }[]; title?: unknown };
   const label = listLabels('option.type_demande', LEAD_TYPE_LABELS)[r.type] ?? textOf('api.demande.titre_rubrique', { rubrique: RUBRIC_LABELS[r.rubric] });
   const subject =
@@ -714,8 +735,10 @@ function leadTitle(r: { rubric: Rubric; type: string; data: unknown }) {
   return subject ? `${label} — ${subject}`.slice(0, 200) : label;
 }
 
-function myStatus(r: { kind: string; stage: string; firstContactAt: Date | null }) {
-  return r.kind !== 'open' ? 'closed' : r.stage === 'transferred' ? 'transferred' : r.stage === 'offer' ? 'answered' : r.firstContactAt ? 'in_progress' : 'received';
+/** « Transmise » seulement si un partenaire a vraiment reçu la demande (`transmittedSql`), pas parce que sa carte est à cette étape. */
+export function myStatus(r: { kind: string; stage: string; firstContactAt: Date | null; transmitted: boolean; requestClosed: boolean }) {
+  // Fiche relancée pour l'équipe : pour le praticien, sa demande d'aménagement est toujours close
+  return r.kind !== 'open' || r.requestClosed ? 'closed' : r.stage === 'transferred' && r.transmitted ? 'transferred' : r.stage === 'offer' ? 'answered' : r.firstContactAt ? 'in_progress' : 'received';
 }
 
 /**
@@ -744,7 +767,7 @@ export function clientLeadData(sent: Record<string, unknown>): Record<string, un
 
 export async function listMyLeads(db: Db, requesterId: string) {
   const rows = await db
-    .select({ id: leads.id, reference: leads.reference, rubric: leads.rubric, type: leads.type, data: leads.data, stage: leadStages.key, kind: leadStages.kind, firstContactAt: leads.firstContactAt, createdAt: leads.createdAt })
+    .select({ id: leads.id, reference: leads.reference, rubric: leads.rubric, type: leads.type, data: leads.data, stage: leadStages.key, kind: leadStages.kind, firstContactAt: leads.firstContactAt, transmitted: transmittedSql, requestClosed: requestClosedSql, consentAsked: consentAskedSql(leads.id), createdAt: leads.createdAt })
     .from(leads)
     .innerJoin(leadStages, eq(leadStages.id, leads.stageId))
     .where(eq(leads.requesterId, requesterId))
@@ -758,19 +781,21 @@ export async function listMyLeads(db: Db, requesterId: string) {
     title: leadTitle(r),
     createdAt: r.createdAt,
     status: myStatus(r),
+    /** L'équipe attend sa réponse pour transmettre la demande à un partenaire. */
+    consentAsked: r.consentAsked,
   }));
 }
 
 /** Détail d'une demande pour son auteur (espace personnel). */
 export async function getMyLead(db: Db, requesterId: string, id: string) {
   const [r] = await db
-    .select({ l: leads, stage: leadStages.key, kind: leadStages.kind })
+    .select({ l: leads, stage: leadStages.key, kind: leadStages.kind, transmitted: transmittedSql, requestClosed: requestClosedSql })
     .from(leads)
     .innerJoin(leadStages, eq(leadStages.id, leads.stageId))
     .where(and(eq(leads.id, id), eq(leads.requesterId, requesterId)));
   if (!r) throw AppError.notFound('Demande introuvable.');
   const l = r.l;
-  const status = myStatus({ kind: r.kind, stage: r.stage, firstContactAt: l.firstContactAt });
+  const status = myStatus({ ...r, firstContactAt: l.firstContactAt });
   return {
     id: l.id,
     reference: l.reference,
@@ -781,7 +806,7 @@ export async function getMyLead(db: Db, requesterId: string, id: string) {
     status,
     city: l.city,
     message: l.message,
-    data: publicLeadData(l.data),
+    data: l.rubric === 'finance' ? financeDetail(publicLeadData(l.data)) : publicLeadData(l.data),
     createdAt: l.createdAt,
     firstContactAt: l.firstContactAt,
     closedAt: l.closedAt,
@@ -792,21 +817,25 @@ export async function getMyLead(db: Db, requesterId: string, id: string) {
   };
 }
 
-/** Indicateurs du tableau de bord CRM. */
+/**
+ * Indicateurs du tableau de bord CRM : demandes créées dans la période, hors exemples. Définitions : docs/rubriques/statistiques.md.
+ * « Premier contact » = premier appel, e-mail ou WhatsApp enregistré par l'équipe ; une carte déplacée ne compte pas.
+ */
 export async function leadStats(db: Db, from: Date, to: Date) {
-  const range = and(gte(leads.createdAt, from), lte(leads.createdAt, to));
+  const range = and(eq(leads.isExample, false), gte(leads.createdAt, from), lte(leads.createdAt, to));
+  const fr = firstResponses(db);
   const [totals] = await db
     .select({
       total: sql<number>`count(*)::int`,
-      contacted: sql<number>`count(${leads.firstContactAt})::int`,
-      slaOk: sql<number>`count(*) filter (where ${leads.firstContactAt} <= ${leads.slaDueAt})::int`,
+      slaOk: sql<number>`count(*) filter (where ${fr.at} <= ${leads.slaDueAt})::int`,
       // Base du taux « rappel dans le délai » (admin-06) : demandes contactées + demandes dont l'échéance est passée sans
       // contact (sauf celles clôturées avant l'échéance). Avant : seules les contactées, d'où « 100 % » avec 68 en retard.
-      slaBase: sql<number>`count(*) filter (where ${leads.firstContactAt} is not null or (${leads.slaDueAt} < now() and not (${leads.closedAt} is not null and ${leads.closedAt} <= ${leads.slaDueAt})))::int`,
-      avgFirstContactMin: sql<number | null>`round(avg(extract(epoch from (${leads.firstContactAt} - ${leads.createdAt})) / 60))::int`,
+      slaBase: sql<number>`count(*) filter (where ${fr.at} is not null or (${leads.slaDueAt} < now() and not (${leads.closedAt} is not null and ${leads.closedAt} <= ${leads.slaDueAt})))::int`,
+      avgFirstContactMin: sql<number | null>`round(avg(${businessMinutesSql(leads.createdAt, fr.at, await getSetting(db, 'leads.responseHours'))}))::int`,
       overdue: sql<number>`count(*) filter (where ${leads.firstContactAt} is null and ${leads.closedAt} is null and ${leads.slaDueAt} < now())::int`,
     })
     .from(leads)
+    .leftJoin(fr, eq(fr.leadId, leads.id))
     .where(range);
   const [conv] = await db
     .select({
@@ -841,6 +870,7 @@ export async function leadStats(db: Db, from: Date, to: Date) {
     byAssignee,
     // Délai de première réponse en heures ouvrées (ajout rétrocompatible du 22/12/2026)
     firstResponse: await firstResponseStats(db, from, to),
+    partnerResponses: await partnerResponses(db, from, to),
   };
 }
 
@@ -862,7 +892,7 @@ export async function firstResponseStats(db: Db, from: Date, to: Date) {
     })
     .from(leads)
     .leftJoin(fr, eq(fr.leadId, leads.id))
-    .where(and(gte(leads.createdAt, from), lte(leads.createdAt, to)));
+    .where(and(eq(leads.isExample, false), gte(leads.createdAt, from), lte(leads.createdAt, to)));
   const group = <K extends string>(key: (r: (typeof rows)[number]) => K) => {
     const m = new Map<K, typeof rows>();
     // Ajout au tableau en place : le recopier à chaque demande figeait l'API plusieurs secondes sur une longue période
@@ -946,22 +976,28 @@ export async function recontactLead(db: Db, leadId: string, now = new Date()): P
     const dueAt = row?.lead.recontactAt;
     if (!row || !dueAt || dueAt > now) return null;
     const lead = row.lead;
-    const stage = row.kind === 'lost' ? await recontactStage(tx) : null;
+    const closed = await closedRequest(tx, lead);
+    const stage = row.kind === 'lost' && closed !== 'client' ? await recontactStage(tx) : null;
     if (!stage) {
-      // Lead sorti de « Perdu » sans passer par le CRM (ou aucune étape ouverte) : l'échéance n'a plus d'objet
+      // Lead sorti de « Perdu » sans passer par le CRM, demande annulée par son auteur (ou aucune étape ouverte) : l'échéance n'a plus d'objet
       await tx.update(leads).set({ recontactAt: null }).where(eq(leads.id, lead.id));
       return null;
     }
     await tx.update(leads).set({ stageId: stage.id, lostReasonId: null, closedAt: null, recontactAt: null }).where(eq(leads.id, lead.id));
     const reason = row.reason ?? '';
+    await refreshContentCache(tx);
+    // Relance pour l'équipe seulement : la demande d'aménagement reste close, coordonnées fermées, jusqu'à « Rouvrir la demande »
+    const reste = closed ? textOf('historique.crm.relance_close') : null;
     await tx.insert(leadEvents).values({
       leadId: lead.id,
       type: 'recontact_due',
       actorId: null,
-      meta: { from: lead.stageId, to: stage.id, stage: stage.key, lostReasonId: lead.lostReasonId, reason, dueAt: dueAt.toISOString() },
+      body: reste,
+      meta: { ...(closed ? { clientRequestClosed: true } : {}), from: lead.stageId, to: stage.id, stage: stage.key, lostReasonId: lead.lostReasonId, reason, dueAt: dueAt.toISOString() },
     });
     if (lead.assigneeId) {
-      await notify(tx, { userId: lead.assigneeId, type: 'lead.recontact', ...(await notifText(tx, 'lead_relance', { reference: lead.reference, motif: reason })), link: `/crm/leads/${lead.id}` });
+      const avis = await notifText(tx, 'lead_relance', { reference: lead.reference, motif: reason });
+      await notify(tx, { userId: lead.assigneeId, type: 'lead.recontact', title: avis.title, body: [avis.body, reste].filter(Boolean).join(' '), link: `/crm/leads/${lead.id}` });
     }
     return { lead, reason };
   });

@@ -267,11 +267,11 @@ const weeklyReport: RuleRunner = {
   async run(db, ctx) {
     const { start, end, cur, prev } = await weeklyReportData(db, ctx.now);
     const diff = (a: number, b: number) => (b === 0 ? (a === 0 ? '=' : 'nouveau') : `${a >= b ? '+' : ''}${Math.round(((a - b) / b) * 100)} %`);
-    const rate = (w: number, l: number) => (l ? `${Math.round((w / l) * 100)} %` : '—');
     const lines: [string, string, string][] = [
       ['Inscriptions', String(cur.signups), diff(cur.signups, prev.signups)],
       ['Leads reçus', String(cur.leads), diff(cur.leads, prev.leads)],
-      ['Leads gagnés', `${cur.won} (${rate(cur.won, cur.leads)})`, diff(cur.won, prev.won)],
+      // Gagnés dans la semaine, quelle que soit leur date d'arrivée : pas de taux avec les demandes reçues, ce ne sont pas les mêmes dossiers
+      ['Leads gagnés', String(cur.won), diff(cur.won, prev.won)],
       ['Commandes Fournitures', `${cur.orders} — ${mad(cur.ordersTotal)}`, diff(cur.ordersTotal, prev.ordersTotal)],
       ['Paiements en ligne encaissés', mad(cur.paid), diff(cur.paid, prev.paid)],
       ['Relances automatiques converties', String(cur.conversions), diff(cur.conversions, prev.conversions)],

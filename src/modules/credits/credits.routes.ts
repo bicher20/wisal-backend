@@ -62,7 +62,9 @@ const idParams = z.object({ id: z.uuid() });
 
 adminCreditsRouter.get('/:id', validate({ params: idParams }), async (req, res) => {
   const id = String(req.params.id);
-  res.json({ balance: await getBalance(db, id), history: await ledger(db, id) });
+  // Titulaire rendu ici : l'admin n'a pas à porter son nom et son e-mail dans l'adresse de la page
+  const [account] = await db.select({ firstName: users.firstName, lastName: users.lastName, email: users.email }).from(users).where(eq(users.id, id));
+  res.json({ account: account ?? null, balance: await getBalance(db, id), history: await ledger(db, id) });
 });
 
 adminCreditsRouter.post(

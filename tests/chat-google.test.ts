@@ -89,7 +89,7 @@ describe('connexion Google', () => {
     const done = await ag.post('/api/auth/google/complete', { token: first.body.token, phone: '0611223344', accountType: 'practitioner', organizationName: 'Cabinet Nora', city: 'Tanger', acceptTerms: true });
     expect(done.status).toBe(201);
     const me = await ag.get('/api/auth/me');
-    expect(me.body).toMatchObject({ email: 'dr.nora@gmail.com', status: 'active', credits: 5 });
+    expect(me.body).toMatchObject({ email: 'dr.nora@gmail.com', status: 'active', credits: 10 });
     // Connexion suivante : directe
     const again = await (await agent()).post('/api/auth/google', { credential: await googleToken({ sub: 'g-123', email: 'dr.nora@gmail.com' }) });
     expect(again.status).toBe(200);

@@ -54,6 +54,8 @@ describe('crédits', () => {
     expect(admin.headers['access-control-allow-origin']).toBe(env.ADMIN_URL);
     expect(admin.headers['access-control-expose-headers']!.split(',')).toEqual(expect.arrayContaining(['Idempotent-Replayed', 'Retry-After']));
     expect(await d.solde()).toBe(10);
+    // Titulaire rendu par l'API : ni nom ni e-mail dans l'adresse de la page de l'admin
+    expect((await d.ventes.get(d.url)).body).toMatchObject({ balance: 10, account: { email: 'dr.amal@example.ma', firstName: expect.any(String) } });
   });
 
   it('dix gestes différents en même temps : dix ajouts, aucune attente entre connexions', async () => {

@@ -56,6 +56,9 @@ export const ORG_FOR_ACCOUNT = {
   advertiser: 'advertiser',
 } as const;
 
+/** Un praticien peut ne pas avoir encore de cabinet : il vient souvent en créer un. Il nommera sa structure plus tard, dans son espace. */
+const organizationRequired = (type: string) => type !== 'practitioner' && type in ORG_FOR_ACCOUNT;
+
 export const registerSchema = z
   .strictObject({
     email,
@@ -70,7 +73,7 @@ export const registerSchema = z
     acceptTerms: acceptTermsCompat,
   })
   .superRefine((v, ctx) => {
-    if (v.accountType in ORG_FOR_ACCOUNT && !v.organizationName) {
+    if (organizationRequired(v.accountType) && !v.organizationName) {
       ctx.addIssue({ code: 'custom', path: ['organizationName'], message: 'Nom de la structure obligatoire.' });
     }
   });
@@ -101,7 +104,7 @@ export const googleCompleteSchema = z
     acceptTerms: acceptTermsCompat,
   })
   .superRefine((v, ctx) => {
-    if (v.accountType in ORG_FOR_ACCOUNT && !v.organizationName) ctx.addIssue({ code: 'custom', path: ['organizationName'], message: 'Nom de la structure obligatoire.' });
+    if (organizationRequired(v.accountType) && !v.organizationName) ctx.addIssue({ code: 'custom', path: ['organizationName'], message: 'Nom de la structure obligatoire.' });
   });
 
 /** `reprise` : ajouté par l'API elle-même quand elle fait recommencer un renouvellement croisé (307). */

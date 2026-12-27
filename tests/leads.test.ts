@@ -150,6 +150,8 @@ describe('CRM', () => {
     const dr = await registeredAgent();
     const { body } = await dr.post('/api/leads', leadBody());
     await sales.post(`/api/admin/crm/leads/${body.id}/stage`, { stage: 'rdv_pris' }).expect(200);
+    // Délai tenu : depuis le 27/12/2026, prouvé par un contact enregistré, pas par l'étape
+    await sales.post(`/api/admin/crm/leads/${body.id}/activities`, { type: 'call', body: 'Rappelé.' }).expect(201);
     await sales.post(`/api/admin/crm/leads/${body.id}/stage`, { stage: 'lost', lostReason: 'spam' }).expect(200);
 
     const stats = await sales.get('/api/admin/crm/stats');
@@ -207,13 +209,13 @@ describe('réglages', () => {
     const admin = await staffAgent('sara@wisal.ma', 'super_admin');
     const bad = await admin.a.put('/api/admin/settings/credits.welcome').set('X-CSRF-Token', admin.csrf).send({ value: -3 });
     expect(bad.status).toBe(400);
-    const ok = await admin.a.put('/api/admin/settings/credits.welcome').set('X-CSRF-Token', admin.csrf).send({ value: 10 });
-    expect(ok.body.value).toBe(10);
+    const ok = await admin.a.put('/api/admin/settings/credits.welcome').set('X-CSRF-Token', admin.csrf).send({ value: 12 });
+    expect(ok.body.value).toBe(12);
     const denied = await sales.a.put('/api/admin/settings/credits.welcome').set('X-CSRF-Token', sales.csrf).send({ value: 1 });
     expect(denied.status).toBe(403);
     // Le réglage s'applique immédiatement aux nouvelles inscriptions
     const nouveau = await registeredAgent({ email: 'nouveau@example.ma' });
-    expect((await nouveau.get('/api/auth/me')).body.credits).toBe(10);
+    expect((await nouveau.get('/api/auth/me')).body.credits).toBe(12);
   });
 });
 

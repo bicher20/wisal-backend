@@ -39,6 +39,8 @@ import { envoyerInscrits, type Mail } from '../../shared/email/mailer.js';
 import { logger } from '../../shared/utils/logger.js';
 import { teamText } from '../notifications/notifications.service.js';
 import { createLead } from '../leads/leads.service.js';
+import { keepItem, lockOpenProject } from '../projets/projets.attach.js';
+import { trackServerEventInScope } from '../stats/stats.collect.js';
 import { getSetting } from '../settings/settings.service.js';
 import { cancelPendingPayments, createPayment, hasLivePayment, isCardPaymentAvailable, paidPaymentsFor, registerPayable } from '../payments/payments.service.js';
 import { notifyRefundDue } from '../payments/payments.refunds.js';
@@ -473,6 +475,7 @@ export async function placeOrder(db: Db, owner: CartOwner | null, input: z.infer
   const seller = await effectiveSeller(db);
 
   const result = await db.transaction(async (tx) => {
+    const project = input.cabinetProjectId ? await lockOpenProject(tx, userId, input.cabinetProjectId) : null;
     // Panier verrouillé puis relu : un second envoi du même panier attend, puis le trouve vide (une seule commande)
     const found = owner ? await findCart(tx, owner) : null;
     const [cart] = found ? await tx.select().from(supplyCarts).where(eq(supplyCarts.id, found.id)).for('update') : [];
@@ -540,6 +543,8 @@ export async function placeOrder(db: Db, owner: CartOwner | null, input: z.infer
       if (used.length < keys.length) throw AppError.conflict('PROMO_ALREADY_USED', 'Vous avez déjà utilisé ce code promo.');
     }
     await tx.delete(supplyCartItems).where(eq(supplyCartItems.cartId, cart!.id));
+    // Projet plein : la commande passe, sans y être gardée
+    const attached = project !== null && (await keepItem(tx, project, { kind: 'order', step: 'equip', refId: order!.id })) === 'kept';
 
     const payment =
       input.paymentMethod === 'cmi'
@@ -555,10 +560,11 @@ export async function placeOrder(db: Db, owner: CartOwner | null, input: z.infer
             address: input.address,
           })
         : null;
-    return { order: order!, payment };
+    return { order: order!, payment, attached };
   });
 
   const { order, payment } = result;
+  if (result.attached) trackServerEventInScope('projet_demande_rattachee', { etape: 'equip' });
   if (order.paymentMethod === 'cod') await afterOrderConfirmedForTeam(db, order);
   return { order: await orderView(db, order), payment: payment ? { reference: payment.payment.reference, form: payment.form } : null };
 }

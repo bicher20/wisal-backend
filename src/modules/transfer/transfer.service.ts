@@ -55,7 +55,7 @@ export async function setShareConsent(db: Db, buyerId: string, requestId: string
 /** Demande d'accès au dossier : NDA accepté (version, date, IP, navigateur), lead Transfer créé pour l'équipe Wisal. */
 export async function requestAccess(
   db: Db,
-  input: { listingId: string; buyerId: string; message: string; ndaVersion: string; shareConsentVersion?: string | undefined; ip?: string | undefined; userAgent?: string | undefined },
+  input: { listingId: string; buyerId: string; message: string; ndaVersion: string; shareConsentVersion?: string | undefined; cabinetProjectId?: string | undefined; ip?: string | undefined; userAgent?: string | undefined },
 ) {
   const l = await liveTransfer(db, input.listingId);
   if (l.transaction === 'wanted') throw AppError.badRequest('NOT_A_SALE', 'Cette annonce est une recherche : contactez l’équipe Wisal.');
@@ -78,6 +78,7 @@ export async function requestAccess(
       data: { listingTitle: l.title },
       source: {},
       partnerConsent: false,
+      cabinetProjectId: input.cabinetProjectId,
     },
     {
       repeat: false, // une seule demande par personne et par dossier (index unique)
@@ -359,7 +360,7 @@ export async function estimateValue(
 }
 
 /** « Financer cette reprise » : lead Finance prérempli, traité par l'équipe Wisal. */
-export async function financeDeal(db: Db, listingId: string, userId: string, input: { personalContribution?: number | undefined; message?: string | undefined; partnerConsent: boolean; partnerConsents?: { partnerId: string; consentVersion: string }[] | undefined }) {
+export async function financeDeal(db: Db, listingId: string, userId: string, input: { personalContribution?: number | undefined; message?: string | undefined; partnerConsent: boolean; partnerConsents?: { partnerId: string; consentVersion: string }[] | undefined; cabinetProjectId?: string | undefined }) {
   const l = await liveTransfer(db, listingId);
   // Le prix va au CRM dans tous les cas ; le demandeur ne le relit que si le cédant l'affichait à ce moment-là (publicLeadData)
   const askingPriceVisible = (l.details as { priceVisible?: boolean }).priceVisible === true;
@@ -374,5 +375,6 @@ export async function financeDeal(db: Db, listingId: string, userId: string, inp
     source: {},
     partnerConsent: input.partnerConsent,
     partnerConsents: input.partnerConsents,
+    cabinetProjectId: input.cabinetProjectId,
   });
 }

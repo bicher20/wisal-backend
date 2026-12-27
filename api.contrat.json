@@ -6286,6 +6286,7 @@
         "lead_alert",
         "lead_escalation",
         "lead_recontact",
+        "lead_update",
         "daily_digest",
         "career_application_new",
         "career_application_status",
@@ -6428,6 +6429,7 @@
         "lead_alert",
         "lead_escalation",
         "lead_recontact",
+        "lead_update",
         "daily_digest",
         "career_application_new",
         "career_application_status",
@@ -14359,6 +14361,28 @@
       }
      },
      {
+      "name": "followUp",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "due",
+        "planned"
+       ]
+      }
+     },
+     {
+      "name": "priority",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 1
+      }
+     },
+     {
       "name": "sort",
       "in": "query",
       "required": false,
@@ -14512,6 +14536,26 @@
                }
               ]
              },
+             "followUpAt": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "date-time"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "followUpNote": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "priority": {
+              "type": "number"
+             },
              "createdAt": {
               "type": "string",
               "format": "date-time"
@@ -14657,6 +14701,9 @@
              "closedAt",
              "invoicedAt",
              "recontactAt",
+             "followUpAt",
+             "followUpNote",
+             "priority",
              "createdAt",
              "isExample",
              "requester",
@@ -14820,6 +14867,26 @@
              "type": "null"
             }
            ]
+          },
+          "followUpAt": {
+           "anyOf": [
+            {
+             "type": "string",
+             "format": "date-time"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "followUpNote": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "priority": {
+           "type": "number"
           },
           "createdAt": {
            "type": "string",
@@ -15013,6 +15080,15 @@
               ]
              },
              "meta": {},
+             "actorKind": {
+              "type": "string"
+             },
+             "actorName": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
              "createdAt": {
               "type": "string",
               "format": "date-time"
@@ -15024,9 +15100,290 @@
              "actorId",
              "body",
              "meta",
+             "actorKind",
+             "actorName",
              "createdAt"
             ]
            }
+          },
+          "projectRequest": {
+           "anyOf": [
+            {
+             "type": "object",
+             "properties": {
+              "id": {
+               "type": "string",
+               "format": "uuid"
+              },
+              "rubric": {
+               "type": "string"
+              },
+              "status": {
+               "type": "string"
+              },
+              "chosenAt": {
+               "anyOf": [
+                {
+                 "type": "string",
+                 "format": "date-time"
+                },
+                {
+                 "type": "null"
+                }
+               ]
+              },
+              "quotes": {
+               "type": "array",
+               "items": {
+                "type": "object",
+                "properties": {
+                 "forwardId": {
+                  "type": "string",
+                  "format": "uuid"
+                 },
+                 "proName": {
+                  "type": "string"
+                 },
+                 "amountMad": {
+                  "type": [
+                   "number",
+                   "null"
+                  ]
+                 },
+                 "delayWeeks": {
+                  "type": [
+                   "number",
+                   "null"
+                  ]
+                 },
+                 "message": {
+                  "type": "string"
+                 },
+                 "validUntil": {
+                  "anyOf": [
+                   {
+                    "type": "string",
+                    "format": "date-time"
+                   },
+                   {
+                    "type": "null"
+                   }
+                  ]
+                 },
+                 "documentId": {
+                  "anyOf": [
+                   {
+                    "type": "string",
+                    "format": "uuid"
+                   },
+                   {
+                    "type": "null"
+                   }
+                  ]
+                 },
+                 "quotedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                 },
+                 "chosen": {
+                  "type": "boolean"
+                 },
+                 "id": {
+                  "type": "string",
+                  "format": "uuid"
+                 }
+                },
+                "required": [
+                 "forwardId",
+                 "proName",
+                 "amountMad",
+                 "delayWeeks",
+                 "message",
+                 "validUntil",
+                 "documentId",
+                 "quotedAt",
+                 "chosen",
+                 "id"
+                ]
+               }
+              },
+              "documents": {
+               "type": "array",
+               "items": {
+                "type": "object",
+                "properties": {
+                 "id": {
+                  "type": "string",
+                  "format": "uuid"
+                 },
+                 "filename": {
+                  "type": "string"
+                 },
+                 "mime": {
+                  "type": "string"
+                 },
+                 "sizeBytes": {
+                  "type": "number"
+                 },
+                 "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                 }
+                },
+                "required": [
+                 "id",
+                 "filename",
+                 "mime",
+                 "sizeBytes",
+                 "createdAt"
+                ]
+               }
+              },
+              "forwards": {
+               "type": "array",
+               "items": {
+                "type": "object",
+                "properties": {
+                 "id": {
+                  "type": "string",
+                  "format": "uuid"
+                 },
+                 "proName": {
+                  "type": "string"
+                 },
+                 "profileSlug": {
+                  "type": "string"
+                 },
+                 "verified": {
+                  "type": "boolean"
+                 },
+                 "status": {
+                  "type": "string"
+                 },
+                 "forwardedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                 },
+                 "viewedAt": {
+                  "anyOf": [
+                   {
+                    "type": "string",
+                    "format": "date-time"
+                   },
+                   {
+                    "type": "null"
+                   }
+                  ]
+                 },
+                 "respondedAt": {
+                  "anyOf": [
+                   {
+                    "type": "string",
+                    "format": "date-time"
+                   },
+                   {
+                    "type": "null"
+                   }
+                  ]
+                 },
+                 "declineReason": {
+                  "type": [
+                   "string",
+                   "null"
+                  ]
+                 },
+                 "consentAt": {
+                  "type": [
+                   "string",
+                   "null"
+                  ]
+                 }
+                },
+                "required": [
+                 "id",
+                 "proName",
+                 "profileSlug",
+                 "verified",
+                 "status",
+                 "forwardedAt",
+                 "viewedAt",
+                 "respondedAt",
+                 "declineReason",
+                 "consentAt"
+                ]
+               }
+              }
+             },
+             "required": [
+              "id",
+              "rubric",
+              "status",
+              "chosenAt",
+              "quotes",
+              "documents",
+              "forwards"
+             ]
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "clientRequestClosed": {
+           "type": "boolean"
+          },
+          "cabinetProject": {
+           "anyOf": [
+            {
+             "type": "object",
+             "properties": {
+              "id": {
+               "type": "string",
+               "format": "uuid"
+              },
+              "name": {
+               "type": "string"
+              },
+              "kind": {
+               "type": "string"
+              },
+              "city": {
+               "type": [
+                "string",
+                "null"
+               ]
+              },
+              "steps": {
+               "type": "array",
+               "items": {
+                "type": "object",
+                "properties": {
+                 "key": {
+                  "type": "string"
+                 },
+                 "state": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "key",
+                 "state"
+                ]
+               }
+              }
+             },
+             "required": [
+              "id",
+              "name",
+              "kind",
+              "city",
+              "steps"
+             ]
+            },
+            {
+             "type": "null"
+            }
+           ]
           },
           "consents": {
            "type": "array",
@@ -15132,6 +15489,9 @@
           "closedAt",
           "invoicedAt",
           "recontactAt",
+          "followUpAt",
+          "followUpNote",
+          "priority",
           "createdAt",
           "isExample",
           "requester",
@@ -15143,6 +15503,8 @@
           "partnerConsentAt",
           "lostReasonId",
           "events",
+          "projectRequest",
+          "cabinetProject",
           "consents",
           "consentRequests"
          ]
@@ -15421,6 +15783,117 @@
     }
    }
   },
+  "/api/admin/crm/leads/{id}/follow-up": {
+   "patch": {
+    "operationId": "patch_api_admin_crm_leads_id_follow_up",
+    "tags": [
+     "admin/crm"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "equipe",
+    "x-wisal-droits": [
+     "can_access_admin"
+    ],
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "at": {
+          "anyOf": [
+           {
+            "type": "string",
+            "format": "date-time"
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "note": {
+          "anyOf": [
+           {
+            "type": "string",
+            "maxLength": 500
+           },
+           {
+            "type": "null"
+           }
+          ]
+         }
+        },
+        "required": [
+         "at"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Vérifiée par tests/api-reponses.test.ts",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "id": {
+           "type": "string",
+           "format": "uuid"
+          },
+          "followUpAt": {
+           "anyOf": [
+            {
+             "type": "string",
+             "format": "date-time"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "followUpNote": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "priority": {
+           "type": "number"
+          }
+         },
+         "required": [
+          "id",
+          "followUpAt",
+          "followUpNote",
+          "priority"
+         ]
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/admin/crm/leads/{id}/invoiced": {
    "post": {
     "operationId": "post_api_admin_crm_leads_id_invoiced",
@@ -15451,6 +15924,641 @@
     "responses": {
      "default": {
       "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/admin/crm/leads/{id}/priority": {
+   "patch": {
+    "operationId": "patch_api_admin_crm_leads_id_priority",
+    "tags": [
+     "admin/crm"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "equipe",
+    "x-wisal-droits": [
+     "can_access_admin"
+    ],
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "priority": {
+          "anyOf": [
+           {
+            "type": "number",
+            "const": 0
+           },
+           {
+            "type": "number",
+            "const": 1
+           }
+          ]
+         }
+        },
+        "required": [
+         "priority"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Vérifiée par tests/api-reponses.test.ts",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "id": {
+           "type": "string",
+           "format": "uuid"
+          },
+          "followUpAt": {
+           "anyOf": [
+            {
+             "type": "string",
+             "format": "date-time"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "followUpNote": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "priority": {
+           "type": "number"
+          }
+         },
+         "required": [
+          "id",
+          "followUpAt",
+          "followUpNote",
+          "priority"
+         ]
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/admin/crm/leads/{id}/project-choice": {
+   "post": {
+    "operationId": "post_api_admin_crm_leads_id_project_choice",
+    "tags": [
+     "admin/crm"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "equipe",
+    "x-wisal-droits": [
+     "can_access_admin"
+    ],
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "forwardId": {
+          "type": "string",
+          "format": "uuid"
+         },
+         "note": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 1000
+         }
+        },
+        "required": [
+         "forwardId",
+         "note"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Vérifiée par tests/api-reponses.test.ts",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "id": {
+           "type": "string",
+           "format": "uuid"
+          },
+          "rubric": {
+           "type": "string"
+          },
+          "status": {
+           "type": "string"
+          },
+          "chosenAt": {
+           "anyOf": [
+            {
+             "type": "string",
+             "format": "date-time"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "quotes": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "forwardId": {
+              "type": "string",
+              "format": "uuid"
+             },
+             "proName": {
+              "type": "string"
+             },
+             "amountMad": {
+              "type": [
+               "number",
+               "null"
+              ]
+             },
+             "delayWeeks": {
+              "type": [
+               "number",
+               "null"
+              ]
+             },
+             "message": {
+              "type": "string"
+             },
+             "validUntil": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "date-time"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "documentId": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "uuid"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "quotedAt": {
+              "type": "string",
+              "format": "date-time"
+             },
+             "chosen": {
+              "type": "boolean"
+             },
+             "id": {
+              "type": "string",
+              "format": "uuid"
+             }
+            },
+            "required": [
+             "forwardId",
+             "proName",
+             "amountMad",
+             "delayWeeks",
+             "message",
+             "validUntil",
+             "documentId",
+             "quotedAt",
+             "chosen",
+             "id"
+            ]
+           }
+          },
+          "documents": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "id": {
+              "type": "string",
+              "format": "uuid"
+             },
+             "filename": {
+              "type": "string"
+             },
+             "mime": {
+              "type": "string"
+             },
+             "sizeBytes": {
+              "type": "number"
+             },
+             "createdAt": {
+              "type": "string",
+              "format": "date-time"
+             }
+            },
+            "required": [
+             "id",
+             "filename",
+             "mime",
+             "sizeBytes",
+             "createdAt"
+            ]
+           }
+          },
+          "forwards": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "id": {
+              "type": "string",
+              "format": "uuid"
+             },
+             "proName": {
+              "type": "string"
+             },
+             "profileSlug": {
+              "type": "string"
+             },
+             "verified": {
+              "type": "boolean"
+             },
+             "status": {
+              "type": "string"
+             },
+             "forwardedAt": {
+              "type": "string",
+              "format": "date-time"
+             },
+             "viewedAt": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "date-time"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "respondedAt": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "date-time"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "declineReason": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "consentAt": {
+              "type": [
+               "string",
+               "null"
+              ]
+             }
+            },
+            "required": [
+             "id",
+             "proName",
+             "profileSlug",
+             "verified",
+             "status",
+             "forwardedAt",
+             "viewedAt",
+             "respondedAt",
+             "declineReason",
+             "consentAt"
+            ]
+           }
+          }
+         },
+         "required": [
+          "id",
+          "rubric",
+          "status",
+          "chosenAt",
+          "quotes",
+          "documents",
+          "forwards"
+         ]
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/admin/crm/leads/{id}/project-reopen": {
+   "post": {
+    "operationId": "post_api_admin_crm_leads_id_project_reopen",
+    "tags": [
+     "admin/crm"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "equipe",
+    "x-wisal-droits": [
+     "can_access_admin"
+    ],
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Vérifiée par tests/api-reponses.test.ts",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "id": {
+           "type": "string",
+           "format": "uuid"
+          },
+          "rubric": {
+           "type": "string"
+          },
+          "status": {
+           "type": "string"
+          },
+          "chosenAt": {
+           "anyOf": [
+            {
+             "type": "string",
+             "format": "date-time"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "quotes": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "forwardId": {
+              "type": "string",
+              "format": "uuid"
+             },
+             "proName": {
+              "type": "string"
+             },
+             "amountMad": {
+              "type": [
+               "number",
+               "null"
+              ]
+             },
+             "delayWeeks": {
+              "type": [
+               "number",
+               "null"
+              ]
+             },
+             "message": {
+              "type": "string"
+             },
+             "validUntil": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "date-time"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "documentId": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "uuid"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "quotedAt": {
+              "type": "string",
+              "format": "date-time"
+             },
+             "chosen": {
+              "type": "boolean"
+             },
+             "id": {
+              "type": "string",
+              "format": "uuid"
+             }
+            },
+            "required": [
+             "forwardId",
+             "proName",
+             "amountMad",
+             "delayWeeks",
+             "message",
+             "validUntil",
+             "documentId",
+             "quotedAt",
+             "chosen",
+             "id"
+            ]
+           }
+          },
+          "documents": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "id": {
+              "type": "string",
+              "format": "uuid"
+             },
+             "filename": {
+              "type": "string"
+             },
+             "mime": {
+              "type": "string"
+             },
+             "sizeBytes": {
+              "type": "number"
+             },
+             "createdAt": {
+              "type": "string",
+              "format": "date-time"
+             }
+            },
+            "required": [
+             "id",
+             "filename",
+             "mime",
+             "sizeBytes",
+             "createdAt"
+            ]
+           }
+          },
+          "forwards": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "id": {
+              "type": "string",
+              "format": "uuid"
+             },
+             "proName": {
+              "type": "string"
+             },
+             "profileSlug": {
+              "type": "string"
+             },
+             "verified": {
+              "type": "boolean"
+             },
+             "status": {
+              "type": "string"
+             },
+             "forwardedAt": {
+              "type": "string",
+              "format": "date-time"
+             },
+             "viewedAt": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "date-time"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "respondedAt": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "date-time"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "declineReason": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "consentAt": {
+              "type": [
+               "string",
+               "null"
+              ]
+             }
+            },
+            "required": [
+             "id",
+             "proName",
+             "profileSlug",
+             "verified",
+             "status",
+             "forwardedAt",
+             "viewedAt",
+             "respondedAt",
+             "declineReason",
+             "consentAt"
+            ]
+           }
+          }
+         },
+         "required": [
+          "id",
+          "rubric",
+          "status",
+          "chosenAt",
+          "quotes",
+          "documents",
+          "forwards"
+         ]
+        }
+       }
+      }
      }
     }
    }
@@ -16395,6 +17503,10 @@
          "note": {
           "type": "string",
           "maxLength": 1000
+         },
+         "lostReason": {
+          "type": "string",
+          "maxLength": 40
          }
         },
         "required": [
@@ -16965,6 +18077,7 @@
         "lead_alert",
         "lead_escalation",
         "lead_recontact",
+        "lead_update",
         "daily_digest",
         "career_application_new",
         "career_application_status",
@@ -21303,6 +22416,28 @@
       "schema": {
        "type": "string",
        "format": "uuid"
+      }
+     },
+     {
+      "name": "followUp",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "due",
+        "planned"
+       ]
+      }
+     },
+     {
+      "name": "priority",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 1
       }
      },
      {
@@ -29911,6 +31046,873 @@
     }
    }
   },
+  "/api/cabinet-projects": {
+   "get": {
+    "operationId": "get_api_cabinet_projects",
+    "tags": [
+     "cabinet-projects"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   },
+   "post": {
+    "operationId": "post_api_cabinet_projects",
+    "tags": [
+     "cabinet-projects"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{16,128}$"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "kind": {
+          "type": "string",
+          "enum": [
+           "creation",
+           "takeover",
+           "extension",
+           "equipment"
+          ]
+         },
+         "name": {
+          "type": "string",
+          "maxLength": 120
+         },
+         "city": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+         },
+         "chairs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+         },
+         "surfaceM2": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 5000
+         },
+         "budgetMad": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000
+         },
+         "openingDate": {
+          "type": "string",
+          "format": "date"
+         },
+         "steps": {
+          "default": [],
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+           "type": "object",
+           "properties": {
+            "step": {
+             "type": "string",
+             "enum": [
+              "preparation",
+              "local",
+              "finance",
+              "design",
+              "build",
+              "equip",
+              "team",
+              "opening"
+             ]
+            },
+            "mark": {
+             "anyOf": [
+              {
+               "type": "string",
+               "enum": [
+                "done",
+                "skipped"
+               ]
+              },
+              {
+               "type": "null"
+              }
+             ]
+            }
+           },
+           "required": [
+            "step",
+            "mark"
+           ],
+           "additionalProperties": false
+          }
+         },
+         "items": {
+          "default": [],
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+           "oneOf": [
+            {
+             "type": "object",
+             "properties": {
+              "kind": {
+               "type": "string",
+               "enum": [
+                "listing",
+                "product",
+                "professional",
+                "order",
+                "job_offer"
+               ]
+              },
+              "refId": {
+               "type": "string",
+               "format": "uuid"
+              },
+              "step": {
+               "type": "string",
+               "enum": [
+                "preparation",
+                "local",
+                "finance",
+                "design",
+                "build",
+                "equip",
+                "team",
+                "opening"
+               ]
+              }
+             },
+             "required": [
+              "kind",
+              "refId"
+             ],
+             "additionalProperties": false
+            },
+            {
+             "type": "object",
+             "properties": {
+              "kind": {
+               "type": "string",
+               "const": "simulation"
+              },
+              "data": {
+               "type": "object",
+               "properties": {
+                "amountMad": {
+                 "type": "integer",
+                 "minimum": 10000,
+                 "maximum": 100000000
+                },
+                "months": {
+                 "type": "integer",
+                 "minimum": 6,
+                 "maximum": 300
+                },
+                "purpose": {
+                 "type": "string",
+                 "maxLength": 60
+                },
+                "mode": {
+                 "type": "string",
+                 "enum": [
+                  "credit",
+                  "leasing"
+                 ]
+                },
+                "monthlyMad": {
+                 "type": "number",
+                 "minimum": 0,
+                 "maximum": 100000000
+                }
+               },
+               "required": [
+                "amountMad",
+                "months",
+                "purpose",
+                "mode",
+                "monthlyMad"
+               ],
+               "additionalProperties": false
+              }
+             },
+             "required": [
+              "kind",
+              "data"
+             ],
+             "additionalProperties": false
+            }
+           ]
+          }
+         }
+        },
+        "required": [
+         "kind"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/cabinet-projects/{id}": {
+   "get": {
+    "operationId": "get_api_cabinet_projects_id",
+    "tags": [
+     "cabinet-projects"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   },
+   "patch": {
+    "operationId": "patch_api_cabinet_projects_id",
+    "tags": [
+     "cabinet-projects"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "kind": {
+          "type": "string",
+          "enum": [
+           "creation",
+           "takeover",
+           "extension",
+           "equipment"
+          ]
+         },
+         "status": {
+          "type": "string",
+          "enum": [
+           "active",
+           "paused",
+           "completed",
+           "archived"
+          ]
+         },
+         "name": {
+          "anyOf": [
+           {
+            "type": "string",
+            "maxLength": 120
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "city": {
+          "anyOf": [
+           {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 80
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "chairs": {
+          "anyOf": [
+           {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "surfaceM2": {
+          "anyOf": [
+           {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 5000
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "budgetMad": {
+          "anyOf": [
+           {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000000
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "openingDate": {
+          "anyOf": [
+           {
+            "type": "string",
+            "format": "date"
+           },
+           {
+            "type": "null"
+           }
+          ]
+         }
+        },
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   },
+   "delete": {
+    "operationId": "delete_api_cabinet_projects_id",
+    "tags": [
+     "cabinet-projects"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/cabinet-projects/{id}/candidates": {
+   "get": {
+    "operationId": "get_api_cabinet_projects_id_candidates",
+    "tags": [
+     "cabinet-projects"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/cabinet-projects/{id}/items": {
+   "post": {
+    "operationId": "post_api_cabinet_projects_id_items",
+    "tags": [
+     "cabinet-projects"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "oneOf": [
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "type": "string",
+            "enum": [
+             "listing",
+             "product",
+             "professional",
+             "order",
+             "job_offer"
+            ]
+           },
+           "refId": {
+            "type": "string",
+            "format": "uuid"
+           },
+           "step": {
+            "type": "string",
+            "enum": [
+             "preparation",
+             "local",
+             "finance",
+             "design",
+             "build",
+             "equip",
+             "team",
+             "opening"
+            ]
+           }
+          },
+          "required": [
+           "kind",
+           "refId"
+          ],
+          "additionalProperties": false
+         },
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "type": "string",
+            "const": "simulation"
+           },
+           "data": {
+            "type": "object",
+            "properties": {
+             "amountMad": {
+              "type": "integer",
+              "minimum": 10000,
+              "maximum": 100000000
+             },
+             "months": {
+              "type": "integer",
+              "minimum": 6,
+              "maximum": 300
+             },
+             "purpose": {
+              "type": "string",
+              "maxLength": 60
+             },
+             "mode": {
+              "type": "string",
+              "enum": [
+               "credit",
+               "leasing"
+              ]
+             },
+             "monthlyMad": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100000000
+             }
+            },
+            "required": [
+             "amountMad",
+             "months",
+             "purpose",
+             "mode",
+             "monthlyMad"
+            ],
+            "additionalProperties": false
+           }
+          },
+          "required": [
+           "kind",
+           "data"
+          ],
+          "additionalProperties": false
+         }
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/cabinet-projects/{id}/items/{itemId}": {
+   "delete": {
+    "operationId": "delete_api_cabinet_projects_id_items_itemid",
+    "tags": [
+     "cabinet-projects"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "itemId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/cabinet-projects/{id}/leads/{leadId}": {
+   "put": {
+    "operationId": "put_api_cabinet_projects_id_leads_leadid",
+    "tags": [
+     "cabinet-projects"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "leadId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   },
+   "delete": {
+    "operationId": "delete_api_cabinet_projects_id_leads_leadid",
+    "tags": [
+     "cabinet-projects"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "leadId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/cabinet-projects/{id}/share": {
+   "put": {
+    "operationId": "put_api_cabinet_projects_id_share",
+    "tags": [
+     "cabinet-projects"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "organizationId": {
+          "anyOf": [
+           {
+            "type": "string",
+            "format": "uuid"
+           },
+           {
+            "type": "null"
+           }
+          ]
+         }
+        },
+        "required": [
+         "organizationId"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/cabinet-projects/{id}/steps/{step}": {
+   "put": {
+    "operationId": "put_api_cabinet_projects_id_steps_step",
+    "tags": [
+     "cabinet-projects"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "step",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "preparation",
+        "local",
+        "finance",
+        "design",
+        "build",
+        "equip",
+        "team",
+        "opening"
+       ]
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "mark": {
+          "anyOf": [
+           {
+            "type": "string",
+            "enum": [
+             "done",
+             "skipped"
+            ]
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "dueDate": {
+          "anyOf": [
+           {
+            "type": "string",
+            "format": "date"
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "note": {
+          "anyOf": [
+           {
+            "type": "string",
+            "maxLength": 2000
+           },
+           {
+            "type": "null"
+           }
+          ]
+         }
+        },
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
   "/api/campus/events": {
    "get": {
     "operationId": "get_api_campus_events",
@@ -30136,6 +32138,10 @@
           "maxLength": 3000
          },
          "jobId": {
+          "type": "string",
+          "format": "uuid"
+         },
+         "cabinetProjectId": {
           "type": "string",
           "format": "uuid"
          }
@@ -34547,6 +36553,10 @@
              "additionalProperties": false
             }
            },
+           "cabinetProjectId": {
+            "type": "string",
+            "format": "uuid"
+           },
            "source": {
             "default": {},
             "type": "object",
@@ -34633,6 +36643,10 @@
              ],
              "additionalProperties": false
             }
+           },
+           "cabinetProjectId": {
+            "type": "string",
+            "format": "uuid"
            },
            "source": {
             "default": {},
@@ -34950,6 +36964,10 @@
            ],
            "additionalProperties": false
           }
+         },
+         "cabinetProjectId": {
+          "type": "string",
+          "format": "uuid"
          },
          "source": {
           "default": {},
@@ -36196,6 +38214,10 @@
              "additionalProperties": false
             }
            },
+           "cabinetProjectId": {
+            "type": "string",
+            "format": "uuid"
+           },
            "source": {
             "default": {},
             "type": "object",
@@ -36263,6 +38285,10 @@
              ],
              "additionalProperties": false
             }
+           },
+           "cabinetProjectId": {
+            "type": "string",
+            "format": "uuid"
            },
            "source": {
             "default": {},
@@ -39690,6 +41716,10 @@
              "additionalProperties": false
             }
            },
+           "cabinetProjectId": {
+            "type": "string",
+            "format": "uuid"
+           },
            "organizationId": {
             "anyOf": [
              {
@@ -39819,6 +41849,10 @@
              "additionalProperties": false
             }
            },
+           "cabinetProjectId": {
+            "type": "string",
+            "format": "uuid"
+           },
            "name": {
             "type": "string",
             "minLength": 2,
@@ -39934,6 +41968,9 @@
              "createdAt": {
               "type": "string",
               "format": "date-time"
+             },
+             "consentAsked": {
+              "type": "boolean"
              }
             },
             "required": [
@@ -39944,7 +41981,8 @@
              "type",
              "title",
              "status",
-             "createdAt"
+             "createdAt",
+             "consentAsked"
             ]
            }
           }
@@ -41038,6 +43076,10 @@
                "additionalProperties": false
               }
              },
+             "cabinetProjectId": {
+              "type": "string",
+              "format": "uuid"
+             },
              "source": {
               "default": {},
               "type": "object",
@@ -41207,6 +43249,10 @@
                ],
                "additionalProperties": false
               }
+             },
+             "cabinetProjectId": {
+              "type": "string",
+              "format": "uuid"
              },
              "source": {
               "default": {},
@@ -41383,6 +43429,10 @@
                "additionalProperties": false
               }
              },
+             "cabinetProjectId": {
+              "type": "string",
+              "format": "uuid"
+             },
              "source": {
               "default": {},
               "type": "object",
@@ -41572,6 +43622,10 @@
                "additionalProperties": false
               }
              },
+             "cabinetProjectId": {
+              "type": "string",
+              "format": "uuid"
+             },
              "source": {
               "default": {},
               "type": "object",
@@ -41738,6 +43792,17 @@
               "type": "string",
               "format": "date-time"
              },
+             "cabinetProjectId": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "uuid"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
              "forwardsCount": {
               "type": "number"
              },
@@ -41752,6 +43817,7 @@
              "city",
              "status",
              "createdAt",
+             "cabinetProjectId",
              "forwardsCount",
              "quotesCount"
             ]
@@ -41856,7 +43922,86 @@
           },
           "quotes": {
            "type": "array",
-           "items": {}
+           "items": {
+            "type": "object",
+            "properties": {
+             "forwardId": {
+              "type": "string",
+              "format": "uuid"
+             },
+             "proName": {
+              "type": "string"
+             },
+             "amountMad": {
+              "type": [
+               "number",
+               "null"
+              ]
+             },
+             "delayWeeks": {
+              "type": [
+               "number",
+               "null"
+              ]
+             },
+             "message": {
+              "type": "string"
+             },
+             "validUntil": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "date-time"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "documentId": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "uuid"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "quotedAt": {
+              "type": "string",
+              "format": "date-time"
+             },
+             "chosen": {
+              "type": "boolean"
+             },
+             "quoteId": {
+              "type": "string",
+              "format": "uuid"
+             },
+             "profileSlug": {
+              "type": "string"
+             },
+             "verified": {
+              "type": "boolean"
+             }
+            },
+            "required": [
+             "forwardId",
+             "proName",
+             "amountMad",
+             "delayWeeks",
+             "message",
+             "validUntil",
+             "documentId",
+             "quotedAt",
+             "chosen",
+             "quoteId",
+             "profileSlug",
+             "verified"
+            ]
+           }
           },
           "documents": {
            "type": "array",
@@ -41969,6 +44114,280 @@
     "responses": {
      "default": {
       "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/projects/mine/{id}/choose": {
+   "post": {
+    "operationId": "post_api_projects_mine_id_choose",
+    "tags": [
+     "projects"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "forwardId": {
+          "type": "string",
+          "format": "uuid"
+         }
+        },
+        "required": [
+         "forwardId"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Vérifiée par tests/api-reponses.test.ts",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "id": {
+           "type": "string",
+           "format": "uuid"
+          },
+          "reference": {
+           "type": "string"
+          },
+          "rubric": {
+           "type": "string"
+          },
+          "city": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "status": {
+           "type": "string"
+          },
+          "createdAt": {
+           "type": "string",
+           "format": "date-time"
+          },
+          "message": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "timeline": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "type": {
+              "type": "string"
+             },
+             "note": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "createdAt": {
+              "type": "string",
+              "format": "date-time"
+             }
+            },
+            "required": [
+             "type",
+             "note",
+             "createdAt"
+            ]
+           }
+          },
+          "quotes": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "forwardId": {
+              "type": "string",
+              "format": "uuid"
+             },
+             "proName": {
+              "type": "string"
+             },
+             "amountMad": {
+              "type": [
+               "number",
+               "null"
+              ]
+             },
+             "delayWeeks": {
+              "type": [
+               "number",
+               "null"
+              ]
+             },
+             "message": {
+              "type": "string"
+             },
+             "validUntil": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "date-time"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "documentId": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "uuid"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "quotedAt": {
+              "type": "string",
+              "format": "date-time"
+             },
+             "chosen": {
+              "type": "boolean"
+             },
+             "quoteId": {
+              "type": "string",
+              "format": "uuid"
+             },
+             "profileSlug": {
+              "type": "string"
+             },
+             "verified": {
+              "type": "boolean"
+             }
+            },
+            "required": [
+             "forwardId",
+             "proName",
+             "amountMad",
+             "delayWeeks",
+             "message",
+             "validUntil",
+             "documentId",
+             "quotedAt",
+             "chosen",
+             "quoteId",
+             "profileSlug",
+             "verified"
+            ]
+           }
+          },
+          "documents": {
+           "type": "array",
+           "items": {}
+          },
+          "professionals": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "forwardId": {
+              "type": "string",
+              "format": "uuid"
+             },
+             "name": {
+              "type": "string"
+             },
+             "slug": {
+              "type": "string"
+             },
+             "consentAt": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "date-time"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "consent": {
+              "type": "object",
+              "properties": {
+               "name": {
+                "type": "string"
+               },
+               "version": {
+                "type": "string"
+               },
+               "text": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "name",
+               "version",
+               "text"
+              ]
+             },
+             "canConsent": {
+              "type": "boolean"
+             }
+            },
+            "required": [
+             "forwardId",
+             "name",
+             "slug",
+             "consentAt",
+             "consent",
+             "canConsent"
+            ]
+           }
+          }
+         },
+         "required": [
+          "id",
+          "reference",
+          "rubric",
+          "city",
+          "status",
+          "createdAt",
+          "message",
+          "timeline",
+          "quotes",
+          "documents",
+          "professionals"
+         ]
+        }
+       }
+      }
      }
     }
    }
@@ -43822,6 +46241,10 @@
          "acceptTerms": {
           "type": "boolean",
           "const": true
+         },
+         "cabinetProjectId": {
+          "type": "string",
+          "format": "uuid"
          }
         },
         "required": [
@@ -46197,6 +48620,10 @@
           "type": "string",
           "maxLength": 40
          },
+         "cabinetProjectId": {
+          "type": "string",
+          "format": "uuid"
+         },
          "shareConsentVersion": {
           "type": "string",
           "maxLength": 100
@@ -46376,6 +48803,10 @@
            ],
            "additionalProperties": false
           }
+         },
+         "cabinetProjectId": {
+          "type": "string",
+          "format": "uuid"
          }
         },
         "additionalProperties": false

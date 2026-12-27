@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { partnerShareFields } from '../consents/consents.schema.js';
+import { cabinetProjectField, partnerShareFields } from '../consents/consents.schema.js';
 import { termCode } from '../taxonomy/taxonomy.cache.js';
 import { SITUATIONS } from './finance.constants.js';
 // Constantes sans import (lues aussi par le dictionnaire : évite l'import circulaire content.registry ↔ schémas).
@@ -45,5 +45,6 @@ export const financeRequestSchema = z.strictObject({
   message: z.string().trim().max(3000).optional(),
   partnerConsent: z.boolean().default(false),
   ...partnerShareFields,
+  ...cabinetProjectField,
   source: z.record(z.string(), z.string().max(500)).default({}),
 });

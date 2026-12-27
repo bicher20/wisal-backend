@@ -337,6 +337,27 @@ export async function withdrawConsents(tx: DbOrTx, lead: LeadRef & Pick<Lead, 'p
 }
 
 /**
+ * Demande d'aménagement rouverte après une clôture : les accords donnés à des professionnels avant ne valent plus, sauf celui du professionnel
+ * retenu. Ce n'est pas un retrait du praticien : trace à part, et aucun avis d'effacement. Il peut accepter de nouveau chacun d'eux.
+ */
+export async function expireProfessionalConsents(tx: DbOrTx, leadId: string, requestId: string, chosenForwardId: string | null, actorId: string | null): Promise<void> {
+  const [chosen] = chosenForwardId ? await tx.select({ organizationId: proProfiles.organizationId }).from(projectForwards).innerJoin(proProfiles, eq(proProfiles.id, projectForwards.profileId)).where(eq(projectForwards.id, chosenForwardId)) : [];
+  const others = tx.select({ id: partners.id }).from(partners).innerJoin(proProfiles, eq(proProfiles.organizationId, partners.organizationId)).where(chosen ? ne(partners.organizationId, chosen.organizationId) : undefined);
+  const gone = await tx.update(leadConsents).set({ withdrawnAt: sql`greatest(now(), ${leadConsents.grantedAt})` }).where(and(active(leadId), inArray(leadConsents.partnerId, others))).returning();
+  await tx.update(projectForwards).set({ contactShared: false }).where(and(eq(projectForwards.requestId, requestId), chosenForwardId ? ne(projectForwards.id, chosenForwardId) : undefined));
+  if (!gone.length) return;
+  await refreshContentCache(tx);
+  await tx.insert(leadEvents).values(gone.map((c) => ({ leadId, type: 'note' as const, actorId, body: textOf('historique.crm.accord_expire', { professionnel: c.partnerName }), meta: { kind: 'consent_expired', partnerId: c.partnerId, partnerName: c.partnerName } })));
+  for (const c of gone) await audit(tx, { actorId, action: 'lead.consent_expired', targetType: 'lead', targetId: leadId, meta: { partnerId: c.partnerId, partnerName: c.partnerName, reason: 'request_reopened' } });
+}
+
+/** Demande close, ou relancée dans le CRM alors que celle du praticien est toujours close : aucun accord nouveau. */
+async function assertOpen(tx: DbOrTx, lead: Lead): Promise<void> {
+  const [closed] = await tx.select({ id: projectRequests.id }).from(projectRequests).where(and(eq(projectRequests.leadId, lead.id), inArray(projectRequests.status, ['cancelled', 'completed'])));
+  if (lead.closedAt || closed) throw AppError.conflict('LEAD_CLOSED', 'Cette demande est clôturée.');
+}
+
+/**
  * Partenaire à qui transmettre : son accord est relu sous le verrou de la demande. Sans le nommer (ancien admin), accepté seulement
  * s'il n'y en a qu'un.
  */
@@ -349,6 +370,10 @@ export async function assertConsented(tx: DbOrTx, leadId: string, partnerId: str
 }
 
 // ------------------------------------------------------------------ Demande d'accord par l'équipe
+
+/** Vrai si l'équipe attend un accord pour cette demande : même règle que `pendingRequests`, pour une liste de demandes. */
+export const consentAskedSql = (leadId: SQLWrapper) =>
+  sql<boolean>`exists (select 1 from lead_events ev join partners pa on pa.id::text = ev.meta->>'partnerId' where ev.lead_id = ${leadId} and ev.meta->>'kind' = 'consent_requested' and pa.active and not exists (select 1 from lead_consents lc where lc.lead_id = ev.lead_id and lc.partner_id = pa.id and lc.withdrawn_at is null))`;
 
 /** Partenaires dont l'accord a été demandé par l'équipe et n'a pas encore été donné. */
 export async function pendingRequests(db: DbOrTx, leadId: string): Promise<{ partnerId: string; partnerName: string }[]> {
@@ -391,7 +416,7 @@ export async function requestConsents(tx: DbOrTx, lead: Lead, wanted: Partner[],
   if (!todo.length) return null;
   await tx.insert(leadEvents).values(todo.map((p) => ({ leadId: lead.id, type: 'note' as const, actorId, meta: { kind: 'consent_requested', partnerId: p.id, partnerName: p.name } })));
   const names = todo.map((p) => p.name).join(', ');
-  const path = lead.subjectType === 'project_request' && lead.subjectId ? `/espace/projets/${lead.subjectId}` : '/espace/demandes';
+  const path = lead.subjectType === 'project_request' && lead.subjectId ? `/espace/projets/demandes/${lead.subjectId}` : '/espace/demandes';
   if (lead.requesterId) await notify(tx, { userId: lead.requesterId, type: 'lead.consent_requested', ...(await notifText(tx, 'accord_demande', { partenaires: names, reference: lead.reference })), link: path });
   const link = client.account ? `${env.WEB_URL}${path}` : consentLink(lead)!;
   return { to: client.email, ...(await renderMail(tx, 'consent_request', { name: client.firstName, partners: names, reference: lead.reference, link })), tag: 'consent_request', userId: client.account ? lead.requesterId : null };
@@ -400,7 +425,7 @@ export async function requestConsents(tx: DbOrTx, lead: Lead, wanted: Partner[],
 export async function requestConsent(db: Db, leadId: string, partnerId: string, actorId: string): Promise<void> {
   const mail = await db.transaction(async (tx) => {
     const lead = await lockLead(tx, eq(leads.id, leadId));
-    if (lead.closedAt) throw AppError.conflict('LEAD_CLOSED', 'Cette demande est clôturée.');
+    await assertOpen(tx, lead);
     const [p] = await tx.select().from(partners).where(and(eq(partners.id, partnerId), eq(partners.active, true)));
     if (!p) throw unavailable();
     if (!(await clientOf(tx, lead))) throw AppError.conflict('NO_CLIENT_EMAIL', 'Ce client n’a plus d’adresse e-mail : son accord ne peut pas lui être demandé.');
@@ -442,7 +467,7 @@ const mine = (userId: string, leadId: string): Access => ({ where: and(eq(leads.
 async function grantLater(db: Db, access: Access, partnerId: string, seen: string): Promise<void> {
   await db.transaction(async (tx) => {
     const lead = await lockLead(tx, access.where);
-    if (lead.closedAt) throw AppError.conflict('LEAD_CLOSED', 'Cette demande est clôturée.');
+    await assertOpen(tx, lead);
     const [p] = await lockPartners(tx, eq(partners.id, partnerId));
     if (!p || !acceptable(p) || !(acceptable(p, lead.rubric) || (await wasConcerned(tx, lead.id, p.id)))) throw unavailable();
     const name = await shownName(tx, p, true);

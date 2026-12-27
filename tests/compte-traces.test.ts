@@ -39,6 +39,7 @@ it('ni nom, ni e-mail, ni téléphone, ni pièce ne restent en base ou sur le di
   ok(await z.a.post('/api/career/profile/cv').set('X-CSRF-Token', z.csrf).attach('cv', pdf, 'CV Zoubida Tracemarqueur.pdf'));
   ok(await z.post(`/api/career/jobs/${offre.id}/apply`, { coverLetter: 'Lettre-marqueur : je souhaite rejoindre votre cabinet.' }));
   ok(await vendeur.post(`/api/account/organizations/${(await vendeur.get('/api/auth/me')).body.organizations[0].id}/members`, { email: 'zoubida.trace@example.ma', role: 'member' }));
+  ok(await z.post('/api/cabinet-projects', { kind: 'creation', name: 'Cabinet de Zoubida' }));
   await flushOutbox();
   const cv = (await db.execute<{ k: string }>(sql`select storage_key as k from documents`)).rows[0]!.k;
   expect((await traces()).length).toBeGreaterThan(8);

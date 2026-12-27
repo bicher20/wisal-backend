@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { auMoinsUnChamp } from '../../shared/validation/au-moins-un-champ.js';
 import { staffTagsInput, tagQueryParam } from '../tags/tags.schema.js';
+import { cabinetProjectField } from '../consents/consents.schema.js';
 import { moroccanPhone } from '../auth/auth.schema.js';
 
 const slug = z.string().regex(/^[a-z0-9-]{2,120}$/);
@@ -43,6 +44,7 @@ export const checkoutSchema = z.strictObject({
   promoCode: z.string().trim().max(40).optional(),
   note: z.string().trim().max(500).optional(),
   acceptTerms: z.literal(true, { error: 'Veuillez accepter les conditions générales de vente.' }),
+  ...cabinetProjectField,
 });
 
 export const orderAccessQuery = z.object({ email: z.email().max(200).optional() });

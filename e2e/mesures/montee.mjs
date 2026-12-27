@@ -24,30 +24,39 @@ try {
   await pile.demarrer();
   const { creerEquipe } = await import('../parcours/donnees.mjs');
   const { apiClient } = await import('../e2e-env.mjs');
-  const equipe = await creerEquipe(pile), visiteur = apiClient();
+  // Le mélange envoie bien plus de 3 000 lectures d'équipe par quart d'heure, limite d'un compte : cinq personnes se les partagent
+  const equipes = [];
+  for (let i = 0; i < 5; i++) equipes.push((await creerEquipe(pile)).api);
+  const visiteur = apiClient();
   visiteur.csrf = (await visiteur('/api/auth/csrf')).csrfToken;
-  const sessions = { equipe: equipe.api, visiteur }, liste = routes(await lireContexte(base));
-  const renouveler = () => equipe.api('/api/auth/refresh', { method: 'POST' });
+  const sessions = { equipe: equipes, visiteur }, liste = routes(await lireContexte(base));
+  const renouveler = () => Promise.all(equipes.map((api) => api('/api/auth/refresh', { method: 'POST' })));
   const chauffe = hasard(1);
   for (let i = 0; i < 3; i++) for (const route of liste) await demander(urls.api, route, chauffe, sessions);
 
   /** `minute` : appelé chaque minute avec les mesures de la minute écoulée. */
   async function phase(nom, n, duree, pause, minute) {
     await renouveler();
-    const arreter = surveiller(base, pile), debut = performance.now(), temps = [], erreurs = [];
-    let total = 0, depuis = 0;
+    const arreter = surveiller(base, pile), debut = performance.now(), temps = [], erreurs = [], parType = {};
+    let total = 0, depuis = 0, reprises = 0;
     const tic = minute && setInterval(() => { minute(temps.slice(depuis), erreurs.length); depuis = temps.length; }, 60_000);
     // Le jeton d'accès dure 15 minutes
     const jeton = setInterval(() => renouveler().catch((e) => erreurs.push(`renouvellement : ${e.message}`)), 10 * 60_000);
     await vingt(liste, duree, pause, 100, n)((route, r) => demander(urls.api, route, r, sessions).then((m) => {
       total += 1;
-      if (m.statut === (route.statut ?? 200)) temps.push(m.ms); else erreurs.push(masquer(`${m.statut} ${m.url} ${m.texte}`));
+      if (m.reprise) reprises += 1;
+      if (m.statut === (route.statut ?? 200)) return temps.push(m.ms);
+      // Rangées par statut : une erreur rare reste visible derrière des milliers d'autres
+      const type = (parType[m.statut] ??= { nombre: 0, exemples: [] }), texte = masquer(`${m.statut} ${m.url} ${m.texte}`);
+      type.nombre += 1;
+      if (type.exemples.length < 3) type.exemples.push(`${Math.round((performance.now() - debut) / 1000)} s : ${texte}`);
+      return erreurs.push(texte);
     }), debut);
     clearInterval(tic); clearInterval(jeton);
     const s = (performance.now() - debut) / 1000, releves = arreter();
     pile.verifier();
-    const p = { nom, n, total, parSeconde: total / s, erreurs: erreurs.length, exemples: [...new Set(erreurs)].slice(0, 5), p50: centileSur(temps, 50), p95: centileSur(temps, 95), p99: centileSur(temps, 99), max: temps.reduce((a, b) => Math.max(a, b), 0), releves };
-    console.log(`${nom} : ${total} requêtes, ${arrondi(p.parSeconde)}/s, p50 ${arrondi(p.p50)}, p95 ${arrondi(p.p95)}, p99 ${arrondi(p.p99)} ms, ${p.erreurs} erreurs`);
+    const p = { nom, n, total, parSeconde: total / s, erreurs: erreurs.length, reprises, parType, exemples: [...Object.values(parType).flatMap((t) => t.exemples), ...erreurs.filter((e) => e.startsWith('renouvellement'))], p50: centileSur(temps, 50), p95: centileSur(temps, 95), p99: centileSur(temps, 99), max: temps.reduce((a, b) => Math.max(a, b), 0), releves };
+    console.log(`${nom} : ${total} requêtes, ${arrondi(p.parSeconde)}/s, p50 ${arrondi(p.p50)}, p95 ${arrondi(p.p95)}, p99 ${arrondi(p.p99)} ms, ${p.erreurs} erreurs, ${reprises} reprises après renouvellement`);
     for (const e of p.exemples) console.log(`  ${e}`);
     if (p.erreurs) echouer(`${nom} : ${p.erreurs} réponses en erreur sur ${total}`);
     return p;

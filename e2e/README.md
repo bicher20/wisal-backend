@@ -17,8 +17,9 @@ autres scripts de ce dossier restent lancés à la main.
 | `attendus.mjs` | liste des parcours et de leurs étapes ; un parcours absent, en trop, vide ou arrêté trop tôt est un échec |
 | `navigateur.mjs` | gestes communs : attendre un état, jamais un délai fixe |
 | `gestes.mjs` | clic, relecture des saisies, attente d'une page : sans Chrome, essayés dans `tests/parcours-navigateur.test.ts` |
+| `amenagement.mjs` | formulaire d'aménagement ou de travaux, commun aux parcours 11 et 13 : en quatre étapes, ou d'un seul tenant avant le 27/12/2026 |
 | `conditions.mjs` | signale, dans les PR de l'API, une partie encore facultative alors que l'API et le site ont la fonction |
-| `accords.mjs` | l'API et le site (ou l'admin) ont-ils l'accord nommé, les invitations, le choix du partenaire ? Lu dans le contrat et dans le code, jamais déduit d'une erreur |
+| `accords.mjs` | l'API et le site (ou l'admin) ont-ils l'accord nommé, les invitations, le choix du partenaire, le projet de cabinet, la proposition retenue ? Lu dans le contrat et dans le code, jamais déduit d'une erreur |
 | `1-compte.mjs`, `2-demande.mjs`… | un parcours par fichier, joué dans l'ordre des numéros : exporter `nom` et `parcours()` |
 
 ### Ce que les parcours prouvent, rubrique par rubrique
@@ -39,8 +40,9 @@ autres scripts de ce dossier restent lancés à la main.
 | Actualités et équipe | 9 | connexion avec code de l'application, article publié puis corrigé, correction visible avant que le renouvellement normal du cache (une minute) ait pu la montrer | programmation à une date, images, codes de secours |
 | Formation | 10 | information sur les coordonnées, inscription gratuite, inscrit vu par l'organisme, annulation, coordonnées retirées | paiement, liste d'attente, création à l'écran |
 | Campus | 10, sur téléphone (390 px) | stage et événement ouverts depuis la page | création de l'événement à l'écran |
-| Aménagement | 11 | lien de la fiche vers le projet, accord général, transmission par l'équipe, coordonnées lues par le professionnel, devis lu par le praticien, présence de son PDF | ouverture du PDF, plans joints, clôture |
-| Travaux | 11 | lien de la fiche vers la demande, sans compte et sans accord : le professionnel voit la ville, ni coordonnées ni message (écran et API) | détail du besoin affiché, devis de travaux, retrait de l'accord |
+| Aménagement | 11 | lien de la fiche vers le projet, récapitulatif avant l'envoi, transmission par l'équipe, coordonnées lues par le professionnel, devis lu par le praticien, présence de son PDF | ouverture du PDF, plans joints, clôture |
+| Travaux | 11 | lien de la fiche vers la demande, sans compte et sans accord : le professionnel voit la ville, ni coordonnées ni message (écran et API) | détail du besoin affiché, retrait de l'accord |
+| Projet de cabinet | 13, sur téléphone (390 px) | début sans compte, inscription sans nom de structure, saisie reprise ; annonce ajoutée depuis sa fiche ; demande d'aménagement préremplie (ville, surface) et rattachée ; étape « En cours », historique ; étape réglée puis rouverte ; « introuvable » pour un autre compte (écran et API) | partage avec une structure, notes et dates, simulation gardée, rattachement d'une démarche existante, autres formulaires |
 
 **Joué selon les versions.** Ces parties sont jouées dès que l'API et le site (ou l'admin) ont la fonction ; d'ici là, le journal les dit « en attente ». Une fois
 la fonction dans leur `main`, la mettre à `exige: true` dans `accords.mjs`, une application à la fois : elle est alors obligatoire, quoi que contienne le
@@ -51,10 +53,12 @@ code. Oubli : le job « contrat » des PR de l'API avertit, puis échoue quand p
 | Accord par partenaire nommé | 2 | une case décochée par partenaire, avec la phrase exacte de l'API, seule celle du partenaire choisi cochée ; transmission à un autre partenaire refusée (API) ; accord retiré par le lien de l'e-mail, qui ne montre pas la personne, et dans l'espace, transmission ensuite refusée (API) ; partenaire renommé pendant la lecture : rien n'est envoyé, case décochée avec la nouvelle phrase, puis demande acceptée |
 | Partenaire choisi dans l'admin | 2 | partenaire créé dans CRM → Partenaires ; sans accord, « Ajouter » bloqué et raison affichée ; avec accord, le partenaire non accepté est visible, bloqué, et un clic ne le choisit pas ; après chaque retrait, plus choisissable. L'API refuse aussi l'appel direct |
 | Accord par professionnel nommé | 11 | case du professionnel proposée et laissée vide ; ni e-mail ni message chez le professionnel avant l'accord (écran et API) ; accord donné dans l'espace, coordonnées alors lues |
+| Projet de cabinet | 13 | tout le parcours |
+| Proposition retenue par le client | 11 | devis de travaux relu puis retenu sans accord ; ni coordonnées ni message chez le professionnel ensuite (écran et API) ; choix lu par l'équipe dans la fiche du CRM |
 | Invitation dans une structure | 12 | invitation envoyée et en attente, lien de l'e-mail, refus pour un autre compte, connexion, acceptation, nouveau membre vu par le responsable |
 
 Jamais prouvé ici, par choix : un vrai paiement, un vrai e-mail, l'antivirus, les cartes Google. Le téléphone
-n'est vérifié que dans les parcours 6 et 10 : largeur de 390 px simulée dans Chrome, rien ne dépasse de l'écran ; ni Safari, ni un vrai appareil.
+n'est vérifié que dans les parcours 6, 10 et 13 : largeur de 390 px simulée dans Chrome, rien ne dépasse de l'écran ; ni Safari, ni un vrai appareil.
 
 Un parcours échoue, en citant le message, si l'API refuse une écriture (400 et plus, ou aucune réponse), sauf refus annoncé par le parcours. Le refus
 compte même si l'écran annonce une réussite ou si un autre clic a suivi : il est relu à chaque attente, à chaque étape et à la fin. Seule exception,

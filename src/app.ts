@@ -59,6 +59,7 @@ import { adminAccountsRouter, adminJournalRouter, adminOpsRouter } from './modul
 import { siteRouter } from './modules/site/site.routes.js';
 import { ENTETE_CLE, ENTETE_REJOUE } from './shared/envoi-unique.js';
 import { requireTermsForWrites } from './shared/middlewares/terms.js';
+import { cabinetProjectsRouter } from './modules/projets/projets.routes.js';
 import { searchRouter } from './modules/search/search.routes.js';
 import { adminPartnersRouter, consentsRouter } from './modules/consents/consents.routes.js';
 import { invitationsRouter } from './modules/organizations/invitations.routes.js';
@@ -155,6 +156,7 @@ export function createApp() {
   api.use('/immo', immoRouter);
   api.use('/search', searchRouter);
   api.use('/favorites', favoritesRouter);
+  api.use('/cabinet-projects', cabinetProjectsRouter);
   api.use('/transfer', transferRouter);
   api.use('/admin/transfer', adminTransferRouter);
   api.use('/files', filesRouter);

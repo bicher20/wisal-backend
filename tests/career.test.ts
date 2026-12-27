@@ -159,7 +159,7 @@ describe('Career : CVthèque et crédits', () => {
     const cid = await userId('salma@example.ma');
 
     const search = await dr.get('/api/career/candidates?profession=dental_assistant&city=Casablanca');
-    expect(search.body).toMatchObject({ total: 1, unlockCost: 1, balance: 5 });
+    expect(search.body).toMatchObject({ total: 1, unlockCost: 1, balance: 10 });
     const anon = search.body.items[0];
     expect(anon).toMatchObject({ id: cid, unlocked: false, hasCv: true });
     expect(JSON.stringify(anon)).not.toMatch(/Salma|Alaoui|salma@example\.ma/);
@@ -175,7 +175,7 @@ describe('Career : CVthèque et crédits', () => {
     expect(spends.filter((t) => t.reason === 'spend')).toHaveLength(1);
 
     const again = await dr.post(`/api/career/candidates/${cid}/unlock`);
-    expect(again.body).toMatchObject({ charged: 0, balance: 4, access: 'unlocked', contact: { email: 'salma@example.ma', phone: '+212612345678' } });
+    expect(again.body).toMatchObject({ charged: 0, balance: 9, access: 'unlocked', contact: { email: 'salma@example.ma', phone: '+212612345678' } });
     expect((await dr.get(`/api/career/candidates/${cid}`)).body.access).toBe('unlocked');
     expect((await dr.get(`/api/career/candidates/${cid}/cv-link`)).status).toBe(200);
     expect((await dr.get('/api/career/candidates')).body.items[0].unlocked).toBe(true);
@@ -184,6 +184,34 @@ describe('Career : CVthèque et crédits', () => {
     expect(unlocks.body.items[0]).toMatchObject({ organization: 'Cabinet Dentaire Amal', recruiterFirstName: 'Amal' });
     expect((await c.get('/api/notifications')).body.items.map((n: { type: string }) => n.type)).toContain('career.cv_unlocked');
   });
+
+  it('10 CV offerts ; au onzième, il faut un pack ou une demande à l’équipe', async () => {
+    const dr = await recruiter();
+    const drId = await userId('dr.amal@example.ma');
+    const sales = await staffAgent('karim@wisal.ma', 'sales');
+    const ids: string[] = [];
+    for (let i = 1; i <= 11; i++) {
+      const email = `candidat${i}@example.ma`;
+      await withCv(await candidate(email, { firstName: `Candidat${i}` }));
+      ids.push(await userId(email));
+    }
+    for (const id of ids.slice(0, 10)) expect((await dr.post(`/api/career/candidates/${id}/unlock`)).body).toMatchObject({ charged: 1, access: 'unlocked' });
+
+    const onzieme = ids[10]!;
+    const refus = await dr.post(`/api/career/candidates/${onzieme}/unlock`);
+    expect([refus.status, refus.body.code]).toEqual([402, 'INSUFFICIENT_CREDITS']);
+    const vue = await dr.get(`/api/career/candidates/${onzieme}`);
+    expect(vue.body.access).toBe('anonymous');
+    expect(JSON.stringify(vue.body)).not.toContain('candidat11@example.ma');
+    expect((await dr.get(`/api/career/candidates/${onzieme}/cv-link`)).status).toBe(402);
+    // Les dix premiers restent ouverts
+    expect((await dr.get(`/api/career/candidates/${ids[0]}`)).body.access).toBe('unlocked');
+
+    // Demande à l'équipe, règlement par virement, pack crédité : le onzième s'ouvre
+    await dr.post('/api/credits/request', { packKey: 'starter' }).expect(201);
+    await sales.post(`/api/admin/credits/${drId}`, { amount: 10, channel: 'bank_transfer', packKey: 'starter', note: 'Virement 4471' }).expect(201);
+    expect((await dr.post(`/api/career/candidates/${onzieme}/unlock`)).body).toMatchObject({ charged: 1, balance: 9, access: 'unlocked' });
+  }, 60_000);
 
   it('crédits insuffisants, profils non publics, comptes non recruteurs', async () => {
     const dr = await recruiter();

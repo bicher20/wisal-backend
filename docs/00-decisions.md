@@ -104,7 +104,7 @@ Source : `06-questionnaire.md`. Règle : une case « Ta réponse » vide = ma re
 - A1 : types de comptes = ceux du questionnaire + ceux observés chez les leaders (fournisseur, laboratoire, organisme de formation préparés pour les phases suivantes).
 - A1 / G7 — autorisations : Marouane propose OpenFGA. Décision : couche d'autorisation unique `can(user, action, ressource)` dans le backend ; phase 1 en RBAC avec rôles et permissions **éditables dans l'admin** + contrôles de propriété ; interface compatible OpenFGA pour basculer quand arrivent les équipes multi-utilisateurs (agences avec plusieurs agents, partenaires). Évite un service de plus à exploiter au lancement. (À confirmer par Marouane.)
 - A6 : vérification des agences sans bloquer : l'agence s'inscrit et prépare ses annonces tout de suite ; file « À vérifier » dans l'admin avec boutons **Approuver / Refuser** ; une fois l'agence approuvée, ses annonces suivantes sont publiées directement (modération a posteriori).
-- A11 : **5 crédits** à l'inscription.
+- A11 : ~~5 crédits~~ **10 crédits** à l'inscription (27/12/2026, voir plus bas).
 - A12 : parrainage **3 crédits pour le parrain, 2 pour le filleul**.
 
 ### Immo
@@ -1566,6 +1566,38 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
 - **Connexions inactives** : l'API les garde 95 s, plus longtemps que Traefik (90 s). Avec les 5 s de Node, un formulaire envoyé au mauvais instant recevait une erreur 502.
 - **Charge** : workflow « Mesures », `montee` (50 à 400 utilisateurs) et `endurance` (une heure), API à 1 Go comme en production.
 
+## Projet de cabinet : l'API — 27/12/2026 (migration 0065, déjà écrite)
+
+- **Un dossier de liens, aucune copie.** `/api/cabinet-projects` relie demandes, annonces, produits, professionnels, commandes et simulations. États des étapes et prochaines actions
+  calculés à chaque lecture. Détail : `docs/rubriques/projet-cabinet.md`.
+- **Formulaires** : `cabinetProjectId` facultatif, vérifié dans la transaction de la demande. Projet d'un autre, archivé, ou visiteur sans compte : 404, rien n'est créé.
+- **Partage avec sa structure** : lecture seule. Cession et financement sont retirés avant tout calcul, donc ni un état ni un compteur ne les trahit. Adhésions relues en base.
+- **Céder son cabinet** se rattache au projet mais ne compte pas comme une recherche de local.
+- **Visiteur** : une demande envoyée sans connexion avec l'adresse du compte est proposée (`sentAsGuest`), jamais rattachée seule.
+- **Adresses** : `/espace/projets/<id>` est désormais la page d'un projet de cabinet. Une demande d'aménagement ou de travaux est à `/espace/projets/demandes/<id>`, aussi dans les
+  notifications et les e-mails ; le site redirige les anciens liens.
+- **Statistiques** : étape abandonnée = commencée, sans marque, dans un projet actif sans mouvement depuis 60 jours.
+
+## Suivi des demandes : une seule vérité entre la demande et le CRM — 27/12/2026 (lot suivi, migration 0065)
+
+- **Aménagement et travaux** : la demande du praticien et sa fiche CRM changent ensemble, dans la même transaction. Premier devis : étape « Devis / offre » si le CRM est en amont. Perdu = annulée, gagné =
+  terminée, dans les deux sens. Rouverte à la main dans le CRM : la demande reprend où elle en était. Annulée par le praticien : perdue, sans relance, et l'équipe ne peut pas la rouvrir.
+- **Relance automatique d'un motif** : elle rouvre la fiche CRM pour l'équipe, rien d'autre. La demande du praticien reste close, ses coordonnées fermées, et ni lui ni les professionnels ne sont prévenus. La fiche le
+  dit : `clientRequestClosed: true` dans `GET /api/admin/crm/leads/:id`, et dans l'historique. L'équipe la rouvre par un geste : `POST /api/admin/crm/leads/:id/project-reopen`.
+- **Demande rouverte par l'équipe** (ce geste, ou une carte sortie de « Perdu » ou « Gagné ») : le praticien et les professionnels sollicités sont prévenus. Les accords d'avant la clôture prennent fin, sauf celui du
+  professionnel retenu ; le praticien accepte de nouveau les autres. Pas d'accord nouveau tant que la demande est close.
+- **Deux clôtures en même temps** : la première compte, la seconde est refusée (`CLOSED`, `ALREADY_CLOSED`). Verrous toujours dans cet ordre : demande (`leads`), projet, transmissions.
+- **Motif obligatoire** aussi pour annuler depuis l'écran Aménagement (`lostReason`, 400 `LOST_REASON_REQUIRED` sinon). Le praticien ne voit jamais ce motif ; il voit la note, si elle est écrite pour lui.
+- **Choix d'un devis** : `POST /api/projects/mine/:id/choose`. Le choix peut changer jusqu'à la clôture ; il n'ouvre pas les coordonnées, l'accord reste à part.
+- **Client sans compte** : l'équipe enregistre son choix (`POST /api/admin/crm/leads/:id/project-choice`, note obligatoire : comment il l'a dit), avec les mêmes effets, son auteur et une trace au journal d'audit.
+  Refusé si le client a un compte actif (`CLIENT_HAS_ACCOUNT`). Ce n'est pas un accord : ses coordonnées restent fermées.
+- **Responsable prévenu** de chaque devis, refus et choix. Sans responsable : centre de notifications, et e-mail aux destinataires réglés pour « Nouveaux leads » (« Rappels en retard » pour un rappel échu).
+- **« Transmise »** n'est montré au praticien que si l'équipe a enregistré un envoi à un partenaire accepté, ou si un professionnel a reçu ses coordonnées avec son accord. Déplacer la carte ne suffit plus.
+- **Rappels datés et priorité** d'une demande ouverte ; la tâche `leads-follow-up` (toutes les 5 minutes) annonce chaque rappel une fois. La clôture retire le rappel.
+- **Fiche CRM** : les pièces et les PDF de devis demandent le droit CRM, comme sur l'écran Aménagement. Une personne à qui la demande est seulement confiée voit les montants, pas les fichiers.
+- **Mesures** : définitions exactes dans `docs/rubriques/statistiques.md` (section 3 bis). Le délai d'alerte (« en retard ») s'arrête toujours avec l'étape ; les taux, eux, ne comptent qu'un contact enregistré.
+- **Demandes d'avant cette version** : aucune reprise des données. Une demande déjà close d'un seul côté le reste jusqu'au prochain geste de l'équipe.
+
 ## Accords, limites et sessions — 27/12/2026 (lot sécurité, migration 0064)
 
 - **Accord coché par un visiteur à l'adresse d'un compte existant** : jamais enregistré. Il est proposé au titulaire dans son espace, qui le confirme lui-même. L'équipe lit les coordonnées
@@ -1590,6 +1622,10 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
 - **Formation** : sans la preuve que la personne a lu à qui vont ses coordonnées (ancien site), l'inscription reste valable mais l'organisme ne voit que le nom.
 - **Compte suspendu** (recruteur, responsable de formation) : plus aucun e-mail qui nomme un candidat ou un inscrit. La candidature reste enregistrée.
 - **Gestes rejoués** : signalement déjà traité, étape ou responsable inchangés : la première décision reste, rien n'est ajouté à l'historique.
+
+- **CVthèque (décision de Marouane, 27/12/2026)** : **10 crédits offerts** à l'inscription, 1 crédit par CV. Au-delà, le recruteur achète un pack ou contacte l'équipe Wisal (carte coupée tant que CMI
+  n'est pas confirmé : virement). Pas d'accord candidat par candidat : le candidat choisit lui-même « Visible dans la CVthèque », lit que ses coordonnées s'ouvrent au déblocage, et voit qui l'a
+  débloqué. Exception assumée à « un accord par partenaire », validation juridique confirmée par Marouane. Le nombre se change dans Admin → Paramètres → Crédits ; un nombre déjà enregistré là reste prioritaire.
 
 ## Liens et ressources du projet
 

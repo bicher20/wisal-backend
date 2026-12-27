@@ -456,6 +456,20 @@
       "when": 1798321921619,
       "tag": "0064_accord_repreneur",
       "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1798321925781,
+      "tag": "0065_projet_cabinet",
+      "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1798325094403,
+      "tag": "0066_navigation_par_besoin",
+      "breakpoints": true
     }
   ]
 }

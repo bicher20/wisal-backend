@@ -661,7 +661,7 @@ export async function contactListing(
   db: Db,
   listingId: string,
   requester: string | GuestContact,
-  input: { message: string; partnerConsent: boolean; partnerConsents?: { partnerId: string; consentVersion: string }[] | undefined; source: Record<string, string | undefined> },
+  input: { message: string; partnerConsent: boolean; partnerConsents?: { partnerId: string; consentVersion: string }[] | undefined; cabinetProjectId?: string | undefined; source: Record<string, string | undefined> },
 ) {
   const l = await getListingOr404(db, listingId);
   if (l.status !== 'published' || !l.expiresAt || l.expiresAt < new Date()) throw AppError.notFound('Annonce introuvable.');
@@ -677,6 +677,7 @@ export async function contactListing(
     source: input.source,
     partnerConsent: input.partnerConsent,
     partnerConsents: input.partnerConsents,
+    cabinetProjectId: input.cabinetProjectId,
   }, {
     ownerId: l.ownerId,
     // Seulement pour une nouvelle demande : un second envoi de la même personne ne compte ni ne prévient deux fois

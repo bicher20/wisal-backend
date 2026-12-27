@@ -96,7 +96,7 @@ transferRouter.delete('/my-requests/:id/share', requireAuth, validate({ params: 
 });
 
 transferRouter.post('/listings/:id/access', requireAuth, validate({ params: idParams, body: accessRequestSchema }), async (req, res) => {
-  const r = await svc.requestAccess(db, { listingId: String(req.params.id), buyerId: req.auth!.userId, message: req.body.message, ndaVersion: req.body.ndaVersion, shareConsentVersion: req.body.shareConsentVersion, ip: req.ip, userAgent: req.get('user-agent') });
+  const r = await svc.requestAccess(db, { listingId: String(req.params.id), buyerId: req.auth!.userId, message: req.body.message, ndaVersion: req.body.ndaVersion, shareConsentVersion: req.body.shareConsentVersion, cabinetProjectId: req.body.cabinetProjectId, ip: req.ip, userAgent: req.get('user-agent') });
   res.status(201).json({ id: r.id, status: r.status });
 });
 

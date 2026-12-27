@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNotNull, isNull, ne, not, notInArray, or, sql } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
-import { accessRequests, auditLogs, documents, idempotencyKeys, jobApplications, labProfilePhotos, leadConsents, leads, listingPhotos, listings, memberships, notifications, productPhotos, products, proPhotos, proProfiles, staffNotifications, users } from '../../db/schema.js';
+import { accessRequests, auditLogs, cabinetProjects, documents, idempotencyKeys, jobApplications, labProfilePhotos, leadConsents, leads, listingPhotos, listings, memberships, notifications, productPhotos, products, proPhotos, proProfiles, staffNotifications, users } from '../../db/schema.js';
 import { storage } from '../../shared/storage/storage.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
@@ -92,6 +92,8 @@ export type FilesToErase = { id: string; userId: string; keys: string[]; photos:
  * coordonnées restent et celles qui lui étaient rattachées sont détachées (S7). Renvoie les fichiers à effacer après validation (`eraseFiles`).
  */
 export async function eraseAccountData(tx: DbOrTx, userId: string, actorId: string | null, email?: string): Promise<FilesToErase | null> {
+  // Projets de cabinet d'abord (projet puis demande, ordre commun des verrous) : étapes, éléments et historique partent avec eux
+  await tx.delete(cabinetProjects).where(eq(cabinetProjects.ownerId, userId));
   await eraseApplications(tx, userId);
   await tx.delete(idempotencyKeys).where(eq(idempotencyKeys.userId, userId));
   // Accords encore valables : retirés avec le compte, la preuve reste avec la demande

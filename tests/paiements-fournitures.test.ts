@@ -447,16 +447,16 @@ describe('Crédits', () => {
       return (await paymentOf(r.body.reference)).id;
     };
     const first = await buy();
-    expect(await balance(id)).toBe(25);
+    expect(await balance(id)).toBe(30);
     const r1 = await boss.post(`/api/admin/payments/${first}/refund`, { note: 'Demande sous 14 jours' });
     expect(r1.body).toMatchObject({ status: 'refunded', refundDetails: { creditsTaken: 20, creditsMissing: 0 } });
-    expect(await balance(id)).toBe(5);
+    expect(await balance(id)).toBe(10);
     expect((await db.select().from(creditTransactions)).find((t) => t.amount === -20)?.reason).toBe('refund');
     expect((await boss.post(`/api/admin/payments/${first}/refund`, { note: 'Deuxième clic' })).status).toBe(409);
-    expect(await balance(id)).toBe(5);
+    expect(await balance(id)).toBe(10);
 
     const second = await buy();
-    await db.insert(creditTransactions).values({ userId: id, amount: -18, reason: 'spend', referenceId: 'cv:test' });
+    await db.insert(creditTransactions).values({ userId: id, amount: -23, reason: 'spend', referenceId: 'cv:test' });
     const r2 = await boss.post(`/api/admin/payments/${second}/refund`, { note: 'Geste commercial' });
     expect(r2.body.refundDetails).toEqual({ creditsTaken: 7, creditsMissing: 13 });
     expect(await balance(id)).toBe(0);
@@ -495,11 +495,11 @@ describe('Crédits', () => {
     const sales = await staffAgent('karim@wisal.ma', 'sales');
     await registeredAgent();
     const id = await userId();
-    expect(await balance(id)).toBe(5);
+    expect(await balance(id)).toBe(10);
     const res = await verrouTenu(
       (c) => c.query('select 1 from users where id = $1 for update', [id]),
-      () => sales.post(`/api/admin/credits/${id}`, { amount: -5, channel: 'email', note: 'Erreur de saisie' }).then((r) => r),
-      (c) => c.query(`insert into credit_transactions (user_id, amount, reason, reference_id) values ($1, -5, 'spend', 'cv:concurrent')`, [id]),
+      () => sales.post(`/api/admin/credits/${id}`, { amount: -10, channel: 'email', note: 'Erreur de saisie' }).then((r) => r),
+      (c) => c.query(`insert into credit_transactions (user_id, amount, reason, reference_id) values ($1, -10, 'spend', 'cv:concurrent')`, [id]),
     );
     expect(res.body.code).toBe('NEGATIVE_BALANCE');
     expect(await balance(id)).toBe(0);
