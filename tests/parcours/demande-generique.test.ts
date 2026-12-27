@@ -3,10 +3,10 @@
  * Le consentement « partenaires » est horodaté à la création ; sans lui, l'équipe ne peut pas transmettre
  * la demande à un partenaire (règle AGENTS.md : aucune donnée personnelle transmise sans consentement horodaté).
  */
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../src/db/client.js';
-import { leads } from '../../src/db/schema.js';
+import { leadEvents, leads } from '../../src/db/schema.js';
 import { agent, partnerShare, registeredAgent, resetDb, staffAgent } from '../helpers.js';
 import { typesEvenements, visiteurSansCompte } from './fixtures.js';
 
@@ -33,6 +33,10 @@ describe('parcours : demande générique (cession de cabinet)', () => {
     expect(envoi.status).toBe(201);
     expect(envoi.body.reference).toMatch(/^WSL-\d{4}-[A-Z2-9]{6}$/);
     expect(envoi.body.id).toBeNull(); // un visiteur ne reçoit pas l'identifiant interne
+
+    // « Créée » et l'accord sont écrits dans la même opération : chacun a son heure, sinon l'historique peut s'afficher dans le désordre
+    const [heures] = await db.select({ lignes: sql<number>`count(*)::int`, distinctes: sql<number>`count(distinct ${leadEvents.createdAt})::int` }).from(leadEvents);
+    expect(heures).toEqual({ lignes: 2, distinctes: 2 });
 
     // L'équipe retrouve la demande dans le CRM par l'email du visiteur
     const liste = await responsable.get('/api/admin/crm/leads?q=houda.berrada');

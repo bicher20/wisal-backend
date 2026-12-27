@@ -484,7 +484,8 @@ export const leadEvents = pgTable(
     actorId: uuid('actor_id'),
     body: text('body'),
     meta: jsonb('meta'),
-    createdAt: createdAt(),
+    // Heure de la ligne, pas celle de la transaction : sinon « créée » et ses notes sont à égalité et l'historique s'affiche dans le désordre
+    createdAt: createdAt().$defaultFn(() => sql`clock_timestamp()`),
   },
   (t) => [index('lead_events_lead_idx').on(t.leadId, t.createdAt)],
 );
