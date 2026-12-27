@@ -1651,7 +1651,7 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
   Cession, Emploi et les pages ville, type et métier perdaient ces annonces : exclues de la liste sans être montrées.
 - **Une mise en avant avant les résultats**, les autres après. **Carte** : sans fournisseur, ou sans réponse en 12 s, pas de colonne ; quartier et ville en texte.
 - **E-mails** : un exemple n'est pas annoncé comme une nouveauté (lettre mensuelle, réactivation) ; une alerte le dit « Exemple ».
-## Navigation, tarifs et éditeur identifiable — 27/12/2026 (audit UX, migration 0069)
+## Navigation, tarifs et éditeur identifiable — 27/12/2026 (audit UX, migration 0070)
 
 - **Un seul menu** : « Rubriques », rangé par besoin, avec les descriptions. Une rubrique de l'ancienne liste « Plus » qu'un menu modifié par l'équipe ne range nulle part reste dans ce panneau.
 - **« Publier une annonce »** demande d'abord le type (`/publier`). `GET /api/account/usages` dit ce que le compte peut publier, avec les mêmes règles que les routes (`publication.ts`), et ce qu'il utilise :
@@ -1664,6 +1664,19 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
   inconnue : même réponse, mot pour mot.
 - **Bouton WhatsApp** : jamais dans un formulaire, un parcours ou l'espace, quel que soit le réglage ; ailleurs, il s'efface devant toute commande.
 - **Personnalisations** : la migration ne touche ni un menu ni un accueil modifiés par l'équipe.
+## Demandes : une seule suite, un seul délai, rien d'exigé trop tôt — 27/12/2026 (lot demandes, migration 0069)
+
+- **Une seule suite** pour le client et pour l'équipe : reçue, prise en charge par Wisal, accord demandé, transmise avec accord, réponse reçue, clôturée ou annulée. Une seule table de mots, `statut.demande`
+  (Libellés et listes > Statuts). `journey` dans `GET /api/leads/mine/:id`, `GET /api/projects/mine/:id` et `GET /api/admin/crm/leads/:id` : même calcul (`leads.parcours.ts`), donc même vérité des deux côtés.
+- **Chaque étape faite est un évènement enregistré**, avec sa date et les noms. Déplacer une carte ne transmet rien. « Transmise » vient d'un envoi noté par l'équipe, ou de l'accord et de la présentation au même
+  professionnel (au plus tard des deux). Retiré ensuite, un accord n'efface pas ce qui a déjà été transmis. `status` (cinq valeurs) reste pour les sites d'avant.
+- **« Présenter » n'est pas « transmettre »** : un professionnel sollicité lit la ville et le besoin, sans coordonnées. Les textes et l'historique le disent ainsi ; « transmise » est réservé à l'accord nommé.
+- **Un seul délai de rappel** : `leads.responseHours` (Paramètres → CRM). Les textes le citent par `{rappel}` et `{rappel_court}`, remplis par l'API, y compris dans les blocs des pages ; `callbackBy` donne la date
+  limite d'une demande. Par défaut : 2 h, 7 j/7 de 9 h à 19 h, hors jours fériés, comme décidé le 21/12/2026 ; la mesure suivait encore lundi-vendredi 9 h-18 h. Un réglage déjà enregistré reste. Un texte
+  réécrit par l'équipe reste aussi. API injoignable : le site ne promet aucun délai. Le délai d'alerte interne par rubrique (`leads.slaMinutes`) ne change pas.
+- **Financement** : aucun montant par défaut. Le simulateur n'envoie que ce que la personne a réglé ; la demande dit ce qui est repris. Durées en années, les mois en complément ; les calculs restent en mois.
+- **Aménagement et travaux** : surface et fauteuils demandés seulement quand le local est choisi. Règle unique dans l'API (`SIZE_RULES`), donnée au site par `GET /api/pros/meta`.
+- **Deux personnes sur la même fiche** : l'attribution et le rappel acceptent ce qui était affiché (`seenAssigneeId`, `seenAt`) ; changé entre-temps : 409, rien n'est écrasé.
 
 ## Liens et ressources du projet
 

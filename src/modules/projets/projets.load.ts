@@ -9,8 +9,9 @@ import { storage } from '../../shared/storage/storage.js';
 import { consentAskedSql } from '../consents/consents.service.js';
 import { EXEMPLE } from '../confiance/confiance.js';
 import { productCards } from '../equip/equip.service.js';
-import { leadTitle, myStatus } from '../leads/leads.service.js';
-import { transmittedSql } from '../leads/leads.suivi.js';
+import type { LeadStep } from '../leads/leads.constants.js';
+import { journeys, legacyStatus } from '../leads/leads.parcours.js';
+import { leadTitle } from '../leads/leads.service.js';
 import { notHeld } from '../listings/listings.hold.js';
 import { carteColonnes, isLive, photosFor, publicCard } from '../listings/listings.service.js';
 import type { ProjectRow } from './projets.attach.js';
@@ -47,7 +48,7 @@ export async function readable(db: DbOrTx, userId: string, id?: string): Promise
 
 // ------------------------------------------------------------------ Demandes rattachées
 
-export type LoadedLead = LeadFact & { projectId: string; reference: string; rubric: string; title: string; createdAt: Date; answeredAt: Date | null; consentAskedAt: Date | null; firstContactAt: Date | null; closedAt: Date | null; chosenForwardId: string | null; href: string };
+export type LoadedLead = LeadFact & { projectId: string; reference: string; rubric: string; title: string; journeyStep: LeadStep; statusLabel: string; createdAt: Date; answeredAt: Date | null; consentAskedAt: Date | null; firstContactAt: Date | null; closedAt: Date | null; chosenForwardId: string | null; href: string };
 
 const quotesOf = sql<number>`(select count(*)::int from ${projectQuotes} q join ${projectForwards} f on f.id = q.forward_id where f.request_id = ${projectRequests.id})`;
 
@@ -68,11 +69,9 @@ async function leadsWhere(db: DbOrTx, where: SQL | undefined, checklist?: Checkl
       rubric: leads.rubric,
       type: leads.type,
       data: leads.data,
-      stage: leadStages.key,
       kind: leadStages.kind,
       createdAt: leads.createdAt,
       firstContactAt: leads.firstContactAt,
-      transmitted: transmittedSql,
       closedAt: leads.closedAt,
       guest: sql<boolean>`${leads.guestEmail} is not null`,
       requestId: projectRequests.id,
@@ -90,13 +89,15 @@ async function leadsWhere(db: DbOrTx, where: SQL | undefined, checklist?: Checkl
     .leftJoin(cabinetProjects, eq(cabinetProjects.id, leads.cabinetProjectId))
     .where(and(inArray(leads.rubric, Object.keys(RUBRIC_STEP) as (typeof leads.$inferSelect)['rubric'][]), where))
     .orderBy(desc(leads.createdAt), asc(leads.id));
-  return rows.map(({ data, stage, kind, requestStatus, projectId, sent, answeredAt, ...r }) => {
-    const status = myStatus({ kind, stage, firstContactAt: r.firstContactAt, transmitted: r.transmitted, requestClosed: requestStatus === 'cancelled' || requestStatus === 'completed' });
+  const suites = await journeys(db, rows.map((r) => r.id));
+  return rows.map(({ data, kind, requestStatus, projectId, sent, answeredAt, ...r }) => {
+    const { step: journeyStep, stepLabel } = suites.get(r.id)!;
+    const status = legacyStatus(journeyStep);
     const closed = status === 'closed';
     const chosen = r.chosenForwardId !== null;
     // Seul le formulaire de financement demande des pièces, selon la situation donnée
     const expected = r.type === 'demande_financement' ? checklist?.[situationOf(data)] : undefined;
-    return { ...r, chosen, answeredAt: status === 'answered' || r.quotes > 0 ? answeredAt : null, ...(expected?.length ? { expected, sent } : {}), projectId: projectId ?? '', step: RUBRIC_STEP[r.rubric]!, title: leadTitle({ rubric: r.rubric, type: r.type, data }), status, closed, inProgress: !closed && (chosen || requestStatus === 'in_progress'), succeeded: closed && requestStatus !== 'cancelled' && (kind === 'won' || requestStatus === 'completed'), href: leadPage(r) };
+    return { ...r, chosen, answeredAt: status === 'answered' || r.quotes > 0 ? answeredAt : null, ...(expected?.length ? { expected, sent } : {}), projectId: projectId ?? '', step: RUBRIC_STEP[r.rubric]!, title: leadTitle({ rubric: r.rubric, type: r.type, data }), status, journeyStep, statusLabel: stepLabel, closed, inProgress: !closed && (chosen || requestStatus === 'in_progress'), succeeded: closed && requestStatus !== 'cancelled' && (kind === 'won' || requestStatus === 'completed'), href: leadPage(r) };
   });
 }
 

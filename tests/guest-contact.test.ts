@@ -111,7 +111,7 @@ describe('contact d’annonce sans compte (invité)', () => {
     const visitor = await agent();
     const res = await visitor.post(`/api/immo/listings/${l.id}/contact`, guest({ email: 'dr.karim@example.ma' }));
     expect(res.status).toBe(201);
-    expect(Object.keys(res.body).sort()).toEqual(['lead', 'reference']);
+    expect(Object.keys(res.body).sort()).toEqual(['callbackBy', 'lead', 'reference']);
     const [lead] = await db.select().from(leads);
     const me = await dr.get('/api/auth/me');
     expect(lead?.requesterId).toBe(me.body.id);

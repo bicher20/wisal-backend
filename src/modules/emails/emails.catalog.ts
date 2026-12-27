@@ -61,6 +61,7 @@ const CODE = v('code', 'Code à usage unique (obligatoire)', '482915', true);
 const LINK = v('link', 'Lien du bouton (fixé par le code)', 'https://wisal.ma/espace/demandes');
 const REF = v('reference', 'Référence de la demande', 'WSL-2612-0042');
 const RUBRIC = v('rubric', 'Nom de la rubrique', 'Équipement');
+const CALLBACK = v('callback', 'Date limite du rappel promis (réglage Paramètres → CRM) ; vide si aucun rappel n’est promis', 'lundi 28 décembre à 11:00');
 const COURSE = v('course', 'Titre de la formation', 'Implantologie : les bases chirurgicales');
 const WHERE = v('where', 'Date, ville et lieu de la session (ou « E-learning »)', 'samedi 16 janvier 2027 à 09:00 — Casablanca, Hôtel Atlas');
 const PLURAL = v('plural', 'Non vide quand le nombre dépasse 1 (accords : {{#plural}}s{{/plural}})', '1');
@@ -201,11 +202,12 @@ const DEFS: EmailDef[] = [
     label: 'Accusé de réception d’une demande (compte inscrit)',
     when: 'Juste après une demande (devis, financement, local…) d’un praticien connecté.',
     audience: 'user',
-    vars: [FIRST, REF, RUBRIC, LINK],
+    vars: [FIRST, REF, RUBRIC, LINK, CALLBACK],
     subject: 'Votre demande {{reference}} est bien reçue',
     body: `<p>Bonjour {{firstName}},</p>
 <p>Votre demande <strong>{{rubric}}</strong> est bien enregistrée sous la référence <strong>{{reference}}</strong>.</p>
-<p>Un conseiller Wisal vous contacte rapidement. Vous pouvez suivre son avancement dans votre espace.</p>
+<p>{{#callback}}Un conseiller Wisal vous rappelle avant le <strong>{{callback}}</strong>. {{/callback}}Vous suivez chaque étape dans votre espace.</p>
+<p>Vos coordonnées ne sont transmises à personne sans votre accord, donné à chacun par son nom.</p>
 <p>{{bouton}}</p>`,
     button: { label: 'Suivre ma demande', url: '{{link}}' },
   },
@@ -215,10 +217,11 @@ const DEFS: EmailDef[] = [
     label: 'Accusé de réception d’une demande (sans compte)',
     when: 'Juste après une demande envoyée sans compte, avec invitation à créer un compte.',
     audience: 'user',
-    vars: [v('name', 'Nom saisi dans la demande', 'Salma Idrissi'), REF, RUBRIC, v('link', 'Lien de création de compte (fixé par le code)', 'https://wisal.ma/inscription'), v('consentLink', 'Lien personnel vers les accords de partage (fixé par le code)', 'https://wisal.ma/accords', true)],
+    vars: [v('name', 'Nom saisi dans la demande', 'Salma Idrissi'), REF, RUBRIC, v('link', 'Lien de création de compte (fixé par le code)', 'https://wisal.ma/inscription'), v('consentLink', 'Lien personnel vers les accords de partage (fixé par le code)', 'https://wisal.ma/accords', true), CALLBACK],
     subject: 'Votre demande {{reference}} est bien reçue',
     body: `<p>Bonjour {{name}},</p>
-<p>Votre demande <strong>{{rubric}}</strong> est bien enregistrée sous la référence <strong>{{reference}}</strong>. Un conseiller Wisal vous rappelle rapidement.</p>
+<p>Votre demande <strong>{{rubric}}</strong> est bien enregistrée sous la référence <strong>{{reference}}</strong>.{{#callback}} Un conseiller Wisal vous rappelle avant le <strong>{{callback}}</strong>.{{/callback}}</p>
+<p>Vos coordonnées ne sont transmises à personne sans votre accord, donné à chacun par son nom.</p>
 <p>Pour suivre votre demande, échanger avec l'équipe et recevoir des alertes, créez votre compte gratuit avec cette même adresse email : votre demande y apparaîtra automatiquement.</p>
 <p>{{bouton}}</p>
 <p>{{#consentLink}}<a href="{{consentLink}}">Voir ou retirer mes accords de partage</a> avec les partenaires de Wisal.{{/consentLink}}</p>

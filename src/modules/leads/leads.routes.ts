@@ -28,6 +28,7 @@ import {
   stageUpsertSchema,
   statsQuery,
 } from './leads.schema.js';
+import { promisedCallback } from './leads.parcours.js';
 import * as svc from './leads.service.js';
 import { reopenRequest } from '../designbuild/designbuild.lien.js';
 import { recordChoice } from '../designbuild/designbuild.service.js';
@@ -56,17 +57,17 @@ leadsRouter.post(
       const input = { ...sent, data: svc.clientLeadData(sent.data) };
       const userId = req.auth.userId;
       const lead = await svc.createLead(db, userId, input.type === 'cession_cabinet' ? { ...input, data: await svc.saleData(db, req.auth.userId, input.data, organizationId) } : input, organizationId ? { within: (tx) => svc.assertSellsFor(tx, userId, organizationId) } : {});
-      res.status(201).json({ id: lead.id, reference: lead.reference });
+      res.status(201).json({ id: lead.id, reference: lead.reference, callbackBy: await promisedCallback(db, lead) });
       return;
     }
     const { name, email, phone, website, ...input } = req.body as z.infer<typeof guestLeadSchema>;
     if (website) {
       // Robot : même réponse qu'un succès, rien n'est créé
-      res.status(202).json({ id: null, reference: `WSL-${new Date().getFullYear()}-${randomBytes(3).toString('hex').toUpperCase()}` });
+      res.status(202).json({ id: null, reference: `WSL-${new Date().getFullYear()}-${randomBytes(3).toString('hex').toUpperCase()}`, callbackBy: await promisedCallback(db, { createdAt: new Date() }) });
       return;
     }
     const lead = await svc.createLead(db, { name, email, phone }, { ...input, data: await svc.saleData(db, null, svc.clientLeadData(input.data), undefined) });
-    res.status(201).json({ id: null, reference: lead.reference });
+    res.status(201).json({ id: null, reference: lead.reference, callbackBy: await promisedCallback(db, lead) });
   },
 );
 
@@ -124,8 +125,8 @@ crmRouter.get('/leads/:id', validate({ params: idParams }), async (req, res) => 
 });
 
 crmRouter.post('/leads/:id/stage', validate({ params: idParams, body: stageChangeSchema }), async (req, res) => {
-  await assertLeadAccess(req.auth!.userId, String(req.params.id));
-  res.json(await svc.changeStage(db, { leadId: String(req.params.id), ...req.body, actorId: req.auth!.userId }));
+  const assignedOnly = await assertLeadAccess(req.auth!.userId, String(req.params.id));
+  res.json(await svc.changeStage(db, { leadId: String(req.params.id), ...req.body, actorId: req.auth!.userId, assignedOnly }));
 });
 
 crmRouter.patch('/leads/:id/follow-up', validate({ params: idParams, body: followUpSchema }), async (req, res) => {
@@ -163,7 +164,7 @@ crmRouter.post('/leads/:id/consent-requests', validate({ params: idParams, body:
 
 crmRouter.post('/leads/:id/assign', validate({ params: idParams, body: assignSchema }), async (req, res) => {
   if (!(await canManageAll(req.auth!.userId))) throw AppError.forbidden();
-  res.json(await svc.assignLead(db, { leadId: String(req.params.id), assigneeId: req.body.assigneeId, actorId: req.auth!.userId }));
+  res.json(await svc.assignLead(db, { leadId: String(req.params.id), ...req.body, actorId: req.auth!.userId }));
 });
 
 crmRouter.post('/leads/:id/invoiced', validate({ params: idParams }), async (req, res) => {

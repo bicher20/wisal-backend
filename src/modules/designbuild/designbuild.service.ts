@@ -36,6 +36,7 @@ import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service
 import { acceptedOrganizations, ensurePartner, grantMine, organizationOffer, requestConsents, shownName, withdrawOrganization } from '../consents/consents.service.js';
 import { createLead, type GuestContact } from '../leads/leads.service.js';
 import { closingReason, mailAlert, moveLead, tellOwner, type TeamAlert } from '../leads/leads.suivi.js';
+import { journeyFor, journeys, promisedCallback } from '../leads/leads.parcours.js';
 import { addEvent, amountText, announceStatus, isClosed, lockProject, notifyCancelled, projectForLead, quotesFor } from './designbuild.lien.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
@@ -362,7 +363,7 @@ export async function createProject(db: Db, who: string | GuestContact, input: C
       project = req;
     },
   });
-  return { id: project!.id, reference: lead.reference, leadId: lead.id };
+  return { id: project!.id, reference: lead.reference, leadId: lead.id, callbackBy: await promisedCallback(db, lead) };
 }
 
 /** Demande + lead associé ; le demandeur (compte) est celui du lead. */
@@ -385,8 +386,12 @@ export async function listMyProjects(db: Db, userId: string) {
     .where(eq(leads.requesterId, userId))
     .orderBy(desc(projectRequests.createdAt));
   const quotes = await quotesFor(db, rows.map((r) => r.r.id));
+  const suites = await journeys(db, rows.map((r) => r.r.leadId));
   return rows.map(({ r, reference, cabinetProjectId }) => ({
     id: r.id,
+    /** Étape de la suite commune (`statut.demande`). */
+    step: suites.get(r.leadId)!.step,
+    stepLabel: suites.get(r.leadId)!.stepLabel,
     reference,
     /** Projet de cabinet auquel elle est rattachée. */
     cabinetProjectId,
@@ -419,6 +424,7 @@ export async function getMyProject(db: Db, userId: string, requestId: string) {
     rubric: row.r.rubric,
     city: row.r.city,
     status: row.r.status,
+    journey: await journeyFor(db, row.r.leadId),
     details: row.r.details,
     message: row.message,
     listingId: row.r.listingId,

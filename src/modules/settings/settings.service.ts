@@ -206,10 +206,9 @@ export const SETTINGS = {
     } as { days: Partial<Record<'1' | '2' | '3' | '4' | '5' | '6' | '7', [number, number]>>; holidays: string[]; timeZone: string },
   },
   /**
-   * Délai de première réponse (décision du 22/12/2026) : heures ouvrées qui servent à MESURER la promesse « Réponse sous
-   * 2 h ouvrées » de l'accueil, et objectif en minutes ouvrées. Distinctes des heures du SLA (`leads.businessHours`,
-   * samedi matin compris) : par défaut du lundi au vendredi, 9 h à 18 h, heure du Maroc ; soirs, week-ends et jours
-   * fériés ne comptent pas. Changer ce réglage recalcule tous les délais (rien n'est figé en base).
+   * Délai de rappel promis : horaires, jours fériés et objectif en minutes. SEULE source (décision du 27/12/2026) des textes qui l'annoncent
+   * (`{rappel}`, voir leads.promesse.ts), de la date limite donnée pour une demande, et de la mesure (leads.response.ts). Distinct du délai
+   * d'alerte interne par rubrique (`leads.slaMinutes`, `leads.businessHours`). Changer ce réglage change les textes et recalcule les mesures.
    */
   'leads.responseHours': {
     schema: z.object({
@@ -228,7 +227,8 @@ export const SETTINGS = {
       targetMinutes: z.number().int().min(5).max(10_080),
     }),
     default: {
-      days: { '1': [9, 18], '2': [9, 18], '3': [9, 18], '4': [9, 18], '5': [9, 18] },
+      // Décision du 21/12/2026 : l'équipe rappelle sous 2 h, 7 j/7, de 9 h à 19 h. La promesse affichée et sa mesure ont les mêmes horaires
+      days: { '1': [9, 19], '2': [9, 19], '3': [9, 19], '4': [9, 19], '5': [9, 19], '6': [9, 19], '7': [9, 19] },
       holidays: [
         '2027-01-01', '2027-01-11', '2027-01-14', '2027-05-01', '2027-07-30', '2027-08-14',
         '2027-08-20', '2027-08-21', '2027-11-06', '2027-11-18',

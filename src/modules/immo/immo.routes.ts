@@ -1,3 +1,4 @@
+import { promisedCallback } from '../leads/leads.parcours.js';
 import { termLabels } from '../taxonomy/taxonomy.cache.js';
 import { textOf } from '../content/content.service.js';
 import { listLabels, refreshContentCache } from '../content/content.service.js';
@@ -101,18 +102,18 @@ immoRouter.post(
   async (req, res) => {
     if (req.auth) {
       const lead = await svc.contactListing(db, String(req.params.id), req.auth.userId, req.body);
-      res.status(201).json({ reference: lead.reference, lead: { id: lead.id, reference: lead.reference } });
+      res.status(201).json({ reference: lead.reference, callbackBy: await promisedCallback(db, lead), lead: { id: lead.id, reference: lead.reference } });
       return;
     }
     const { name, email, phone, website, ...input } = req.body as z.infer<typeof guestContactListingSchema>;
     if (website) {
       // Robot : même réponse qu'un succès, rien n'est créé
       const reference = `WSL-${new Date().getFullYear()}-${randomBytes(3).toString('hex').toUpperCase()}`;
-      res.status(202).json({ reference, lead: { id: randomUUID(), reference } });
+      res.status(202).json({ reference, callbackBy: await promisedCallback(db, { createdAt: new Date() }), lead: { id: randomUUID(), reference } });
       return;
     }
     const lead = await svc.contactListing(db, String(req.params.id), { name, email, phone }, input);
-    res.status(201).json({ reference: lead.reference, lead: { id: lead.id, reference: lead.reference } });
+    res.status(201).json({ reference: lead.reference, callbackBy: await promisedCallback(db, lead), lead: { id: lead.id, reference: lead.reference } });
   },
 );
 

@@ -109,7 +109,7 @@ describe('annonce absente : ce que l’API dit au public', () => {
   });
 });
 
-describe('migration 0069 : une personnalisation n’est jamais écrasée', () => {
+describe('migration 0070 : une personnalisation n’est jamais écrasée', () => {
   let client: PoolClient;
   beforeEach(async () => {
     client = await pool.connect();
@@ -121,10 +121,10 @@ describe('migration 0069 : une personnalisation n’est jamais écrasée', () =>
     client.release();
   });
   const migrer = async () => {
-    for (const s of (await lire('0069_ux_navigation.sql')).split('--> statement-breakpoint')) await client.query(s);
+    for (const s of (await lire('0070_ux_navigation.sql')).split('--> statement-breakpoint')) await client.query(s);
   };
   const annuler = async () => {
-    const s = await lire('rollback/0069_ux_navigation.down.sql');
+    const s = await lire('rollback/0070_ux_navigation.down.sql');
     await client.query(s.slice(s.indexOf('INSERT INTO'), s.indexOf('DELETE FROM drizzle')));
   };
   const LIVRE = [{ label: 'Espace candidats', href: '/candidats' }, { label: 'Publier une annonce', href: '/immo/publier' }];

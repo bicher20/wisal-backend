@@ -16,7 +16,7 @@ export const NOTIFICATION_DEFS: ContentDef[] = [
   text('notif.lead_nouveau_invite.titre', G, 'Demandes : nouveau lead sans compte attribué automatiquement (au commercial) — titre', 'Nouveau lead {reference}', { max: 200, vars: ['reference'] }),
   text('notif.lead_nouveau_invite.texte', G, 'Demandes : nouveau lead sans compte attribué automatiquement (au commercial) — texte', '{rubrique} · {nom} (sans compte)', { max: 500, multiline: true, vars: ['nom', 'rubrique'] }),
   text('notif.demande_recue.titre', G, 'Demandes : demande bien reçue (au praticien) — titre', 'Demande bien reçue', { max: 200 }),
-  text('notif.demande_recue.texte', G, 'Demandes : demande bien reçue (au praticien) — texte', 'Référence {reference}. Un conseiller Wisal vous contacte rapidement.', { max: 500, multiline: true, vars: ['reference'] }),
+  text('notif.demande_recue.texte', G, 'Demandes : demande bien reçue (au praticien) — texte', 'Référence {reference}. Un conseiller Wisal vous rappelle {rappel}.', { max: 500, multiline: true, vars: ['reference'] }),
   text('notif.lead_attribue.titre', G, 'Demandes : lead attribué (au commercial) — titre', 'Lead {reference} attribué', { max: 200, vars: ['reference'] }),
   text('notif.lead_repete.titre', G, 'Demandes : la même personne a renvoyé sa demande (au commercial) — titre', 'Relance du demandeur : {reference}', { max: 200, vars: ['reference'] }),
   text('notif.lead_repete.texte', G, 'Demandes : la même personne a renvoyé sa demande (au commercial) — texte', 'La même demande a été envoyée une nouvelle fois. Son message est dans l’historique.', { max: 500, multiline: true }),

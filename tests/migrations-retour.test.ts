@@ -60,7 +60,8 @@ describe('scripts de retour arrière', () => {
   });
 
   it('0061 derrière une transaction longue : elle rend ses verrous après 5 s, réessaie, et finit (B8-7)', async () => {
-    await pool.query(await script('0069_ux_navigation.down.sql'));
+    await pool.query(await script('0070_ux_navigation.down.sql'));
+    await pool.query(await script('0069_delai_rappel_accueil.down.sql'));
     await pool.query(await script('0068_origine_images.down.sql'));
     await pool.query(await script('0067_projet_etats.down.sql'));
     await pool.query(await script('0066_navigation_par_besoin.down.sql'));

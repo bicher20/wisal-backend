@@ -2,7 +2,7 @@ import { randomInt } from 'node:crypto';
 import { listLabels, refreshContentCache, textOf } from '../content/content.service.js';
 import { and, arrayOverlaps, asc, desc, eq, exists, gt, gte, ilike, inArray, isNull, lt, lte, or, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
-import { leadEvents, leadLostReasons, leadRoutingRules, leads, leadStages, organizations, staffGrants, staffRoleMembers, staffRoles, users, type Lead } from '../../db/schema.js';
+import { leadEvents, leadLostReasons, leadRoutingRules, leads, leadStages, organizations, projectRequests, staffGrants, staffRoleMembers, staffRoles, users, type Lead } from '../../db/schema.js';
 import { panneBase } from '../../db/panne.js';
 import { envoyerInscrits, inscrireMail, type Mail } from '../../shared/email/mailer.js';
 import { guestLeadAckEmail, leadAckEmail, leadAlertEmail, leadEscalationEmail, leadRecontactEmail } from './leads.emails.js';
@@ -19,14 +19,15 @@ import { getSetting } from '../settings/settings.service.js';
 import { scheduleSlaCheck } from './leads.jobs.js';
 import { LEAD_TYPE_LABELS, RUBRIC_LABELS, type CreateLeadInput, type LeadRubric as Rubric, type StageInput } from './leads.schema.js';
 import { listDocuments } from '../documents/documents.service.js';
-import { activeConsents, askHolder, assertConsented, consentAskedSql, consentLink, consentsOf, ensurePartner, grantConsents, resolveShare, withdrawConsents, type Share } from '../consents/consents.service.js';
+import { activeConsents, askHolder, assertConsented, consentLink, consentsOf, ensurePartner, grantConsents, resolveShare, withdrawConsents, type Share } from '../consents/consents.service.js';
 import { attachLead, lockOpenProject } from '../projets/projets.attach.js';
 import { env } from '../../config/env.js';
 import { businessMinutesSql, firstResponses, partnerResponses, RESPONSE_MIN_SAMPLE, summarizeResponses, toDate } from './leads.response.js';
 import { trackServerEventInScope } from '../stats/stats.collect.js';
 import { closedRequest, isClosed, projectForLead, syncProject } from '../designbuild/designbuild.lien.js';
 import { projectForStaff } from '../projets/projets.service.js';
-import { closingReason, financeDetail, followUpFilters, leadHistory, NO_FOLLOW_UP, recontactDate, requestClosedSql, transmittedSql } from './leads.suivi.js';
+import { journeyFor, journeys, legacyStatus, promisedCallback } from './leads.parcours.js';
+import { closingReason, financeDetail, followUpFilters, leadHistory, NO_FOLLOW_UP, recontactDate } from './leads.suivi.js';
 
 export { recontactDate } from './leads.suivi.js';
 
@@ -397,10 +398,11 @@ async function afterLeadCreated(db: Db, lead: Lead, requester: Demandeur, contac
 }
 
 async function acknowledgeLead(tx: DbOrTx, lead: Lead, requester: Demandeur, contact: Contact): Promise<Mail | null> {
-  if (requester) return inscrireMail(tx, { to: requester.email, ...(await leadAckEmail(tx, { firstName: requester.firstName, reference: lead.reference, rubric: lead.rubric })), tag: 'lead_ack', userId: requester.id });
+  const callbackBy = await promisedCallback(tx, lead);
+  if (requester) return inscrireMail(tx, { to: requester.email, ...(await leadAckEmail(tx, { firstName: requester.firstName, reference: lead.reference, rubric: lead.rubric, callbackBy })), tag: 'lead_ack', userId: requester.id });
   // Visiteur sans compte : accusé de réception + invitation à créer un compte pour suivre la demande
   const link = `${env.WEB_URL}/inscription`;
-  return inscrireMail(tx, { to: contact.email, ...(await guestLeadAckEmail(tx, { name: contact.name, reference: lead.reference, rubric: lead.rubric, link, consentLink: consentLink(lead) ?? '' })), tag: 'guest_lead_ack', userId: null });
+  return inscrireMail(tx, { to: contact.email, ...(await guestLeadAckEmail(tx, { name: contact.name, reference: lead.reference, rubric: lead.rubric, link, consentLink: consentLink(lead) ?? '', callbackBy })), tag: 'guest_lead_ack', userId: null });
 }
 
 const teamEvent = async (tx: DbOrTx, lead: Lead, hasAccount: boolean, contact: Contact) => ({
@@ -467,11 +469,13 @@ async function sameStageChange(tx: DbOrTx, leadId: string, input: { partnerId?: 
 /** Changement d'étape (glisser-déposer du pipeline). « Perdu » exige un motif. */
 export async function changeStage(
   db: Db,
-  input: { leadId: string; stage: string; partnerId?: string | undefined; seenStage?: string | undefined; lostReason?: string | undefined; note?: string | undefined; actorId: string },
+  input: { leadId: string; stage: string; partnerId?: string | undefined; seenStage?: string | undefined; lostReason?: string | undefined; note?: string | undefined; actorId: string; assignedOnly?: boolean },
 ) {
   return db.transaction(async (tx) => {
     const [lead] = await tx.select().from(leads).where(eq(leads.id, input.leadId)).for('update');
     if (!lead) throw AppError.notFound('Lead introuvable.');
+    // Demande confiée à quelqu'un d'autre pendant le geste : relu sous le verrou, comme les autres écritures de la fiche
+    if (input.assignedOnly && lead.assigneeId !== input.actorId) throw AppError.forbidden();
     const [target] = await tx.select({ id: leadStages.id }).from(leadStages).where(eq(leadStages.key, input.stage));
     if (target?.id === lead.stageId && (await sameStageChange(tx, lead.id, input))) return lead;
     // Étape affichée à l'écran au moment du geste (facultative) : une autre personne a pu déplacer la demande depuis (A10-9)
@@ -517,7 +521,7 @@ export async function changeStage(
   });
 }
 
-export async function assignLead(db: Db, input: { leadId: string; assigneeId: string | null; actorId: string }) {
+export async function assignLead(db: Db, input: { leadId: string; assigneeId: string | null; seenAssigneeId?: string | null | undefined; actorId: string }) {
   return db.transaction(async (tx) => {
     // Compte verrouillé avant la demande, dans l'ordre de la désactivation : elle attend, puis libère la demande (S2)
     // Tout membre actif de l'équipe : sans droit commercial, il ne voit que cette demande (décision du 17/12/2026)
@@ -527,6 +531,8 @@ export async function assignLead(db: Db, input: { leadId: string; assigneeId: st
     if (input.assigneeId && (assignee?.kind !== 'staff' || assignee.status !== 'active')) throw AppError.badRequest('INVALID_ASSIGNEE', 'Le lead doit être attribué à un membre de l’équipe Wisal.');
     // Même responsable (geste rejoué) : ni historique, ni notification, ni changement de droits
     if (lead.assigneeId === input.assigneeId) return lead;
+    // Deux personnes attribuent en même temps : la seconde apprend que quelqu'un suit déjà la demande, au lieu de la reprendre sans le savoir
+    if (input.seenAssigneeId !== undefined && input.seenAssigneeId !== lead.assigneeId) throw AppError.conflict('ASSIGNEE_CHANGED', 'Le responsable de cette demande a changé depuis son affichage : rechargez la page.');
     const [updated] = await tx.update(leads).set({ assigneeId: input.assigneeId }).where(eq(leads.id, lead.id)).returning();
     await tx.insert(leadEvents).values({ leadId: lead.id, type: 'assigned', actorId: input.actorId, meta: { from: lead.assigneeId, to: input.assigneeId } });
     await enqueueTuples(tx, {
@@ -717,6 +723,8 @@ export async function getLead(db: Db, leadId: string, files = true) {
     ...accords,
     events: await leadHistory(db, { id: leadId, requesterId }),
     projectRequest,
+    /** Où en est la demande, telle que le client la lit. */
+    journey: await journeyFor(db, leadId),
     /** Fiche ouverte dans le CRM (relance automatique), demande d'aménagement du praticien toujours close : « Rouvrir la demande ». */
     clientRequestClosed: !row.closedAt && projectRequest !== null && isClosed(projectRequest.status),
     cabinetProject: cabinetProjectId ? await projectForStaff(db, cabinetProjectId) : null,
@@ -733,12 +741,6 @@ export function leadTitle(r: { rubric: Rubric; type: string; data: unknown }) {
     : typeof d.title === 'string' ? d.title
     : null;
   return subject ? `${label} — ${subject}`.slice(0, 200) : label;
-}
-
-/** « Transmise » seulement si un partenaire a vraiment reçu la demande (`transmittedSql`), pas parce que sa carte est à cette étape. */
-export function myStatus(r: { kind: string; stage: string; firstContactAt: Date | null; transmitted: boolean; requestClosed: boolean }) {
-  // Fiche relancée pour l'équipe : pour le praticien, sa demande d'aménagement est toujours close
-  return r.kind !== 'open' || r.requestClosed ? 'closed' : r.stage === 'transferred' && r.transmitted ? 'transferred' : r.stage === 'offer' ? 'answered' : r.firstContactAt ? 'in_progress' : 'received';
 }
 
 /**
@@ -767,11 +769,11 @@ export function clientLeadData(sent: Record<string, unknown>): Record<string, un
 
 export async function listMyLeads(db: Db, requesterId: string) {
   const rows = await db
-    .select({ id: leads.id, reference: leads.reference, rubric: leads.rubric, type: leads.type, data: leads.data, stage: leadStages.key, kind: leadStages.kind, firstContactAt: leads.firstContactAt, transmitted: transmittedSql, requestClosed: requestClosedSql, consentAsked: consentAskedSql(leads.id), createdAt: leads.createdAt })
+    .select({ id: leads.id, reference: leads.reference, rubric: leads.rubric, type: leads.type, data: leads.data, createdAt: leads.createdAt })
     .from(leads)
-    .innerJoin(leadStages, eq(leadStages.id, leads.stageId))
     .where(eq(leads.requesterId, requesterId))
     .orderBy(desc(leads.createdAt));
+  const suites = await journeys(db, rows.map((r) => r.id));
   return rows.map((r) => ({
     id: r.id,
     reference: r.reference,
@@ -780,22 +782,27 @@ export async function listMyLeads(db: Db, requesterId: string) {
     type: r.type,
     title: leadTitle(r),
     createdAt: r.createdAt,
-    status: myStatus(r),
+    status: legacyStatus(suites.get(r.id)!.step),
+    /** Étape de la suite commune au client et à l'équipe, et son libellé. */
+    step: suites.get(r.id)!.step,
+    stepLabel: suites.get(r.id)!.stepLabel,
+    callbackBy: suites.get(r.id)!.callbackBy,
     /** L'équipe attend sa réponse pour transmettre la demande à un partenaire. */
-    consentAsked: r.consentAsked,
+    consentAsked: suites.get(r.id)!.steps.some((s) => s.state === 'waiting'),
   }));
 }
 
 /** Détail d'une demande pour son auteur (espace personnel). */
 export async function getMyLead(db: Db, requesterId: string, id: string) {
   const [r] = await db
-    .select({ l: leads, stage: leadStages.key, kind: leadStages.kind, transmitted: transmittedSql, requestClosed: requestClosedSql })
+    .select({ l: leads, requestId: projectRequests.id })
     .from(leads)
-    .innerJoin(leadStages, eq(leadStages.id, leads.stageId))
+    .leftJoin(projectRequests, eq(projectRequests.leadId, leads.id))
     .where(and(eq(leads.id, id), eq(leads.requesterId, requesterId)));
   if (!r) throw AppError.notFound('Demande introuvable.');
   const l = r.l;
-  const status = myStatus({ ...r, firstContactAt: l.firstContactAt });
+  const journey = await journeyFor(db, l.id);
+  const status = legacyStatus(journey.step);
   return {
     id: l.id,
     reference: l.reference,
@@ -804,6 +811,9 @@ export async function getMyLead(db: Db, requesterId: string, id: string) {
     type: l.type,
     title: leadTitle(l),
     status,
+    journey,
+    /** Demande d'aménagement ou de travaux : page où comparer les propositions et accepter un professionnel. */
+    projectRequestId: r.requestId,
     city: l.city,
     message: l.message,
     data: l.rubric === 'finance' ? financeDetail(publicLeadData(l.data)) : publicLeadData(l.data),

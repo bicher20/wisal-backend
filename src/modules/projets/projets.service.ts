@@ -4,7 +4,7 @@ import { cabinetProjectEvents, cabinetProjectItems, cabinetProjects, cabinetProj
 import { apresValidation } from '../../shared/envoi-contexte.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { fmt } from '../../shared/utils/message.js';
-import { listLabels, textOf } from '../content/content.service.js';
+import { textOf } from '../content/content.service.js';
 import { notHeld } from '../listings/listings.hold.js';
 import { listFavorites } from '../listings/listings.service.js';
 import { lockMembers } from '../organizations/organizations.members.js';
@@ -21,9 +21,6 @@ import { nextActions, progressOf, projectPage, waitingFor } from './projets.step
 
 /** Étapes utiles de chaque type, dans l'ordre conseillé, et motifs de blocage : la seule définition, lue par le site. */
 export const projectModel = () => ({ kinds: KINDS.map((kind) => ({ kind, steps: usefulSteps(kind) })), blockMotives: [...BLOCK_MOTIVES] });
-
-// @dictionnaire statut.demande
-const LEAD_STATUSES: Record<string, string> = { received: 'Reçue', in_progress: 'En cours', answered: 'Offre envoyée', transferred: 'Transmise au partenaire', closed: 'Clôturée' };
 
 function summary({ p, facts, states, leads: ls, items }: Loaded) {
   const owner = p.role === 'owner';
@@ -54,7 +51,9 @@ const leadView = (l: LoadedLead, owner: boolean, projectId = l.projectId) => ({
   title: owner ? l.title : null,
   step: l.step,
   status: l.status,
-  statusLabel: listLabels('statut.demande', LEAD_STATUSES)[l.status] ?? l.status,
+  /** Étape de la suite commune (`statut.demande`) et son libellé ; `status` : ancienne forme. */
+  journeyStep: l.journeyStep,
+  statusLabel: l.statusLabel,
   closed: l.closed,
   ...(l.inProgress ? { inProgress: true as const } : {}),
   createdAt: l.createdAt,

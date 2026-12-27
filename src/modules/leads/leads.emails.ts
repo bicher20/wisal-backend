@@ -11,14 +11,17 @@ import { RUBRIC_LABELS, type LeadRubric as Rubric } from './leads.schema.js';
 const crmLink = (leadId: string) => `${env.ADMIN_URL}/crm/leads/${leadId}`;
 const fmt = (d: Date) => new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Africa/Casablanca' }).format(d);
 
+/** « lundi 28 décembre à 11:00 », heure du Maroc ; vide si aucun rappel n'est promis. */
+const callbackText = (d: Date | null) => (d ? new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Casablanca' }).format(d) : '');
+
 /** Accusé de réception envoyé au praticien. */
-export function leadAckEmail(db: DbOrTx, p: { firstName: string; reference: string; rubric: Rubric }) {
-  return renderMail(db, 'lead_ack', { firstName: p.firstName, reference: p.reference, rubric: RUBRIC_LABELS[p.rubric], link: `${env.WEB_URL}/espace/demandes` });
+export function leadAckEmail(db: DbOrTx, p: { firstName: string; reference: string; rubric: Rubric; callbackBy: Date | null }) {
+  return renderMail(db, 'lead_ack', { firstName: p.firstName, reference: p.reference, rubric: RUBRIC_LABELS[p.rubric], link: `${env.WEB_URL}/espace/demandes`, callback: callbackText(p.callbackBy) });
 }
 
 /** Accusé de réception pour un visiteur sans compte, avec invitation à créer son compte. */
-export function guestLeadAckEmail(db: DbOrTx, p: { name: string; reference: string; rubric: Rubric; link: string; consentLink: string }) {
-  return renderMail(db, 'guest_lead_ack', { name: p.name, reference: p.reference, rubric: RUBRIC_LABELS[p.rubric], link: p.link, consentLink: p.consentLink });
+export function guestLeadAckEmail(db: DbOrTx, p: { name: string; reference: string; rubric: Rubric; link: string; consentLink: string; callbackBy: Date | null }) {
+  return renderMail(db, 'guest_lead_ack', { name: p.name, reference: p.reference, rubric: RUBRIC_LABELS[p.rubric], link: p.link, consentLink: p.consentLink, callback: callbackText(p.callbackBy) });
 }
 
 /** Alerte équipe : un nouveau lead à traiter, avec les coordonnées du demandeur. */
