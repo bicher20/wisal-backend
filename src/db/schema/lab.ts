@@ -5,6 +5,7 @@
 import { sql } from 'drizzle-orm';
 import { boolean, check, date, index, integer, jsonb, pgEnum, pgTable, smallint, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { organizations, users } from '../schema.js';
+import { photoOrigine } from '../origine.js';
 
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 const updatedAt = () =>
@@ -49,6 +50,8 @@ export const labProfilePhotos = pgTable(
     width: integer('width').notNull(),
     height: integer('height').notNull(),
     position: smallint('position').notNull().default(0),
+    /** Origine de l'image : voir src/db/origine.ts. */
+    origine: photoOrigine('origine').notNull().default('photo'),
     createdAt: createdAt(),
   },
   (t) => [index('lab_profile_photos_org_idx').on(t.organizationId, t.position)],

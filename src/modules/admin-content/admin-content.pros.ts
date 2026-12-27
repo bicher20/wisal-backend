@@ -75,7 +75,7 @@ const proSelect = {
   organizationName: organizations.name,
   organizationType: organizations.type,
   verificationStatus: organizations.verificationStatus,
-  photos: sql<number>`(select count(*)::int from pro_photos ph where ph.profile_id = ${proProfiles.id})`,
+  photos: sql<number>`(select count(*)::int from pro_photos ph where ph.profile_id = ${proProfiles.id} and ph.origine in ('photo', 'partenaire'))`,
   forwards: sql<number>`(select count(*)::int from project_forwards f where f.profile_id = ${proProfiles.id})`,
   trashId: sql<string | null>`(select t.id from content_trash t where t.target_type = 'pro_profile' and t.target_id = ${proProfiles.id})`,
 };
@@ -111,7 +111,7 @@ export async function getPro(db: Db, id: string) {
     ...rest,
     verified: rest.verificationStatus === 'approved',
     members,
-    photoItems: photos.map((ph) => ({ id: ph.id, caption: ph.caption, ...photoUrls(ph.storageKey), width: ph.width, height: ph.height })),
+    photoItems: photos.map((ph) => ({ id: ph.id, caption: ph.caption, ...photoUrls(ph.storageKey), width: ph.width, height: ph.height, origine: ph.origine })),
     trash: trash ? { id: trash.id, deletedAt: trash.deletedAt, purgeAfter: trash.purgeAfter, previousStatus: trash.previousStatus, reason: trash.reason } : null,
   };
 }

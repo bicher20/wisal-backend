@@ -1640,6 +1640,17 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
 - **Carte coupée** : `canPay` est faux aussi pour une commande ou une inscription déjà en attente.
 - **Alertes de recherche et relances de candidatures** : une tâche lancée deux fois en même temps n'écrit qu'une fois.
 - **Garde-fous** : `cession-prix-independance` (rien ne change quand le prix masqué change), `routes-publiques-sensibles` (toute route publique du contrat), `accords-tous-chemins` (tout ce qu'un tiers lit ou reçoit).
+## Confiance : photo, illustration, exemple — 27/12/2026 (lot UX confiance, migration 0068)
+
+- **Origine de chaque image** de catalogue (annonces, équipement, fournitures, professionnels, laboratoires, inspirations) : photo, photo d'un partenaire, capture, document, illustration. Le site ne montre et
+  ne compte que les deux premières ; sinon « Photo à venir ». L'API la fixe à l'envoi, l'équipe la corrige (`PATCH /api/admin/images/<type>/<id>`, trace au journal). Les dessins des exemples sont repris en
+  illustrations, et le chargement des exemples n'en crée plus. Publier demande une vraie photo.
+- **Exemple** : le contenu, son compte ou sa structure. Une seule règle (`modules/confiance/confiance.ts`) : jamais « vérifié », « contrôlé » ni « sponsorisé », et hors du filtre « vérifiés ». L'admin montre la décision réelle.
+- **« Sponsorisé »** : payé en ligne ou saisi comme payé par l'équipe (virement) ; une commande non payée ne le donne pas.
+- **Un seul compte** : l'accueil, le total d'une liste et les annonces visibles suivent la même condition. Le total comprend l'encart « À la une » (`featuredTotal`) ; `featured=false` : une page sans encart reçoit tout.
+  Cession, Emploi et les pages ville, type et métier perdaient ces annonces : exclues de la liste sans être montrées.
+- **Une mise en avant avant les résultats**, les autres après. **Carte** : sans fournisseur, ou sans réponse en 12 s, pas de colonne ; quartier et ville en texte.
+- **E-mails** : un exemple n'est pas annoncé comme une nouveauté (lettre mensuelle, réactivation) ; une alerte le dit « Exemple ».
 
 ## Liens et ressources du projet
 

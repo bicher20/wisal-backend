@@ -53,9 +53,9 @@ immoRouter.get('/listings', validate({ query: searchImmoQuery }), async (req, re
   const q = req.validatedQuery as z.infer<typeof searchImmoQuery>;
   const detailsFlags = [q.elevator ? 'elevator' : null, q.parking ? 'parking' : null].filter(Boolean) as string[];
   res.set('Cache-Control', 'public, max-age=60');
-  const { seed, nearLat, nearLng, radiusM, neighborhood, neighborhoodId, bbox, polygon, ...rest } = q;
+  const { seed, featured, nearLat, nearLng, radiusM, neighborhood, neighborhoodId, bbox, polygon, ...rest } = q;
   const geo = toGeoFilters({ nearLat, nearLng, radiusM, neighborhood, neighborhoodId, bbox, polygon });
-  res.json(await svc.searchListings(db, 'immo', { ...rest, detailsFlags, geo }, { seed }));
+  res.json(await svc.searchListings(db, 'immo', { ...rest, detailsFlags, geo }, { seed, withFeatured: featured !== 'false' }));
 });
 
 immoRouter.get('/barometer', async (_req, res) => {

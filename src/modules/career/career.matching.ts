@@ -12,10 +12,10 @@
  * version anonyme (mêmes règles que la CVthèque : coordonnées seulement après déblocage) ; côté candidat, ses propres
  * données et les offres publiées non expirées auxquelles il n'a pas encore postulé.
  */
-import { and, desc, eq, gt, inArray, isNull, ne, notInArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, ne, notInArray, or, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { candidateProfiles, cvUnlocks, jobApplications, listings, organizations, tagLinks, users, type Listing } from '../../db/schema.js';
-import { photosFor, publicCard } from '../listings/listings.service.js';
+import { carteColonnes, isLive, photosFor, publicCard } from '../listings/listings.service.js';
 import { tagsOf, type TagChip } from '../tags/tags.service.js';
 import { anonymousProfile, assertCanManageApplications } from './career.service.js';
 
@@ -93,14 +93,13 @@ export async function jobsForCandidate(db: Db, candidateId: string) {
   const candTagIds = sql`(select tag_id from ${tagLinks} where ${tagLinks.candidateId} = ${candidateId})`;
   const applied = db.select({ id: jobApplications.listingId }).from(jobApplications).where(eq(jobApplications.candidateId, candidateId));
   const rows = await db
-    .select({ l: listings, orgName: organizations.name, orgVerified: organizations.verificationStatus })
+    .select(carteColonnes)
     .from(listings)
     .leftJoin(organizations, eq(organizations.id, listings.organizationId))
     .where(
       and(
         eq(listings.rubric, 'career'),
-        eq(listings.status, 'published'),
-        or(isNull(listings.expiresAt), gt(listings.expiresAt, sql`now()`)),
+        isLive(),
         ne(listings.ownerId, candidateId),
         notInArray(listings.id, applied),
         or(eq(listings.category, p.profession), sql`exists (select 1 from ${tagLinks} tl where tl.listing_id = ${listings.id} and tl.tag_id in ${candTagIds})`),
@@ -117,6 +116,6 @@ export async function jobsForCandidate(db: Db, candidateId: string) {
   const photos = await photosFor(db, scored.map((x) => x.r.l.id));
   return {
     profile: true as const,
-    items: scored.map((x) => ({ ...publicCard({ ...x.r.l, orgName: x.r.orgName, orgVerified: x.r.orgVerified }, photos.get(x.r.l.id)), match: x.match })),
+    items: scored.map((x) => ({ ...publicCard(x.r, photos.get(x.r.l.id)), match: x.match })),
   };
 }

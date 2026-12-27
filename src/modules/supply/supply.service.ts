@@ -34,6 +34,7 @@ import {
   type QuoteLine,
 } from '../../db/schema.js';
 import { storage } from '../../shared/storage/storage.js';
+import { vraiesPhotos } from '../uploads/origine.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { envoyerInscrits, type Mail } from '../../shared/email/mailer.js';
 import { logger } from '../../shared/utils/logger.js';
@@ -65,10 +66,11 @@ const hashToken = (t: string) => createHash('sha256').update(t).digest('hex');
 
 // ------------------------------------------------------------ Catalogue
 
+/** Vraies photos seulement (src/modules/uploads/origine.ts) ; l'équipe voit toutes les images dans l'admin. */
 async function imagesFor(db: DbOrTx, productIds: string[]) {
   const map = new Map<string, { id: string; large: string; small: string; width: number; height: number }[]>();
   if (!productIds.length) return map;
-  const rows = await db.select().from(supplyProductImages).where(inArray(supplyProductImages.productId, productIds)).orderBy(asc(supplyProductImages.position));
+  const rows = await db.select().from(supplyProductImages).where(and(inArray(supplyProductImages.productId, productIds), vraiesPhotos(supplyProductImages.origine))).orderBy(asc(supplyProductImages.position));
   for (const r of rows) {
     const list = map.get(r.productId) ?? [];
     list.push({ id: r.id, large: storage.publicUrl(`${r.storageKey}-lg.webp`), small: storage.publicUrl(`${r.storageKey}-sm.webp`), width: r.width, height: r.height });
@@ -167,8 +169,10 @@ function card(p: Product, ctx: CardCtx) {
   };
 }
 
+export const fournitureVisible = (): SQL => eq(supplyProducts.status, 'active');
+
 export async function searchCatalog(db: Db, q: z.infer<typeof catalogQuery>) {
-  const conds: (SQL | undefined)[] = [eq(supplyProducts.status, 'active')];
+  const conds: (SQL | undefined)[] = [fournitureVisible()];
   if (q.q) {
     // Recherche L8 : nom et marque sans accents (index trigramme) ; référence (SKU) par ILIKE indexé, évaluée une seule fois
     // (sous-requête non corrélée) pour que les deux index se combinent (BitmapOr).

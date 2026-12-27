@@ -23,6 +23,7 @@ import { adminEquipRouter, equipRouter } from './modules/equip/equip.routes.js';
 import { accountRouter, adminVerificationsRouter } from './modules/account/account.routes.js';
 import { adminCmsRouter, cmsRouter } from './modules/cms/cms.routes.js';
 import { adminContentRouter as adminDictionaryRouter, contentCacheMiddleware, contentRouter } from './modules/content/content.routes.js';
+import { adminImagesRouter } from './modules/uploads/origine.routes.js';
 import { adminMediathequeRouter } from './modules/mediatheque/mediatheque.routes.js';
 import { adminVisuelsRouter } from './modules/visuels/visuels.routes.js';
 import { adminStockageRouter, publicUploadsRouter } from './modules/stockage/stockage.routes.js';
@@ -217,6 +218,7 @@ export function createApp() {
   api.use('/content', contentRouter);
   // Libellés et listes du site (dictionnaire) ; /admin/content = contenus des rubriques (autre module)
   api.use('/admin/dictionary', adminDictionaryRouter);
+  api.use('/admin/images', adminImagesRouter);
   api.use('/admin/mediatheque', adminMediathequeRouter);
   api.use('/admin/visuels', adminVisuelsRouter);
   api.use('/admin/stockage', adminStockageRouter);

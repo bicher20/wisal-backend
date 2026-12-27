@@ -7,6 +7,8 @@ import { listLabels } from '../content/content.service.js';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { academyCourses, cmsPages, inspirations, listings, supplyProducts, tagLinks, tags } from '../../db/schema.js';
 import { storage } from '../../shared/storage/storage.js';
+import { EXEMPLE } from '../confiance/confiance.js';
+import { estVraiePhoto } from '../uploads/origine.js';
 import { likeEscape } from '../search/search.sql.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
@@ -220,22 +222,22 @@ export async function autocomplete(db: Db, q: { q?: string | undefined; facet?: 
   return { items: rows.map((r) => ({ slug: r.slug, label: r.labelFr, labelAr: r.labelAr, facet: r.facet, facetLabel: listLabels('option.facettes_tags', TAG_FACETS)[r.facet], usage: r.usage })) };
 }
 
-type Preview = { target: PublicTarget; id: string; slug: string; title: string; subtitle: string | null; image: string | null; kind: string | null };
+type Preview = { target: PublicTarget; id: string; slug: string; title: string; subtitle: string | null; image: string | null; kind: string | null; isExample: boolean };
 
 /** Aperçus publics (titre, sous-titre, image) de contenus publiés, dans l'ordre des ids. */
 async function previews(db: DbOrTx, target: PublicTarget, ids: string[]): Promise<Preview[]> {
   if (!ids.length) return [];
   let rows: Preview[];
   if (target === 'listing') {
-    rows = (await db.select({ id: listings.id, slug: listings.slug, title: listings.title, city: listings.city, kind: listings.transaction }).from(listings).where(inArray(listings.id, ids))).map((r) => ({ target, id: r.id, slug: r.slug, title: r.title, subtitle: r.city, image: null, kind: r.kind }));
+    rows = (await db.select({ id: listings.id, slug: listings.slug, title: listings.title, city: listings.city, kind: listings.transaction, isExample: EXEMPLE.listing() }).from(listings).where(inArray(listings.id, ids))).map((r) => ({ target, id: r.id, slug: r.slug, title: r.title, subtitle: r.city, image: null, kind: r.kind, isExample: r.isExample }));
   } else if (target === 'course') {
-    rows = (await db.select({ id: academyCourses.id, slug: academyCourses.slug, title: academyCourses.title, summary: academyCourses.summary, kind: academyCourses.format }).from(academyCourses).where(inArray(academyCourses.id, ids))).map((r) => ({ target, id: r.id, slug: r.slug, title: r.title, subtitle: r.summary, image: null, kind: r.kind }));
+    rows = (await db.select({ id: academyCourses.id, slug: academyCourses.slug, title: academyCourses.title, summary: academyCourses.summary, kind: academyCourses.format, isExample: EXEMPLE.course() }).from(academyCourses).where(inArray(academyCourses.id, ids))).map((r) => ({ target, id: r.id, slug: r.slug, title: r.title, subtitle: r.summary, image: null, kind: r.kind, isExample: r.isExample }));
   } else if (target === 'page') {
-    rows = (await db.select({ id: cmsPages.id, slug: cmsPages.slug, title: cmsPages.title, excerpt: cmsPages.excerpt, coverKey: cmsPages.coverKey, kind: cmsPages.type }).from(cmsPages).where(inArray(cmsPages.id, ids))).map((r) => ({ target, id: r.id, slug: r.slug, title: r.title, subtitle: r.excerpt, image: r.coverKey ? storage.publicUrl(`${r.coverKey}-sm.webp`) : null, kind: r.kind }));
+    rows = (await db.select({ id: cmsPages.id, slug: cmsPages.slug, title: cmsPages.title, excerpt: cmsPages.excerpt, coverKey: cmsPages.coverKey, kind: cmsPages.type, isExample: cmsPages.isExample }).from(cmsPages).where(inArray(cmsPages.id, ids))).map((r) => ({ target, id: r.id, slug: r.slug, title: r.title, subtitle: r.excerpt, image: r.coverKey ? storage.publicUrl(`${r.coverKey}-sm.webp`) : null, kind: r.kind, isExample: r.isExample }));
   } else if (target === 'product') {
-    rows = (await db.select({ id: supplyProducts.id, slug: supplyProducts.slug, title: supplyProducts.name, brand: supplyProducts.brand }).from(supplyProducts).where(inArray(supplyProducts.id, ids))).map((r) => ({ target, id: r.id, slug: r.slug, title: r.title, subtitle: r.brand, image: null, kind: null }));
+    rows = (await db.select({ id: supplyProducts.id, slug: supplyProducts.slug, title: supplyProducts.name, brand: supplyProducts.brand, isExample: supplyProducts.isExample }).from(supplyProducts).where(inArray(supplyProducts.id, ids))).map((r) => ({ target, id: r.id, slug: r.slug, title: r.title, subtitle: r.brand, image: null, kind: null, isExample: r.isExample }));
   } else {
-    rows = (await db.select({ id: inspirations.id, slug: inspirations.slug, title: inspirations.title, key: inspirations.storageKey, kind: inspirations.rubric }).from(inspirations).where(inArray(inspirations.id, ids))).map((r) => ({ target, id: r.id, slug: r.slug, title: r.title, subtitle: null, image: r.key ? storage.publicUrl(`${r.key}-sm.webp`) : null, kind: r.kind }));
+    rows = (await db.select({ id: inspirations.id, slug: inspirations.slug, title: inspirations.title, key: inspirations.storageKey, kind: inspirations.rubric, origine: inspirations.origine, isExample: inspirations.isExample }).from(inspirations).where(inArray(inspirations.id, ids))).map((r) => ({ target, id: r.id, slug: r.slug, title: r.title, subtitle: null, image: r.key && estVraiePhoto(r.origine) ? storage.publicUrl(`${r.key}-sm.webp`) : null, kind: r.kind, isExample: r.isExample }));
   }
   const byId = new Map(rows.map((r) => [r.id, r]));
   return ids.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []));

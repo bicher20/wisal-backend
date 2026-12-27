@@ -671,3 +671,6 @@ export async function updateCampusEvent(db: Db, id: string, patch: z.infer<typeo
     return after!;
   });
 }
+
+/** Événement Campus à venir ou en cours : même règle pour la liste et le compteur de l'accueil. */
+export const evenementAVenir = (): SQL => sql`(${campusEvents.startsAt} >= now() or coalesce(${campusEvents.endsAt} >= now(), false))`;

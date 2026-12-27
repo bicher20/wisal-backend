@@ -6,6 +6,7 @@ import { savedSearches, users } from '../../db/schema.js';
 import { sendMail } from '../../shared/email/mailer.js';
 import { escape } from '../../shared/email/templates.js';
 import { renderMail } from '../emails/emails.templates.js';
+import { textOf } from '../content/content.service.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { searchListings } from '../listings/listings.service.js';
 import { refineGeo, toGeoFilters } from '../geo/geo.schema.js';
@@ -23,7 +24,7 @@ export const MAX_ALERTS = 20;
 
 /** Les filtres d'une alerte sont ceux de la recherche de la rubrique (mêmes schémas, sans pagination). */
 export function parseFilters(rubric: AlertRubric, stored: unknown) {
-  const omit = { page: true, perPage: true, sort: true } as const;
+  const omit = { page: true, perPage: true, sort: true, featured: true } as const;
   const filters = geoAsText((stored ?? {}) as Record<string, unknown>);
   if (rubric === 'career') return searchJobsQuery.omit(omit).parse(filters);
   return rubric === 'immo' ? searchImmoFields.omit({ ...omit, seed: true }).superRefine(refineGeo).parse(filters) : searchTransferQuery.omit(omit).parse(filters);
@@ -87,7 +88,7 @@ async function sendAlert(db: Db, row: { a: typeof savedSearches.$inferSelect; em
   const geo = rubric === 'immo' ? toGeoFilters({ nearLat, nearLng, radiusM, neighborhood, neighborhoodId, bbox, polygon }) : undefined;
   const result = await searchListings(db, rubric, { ...rest, tags: tag, geo, detailsFlags: [...detailsFlags], detailsEquals, publishedAfter: row.a.lastNotifiedAt, sort: 'recent', page: 1, perPage: 10 }, { withFeatured: false });
   if (result.total > 0) {
-    const items = result.items.map((i) => `<li><a href="${env.WEB_URL}${publicPath(rubric, i.slug)}">${escape(i.title)}</a> — ${escape(i.city)}${i.price ? ` — ${i.price.toLocaleString('fr-FR')} MAD` : ''}</li>`).join('');
+    const items = result.items.map((i) => `<li><a href="${env.WEB_URL}${publicPath(rubric, i.slug)}">${escape(i.title)}</a> — ${escape(i.city)}${i.price ? ` — ${i.price.toLocaleString('fr-FR')} MAD` : ''}${i.isExample ? ` — ${escape(textOf('site.commun.exemple'))}` : ''}</li>`).join('');
     const manage = `${env.WEB_URL}/espace/alertes`;
     await sendMail({
       to: row.email,

@@ -181,7 +181,7 @@ export async function adminGetProduct(db: Db, id: string) {
   return {
     ...p,
     variants: vars.map((v) => ({ ...v, tiers: tiers.filter((t) => t.variantId === v.id).map((t) => ({ minQty: t.minQty, unitPriceCents: t.unitPriceCents })) })),
-    images: imgs.map((i) => ({ id: i.id, small: storage.publicUrl(`${i.storageKey}-sm.webp`), large: storage.publicUrl(`${i.storageKey}-lg.webp`), position: i.position })),
+    images: imgs.map((i) => ({ id: i.id, small: storage.publicUrl(`${i.storageKey}-sm.webp`), large: storage.publicUrl(`${i.storageKey}-lg.webp`), position: i.position, origine: i.origine })),
   };
 }
 

@@ -9,9 +9,11 @@
  *   pages catégories vides).
  * - Fournitures et Actualités ont déjà leurs pages catégories (`/supply?categorie=`, `/media/categorie/…`).
  */
-import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, not, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { academyCourses, listings, products, taxonomyTerms } from '../../db/schema.js';
+import { EXEMPLE } from '../confiance/confiance.js';
+import { isLive } from '../listings/listings.service.js';
 import { getSetting } from '../settings/settings.service.js';
 
 export const CATEGORY_RUBRICS = ['immo', 'career', 'equip', 'academy'] as const;
@@ -47,19 +49,18 @@ const iso = (d: Date | string | null) => (d ? new Date(d).toISOString() : null);
 
 /** Nombre de contenus publiés par code de catégorie (Équipement : par identifiant de terme). */
 async function counts(db: Db, rubric: CategoryRubric): Promise<Count[]> {
-  const live = sql`(${listings.expiresAt} is null or ${listings.expiresAt} > now())`;
   if (rubric === 'immo' || rubric === 'career') {
     return db
       .select({ key: listings.category, n: sql<number>`count(*)::int`, lastmod: sql<string>`max(${listings.updatedAt})` })
       .from(listings)
-      .where(and(eq(listings.rubric, rubric), eq(listings.status, 'published'), eq(listings.isExample, false), live))
+      .where(and(eq(listings.rubric, rubric), isLive(), not(EXEMPLE.listing())))
       .groupBy(listings.category);
   }
   if (rubric === 'academy') {
     return db
       .select({ key: academyCourses.theme, n: sql<number>`count(*)::int`, lastmod: sql<string>`max(${academyCourses.updatedAt})` })
       .from(academyCourses)
-      .where(and(eq(academyCourses.status, 'published'), eq(academyCourses.isExample, false)))
+      .where(and(eq(academyCourses.status, 'published'), not(EXEMPLE.course())))
       .groupBy(academyCourses.theme);
   }
   // Équipement : mêmes règles que le catalogue (produits publiés ; All Medical Dental masqué si désactivé)
@@ -67,7 +68,7 @@ async function counts(db: Db, rubric: CategoryRubric): Promise<Count[]> {
   const rows = await db
     .select({ key: products.categoryId, n: sql<number>`count(*)::int`, lastmod: sql<string>`max(${products.updatedAt})` })
     .from(products)
-    .where(and(eq(products.status, 'published'), eq(products.isExample, false), amd.enabled ? undefined : sql`${products.source} <> 'all_medical_dental'`))
+    .where(and(eq(products.status, 'published'), not(EXEMPLE.product()), amd.enabled ? undefined : sql`${products.source} <> 'all_medical_dental'`))
     .groupBy(products.categoryId);
   return rows.map((r) => ({ key: String(r.key), n: r.n, lastmod: r.lastmod }));
 }

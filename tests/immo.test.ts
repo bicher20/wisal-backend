@@ -168,7 +168,7 @@ describe('recherche, détail, contact', () => {
     expect(featured.body.featured.map((i: { id: string }) => i.id)).toEqual([a.id]);
     expect(featured.body.featured[0].featuredKind).toBe('editorial');
     expect(featured.body.items.map((i: { id: string }) => i.id)).toEqual([b.id]);
-    expect(featured.body.total).toBe(1);
+    expect(featured.body).toMatchObject({ total: 2, featuredTotal: 1 });
 
     const detail = await owner.a.get(`/api/immo/listings/${b.slug}`);
     expect(detail.body.lat).toBe(33.585);

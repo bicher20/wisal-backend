@@ -5,9 +5,11 @@
  * et une simple connexion suffit à le garder. D'où : deux tentatives personnalisées (6 et 12 mois par défaut),
  * reconnexion par code en un clic, puis seulement le cycle loi 09-08 (règle « Comptes inactifs », désactivée par défaut).
  */
-import { and, eq, gt, inArray, isNotNull, lt, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNotNull, lt, not, sql } from 'drizzle-orm';
+import { EXEMPLE } from '../confiance/confiance.js';
+import { isLive } from '../listings/listings.service.js';
 import type { Db } from '../../db/client.js';
-import { academySessions, candidateProfiles, leads, listings, organizations, memberships, tagLinks, users } from '../../db/schema.js';
+import { academyCourses, academySessions, candidateProfiles, leads, listings, organizations, memberships, tagLinks, users } from '../../db/schema.js';
 import { escape } from '../../shared/email/templates.js';
 import { RUBRIC_LABELS } from '../leads/leads.schema.js';
 import { alreadyHandled, dispatch, type RunContext, type Target } from './automations.engine.js';
@@ -28,6 +30,8 @@ type Inactive = { id: string; email: string; firstName: string; accountType: str
 export async function newsFor(db: Db, u: Inactive, now: Date): Promise<string[]> {
   const since = new Date(u.lastSeen);
   const lines: string[] = [];
+  // En ligne, et pas un exemple : on n'annonce que du vrai
+  const nouvelles = and(isLive(), not(EXEMPLE.listing()))!;
   // Candidats et étudiants : offres d'emploi correspondant à leurs compétences, puis dans leur ville
   if (u.accountType === 'candidate' || u.accountType === 'student') {
     const [p] = await db.select({ city: candidateProfiles.city }).from(candidateProfiles).where(eq(candidateProfiles.userId, u.id));
@@ -35,10 +39,10 @@ export async function newsFor(db: Db, u: Inactive, now: Date): Promise<string[]>
       select count(distinct l.id)::int as n from ${listings} l
       join ${tagLinks} tl on tl.listing_id = l.id
       join ${tagLinks} tc on tc.tag_id = tl.tag_id and tc.candidate_id = ${u.id}
-      where l.rubric = 'career' and l.status = 'published' and l.published_at > ${since}`)).rows;
+      where l.rubric = 'career' and l.published_at > ${since} and l.id in (select id from ${listings} where ${nouvelles})`)).rows;
     if (byTags && byTags.n > 0) lines.push(`${plural(byTags.n, 'offre d’emploi correspond', 'offres d’emploi correspondent')} à vos compétences`);
     if (p?.city) {
-      const [c] = await db.select({ n: sql<number>`count(*)::int` }).from(listings).where(and(eq(listings.rubric, 'career'), eq(listings.status, 'published'), gt(listings.publishedAt, since), sql`lower(${listings.city}) = ${p.city.toLowerCase()}`));
+      const [c] = await db.select({ n: sql<number>`count(*)::int` }).from(listings).where(and(eq(listings.rubric, 'career'), nouvelles, gt(listings.publishedAt, since), sql`lower(${listings.city}) = ${p.city.toLowerCase()}`));
       if (c && c.n > 0) lines.push(`${plural(c.n, 'nouvelle offre', 'nouvelles offres')} à ${p.city}`);
     }
   }
@@ -60,12 +64,12 @@ export async function newsFor(db: Db, u: Inactive, now: Date): Promise<string[]>
     const [n] = await db
       .select({ n: sql<number>`count(*)::int` })
       .from(listings)
-      .where(and(eq(listings.status, 'published'), gt(listings.publishedAt, since), rubric ? eq(listings.rubric, rubric) : sql`${listings.rubric} <> 'career'`, city ? sql`lower(${listings.city}) = ${city.toLowerCase()}` : undefined));
+      .where(and(nouvelles, gt(listings.publishedAt, since), rubric ? eq(listings.rubric, rubric) : sql`${listings.rubric} <> 'career'`, city ? sql`lower(${listings.city}) = ${city.toLowerCase()}` : undefined));
     if (n && n.n > 0) lines.push(`${plural(n.n, 'nouvelle annonce', 'nouvelles annonces')}${rubric ? ` ${RUBRIC[rubric] ?? rubric}` : ''}${city ? ` à ${city}` : ''}`);
   }
   // Formations à venir (praticiens, assistants, étudiants)
   if (['practitioner', 'candidate', 'student'].includes(u.accountType)) {
-    const [f] = await db.select({ n: sql<number>`count(*)::int` }).from(academySessions).where(and(eq(academySessions.status, 'scheduled'), gt(academySessions.startsAt, now), lt(academySessions.startsAt, new Date(now.getTime() + 60 * D))));
+    const [f] = await db.select({ n: sql<number>`count(*)::int` }).from(academySessions).innerJoin(academyCourses, eq(academyCourses.id, academySessions.courseId)).where(and(eq(academySessions.status, 'scheduled'), eq(academyCourses.status, 'published'), not(EXEMPLE.course()), gt(academySessions.startsAt, now), lt(academySessions.startsAt, new Date(now.getTime() + 60 * D))));
     if (f && f.n > 0) lines.push(`${plural(f.n, 'session de formation', 'sessions de formation')} dans les deux prochains mois`);
   }
   return lines.slice(0, 4);

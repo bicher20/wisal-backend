@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
 import { and, count, desc, eq, gte, inArray, lte, sql, type SQL } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
-import { listingPromotions, listings, promotionExposures } from '../../db/schema.js';
+import { listingPromotions, listings, promotionExposures, promotionOrders } from '../../db/schema.js';
 import { apresValidation } from '../../shared/envoi-contexte.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
+import { EXEMPLE, miseEnAvantPublique } from '../confiance/confiance.js';
 import { revalidateListingIds } from '../listings/listings.revalidate.js';
 
 /**
@@ -56,13 +57,13 @@ export function weightedPick<T extends { id: string; priority: number }>(items: 
 export async function pickFeatured(db: Db, searchWhere: SQL[], max: number, seed: string) {
   if (max <= 0) return [];
   const rows = await db
-    .selectDistinctOn([listingPromotions.listingId], { id: listingPromotions.id, listingId: listingPromotions.listingId, kind: listingPromotions.kind, priority: listingPromotions.priority })
+    .selectDistinctOn([listingPromotions.listingId], { id: listingPromotions.id, listingId: listingPromotions.listingId, kind: listingPromotions.kind, priority: listingPromotions.priority, exemple: EXEMPLE.listing(), impayee: sql<boolean>`exists (select 1 from ${promotionOrders} where ${promotionOrders.promotionId} = ${listingPromotions.id} and ${promotionOrders.status} <> 'paid')` })
     .from(listingPromotions)
     .innerJoin(listings, eq(listings.id, listingPromotions.listingId))
     .where(and(isPromotionLive(), ...searchWhere))
     .orderBy(listingPromotions.listingId, desc(listingPromotions.priority), desc(listingPromotions.createdAt))
     .limit(200);
-  return weightedPick(rows, max, seed);
+  return weightedPick(rows, max, seed).map(({ exemple, impayee, ...p }) => ({ ...p, kind: miseEnAvantPublique(exemple, p.kind, impayee) }));
 }
 
 // ------------------------------------------------------------------ Administration
@@ -155,7 +156,7 @@ export async function listPromotions(
   const rows = await db
     .select({
       p: listingPromotions,
-      listing: { id: listings.id, title: listings.title, slug: listings.slug, rubric: listings.rubric, city: listings.city, status: listings.status, expiresAt: listings.expiresAt },
+      listing: { id: listings.id, title: listings.title, slug: listings.slug, rubric: listings.rubric, city: listings.city, status: listings.status, expiresAt: listings.expiresAt, isExample: EXEMPLE.listing() },
       impressions: totals.impressions,
       clicks: totals.clicks,
     })

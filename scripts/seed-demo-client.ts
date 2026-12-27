@@ -56,17 +56,17 @@ import { campusEventSchema, createJobSchema, profileSchema } from '../src/module
 import { cleanHtml } from '../src/modules/cms/cms.schema.js';
 import { createPage, setPublication, uploadMedia } from '../src/modules/cms/cms.service.js';
 import { purgeExamples, totalOf } from '../src/modules/demo/demo.service.js';
-import { createProfile as createProProfile, createInspiration, createProject, setInspirationImage, addProPhotos } from '../src/modules/designbuild/designbuild.service.js';
+import { createProfile as createProProfile, createInspiration, createProject } from '../src/modules/designbuild/designbuild.service.js';
 import { createProfileSchema, createProjectSchema, inspirationSchema } from '../src/modules/designbuild/designbuild.schema.js';
-import { addProductPhotos, createProduct } from '../src/modules/equip/equip.service.js';
+import { createProduct } from '../src/modules/equip/equip.service.js';
 import { createProductSchema, resaleSchema } from '../src/modules/equip/equip.schema.js';
 import { financeRequestSchema } from '../src/modules/finance/finance.schema.js';
 import { createImmoSchema } from '../src/modules/immo/immo.schema.js';
-import { addLabPhoto, createOrder } from '../src/modules/lab/lab.service.js';
+import { createOrder } from '../src/modules/lab/lab.service.js';
 import { createOrderSchema, labProfileSchema } from '../src/modules/lab/lab.schema.js';
 import { createLead } from '../src/modules/leads/leads.service.js';
 import { resolveStaffTags, resolveUserTags, setContentTags } from '../src/modules/tags/tags.service.js';
-import { addPhotos, createListing } from '../src/modules/listings/listings.service.js';
+import { createListing } from '../src/modules/listings/listings.service.js';
 import { setMeta } from '../src/modules/media/media.service.js';
 import { createPromotion } from '../src/modules/promotions/promotions.service.js';
 import * as supplyAdmin from '../src/modules/supply/supply.admin.js';
@@ -78,7 +78,7 @@ import { closeSiteQueue } from '../src/shared/revalidate.js';
 import { generateReferralCode, generateToken } from '../src/shared/utils/crypto.js';
 import { encryptSecret, newTotpSecret, otpauthUri } from '../src/shared/utils/totp.js';
 import * as D from './demo-client/data.js';
-import { illustration } from './demo-client/images.js';
+import { couverture } from './demo-client/images.js';
 
 // ------------------------------------------------------------------ garde-fous
 const refusal = demoDataRefusal({ NODE_ENV: env.NODE_ENV, DATABASE_URL: env.DATABASE_URL, WEB_URL: env.WEB_URL, API_PUBLIC_URL: env.API_PUBLIC_URL, DEMO_DATA_ALLOWED: process.env.DEMO_DATA_ALLOWED });
@@ -244,7 +244,6 @@ for (const [i, x] of D.IMMO.entries()) {
   const [lat, lng] = coords(x.city, i);
   const input = createImmoSchema.parse({ transaction: x.t, category: x.c, title: x.title, description: `${x.text}\n\n${NOTE}`, city: x.city, district: x.district, lat, lng, locationConfirmed: true, price: x.price, priceUnit: x.unit, surfaceM2: x.m2, details: { dentalSuitable: true, ...x.d } });
   const l = await createListing(db, 'immo', A(x.by).user.id, input as never);
-  if (x.status !== 'rejected') await addPhotos(db, l, [await illustration('lieu', i), await illustration('lieu', i + 1), await illustration('lieu', i + 2)]);
   await markListing(l.id, x.status ?? 'published', i, x.status === 'rejected' ? 'Ajoutez au moins trois photos et précisez les arrivées d’eau et l’électricité.' : undefined);
   n++;
 }
@@ -355,7 +354,7 @@ ok(`Campus : ${n} événement(s) créé(s) (${D.EVENTS.length} au total)`);
 async function examplePage(type: 'guide' | 'article', slug: string, title: string, excerpt: string, rubric: string, html: string, cover: number, theme: string) {
   const [found] = await db.select({ id: cmsPages.id }).from(cmsPages).where(and(eq(cmsPages.type, type), eq(cmsPages.slug, slug)));
   if (found) return { id: found.id, created: false };
-  const img = await uploadMedia(db, await illustration('theme', cover, theme), redaction.id);
+  const img = await uploadMedia(db, await couverture(cover, theme), redaction.id);
   const page = await createPage(db, { type, slug, title, excerpt, rubric: rubric as 'media', city: null, coverKey: img.key, blocks: [{ type: 'rich_text', html: cleanHtml(`${html}<p><em>Contenu d’exemple rédigé pour la démonstration de Wisal.</em></p>`) }], seo: { noindex: true }, isExample: true } as never, redaction.id);
   await setPublication(db, page.id, 'publish', undefined, redaction.id);
   return { id: page.id, created: true };
@@ -443,17 +442,15 @@ for (const [i, p] of D.EQUIP.entries()) {
   const [found] = await db.select({ id: products.id }).from(products).where(and(eq(products.name, p.name), eq(products.isExample, true)));
   if (found) continue;
   const v = createProductSchema.parse({ sku: `EX-${String(i + 1).padStart(3, '0')}`, categoryId: catId, name: p.name, brand: p.brand, model: p.model, description: `${p.text}\n\nProduit d’exemple pour la démonstration de Wisal.`, specs: p.specs, condition: p.condition, ...(p.warranty !== undefined ? { warrantyMonths: p.warranty } : {}), priceMode: p.priceMode, ...(p.price !== undefined ? { basePrice: p.price } : {}), services: p.services, featured: i % 7 === 0 });
-  const prod = await createProduct(db, { ...v, status: 'published', sellerType: 'wisal', isExample: true } as never, redaction.id);
-  await addProductPhotos(db, prod, [await illustration('materiel', i, p.cat), await illustration('materiel', i + 2, p.cat)]);
+  await createProduct(db, { ...v, status: 'published', sellerType: 'wisal', isExample: true } as never, redaction.id);
   n++;
 }
-for (const [i, r] of D.RESALES.entries()) {
+for (const r of D.RESALES) {
   const [found] = await db.select({ id: products.id }).from(products).where(and(eq(products.name, r.name), eq(products.isExample, true)));
   if (found) continue;
   const v = resaleSchema.parse({ categoryId: cats.get(r.cat)!, name: r.name, brand: r.brand, description: `${r.text} Revente d’exemple pour la démonstration de Wisal.`, condition: r.condition, basePrice: r.price, yearOfPurchase: r.year });
   const { yearOfPurchase, ...rest } = v;
-  const prod = await createProduct(db, { ...rest, specs: { ...rest.specs, 'Année d’achat': String(yearOfPurchase) }, priceMode: 'shown', sellerType: 'practitioner', sellerId: A(r.by).user.id, status: r.pending ? 'pending_review' : 'published', isExample: true } as never, A(r.by).user.id);
-  await addProductPhotos(db, prod, [await illustration('materiel', 20 + i, r.cat)]);
+  await createProduct(db, { ...rest, specs: { ...rest.specs, 'Année d’achat': String(yearOfPurchase) }, priceMode: 'shown', sellerType: 'practitioner', sellerId: A(r.by).user.id, status: r.pending ? 'pending_review' : 'published', isExample: true } as never, A(r.by).user.id);
   n++;
 }
 ok(`Équipement : ${n} produit(s) créé(s) (${D.EQUIP.length} au catalogue, ${D.RESALES.length} reventes)`);
@@ -486,7 +483,6 @@ for (const [ci, c] of D.SUPPLY.entries()) {
     });
     const p = (await supplyAdmin.createProduct(db, v, redaction.id)) as { id: string };
     await db.update(supplyProducts).set({ isExample: true }).where(eq(supplyProducts.id, p.id));
-    await supplyAdmin.addImages(db, p.id, [await illustration('fourniture', ci * 3 + pi, it.name)], redaction.id);
     await setContentTags(db, 'product', p.id, { manual: await resolveStaffTags(db, 'product', SUPPLY_TAGS[c.slug] ?? [], 'clinical_use', redaction.id) });
     supplyIds.push(p.id);
     n++;
@@ -511,15 +507,13 @@ ok(`Fournitures : ${n} produit(s) créé(s) (${D.SUPPLY.reduce((s, c) => s + c.i
 
 // ------------------------------------------------------------------ Laboratoires
 n = 0;
-for (const [i, l] of D.LABS.entries()) {
+for (const l of D.LABS) {
   const a = A(l.local);
   const [found] = await db.select({ id: labProfiles.organizationId }).from(labProfiles).where(eq(labProfiles.organizationId, a.orgId!));
   if (found) continue;
   const v = labProfileSchema.parse({ description: `${l.text} Laboratoire d’exemple pour la démonstration de Wisal.`, workTypes: l.works, materials: l.materials, citiesServed: l.cities, turnaroundDays: l.days, acceptsDigital: true, phone: '+212522000000', published: true });
   const slug = `exemple-${l.local.replace('.', '-')}`;
   await db.insert(labProfiles).values({ ...v, organizationId: a.orgId!, slug, isExample: true });
-  await addLabPhoto(db, a.user.id, a.orgId!, await illustration('logo', i, l.name));
-  await addLabPhoto(db, a.user.id, a.orgId!, await illustration('prothese', i));
   n++;
 }
 ok(`Laboratoires : ${n} laboratoire(s) créé(s) (${D.LABS.length} au total)`);
@@ -545,7 +539,7 @@ if (orderCount === 0) {
 // ------------------------------------------------------------------ Aménagement (Design / Build)
 n = 0;
 const proIds = new Map<string, string>();
-for (const [i, p] of D.PROS.entries()) {
+for (const p of D.PROS) {
   const a = acc.get(p.local) ?? (await ensureAccount(p.local, 'Gérant', p.name.split(' ')[0]!, 'supplier'));
   const [found] = await db.select({ id: proProfiles.id }).from(proProfiles).innerJoin(memberships, eq(memberships.organizationId, proProfiles.organizationId)).where(eq(memberships.userId, a.user.id));
   if (found) {
@@ -557,12 +551,6 @@ for (const [i, p] of D.PROS.entries()) {
   const [row] = await db.update(proProfiles).set({ status: 'published', submittedAt: new Date(), publishedAt: new Date(), isExample: true }).where(eq(proProfiles.id, prof.id)).returning();
   await db.update(organizations).set({ isExample: true, verificationStatus: 'approved', verifiedAt: new Date() }).where(eq(organizations.id, row!.organizationId));
   await grantOwner(a.user.id, row!.organizationId);
-  await addProPhotos(db, a.user.id, prof.id, [
-    { buffer: await illustration(p.rubrics.includes('design') ? 'lieu' : 'chantier', i), caption: 'Réalisation d’exemple' },
-    { buffer: await illustration('chantier', i + 2), caption: 'Chantier d’exemple' },
-  ]);
-  // Des photos ajoutées à une fiche publiée la renvoient en vérification : sans cela, l'annuaire d'exemple resterait vide
-  await db.update(proProfiles).set({ status: 'published' }).where(eq(proProfiles.id, prof.id));
   proIds.set(p.local, prof.id);
   n++;
 }
@@ -573,7 +561,6 @@ for (const [i, s] of D.INSPIRATIONS.entries()) {
   if (found) continue;
   const v = inspirationSchema.parse({ rubric: s.rubric, title: s.title, description: `${s.text} Inspiration d’exemple.`, tags: s.tags, ...(s.pro && proIds.get(s.pro) ? { profileId: proIds.get(s.pro) } : {}), position: i });
   const ins = (await createInspiration(db, redaction.id, v as never)) as { id: string };
-  await setInspirationImage(db, redaction.id, ins.id, await illustration(s.rubric === 'design' ? 'lieu' : 'chantier', i));
   await db.update(inspirations).set({ status: 'published', publishedAt: new Date(), isExample: true }).where(eq(inspirations.id, ins.id));
   n++;
 }

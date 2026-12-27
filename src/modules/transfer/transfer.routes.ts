@@ -70,9 +70,9 @@ transferRouter.post('/valuation', valuationLimiter, validate({ body: valuationSc
 });
 
 transferRouter.get('/listings', validate({ query: searchTransferQuery }), async (req, res) => {
-  const q = req.validatedQuery as z.infer<typeof searchTransferQuery>;
+  const { featured, ...q } = req.validatedQuery as z.infer<typeof searchTransferQuery>;
   res.set('Cache-Control', 'public, max-age=60');
-  res.json(await listingsSvc.searchListings(db, 'transfer', q));
+  res.json(await listingsSvc.searchListings(db, 'transfer', q, { withFeatured: featured !== 'false' }));
 });
 
 transferRouter.get('/listings/:slug', optionalAuth, validate({ params: z.object({ slug: z.string().regex(/^[a-z0-9-]{3,120}$/) }) }), async (req, res) => {
