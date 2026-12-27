@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import type { DbOrTx } from '../../db/client.js';
 import { settings } from '../../db/schema.js';
+import { KINDS, type Kind } from '../projets/projets.constants.js';
 
 /**
  * Réglages modifiables par l'équipe Wisal. Chaque clé a un schéma et une valeur par défaut :
@@ -127,6 +128,38 @@ export const SETTINGS = {
       installing: ['Pièce d’identité', 'Diplôme et inscription à l’Ordre', 'Trois derniers bulletins de salaire ou attestations de revenus', 'Six derniers relevés bancaires', 'Devis ou compromis de l’objet à financer', 'Prévisionnel d’activité (si disponible)'],
       student: ['Pièce d’identité', 'Attestation de scolarité ou diplôme', 'Devis de l’équipement ou du projet'],
     } as Record<'installed' | 'installing' | 'student', string[]>,
+  },
+  /**
+   * Étape « Démarches et autorisations » d'un projet de cabinet. NON PUBLIÉE par défaut : rien n'est montré tant qu'un professionnel n'a pas
+   * relu la liste. Un point publié exige son organisme, son lien officiel et sa date de vérification ; `reviewedBy` reste interne.
+   */
+  'projects.formalities': {
+    schema: z
+      .strictObject({
+        published: z.boolean(),
+        reviewedBy: z.string().trim().max(160),
+        items: z
+          .array(
+            z.strictObject({
+              title: z.string().trim().min(3).max(160),
+              description: z.string().trim().max(600),
+              authority: z.string().trim().max(160),
+              url: z.union([z.literal(''), z.url({ protocol: /^https$/, message: 'Adresse complète, qui commence par https://' }).max(300)]),
+              verifiedAt: z.union([z.literal(''), z.iso.date()]),
+              kinds: z.array(z.enum(KINDS)).max(KINDS.length),
+              published: z.boolean(),
+            }),
+          )
+          .max(60),
+      })
+      .superRefine((v, ctx) => {
+        v.items.forEach((x, i) => {
+          if (x.published && !(x.authority && x.url && x.verifiedAt && x.kinds.length)) ctx.addIssue({ code: 'custom', path: ['items', i, 'published'], message: 'Un point publié doit avoir son organisme, son lien officiel, sa date de vérification et au moins un type de projet.' });
+        });
+        if (v.published && !v.reviewedBy) ctx.addIssue({ code: 'custom', path: ['reviewedBy'], message: 'Indiquez le professionnel qui a validé la liste avant de la publier.' });
+        if (v.published && !v.items.some((x) => x.published)) ctx.addIssue({ code: 'custom', path: ['published'], message: 'Publiez au moins un point avant de publier la liste.' });
+      }),
+    default: { published: false, reviewedBy: '', items: [] } as { published: boolean; reviewedBy: string; items: { title: string; description: string; authority: string; url: string; verifiedAt: string; kinds: Kind[]; published: boolean }[] },
   },
   /** Prix Equip : coefficient global appliqué au prix de base (marge/remise), arrondi. */
   'equip.pricing': {

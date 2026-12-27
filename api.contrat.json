@@ -23978,6 +23978,7 @@
         "transfer.feeFormulas",
         "finance.indicativeRates",
         "finance.documentsChecklist",
+        "projects.formalities",
         "equip.pricing",
         "equip.allMedicalDental",
         "leads.duplicateWindowHours",
@@ -31133,7 +31134,7 @@
          },
          "steps": {
           "default": [],
-          "maxItems": 8,
+          "maxItems": 9,
           "type": "array",
           "items": {
            "type": "object",
@@ -31145,6 +31146,7 @@
               "local",
               "finance",
               "design",
+              "formalities",
               "build",
               "equip",
               "team",
@@ -31156,6 +31158,8 @@
               {
                "type": "string",
                "enum": [
+                "in_progress",
+                "blocked",
                 "done",
                 "skipped"
                ]
@@ -31203,6 +31207,7 @@
                 "local",
                 "finance",
                 "design",
+                "formalities",
                 "build",
                 "equip",
                 "team",
@@ -31281,6 +31286,21 @@
       }
      }
     },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/cabinet-projects/model": {
+   "get": {
+    "operationId": "get_api_cabinet_projects_model",
+    "tags": [
+     "cabinet-projects"
+    ],
+    "security": [],
+    "x-wisal-acces": "public",
     "responses": {
      "default": {
       "description": "Réponse sans schéma vérifié"
@@ -31561,6 +31581,7 @@
              "local",
              "finance",
              "design",
+             "formalities",
              "build",
              "equip",
              "team",
@@ -31849,6 +31870,7 @@
         "local",
         "finance",
         "design",
+        "formalities",
         "build",
         "equip",
         "team",
@@ -31869,9 +31891,39 @@
            {
             "type": "string",
             "enum": [
+             "in_progress",
+             "blocked",
              "done",
              "skipped"
             ]
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "blockMotive": {
+          "anyOf": [
+           {
+            "type": "string",
+            "enum": [
+             "answer",
+             "document",
+             "budget",
+             "decision",
+             "other"
+            ]
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "blockReason": {
+          "anyOf": [
+           {
+            "type": "string",
+            "maxLength": 200
            },
            {
             "type": "null"
@@ -31899,6 +31951,18 @@
             "type": "null"
            }
           ]
+         },
+         "plannedMad": {
+          "anyOf": [
+           {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000000
+           },
+           {
+            "type": "null"
+           }
+          ]
          }
         },
         "additionalProperties": false
@@ -31906,6 +31970,37 @@
       }
      }
     },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/cabinet-projects/{id}/visits": {
+   "post": {
+    "operationId": "post_api_cabinet_projects_id_visits",
+    "tags": [
+     "cabinet-projects"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
     "responses": {
      "default": {
       "description": "Réponse sans schéma vérifié"

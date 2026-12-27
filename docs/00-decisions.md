@@ -1627,6 +1627,13 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
   n'est pas confirmé : virement). Pas d'accord candidat par candidat : le candidat choisit lui-même « Visible dans la CVthèque », lit que ses coordonnées s'ouvrent au déblocage, et voit qui l'a
   débloqué. Exception assumée à « un accord par partenaire », validation juridique confirmée par Marouane. Le nombre se change dans Admin → Paramètres → Crédits ; un nombre déjà enregistré là reste prioritaire.
 
+- **Projet de cabinet, assistant de progression (27/12/2026)** : l'étape suit le plus récent entre ce que dit la personne (en cours, bloqué, terminé, pas concerné) et ce que disent ses demandes : une réponse reçue
+  n'est jamais cachée par une marque plus ancienne. La raison d'un blocage est lue par l'équipe Wisal seulement si une demande est liée au projet, et la personne le lit avant de l'écrire ; un membre de sa structure n'en voit rien.
+  Budget en quatre natures jamais additionnées. Aucune durée ni délai annoncés.
+- **Étape « Démarches et autorisations »** : présente pour les quatre types de projet (l'écarter d'office dirait qu'il n'y a aucune démarche). Son contenu **n'est pas publié** : il attend la validation d'un professionnel
+  compétent au Maroc, puis se publie dans Admin → Paramètres → Projets de cabinet. D'ici là, l'écran le dit et renvoie aux organismes compétents.
+- **Une seule entrée** : « Mon projet de cabinet » ouvre la page publique pour un visiteur ; connecté, la création, le projet en cours, ou la liste s'il y en a plusieurs. Un brouillon par type de projet et par compte.
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.

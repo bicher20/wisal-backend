@@ -4,7 +4,7 @@
  */
 import { and, asc, desc, eq, getTableColumns, inArray, or, sql, type SQL } from 'drizzle-orm';
 import type { DbOrTx } from '../../db/client.js';
-import { cabinetProjectItems, cabinetProjects, cabinetProjectSteps, leads, leadStages, listings, organizations, proPhotos, projectForwards, projectQuotes, projectRequests, proProfiles, supplyOrders, users } from '../../db/schema.js';
+import { cabinetProjectItems, cabinetProjects, cabinetProjectSteps, leads, leadStages, listings, organizations, documents, proPhotos, projectForwards, projectQuotes, projectRequests, proProfiles, supplyOrders, users } from '../../db/schema.js';
 import { storage } from '../../shared/storage/storage.js';
 import { consentAskedSql } from '../consents/consents.service.js';
 import { productCards } from '../equip/equip.service.js';
@@ -13,7 +13,8 @@ import { transmittedSql } from '../leads/leads.suivi.js';
 import { notHeld } from '../listings/listings.hold.js';
 import { isLive, photosFor, publicCard } from '../listings/listings.service.js';
 import type { ProjectRow } from './projets.attach.js';
-import { RUBRIC_STEP, type ItemKind, type Kind, type Mark, type ProjectStatus, type Step } from './projets.constants.js';
+import { RUBRIC_STEP, type BlockMotive, type ItemKind, type Kind, type Mark, type ProjectStatus, type Step } from './projets.constants.js';
+import { getSetting, type SettingValue } from '../settings/settings.service.js';
 import { leadPage, stepStates, type Facts, type ItemFact, type LeadFact, type StepView } from './projets.steps.js';
 
 /** Au-delà, les plus anciens projets partagés avec une grande structure ne sont pas listés. */
@@ -45,12 +46,19 @@ export async function readable(db: DbOrTx, userId: string, id?: string): Promise
 
 // ------------------------------------------------------------------ Demandes rattachées
 
-export type LoadedLead = LeadFact & { projectId: string; reference: string; rubric: string; title: string; createdAt: Date; firstContactAt: Date | null; closedAt: Date | null; href: string };
+export type LoadedLead = LeadFact & { projectId: string; reference: string; rubric: string; title: string; createdAt: Date; answeredAt: Date | null; consentAskedAt: Date | null; firstContactAt: Date | null; closedAt: Date | null; chosenForwardId: string | null; href: string };
 
 const quotesOf = sql<number>`(select count(*)::int from ${projectQuotes} q join ${projectForwards} f on f.id = q.forward_id where f.request_id = ${projectRequests.id})`;
 
+/** Dernière réponse : devis reçu, ou passage à l'étape « offre » par l'équipe. Sans trace, aucune date n'est inventée. */
+const answeredAtOf = sql<Date | null>`greatest((select max(q.created_at) from ${projectQuotes} q join ${projectForwards} f on f.id = q.forward_id where f.request_id = ${projectRequests.id}), (select max(ev.created_at) from lead_events ev where ev.lead_id = ${leads.id} and ev.type = 'stage_changed' and ev.meta->>'stage' = 'offer'))`.mapWith(leads.createdAt);
+const consentAskedAtOf = sql<Date | null>`(select max(ev.created_at) from lead_events ev where ev.lead_id = ${leads.id} and ev.meta->>'kind' = 'consent_requested')`.mapWith(leads.createdAt);
+const piecesOf = sql<number>`(select count(*)::int from ${documents} d where d.context_type = 'lead' and d.context_id = ${leads.id})`;
+type Checklist = SettingValue<'finance.documentsChecklist'>;
+const situationOf = (data: unknown) => String((data as { situation?: unknown } | null)?.situation ?? '') as keyof Checklist;
+
 /** Demandes au nom de `ownerId` : montrées comme dans « Mes demandes », jamais avec leurs données brutes (prix de cession masqué). */
-async function leadsWhere(db: DbOrTx, where: SQL | undefined): Promise<(LoadedLead & { guest: boolean })[]> {
+async function leadsWhere(db: DbOrTx, where: SQL | undefined, checklist?: Checklist): Promise<(LoadedLead & { guest: boolean })[]> {
   const rows = await db
     .select({
       id: leads.id,
@@ -68,7 +76,10 @@ async function leadsWhere(db: DbOrTx, where: SQL | undefined): Promise<(LoadedLe
       guest: sql<boolean>`${leads.guestEmail} is not null`,
       requestId: projectRequests.id,
       requestStatus: projectRequests.status,
-      chosen: sql<boolean>`${projectRequests.chosenForwardId} is not null`,
+      chosenForwardId: projectRequests.chosenForwardId,
+      answeredAt: answeredAtOf,
+      consentAskedAt: consentAskedAtOf,
+      sent: piecesOf,
       quotes: quotesOf,
       consentAsked: consentAskedSql(leads.id),
     })
@@ -78,15 +89,18 @@ async function leadsWhere(db: DbOrTx, where: SQL | undefined): Promise<(LoadedLe
     .leftJoin(cabinetProjects, eq(cabinetProjects.id, leads.cabinetProjectId))
     .where(and(inArray(leads.rubric, Object.keys(RUBRIC_STEP) as (typeof leads.$inferSelect)['rubric'][]), where))
     .orderBy(desc(leads.createdAt), asc(leads.id));
-  return rows.map(({ data, stage, kind, requestStatus, projectId, ...r }) => {
+  return rows.map(({ data, stage, kind, requestStatus, projectId, sent, answeredAt, ...r }) => {
     const status = myStatus({ kind, stage, firstContactAt: r.firstContactAt, transmitted: r.transmitted, requestClosed: requestStatus === 'cancelled' || requestStatus === 'completed' });
     const closed = status === 'closed';
-    return { ...r, projectId: projectId ?? '', step: RUBRIC_STEP[r.rubric]!, title: leadTitle({ rubric: r.rubric, type: r.type, data }), status, closed, inProgress: !closed && (r.chosen || requestStatus === 'in_progress'), succeeded: closed && requestStatus !== 'cancelled' && (kind === 'won' || requestStatus === 'completed'), href: leadPage(r) };
+    const chosen = r.chosenForwardId !== null;
+    // Seul le formulaire de financement demande des pièces, selon la situation donnée
+    const expected = r.type === 'demande_financement' ? checklist?.[situationOf(data)] : undefined;
+    return { ...r, chosen, answeredAt: status === 'answered' || r.quotes > 0 ? answeredAt : null, ...(expected?.length ? { expected, sent } : {}), projectId: projectId ?? '', step: RUBRIC_STEP[r.rubric]!, title: leadTitle({ rubric: r.rubric, type: r.type, data }), status, closed, inProgress: !closed && (chosen || requestStatus === 'in_progress'), succeeded: closed && requestStatus !== 'cancelled' && (kind === 'won' || requestStatus === 'completed'), href: leadPage(r) };
   });
 }
 
 /** Demandes des projets : seulement si elles sont toujours celles du propriétaire. */
-const leadsOf = (db: DbOrTx, ids: string[]) => leadsWhere(db, and(inArray(leads.cabinetProjectId, ids), eq(leads.requesterId, cabinetProjects.ownerId)));
+const leadsOf = (db: DbOrTx, ids: string[], checklist: Checklist) => leadsWhere(db, and(inArray(leads.cabinetProjectId, ids), eq(leads.requesterId, cabinetProjects.ownerId)), checklist);
 export const freeLeads = (db: DbOrTx, ownerId: string) => leadsWhere(db, and(eq(leads.requesterId, ownerId), sql`${leads.cabinetProjectId} is null`, sql`${leads.type} <> 'commande_supply'`));
 
 // ------------------------------------------------------------------ Éléments gardés
@@ -136,7 +150,7 @@ export async function cardsFor(db: DbOrTx, refs: Ref[]): Promise<Map<string, Car
   const orderIds = ids('order');
   if (orderIds.length)
     for (const o of await db.select().from(supplyOrders).where(inArray(supplyOrders.id, orderIds)))
-      put('order', o.id, { title: o.code, subtitle: null, href: `/supply/commande/${o.code}`, imageUrl: null, available: true, data: { status: o.status, paymentState: o.paymentState, totalCents: o.totalCents } }, (r) => r.ownerId === o.userId);
+      put('order', o.id, { title: o.code, subtitle: null, href: `/supply/commande/${o.code}`, imageUrl: null, available: true, data: { status: o.status, orderedAt: o.createdAt, paymentState: o.paymentState, totalCents: o.totalCents } }, (r) => r.ownerId === o.userId);
   return out;
 }
 
@@ -153,7 +167,15 @@ async function itemsOf(db: DbOrTx, rows: ProjectRow[]): Promise<LoadedItem[]> {
 // ------------------------------------------------------------------ Projets avec leurs états
 
 type StepRow = typeof cabinetProjectSteps.$inferSelect;
-export type Loaded = { p: Viewed; facts: Facts; states: (StepView & { hidden?: true })[]; rows: StepRow[]; leads: LoadedLead[]; items: LoadedItem[] };
+type Formalities = SettingValue<'projects.formalities'>;
+export type Loaded = { p: Viewed; facts: Facts; formalities: ReturnType<typeof pointsFor>; states: (StepView & { hidden?: true })[]; rows: StepRow[]; leads: LoadedLead[]; items: LoadedItem[] };
+
+/** Points publiés d'une liste publiée, pour ce type de projet ; `null` tant qu'un professionnel ne l'a pas validée. */
+export const pointsFor = (f: Formalities, kind: Kind) =>
+  f.published ? f.items.filter((i) => i.published && i.kinds.includes(kind)).map(({ title, description, authority, url, verifiedAt }) => ({ title, description, authority, url, verifiedAt })) : null;
+
+/** Étapes dont un membre ne voit rien, pas même l'état : l'argent et les démarches administratives. */
+const PRIVATE_STEPS: readonly string[] = ['finance', 'formalities'];
 
 /** Rubriques des demandes qu'un membre de la structure voit : référence et statut seulement. */
 const SHARED_LEADS = ['design', 'build', 'equip'];
@@ -163,12 +185,13 @@ const SHARED_ITEMS: ItemKind[] = ['listing', 'product', 'professional'];
  * Ce que ce lecteur peut voir, AVANT tout calcul : pour un membre, ni cession ni financement n'entrent dans les états, les compteurs ou les
  * actions. Une annonce de cession gardée ne laisse pas même une ligne vide.
  */
-function visibleTo(p: Viewed, all: Omit<Loaded, 'p' | 'facts' | 'states'>) {
+function visibleTo(p: Viewed, all: Pick<Loaded, 'rows' | 'leads' | 'items'>) {
   if (p.role === 'owner') return all;
   return {
-    rows: all.rows.filter((r) => r.step !== 'finance'),
+    // « En cours » et « bloqué » sont dits pour soi : un membre lit l'état que donnent les demandes
+    rows: all.rows.filter((r) => !PRIVATE_STEPS.includes(r.step)).map((r) => (r.mark === 'blocked' || r.mark === 'in_progress' ? { ...r, mark: null } : r)),
     leads: all.leads.filter((l) => l.rubric !== 'transfer' && l.rubric !== 'finance'),
-    items: all.items.filter((i) => i.step !== 'finance' && (i.kind !== 'listing' || i.card.rubric === 'immo')),
+    items: all.items.filter((i) => !PRIVATE_STEPS.includes(i.step) && (i.kind !== 'listing' || i.card.rubric === 'immo')),
   };
 }
 
@@ -176,11 +199,13 @@ export async function loadProjects(db: DbOrTx, viewed: Viewed[]): Promise<Loaded
   if (!viewed.length) return [];
   const ids = viewed.map((p) => p.id);
   const steps = await db.select().from(cabinetProjectSteps).where(inArray(cabinetProjectSteps.projectId, ids));
-  const leadRows = await leadsOf(db, ids);
+  const leadRows = await leadsOf(db, ids, await getSetting(db, 'finance.documentsChecklist'));
+  const formalities = await getSetting(db, 'projects.formalities');
   const items = await itemsOf(db, viewed);
   return viewed.map((p) => {
     const of = <T extends { projectId: string }>(rows: T[]) => rows.filter((r) => r.projectId === p.id);
     const seen = visibleTo(p, { rows: of(steps), leads: of(leadRows), items: of(items) });
+    const points = pointsFor(formalities, p.kind as Kind);
     const facts: Facts = {
       id: p.id,
       kind: p.kind as Kind,
@@ -190,15 +215,18 @@ export async function loadProjects(db: DbOrTx, viewed: Viewed[]): Promise<Loaded
       surfaceM2: p.surfaceM2,
       budgetMad: p.budgetMad,
       marks: Object.fromEntries(seen.rows.map((r) => [r.step, r.mark as Mark | null])),
+      // Membre : une marque dépassée par une réponse ne lui est pas signalée
+      ...(p.role === 'owner' ? { marked: Object.fromEntries(seen.rows.map((r) => [r.step, { at: r.markedAt ?? r.updatedAt, motive: r.blockMotive as BlockMotive | null }])), formalities: points?.length ?? 0 } : {}),
       leads: seen.leads,
-      items: seen.items.map((i): ItemFact => ({ kind: i.kind, step: i.step, available: i.card.available, href: i.card.href, orderStatus: i.kind === 'order' ? (i.card.data as { status?: string } | undefined)?.status : undefined, simulation: i.kind === 'simulation' ? (i.data as ItemFact['simulation']) : undefined })),
+      items: seen.items.map((i): ItemFact => ({ kind: i.kind, step: i.step, available: i.card.available, href: i.card.href, orderStatus: i.kind === 'order' ? (i.card.data as { status?: string } | undefined)?.status : undefined, orderedAt: (i.card.data as { orderedAt?: Date } | undefined)?.orderedAt, simulation: i.kind === 'simulation' ? (i.data as ItemFact['simulation']) : undefined })),
     };
     const states = stepStates(facts);
-    if (p.role === 'owner') return { p, facts, states, ...seen };
+    if (p.role === 'owner') return { p, facts, states, formalities: points, ...seen };
     return {
       p,
       facts,
-      states: states.map((s) => (s.key === 'finance' ? { ...s, hidden: true as const } : s)),
+      formalities: null,
+      states: states.map((s) => (PRIVATE_STEPS.includes(s.key) ? { ...s, hidden: true as const } : s)),
       rows: seen.rows,
       leads: seen.leads.filter((l) => SHARED_LEADS.includes(l.rubric)),
       items: seen.items.filter((i) => SHARED_ITEMS.includes(i.kind)),

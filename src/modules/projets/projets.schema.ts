@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { FINANCE_OBJECTS } from '../finance/finance.schema.js';
 import { termCode } from '../taxonomy/taxonomy.cache.js';
-import { KINDS, MARKS, PROJECT_STATUSES, REF_KINDS, STEPS } from './projets.constants.js';
+import { BLOCK_MOTIVES, KINDS, MARKS, PROJECT_STATUSES, REF_KINDS, STEPS } from './projets.constants.js';
 
 const step = z.enum(STEPS);
 const mark = z.enum(MARKS).nullable();
@@ -52,7 +52,16 @@ export const patchProjectSchema = z.strictObject({
 });
 export type PatchProject = z.infer<typeof patchProjectSchema>;
 
-export const stepSchema = z.strictObject({ mark: mark.optional(), dueDate: z.iso.date().nullable().optional(), note: z.string().trim().max(2000).nullable().optional() });
+export const stepSchema = z.strictObject({
+  mark: mark.optional(),
+  /** Seulement pour une étape bloquée ; effacés dès qu'elle ne l'est plus. */
+  blockMotive: z.enum(BLOCK_MOTIVES).nullable().optional(),
+  blockReason: z.string().trim().max(200).nullable().optional(),
+  dueDate: z.iso.date().nullable().optional(),
+  note: z.string().trim().max(2000).nullable().optional(),
+  /** Montant que la personne prévoit pour cette étape. */
+  plannedMad: z.number().int().min(0).max(1_000_000_000).nullable().optional(),
+});
 export type StepInput = z.infer<typeof stepSchema>;
 export const shareSchema = z.strictObject({ organizationId: z.uuid().nullable() });
 

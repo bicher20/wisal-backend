@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { RUBRICS } from '../leads/leads.schema.js';
-import { KINDS, STEPS } from '../projets/projets.constants.js';
+import { KINDS, MARKS, STEPS } from '../projets/projets.constants.js';
 
 /**
  * Plan de marquage de Wisal (docs/rubriques/statistiques.md) : SEULE liste des événements acceptés et de leurs
@@ -206,8 +206,8 @@ export const STATS_EVENTS = {
   projet_etape: {
     label: 'Projet de cabinet : étape marquée',
     source: 'server',
-    description: 'Étape marquée par le praticien : réglée, pas concernée, ou rouverte.',
-    props: { etape, marque: z.enum(['done', 'skipped', 'rouverte']) },
+    description: 'Étape marquée par le praticien : en cours, bloquée (sans la raison), réglée, pas concernée, ou rouverte.',
+    props: { etape, marque: z.enum([...MARKS, 'rouverte']) },
   },
   projet_demande_rattachee: {
     label: 'Projet de cabinet : demande rattachée',

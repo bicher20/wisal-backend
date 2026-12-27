@@ -446,6 +446,7 @@ export const ERROR_MESSAGES: GeneratedError[] = [
   {"key":"erreur.327dd7b5a8","codes":["NOT_ATTACHABLE"],"message":"Cette demande ne se rattache pas à un projet de cabinet.","vars":[],"modules":["projets"]},
   {"key":"erreur.86511b1f1d","codes":["NOT_FOUND"],"message":"Élément introuvable.","vars":[],"modules":["projets"]},
   {"key":"erreur.a7787def30","codes":["NOT_FOUND"],"message":"Projet introuvable.","vars":[],"modules":["projets"]},
+  {"key":"erreur.c3b411315b","codes":["NOT_BLOCKED"],"message":"Une raison de blocage se donne seulement pour une étape bloquée.","vars":[],"modules":["projets"]},
   {"key":"erreur.720cf729b0","codes":["TOO_MANY_PROJECTS"],"message":"Vous avez déjà {max} projets en cours : archivez-en un pour en créer un autre.","vars":["max"],"modules":["projets"]},
   {"key":"erreur.a917927013","codes":["OFFER_NOT_FOR_SALE"],"message":"Cette formule n’est pas vendue en ligne : contactez l’équipe Wisal.","vars":[],"modules":["promotions"]},
   {"key":"erreur.5f2a5354a2","codes":["PROMOTION_ENDED"],"message":"Cette mise en avant est terminée : créez-en une nouvelle.","vars":[],"modules":["promotions"]},

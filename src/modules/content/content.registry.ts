@@ -34,6 +34,7 @@ import { JURIDIQUE_DEFS } from './content.registry.juridique.js';
 import { PROJETS_DEFS } from './content.registry.projets.js';
 import { PARCOURS_DEFS } from './content.registry.parcours.js';
 import { CRM_SUIVI_DEFS } from './content.registry.crm-suivi.js';
+import { UX_PROJET_DEFS } from './content.registry.ux-projet.js';
 
 /** Les 12 rubriques : mêmes libellés que le site (src/lib/rubrics.ts), adresses et clés techniques inchangées. */
 const RUBRICS_DEFAULT = withHints({
@@ -224,7 +225,7 @@ CONTENT_DEFS.push(...CATEGORY_PAGE_DEFS);
 CONTENT_DEFS.push(...MATCHING_DEFS);
 
 // Identité de l'éditeur, contact, WhatsApp et paiement sur demande (21/12/2026)
-CONTENT_DEFS.push(...JURIDIQUE_DEFS, ...PROJETS_DEFS, ...PARCOURS_DEFS, ...CRM_SUIVI_DEFS);
+CONTENT_DEFS.push(...JURIDIQUE_DEFS, ...PROJETS_DEFS, ...PARCOURS_DEFS, ...CRM_SUIVI_DEFS, ...UX_PROJET_DEFS);
 
 export const CONTENT_INDEX = new Map(CONTENT_DEFS.map((d) => [d.key, d]));
 /** Message par défaut (gabarit) → clé du dictionnaire. */

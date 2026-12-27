@@ -33,6 +33,9 @@ export const cabinetProjects = pgTable(
     budgetMad: bigint('budget_mad', { mode: 'number' }),
     /** Ouverture souhaitée (jour, sans heure). */
     openingDate: date('opening_date'),
+    /** Visites du propriétaire : la dernière, et celle d'avant (« Depuis votre dernière visite »). Écrites par `POST /:id/visits` seulement. */
+    lastVisitAt: timestamp('last_visit_at', { withTimezone: true }),
+    previousVisitAt: timestamp('previous_visit_at', { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -52,16 +55,21 @@ export const cabinetProjectSteps = pgTable(
       .notNull()
       .references(() => cabinetProjects.id, { onDelete: 'cascade' }),
     step: text('step').notNull(),
-    /** done : déjà réglé ; skipped : pas concerné ; vide : seulement une date ou une note. */
+    /** in_progress : en cours ; blocked : bloqué ; done : réglé ; skipped : pas concerné ; vide : seulement une date, une note ou un montant. */
     mark: text('mark'),
+    /** Quand la personne l'a dit : une réponse reçue après passe devant. */
+    markedAt: timestamp('marked_at', { withTimezone: true }),
+    blockMotive: text('block_motive'),
+    blockReason: text('block_reason'),
+    plannedMad: bigint('planned_mad', { mode: 'number' }),
     dueDate: date('due_date'),
     note: text('note'),
     updatedAt: updatedAt(),
   },
   (t) => [
     primaryKey({ columns: [t.projectId, t.step] }),
-    check('cabinet_project_steps_step_ck', sql`${t.step} in ('preparation', 'local', 'finance', 'design', 'build', 'equip', 'team', 'opening')`),
-    check('cabinet_project_steps_mark_ck', sql`${t.mark} is null or ${t.mark} in ('done', 'skipped')`),
+    check('cabinet_project_steps_step_ck', sql`${t.step} in ('preparation', 'local', 'finance', 'design', 'formalities', 'build', 'equip', 'team', 'opening')`),
+    check('cabinet_project_steps_mark_ck', sql`${t.mark} is null or ${t.mark} in ('in_progress', 'blocked', 'done', 'skipped')`),
   ],
 );
 
