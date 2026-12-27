@@ -31,6 +31,12 @@ export const FONCTIONS = {
     route: '/api/cabinet-projects',
     site: /\/api\/cabinet-projects/,
   },
+  // ---- Étape « en cours » ou « bloquée », dite par la personne
+  etats: {
+    exige: false,
+    route: '/api/cabinet-projects/model',
+    site: /\bblockMotive\b/,
+  },
   // ---- Proposition retenue par le client : sur le site, puis lue par l'équipe dans la fiche du CRM
   choix: {
     exige: true,

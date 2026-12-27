@@ -15,12 +15,14 @@ export async function parcours({ navigateur, equipe, etape }) {
   await attendreChemin(page, '/finance/demande');
   await choisir(page, 'Que voulez-vous financer', Object.values(objects)[0]);
   await choisir(page, 'Votre situation', situations.installing);
+  // Rien n'a été simulé : le montant est à la personne, jamais une valeur donnée d'avance (l'ancien site en proposait une, remplacée ici)
+  await saisir(page, '[data-slot="number-field"]:has(+ input[name="amount"]) input', '350000');
   await appuyer(page, 'Continuer vers les pièces', { envoie: 'POST /api/finance/requests' });
   await attendreTexte(page, 'Ajoutez vos pièces justificatives');
   await joindre(page, 'input[type="file"]', await fichier('previsionnel-fictif.pdf'));
   await trouver(page, 'li span', 'Envoyé', { dans: ['li', 'previsionnel-fictif.pdf'] });
   await appuyer(page, 'Envoyer mon dossier');
-  await attendreTexte(page, 'Dossier transmis');
+  await attendreTexte(page, ['Dossier bien reçu', 'Dossier transmis']);
   const { reference, title } = (await client.api('/api/leads/mine')).items[0];
   await attendreTexte(page, reference);
   await aller(page, `${SITE}/espace/demandes`);

@@ -440,7 +440,7 @@ describe('accords nommés (N2)', () => {
     const { applicable } = await charger('attendus.mjs');
     const vides = depots([], '');
     const f = FONCTIONS as unknown as Record<string, { exige: boolean }>;
-    expect(Object.keys(f).sort()).toEqual(['choix', 'choixEquipe', 'invitations', 'partenaires', 'professionnels', 'projets', 'transmission']);
+    expect(Object.keys(f).sort()).toEqual(['choix', 'choixEquipe', 'etats', 'invitations', 'partenaires', 'professionnels', 'projets', 'transmission']);
     const lus = accordsNommes!(vides, { ...f, invitations: { ...f.invitations, exige: true }, transmission: { ...f.transmission, exige: false } });
     expect(applicable!('invitations', lus)).toBe(true);
     expect(applicable!('transmission', lus)).toBe(false);
@@ -529,7 +529,7 @@ describe('parcours attendus (N4)', () => {
     expect(fichiersAttendus(DOSSIER)).toHaveLength(13);
     // Un parcours ou une étape sous condition l'est pour une fonction que accords.mjs sait lire
     const conditions = Object.values(ATTENDUS).flatMap((a) => [a.si, ...a.etapes.map((e) => (typeof e === 'string' ? undefined : e.si))]).flat().filter(Boolean);
-    expect([...new Set(conditions)].sort()).toEqual(['choix', 'choixEquipe', 'invitations', 'partenaires', 'professionnels', 'projets', 'transmission']);
+    expect([...new Set(conditions)].sort()).toEqual(['choix', 'choixEquipe', 'etats', 'invitations', 'partenaires', 'professionnels', 'projets', 'transmission']);
     for (const [f, { etapes, tolerables = {} }] of Object.entries(ATTENDUS)) {
       const source = texte(`${DOSSIER}/${f}`);
       const constantes = Object.fromEntries([...source.matchAll(/const (\w+) = '([^']+)';/g)].map((m) => [m[1]!, m[2]!]));
