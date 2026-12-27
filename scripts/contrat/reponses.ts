@@ -28,7 +28,9 @@ const carte = z.object({
   id, slug: s, rubric: s, transaction: s, category: s, title: s, city: s, district: nul(s), price: nul(n), priceUnit: nul(s), surfaceM2: nul(n),
   featured: b, verified: b, isExample: b, publisher: nul(s), publishedAt: nul(date), photo: nul(s), photoVariants: z.array(variante), photosCount: n, lat: nul(n), lng: nul(n),
 });
-const fiche = { description: s, contactMode: s, photos: z.array(z.object({ id, large: s, small: s, width: nul(n), height: nul(n), variants: z.array(variante) })) };
+/** Toutes les images avec leur origine : pour l'annonceur seulement ; `photos` ne contient que les vraies photos. */
+const photoItems = z.array(z.object({ id, large: s, small: s, width: nul(n), height: nul(n), variants: z.array(variante), origine: s })).optional();
+const fiche = { photoItems, description: s, contactMode: s, photos: z.array(z.object({ id, large: s, small: s, width: nul(n), height: nul(n), variants: z.array(variante) })) };
 const cession = carte.extend({ keyFigures: z.object({ revenueRange: nul(s), chairs: nul(n), yearsActive: nul(n) }) });
 const offre = carte.extend({ job: z.object({ experienceLevel: nul(s), schedule: nul(s), salaryMax: nul(n), salaryPeriod: nul(s), startDate: nul(s) }) });
 
@@ -111,7 +113,7 @@ export const REPONSES: Record<string, Record<number, z.ZodType>> = {
 
   'POST /api/immo/my-listings': { 201: cree },
   'GET /api/immo/my-listings': { 200: liste(carte.extend({ status: s, rejectionReason: nul(s), viewsCount: n, contactsCount: n, expiresAt: nul(date), deletable: b })) },
-  'GET /api/immo/listings': { 200: page(carte).extend({ featured: z.array(carte), perPage: n }) },
+  'GET /api/immo/listings': { 200: page(carte).extend({ featuredTotal: n, featured: z.array(carte), perPage: n }) },
   'GET /api/immo/listings/{slug}': { 200: carte.extend(fiche) },
   'POST /api/immo/listings/{id}/contact': { 201: z.object({ reference: s }) },
   'GET /api/admin/moderation/listings': { 200: liste(z.object({ id, rubric: s, transaction: s, category: s, status: s, title: s, slug: s, description: s, city: s, price: nul(n), ownerId: id, rejectionReason: nul(s), createdAt: date, updatedAt: date, ...attente })) },
@@ -133,7 +135,7 @@ export const REPONSES: Record<string, Record<number, z.ZodType>> = {
   'PATCH /api/admin/crm/leads/{id}/priority': { 200: rappel },
 
   'POST /api/transfer/my-listings': { 201: cree },
-  'GET /api/transfer/listings': { 200: page(cession).extend({ featured: z.array(cession), perPage: n }) },
+  'GET /api/transfer/listings': { 200: page(cession).extend({ featuredTotal: n, featured: z.array(cession), perPage: n }) },
   'GET /api/transfer/listings/{slug}': { 200: cession.extend(fiche) },
   'POST /api/transfer/listings/{id}/access': { 201: z.object({ id, status: s }) },
   'GET /api/admin/transfer/access-requests': { 200: liste(acces) },
@@ -183,8 +185,8 @@ export const REPONSES: Record<string, Record<number, z.ZodType>> = {
   'POST /api/lab/orders/{id}/status': { 200: bon },
 
   'POST /api/career/my-jobs': { 201: cree },
-  'GET /api/career/jobs': { 200: page(offre).extend({ featured: z.array(offre), perPage: n }) },
-  'GET /api/career/jobs/{slug}': { 200: offre.extend({ description: s, details: z.record(s, z.unknown()) }) },
+  'GET /api/career/jobs': { 200: page(offre).extend({ featuredTotal: n, featured: z.array(offre), perPage: n }) },
+  'GET /api/career/jobs/{slug}': { 200: offre.extend({ photoItems, description: s, details: z.record(s, z.unknown()) }) },
   'POST /api/career/jobs/{id}/apply': { 201: z.object({ id, status: s }) },
   'GET /api/career/applications': { 200: liste(z.object({ id, status: s, statusChangedAt: date, createdAt: date, job: nul(z.object({ id, slug: s, title: s, city: s, status: s })), organization: nul(s) })) },
   'GET /api/career/my-jobs/{id}/applications': { 200: liste(z.object({ id, status: s, createdAt: date, candidate: nul(personne) })).extend({ counts: z.record(s, n) }) },

@@ -22,6 +22,7 @@ import {
 import { reglesDe } from './durcissement.js';
 import { geographyPoint } from './geo-types.js';
 import { searchText, searchVector } from './search-types.js';
+import { photoOrigine } from './origine.js';
 import { taxonomyTerms } from './schema/taxonomy.js';
 import { neighborhoods } from './schema/geo.js';
 import { cabinetProjects } from './schema/projets.js';
@@ -629,6 +630,8 @@ export const listingPhotos = pgTable(
      * (seulement -lg et -sm), complétée à la demande par scripts/images-variantes.ts.
      */
     variants: jsonb('variants').$type<{ widths: number[]; avif: boolean }>(),
+    /** Origine de l'image : voir src/db/origine.ts. */
+    origine: photoOrigine('origine').notNull().default('photo'),
     createdAt: createdAt(),
   },
   (t) => [index('listing_photos_listing_idx').on(t.listingId, t.position)],
@@ -840,6 +843,8 @@ export const productPhotos = pgTable(
     width: integer('width').notNull(),
     height: integer('height').notNull(),
     position: integer('position').notNull().default(0),
+    /** Origine de l'image : voir src/db/origine.ts. */
+    origine: photoOrigine('origine').notNull().default('photo'),
     createdAt: createdAt(),
   },
   (t) => [index('product_photos_product_idx').on(t.productId, t.position)],
@@ -1219,3 +1224,4 @@ export * from './schema/contenu.js';
 export * from './schema/automations.js';
 export * from './schema/visuels.js';
 export * from './schema/envois.js';
+export * from './origine.js';

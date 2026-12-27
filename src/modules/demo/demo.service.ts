@@ -7,7 +7,7 @@
  * demande la revalidation du site. Les vraies données ne sont jamais touchées : chaque requête filtre sur le marquage.
  */
 import { releaseDocumentFiles } from '../documents/documents.service.js';
-import { and, eq, inArray, isNotNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import {
   academyCourses,
@@ -45,6 +45,7 @@ import { requestSiteRevalidation } from '../../shared/revalidate.js';
 import { storage } from '../../shared/storage/storage.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
+import { EXEMPLE } from '../confiance/confiance.js';
 import { imageFileKeys } from '../uploads/images.js';
 
 import { EXAMPLE_EMAIL_DOMAIN } from '../../shared/example-data.js';
@@ -53,11 +54,11 @@ export { EXAMPLE_EMAIL_DOMAIN };
 const exampleUsers = sql`(select id from users where is_example)`;
 const exampleOrgs = sql`(select id from organizations where is_example)`;
 
-/** Annonces d'exemple : marquées, ou publiées par un compte ou une structure d'exemple. */
-const listingCond = (): SQL => or(eq(listings.isExample, true), sql`${listings.ownerId} in ${exampleUsers}`, sql`${listings.organizationId} in ${exampleOrgs}`)!;
-const productCond = (): SQL => or(eq(products.isExample, true), sql`${products.sellerId} in ${exampleUsers}`)!;
-const courseCond = (): SQL => or(eq(academyCourses.isExample, true), sql`${academyCourses.organizationId} in ${exampleOrgs}`, sql`${academyCourses.createdById} in ${exampleUsers}`)!;
-const leadCond = (): SQL => or(eq(leads.isExample, true), sql`${leads.requesterId} in ${exampleUsers}`)!;
+// Mêmes règles que le badge « Exemple » du site
+const listingCond = EXEMPLE.listing;
+const productCond = EXEMPLE.product;
+const courseCond = EXEMPLE.course;
+const leadCond = EXEMPLE.lead;
 
 async function n(q: PromiseLike<{ n: number }[]>): Promise<number> {
   const [r] = await q;

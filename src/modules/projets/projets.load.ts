@@ -7,11 +7,12 @@ import type { DbOrTx } from '../../db/client.js';
 import { cabinetProjectItems, cabinetProjects, cabinetProjectSteps, leads, leadStages, listings, organizations, proPhotos, projectForwards, projectQuotes, projectRequests, proProfiles, supplyOrders, users } from '../../db/schema.js';
 import { storage } from '../../shared/storage/storage.js';
 import { consentAskedSql } from '../consents/consents.service.js';
+import { EXEMPLE } from '../confiance/confiance.js';
 import { productCards } from '../equip/equip.service.js';
 import { leadTitle, myStatus } from '../leads/leads.service.js';
 import { transmittedSql } from '../leads/leads.suivi.js';
 import { notHeld } from '../listings/listings.hold.js';
-import { isLive, photosFor, publicCard } from '../listings/listings.service.js';
+import { carteColonnes, isLive, photosFor, publicCard } from '../listings/listings.service.js';
 import type { ProjectRow } from './projets.attach.js';
 import { RUBRIC_STEP, type ItemKind, type Kind, type Mark, type ProjectStatus, type Step } from './projets.constants.js';
 import { leadPage, stepStates, type Facts, type ItemFact, type LeadFact, type StepView } from './projets.steps.js';
@@ -92,7 +93,7 @@ export const freeLeads = (db: DbOrTx, ownerId: string) => leadsWhere(db, and(eq(
 // ------------------------------------------------------------------ Éléments gardés
 
 type Ref = { kind: ItemKind; refId: string | null; ownerId: string; step: Step };
-export type Card = { title: string | null; subtitle: string | null; href: string | null; imageUrl: string | null; available: boolean; rubric?: string; data?: object };
+export type Card = { title: string | null; subtitle: string | null; href: string | null; imageUrl: string | null; available: boolean; /** Contenu d'exemple : le site écrit « Exemple ». */ isExample?: boolean; rubric?: string; data?: object };
 /** Retiré, dépublié, supprimé, ou plus à cette personne : rien de son contenu n'est rendu. */
 const GONE: Card = { title: null, subtitle: null, href: null, imageUrl: null, available: false };
 export const cardKey = (r: Pick<Ref, 'kind' | 'refId' | 'step'>) => `${r.kind} ${r.refId} ${r.kind === 'professional' ? r.step : ''}`;
@@ -106,32 +107,33 @@ export async function cardsFor(db: DbOrTx, refs: Ref[]): Promise<Map<string, Car
   const listingIds = ids('listing', 'job_offer');
   if (listingIds.length) {
     const rows = await db
-      .select({ l: listings, orgName: organizations.name, orgVerified: organizations.verificationStatus, live: sql<boolean>`${isLive()}` })
+      .select({ ...carteColonnes, live: sql<boolean>`${isLive()}` })
       .from(listings)
       .leftJoin(organizations, eq(organizations.id, listings.organizationId))
       .where(and(inArray(listings.id, listingIds), notHeld));
     const photos = await photosFor(db, rows.map((r) => r.l.id));
-    for (const { l, live, ...org } of rows) {
-      const c = publicCard({ ...l, ...org }, photos.get(l.id));
+    for (const { live, ...r } of rows) {
+      const { l } = r;
+      const c = publicCard(r, photos.get(l.id));
       const { price, priceUnit, surfaceM2, transaction, category, district } = c;
-      const card = { title: c.title, subtitle: c.city, imageUrl: c.photo, available: live, rubric: l.rubric };
+      const card = { title: c.title, subtitle: c.city, imageUrl: c.photo, available: live, isExample: c.isExample, rubric: l.rubric };
       if (live && (l.rubric === 'immo' || l.rubric === 'transfer')) put('listing', l.id, { ...card, href: `/${l.rubric}/annonce/${l.slug}`, data: { rubric: l.rubric, price, priceUnit, surfaceM2, transaction, category, district } });
       // La sienne : en brouillon, en vérification ou à corriger, elle n'est pas retirée
       const mine = live || ['draft', 'pending_review', 'rejected'].includes(l.status);
       if (l.rubric === 'career') put('job_offer', l.id, { ...card, available: mine, href: `/espace/career/offres/${l.id}`, data: { status: l.status } }, (r) => r.ownerId === l.ownerId);
     }
   }
-  for (const p of await productCards(db, ids('product'))) put('product', p.id, { title: p.name, subtitle: p.brand, href: `/equip/${p.slug}`, imageUrl: p.photo, available: true, data: { price: p.price, priceMode: p.priceMode, condition: p.condition } });
+  for (const p of await productCards(db, ids('product'))) put('product', p.id, { title: p.name, subtitle: p.brand, href: `/equip/${p.slug}`, imageUrl: p.photo, available: true, isExample: p.isExample, data: { price: p.price, priceMode: p.priceMode, condition: p.condition } });
 
   const proIds = ids('professional');
   if (proIds.length) {
-    const cover = sql<string | null>`(select ph.storage_key from ${proPhotos} ph where ph.profile_id = ${proProfiles.id} order by ph.position, ph.created_at limit 1)`;
+    const cover = sql<string | null>`(select ph.storage_key from ${proPhotos} ph where ph.profile_id = ${proProfiles.id} and ph.origine in ('photo', 'partenaire') order by ph.position, ph.created_at limit 1)`;
     const rows = await db
-      .select({ id: proProfiles.id, slug: proProfiles.slug, name: organizations.name, headline: proProfiles.headline, rubrics: proProfiles.rubrics, cover })
+      .select({ id: proProfiles.id, slug: proProfiles.slug, name: organizations.name, headline: proProfiles.headline, rubrics: proProfiles.rubrics, cover, isExample: EXEMPLE.pro() })
       .from(proProfiles)
       .innerJoin(organizations, eq(organizations.id, proProfiles.organizationId))
       .where(and(inArray(proProfiles.id, proIds), eq(proProfiles.status, 'published')));
-    for (const p of rows) put('professional', p.id, { title: p.name, subtitle: p.headline, href: `/pro/${p.slug}`, imageUrl: p.cover && storage.publicUrl(`${p.cover}-sm.webp`), available: true }, (r) => (p.rubrics as string[]).includes(r.step));
+    for (const p of rows) put('professional', p.id, { title: p.name, subtitle: p.headline, href: `/pro/${p.slug}`, imageUrl: p.cover && storage.publicUrl(`${p.cover}-sm.webp`), available: true, isExample: p.isExample }, (r) => (p.rubrics as string[]).includes(r.step));
   }
   const orderIds = ids('order');
   if (orderIds.length)

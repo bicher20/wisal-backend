@@ -20283,6 +20283,366 @@
     }
    }
   },
+  "/api/admin/images/inspiration/{id}": {
+   "patch": {
+    "operationId": "patch_api_admin_images_inspiration_id",
+    "tags": [
+     "admin/images"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "equipe",
+    "x-wisal-droits": [
+     "can_edit_content"
+    ],
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "origine": {
+          "type": "string",
+          "enum": [
+           "photo",
+           "partenaire",
+           "capture",
+           "document",
+           "illustration"
+          ]
+         }
+        },
+        "required": [
+         "origine"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/admin/images/listing/{id}": {
+   "patch": {
+    "operationId": "patch_api_admin_images_listing_id",
+    "tags": [
+     "admin/images"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "equipe",
+    "x-wisal-droits": [
+     "can_manage_content"
+    ],
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "origine": {
+          "type": "string",
+          "enum": [
+           "photo",
+           "partenaire",
+           "capture",
+           "document",
+           "illustration"
+          ]
+         }
+        },
+        "required": [
+         "origine"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/admin/images/organization/{id}": {
+   "patch": {
+    "operationId": "patch_api_admin_images_organization_id",
+    "tags": [
+     "admin/images"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "equipe",
+    "x-wisal-droits": [
+     "can_supervise_lab"
+    ],
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "origine": {
+          "type": "string",
+          "enum": [
+           "photo",
+           "partenaire",
+           "capture",
+           "document",
+           "illustration"
+          ]
+         }
+        },
+        "required": [
+         "origine"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/admin/images/pro_profile/{id}": {
+   "patch": {
+    "operationId": "patch_api_admin_images_pro_profile_id",
+    "tags": [
+     "admin/images"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "equipe",
+    "x-wisal-droits": [
+     "can_manage_content"
+    ],
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "origine": {
+          "type": "string",
+          "enum": [
+           "photo",
+           "partenaire",
+           "capture",
+           "document",
+           "illustration"
+          ]
+         }
+        },
+        "required": [
+         "origine"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/admin/images/product/{id}": {
+   "patch": {
+    "operationId": "patch_api_admin_images_product_id",
+    "tags": [
+     "admin/images"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "equipe",
+    "x-wisal-droits": [
+     "can_access_admin"
+    ],
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "origine": {
+          "type": "string",
+          "enum": [
+           "photo",
+           "partenaire",
+           "capture",
+           "document",
+           "illustration"
+          ]
+         }
+        },
+        "required": [
+         "origine"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/admin/images/supply_product/{id}": {
+   "patch": {
+    "operationId": "patch_api_admin_images_supply_product_id",
+    "tags": [
+     "admin/images"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "equipe",
+    "x-wisal-droits": [
+     "can_manage_catalog"
+    ],
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "origine": {
+          "type": "string",
+          "enum": [
+           "photo",
+           "partenaire",
+           "capture",
+           "document",
+           "illustration"
+          ]
+         }
+        },
+        "required": [
+         "origine"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
   "/api/admin/journal": {
    "get": {
     "operationId": "get_api_admin_journal",
@@ -32527,6 +32887,18 @@
        "minimum": 1,
        "maximum": 48
       }
+     },
+     {
+      "name": "featured",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "true",
+        "false"
+       ]
+      }
      }
     ],
     "responses": {
@@ -32735,6 +33107,9 @@
           "pages": {
            "type": "number"
           },
+          "featuredTotal": {
+           "type": "number"
+          },
           "featured": {
            "type": "array",
            "items": {
@@ -32933,6 +33308,7 @@
           "total",
           "page",
           "pages",
+          "featuredTotal",
           "featured",
           "perPage"
          ]
@@ -33276,6 +33652,70 @@
             "salaryPeriod",
             "startDate"
            ]
+          },
+          "photoItems": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "id": {
+              "type": "string",
+              "format": "uuid"
+             },
+             "large": {
+              "type": "string"
+             },
+             "small": {
+              "type": "string"
+             },
+             "width": {
+              "type": [
+               "number",
+               "null"
+              ]
+             },
+             "height": {
+              "type": [
+               "number",
+               "null"
+              ]
+             },
+             "variants": {
+              "type": "array",
+              "items": {
+               "type": "object",
+               "properties": {
+                "w": {
+                 "type": "number"
+                },
+                "url": {
+                 "type": "string"
+                },
+                "type": {
+                 "type": "string"
+                }
+               },
+               "required": [
+                "w",
+                "url",
+                "type"
+               ]
+              }
+             },
+             "origine": {
+              "type": "string"
+             }
+            },
+            "required": [
+             "id",
+             "large",
+             "small",
+             "width",
+             "height",
+             "variants",
+             "origine"
+            ]
+           }
           },
           "description": {
            "type": "string"
@@ -37746,6 +38186,18 @@
       }
      },
      {
+      "name": "featured",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "true",
+        "false"
+       ]
+      }
+     },
+     {
       "name": "seed",
       "in": "query",
       "required": false,
@@ -37983,6 +38435,9 @@
           "pages": {
            "type": "number"
           },
+          "featuredTotal": {
+           "type": "number"
+          },
           "featured": {
            "type": "array",
            "items": {
@@ -38138,6 +38593,7 @@
           "total",
           "page",
           "pages",
+          "featuredTotal",
           "featured",
           "perPage"
          ]
@@ -38668,6 +39124,70 @@
             "number",
             "null"
            ]
+          },
+          "photoItems": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "id": {
+              "type": "string",
+              "format": "uuid"
+             },
+             "large": {
+              "type": "string"
+             },
+             "small": {
+              "type": "string"
+             },
+             "width": {
+              "type": [
+               "number",
+               "null"
+              ]
+             },
+             "height": {
+              "type": [
+               "number",
+               "null"
+              ]
+             },
+             "variants": {
+              "type": "array",
+              "items": {
+               "type": "object",
+               "properties": {
+                "w": {
+                 "type": "number"
+                },
+                "url": {
+                 "type": "string"
+                },
+                "type": {
+                 "type": "string"
+                }
+               },
+               "required": [
+                "w",
+                "url",
+                "type"
+               ]
+              }
+             },
+             "origine": {
+              "type": "string"
+             }
+            },
+            "required": [
+             "id",
+             "large",
+             "small",
+             "width",
+             "height",
+             "variants",
+             "origine"
+            ]
+           }
           },
           "description": {
            "type": "string"
@@ -40075,6 +40595,17 @@
      },
      {
       "name": "verified",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "true"
+       ]
+      }
+     },
+     {
+      "name": "acceptsOrders",
       "in": "query",
       "required": false,
       "schema": {
@@ -48188,6 +48719,18 @@
        "minimum": 1,
        "maximum": 48
       }
+     },
+     {
+      "name": "featured",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "true",
+        "false"
+       ]
+      }
      }
     ],
     "responses": {
@@ -48382,6 +48925,9 @@
           "pages": {
            "type": "number"
           },
+          "featuredTotal": {
+           "type": "number"
+          },
           "featured": {
            "type": "array",
            "items": {
@@ -48566,6 +49112,7 @@
           "total",
           "page",
           "pages",
+          "featuredTotal",
           "featured",
           "perPage"
          ]
@@ -48995,6 +49542,70 @@
             "chairs",
             "yearsActive"
            ]
+          },
+          "photoItems": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "id": {
+              "type": "string",
+              "format": "uuid"
+             },
+             "large": {
+              "type": "string"
+             },
+             "small": {
+              "type": "string"
+             },
+             "width": {
+              "type": [
+               "number",
+               "null"
+              ]
+             },
+             "height": {
+              "type": [
+               "number",
+               "null"
+              ]
+             },
+             "variants": {
+              "type": "array",
+              "items": {
+               "type": "object",
+               "properties": {
+                "w": {
+                 "type": "number"
+                },
+                "url": {
+                 "type": "string"
+                },
+                "type": {
+                 "type": "string"
+                }
+               },
+               "required": [
+                "w",
+                "url",
+                "type"
+               ]
+              }
+             },
+             "origine": {
+              "type": "string"
+             }
+            },
+            "required": [
+             "id",
+             "large",
+             "small",
+             "width",
+             "height",
+             "variants",
+             "origine"
+            ]
+           }
           },
           "description": {
            "type": "string"

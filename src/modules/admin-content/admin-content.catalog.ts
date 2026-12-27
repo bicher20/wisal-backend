@@ -10,6 +10,7 @@ import { and, count, eq } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
 import { campusEvents, contentTrash, productPhotos, products, supplyOrderItems, supplyProductImages, supplyProducts, users } from '../../db/schema.js';
 import { storage } from '../../shared/storage/storage.js';
+import { vraiesPhotos } from '../uploads/origine.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { createProduct } from '../equip/equip.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
@@ -108,7 +109,7 @@ export async function submitResaleByStaff(db: Db, id: string, actorId: string, i
   if (p.sellerType !== 'practitioner') throw AppError.badRequest('NOT_RESALE', 'Ce produit n’est pas une revente de praticien.');
   if (await trashOf(db, 'product', id)) throw AppError.conflict('IN_TRASH', 'Restaurez d’abord ce produit depuis la corbeille.');
   if (!['draft', 'rejected'].includes(p.status)) throw AppError.conflict('INVALID_STATUS', 'Ce produit ne peut pas être envoyé en vérification.');
-  const [{ n }] = (await db.select({ n: count() }).from(productPhotos).where(eq(productPhotos.productId, id))) as [{ n: number }];
+  const [{ n }] = (await db.select({ n: count() }).from(productPhotos).where(and(eq(productPhotos.productId, id), vraiesPhotos(productPhotos.origine)))) as [{ n: number }];
   if (n < 2) throw AppError.badRequest('PHOTO_REQUIRED', 'Ajoutez au moins 2 photos pour la vérification par l’équipe Wisal.');
   const [u] = await db.update(products).set({ status: 'pending_review' }).where(eq(products.id, id)).returning();
   await auditChange(db, { actorId, action: 'equip.resale_submitted_by_staff', targetType: 'product', targetId: id, before: { status: p.status }, after: { status: 'pending_review' }, ip });

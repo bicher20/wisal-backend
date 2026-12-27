@@ -7,9 +7,18 @@
  */
 import { sitemap as tagSitemap } from '../tags/tags.service.js';
 import { categorySitemap } from './seo.categories.js';
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, not, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
-import { cmsPages, listings, products } from '../../db/schema.js';
+import { academyCourses, campusEvents, cmsPages, labProfiles, listings, organizations, products, proProfiles, supplyProducts } from '../../db/schema.js';
+import { coursVisible } from '../academy/academy.service.js';
+import { evenementAVenir } from '../career/career.service.js';
+import { EXEMPLE } from '../confiance/confiance.js';
+import { proVisible } from '../designbuild/designbuild.service.js';
+import { publicProducts } from '../equip/equip.service.js';
+import { labVisible } from '../lab/lab.service.js';
+import { isLive } from '../listings/listings.service.js';
+import { isPublished } from '../media/media.service.js';
+import { fournitureVisible } from '../supply/supply.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { RUBRIC_PAGE_PREFIX } from '../cms/cms.schema.js';
 
@@ -56,7 +65,7 @@ async function liveListings(db: Db, rubric: 'immo' | 'transfer' | 'career'): Pro
   const rows = await db
     .select({ slug: listings.slug, updatedAt: listings.updatedAt })
     .from(listings)
-    .where(and(eq(listings.rubric, rubric), eq(listings.status, 'published'), eq(listings.isExample, false), sql`(${listings.expiresAt} is null or ${listings.expiresAt} > now())`))
+    .where(and(eq(listings.rubric, rubric), isLive(), not(EXEMPLE.listing())))
     .orderBy(desc(listings.updatedAt))
     .limit(45_000);
   return rows.map((r) => ({ path: LISTING_PATH[rubric]!(r.slug), lastmod: iso(r.updatedAt) }));
@@ -83,7 +92,7 @@ export async function cities(db: Db, rubric?: CityRubric) {
   const rows = await db
     .select({ rubric: listings.rubric, city: listings.city, n: sql<number>`count(*)::int`, lastmod: sql<string>`max(${listings.updatedAt})` })
     .from(listings)
-    .where(and(eq(listings.status, 'published'), eq(listings.isExample, false), sql`(${listings.expiresAt} is null or ${listings.expiresAt} > now())`, rubric ? eq(listings.rubric, rubric) : sql`${listings.rubric} in ('immo', 'transfer', 'career')`))
+    .where(and(isLive(), not(EXEMPLE.listing()), rubric ? eq(listings.rubric, rubric) : sql`${listings.rubric} in ('immo', 'transfer', 'career')`))
     .groupBy(listings.rubric, listings.city)
     .orderBy(asc(listings.rubric), desc(sql`count(*)`));
   return rows.map((r) => ({ rubric: r.rubric as CityRubric, city: r.city, slug: citySlug(r.city), count: r.n, indexable: r.n >= CITY_MIN_LISTINGS, lastmod: iso(r.lastmod) }));
@@ -98,11 +107,11 @@ export async function sitemapSection(db: Db, section: SitemapSection): Promise<S
     case 'career':
       return liveListings(db, section);
     case 'equip': {
-      const rows = await db.select({ slug: products.slug, updatedAt: products.updatedAt }).from(products).where(and(eq(products.status, 'published'), eq(products.isExample, false))).limit(45_000);
+      const rows = await db.select({ slug: products.slug, updatedAt: products.updatedAt }).from(products).where(and(eq(products.status, 'published'), not(EXEMPLE.product()))).limit(45_000);
       return rows.map((p) => ({ path: `/equip/${p.slug}`, lastmod: iso(p.updatedAt) }));
     }
     case 'academy':
-      return rawEntries(db, 'academy_courses', sql`select slug, updated_at from academy_courses where status = 'published' and not is_example order by updated_at desc limit 45000`, (r) => `/academy/${r.slug}`);
+      return rawEntries(db, 'academy_courses', sql`select slug, updated_at from academy_courses where status = 'published' and not ${EXEMPLE.course()} order by updated_at desc limit 45000`, (r) => `/academy/${r.slug}`);
     case 'campus':
       // Événements à venir ou récents (moins de 30 jours) : un événement passé n'a plus d'intérêt de recherche
       return rawEntries(db, 'campus_events', sql`select slug, updated_at from campus_events where status = 'published' and not is_example and starts_at > now() - interval '30 days' limit 45000`, (r) => `/campus/evenements/${r.slug}`);
@@ -114,15 +123,15 @@ export async function sitemapSection(db: Db, section: SitemapSection): Promise<S
         (r) => (r.type === 'guide' ? `/media/guides/${r.slug}` : `/media/${r.slug}`),
       );
     case 'lab':
-      return rawEntries(db, 'lab_profiles', sql`select slug, updated_at from lab_profiles where published = true and not is_example limit 45000`, (r) => `/lab/${r.slug}`);
+      return rawEntries(db, 'lab_profiles', sql`select slug, updated_at from lab_profiles where published = true and not ${EXEMPLE.lab()} limit 45000`, (r) => `/lab/${r.slug}`);
     case 'design':
     case 'build':
       return rawEntries(
         db,
         'pro_profiles',
         section === 'design'
-          ? sql`select slug, updated_at from pro_profiles where status = 'published' and not is_example and 'design' = any(rubrics::text[]) limit 45000`
-          : sql`select slug, updated_at from pro_profiles where status = 'published' and not is_example and 'build' = any(rubrics::text[]) and not ('design' = any(rubrics::text[])) limit 45000`,
+          ? sql`select slug, updated_at from pro_profiles where status = 'published' and not ${EXEMPLE.pro()} and 'design' = any(rubrics::text[]) limit 45000`
+          : sql`select slug, updated_at from pro_profiles where status = 'published' and not ${EXEMPLE.pro()} and 'build' = any(rubrics::text[]) and not ('design' = any(rubrics::text[])) limit 45000`,
         (r) => `/${section}/pro/${r.slug}`,
       );
     case 'supply': {
@@ -189,26 +198,27 @@ export async function missingDescriptions(db: Db) {
 }
 
 /**
- * Compteurs de la grille des rubriques de l'accueil (refonte du 20/12/2026, emprunt de la piste B) : contenus visibles
- * aujourd'hui sur chaque rubrique, avec les mêmes règles que leurs listes publiques (annonces non expirées, produits
- * publiés, événements à venir…). Les données d'exemple comptent comme sur les listes (jamais chargées en production).
+ * Compteurs de la grille des rubriques de l'accueil : contenus visibles aujourd'hui, avec la condition même de chaque liste publique
+ * sans filtre (27/12/2026 : une seule règle, le nombre de l'accueil est celui de la rubrique, encart « À la une » compris).
+ * Les données d'exemple comptent comme sur les listes (jamais chargées en production).
  * Financement est un service (pas de liste) : pas de compteur.
  */
 export async function rubricCounts(db: Db): Promise<Record<string, number>> {
-  const r = await db.execute<Record<string, string | number>>(sql`
-    select
-      (select count(*) from listings where rubric = 'immo' and status = 'published' and (expires_at is null or expires_at > now())) as immo,
-      (select count(*) from listings where rubric = 'transfer' and status = 'published' and (expires_at is null or expires_at > now())) as transfer,
-      (select count(*) from listings where rubric = 'career' and status = 'published' and (expires_at is null or expires_at > now())) as career,
-      (select count(*) from products where status = 'published') as equip,
-      (select count(*) from academy_courses where status = 'published') as academy,
-      (select count(*) from pro_profiles where status = 'published' and 'design' = any(rubrics::text[])) as design,
-      (select count(*) from pro_profiles where status = 'published' and 'build' = any(rubrics::text[])) as build,
-      (select count(*) from supply_products where status = 'active') as supply,
-      (select count(*) from campus_events where status = 'published' and starts_at > now()) as campus,
-      (select count(*) from lab_profiles where published = true) as lab,
-      (select count(*) from cms_pages where status = 'published' and locale = 'fr' and type in ('article', 'guide')) as media
-  `);
-  const row = r.rows[0] ?? {};
-  return Object.fromEntries(Object.entries(row).map(([k, v]) => [k, Number(v) || 0]));
+  const n = { n: count() };
+  const annonces = (rubric: CityRubric) => db.select(n).from(listings).where(and(eq(listings.rubric, rubric), isLive()));
+  const pros = (rubric: 'design' | 'build') => db.select(n).from(proProfiles).innerJoin(organizations, eq(organizations.id, proProfiles.organizationId)).where(proVisible(rubric));
+  const requetes = {
+    immo: annonces('immo'),
+    transfer: annonces('transfer'),
+    career: annonces('career'),
+    equip: db.select(n).from(products).where(await publicProducts(db)),
+    academy: db.select(n).from(academyCourses).where(coursVisible()),
+    design: pros('design'),
+    build: pros('build'),
+    supply: db.select(n).from(supplyProducts).where(fournitureVisible()),
+    campus: db.select(n).from(campusEvents).where(and(eq(campusEvents.status, 'published'), evenementAVenir())),
+    lab: db.select(n).from(labProfiles).innerJoin(organizations, eq(organizations.id, labProfiles.organizationId)).where(labVisible()),
+    media: db.select(n).from(cmsPages).where(isPublished),
+  };
+  return Object.fromEntries(await Promise.all(Object.entries(requetes).map(async ([k, q]) => [k, (await q)[0]?.n ?? 0] as const)));
 }

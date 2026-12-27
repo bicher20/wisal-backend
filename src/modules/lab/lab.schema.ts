@@ -28,6 +28,8 @@ export const directoryQuery = z.object({
   material: materialKey.optional(),
   digital: z.enum(['true']).optional(),
   verified: z.enum(['true']).optional(),
+  /** Laboratoires à qui un bon de travail peut être envoyé (structure validée, exemples de démonstration compris). */
+  acceptsOrders: z.enum(['true']).optional(),
   q: z.string().trim().max(80).optional(),
   page: z.coerce.number().int().min(1).max(200).default(1),
 });

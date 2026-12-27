@@ -8,6 +8,7 @@ import { users } from '../schema.js';
 import { taxonomyTerms } from './taxonomy.js';
 import { reglesDe } from '../durcissement.js';
 import { searchText } from '../search-types.js';
+import { photoOrigine } from '../origine.js';
 
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 const updatedAt = () =>
@@ -69,6 +70,8 @@ export const supplyProductImages = pgTable(
     width: integer('width').notNull(),
     height: integer('height').notNull(),
     position: integer('position').notNull().default(0),
+    /** Origine de l'image : voir src/db/origine.ts. */
+    origine: photoOrigine('origine').notNull().default('photo'),
     createdAt: createdAt(),
   },
   (t) => [index('supply_product_images_product_idx').on(t.productId, t.position)],

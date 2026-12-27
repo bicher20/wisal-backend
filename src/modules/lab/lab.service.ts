@@ -12,6 +12,8 @@ import { slugify, uniqueSlug } from '../../shared/utils/slug.js';
 import { audit } from '../audit/audit.service.js';
 import { check, enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
+import { EXEMPLE, preuve, structureVerifiee } from '../confiance/confiance.js';
+import { vraiesPhotos, type Origine } from '../uploads/origine.js';
 import { processImage } from '../uploads/images.js';
 import { DENTIST_CANCELLABLE, LAB_TRANSITIONS, MATERIALS, ORDER_STATUSES, WORK_TYPES, type OrderStatus } from './lab.constants.js';
 import { listLabels } from '../content/content.service.js';
@@ -51,13 +53,14 @@ function photoUrls(key: string) {
   return { large: storage.publicUrl(`${key}-lg.webp`), small: storage.publicUrl(`${key}-sm.webp`) };
 }
 
-async function photosFor(db: DbOrTx, orgIds: string[]) {
-  const map = new Map<string, { id: string; large: string; small: string; width: number; height: number }[]>();
+/** Vraies photos seulement ; `toutes` : le laboratoire voit aussi ses autres images, avec leur origine. */
+async function photosFor(db: DbOrTx, orgIds: string[], toutes = false) {
+  const map = new Map<string, { id: string; large: string; small: string; width: number; height: number; origine: Origine }[]>();
   if (orgIds.length === 0) return map;
-  const rows = await db.select().from(labProfilePhotos).where(inArray(labProfilePhotos.organizationId, orgIds)).orderBy(asc(labProfilePhotos.position), asc(labProfilePhotos.createdAt));
+  const rows = await db.select().from(labProfilePhotos).where(and(inArray(labProfilePhotos.organizationId, orgIds), toutes ? undefined : vraiesPhotos(labProfilePhotos.origine))).orderBy(asc(labProfilePhotos.position), asc(labProfilePhotos.createdAt));
   for (const r of rows) {
     const list = map.get(r.organizationId) ?? [];
-    list.push({ id: r.id, ...photoUrls(r.storageKey), width: r.width, height: r.height });
+    list.push({ id: r.id, ...photoUrls(r.storageKey), width: r.width, height: r.height, origine: r.origine });
     map.set(r.organizationId, list);
   }
   return map;
@@ -71,8 +74,10 @@ function publicLab(p: ProfileRow, photos: { large: string; small: string }[] = [
     slug: p.slug,
     name: p.name,
     city: p.city,
-    verified: p.verificationStatus === 'approved',
+    verified: preuve(p.isExample, p.verificationStatus === 'approved'),
     isExample: p.isExample,
+    /** Un bon de travail peut lui être envoyé (createOrder) : ce n'est pas un badge. */
+    acceptsOrders: p.verificationStatus === 'approved',
     description: p.description,
     workTypes: p.workTypes.filter((k) => k in WORK_TYPES),
     materials: p.materials.filter((k) => k in MATERIALS),
@@ -96,7 +101,7 @@ const profileSelect = {
   phone: labProfiles.phone,
   website: labProfiles.website,
   published: labProfiles.published,
-  isExample: labProfiles.isExample,
+  isExample: EXEMPLE.lab(),
   createdAt: labProfiles.createdAt,
   updatedAt: labProfiles.updatedAt,
   name: organizations.name,
@@ -108,13 +113,16 @@ const profileSelect = {
  * Annuaire public : fiches publiées des laboratoires non refusés.
  * Les laboratoires vérifiés par l'équipe Wisal passent en tête et portent le badge « Vérifié ».
  */
-export async function directory(db: Db, q: { city?: string | undefined; workType?: string | undefined; material?: string | undefined; digital?: 'true' | undefined; verified?: 'true' | undefined; q?: string | undefined; page: number }) {
-  const where: SQL[] = [eq(labProfiles.published, true), eq(organizations.type, 'lab'), ne(organizations.verificationStatus, 'rejected')];
+export const labVisible = (): SQL => and(eq(labProfiles.published, true), eq(organizations.type, 'lab'), ne(organizations.verificationStatus, 'rejected'))!;
+
+export async function directory(db: Db, q: { city?: string | undefined; workType?: string | undefined; material?: string | undefined; digital?: 'true' | undefined; verified?: 'true' | undefined; acceptsOrders?: 'true' | undefined; q?: string | undefined; page: number }) {
+  const where: SQL[] = [labVisible()];
   if (q.city) where.push(or(ilike(organizations.city, likeEscape(q.city)), arrayContains(labProfiles.citiesServed, [q.city]))!);
   if (q.workType) where.push(arrayContains(labProfiles.workTypes, [q.workType]));
   if (q.material) where.push(arrayContains(labProfiles.materials, [q.material]));
   if (q.digital) where.push(eq(labProfiles.acceptsDigital, true));
-  if (q.verified) where.push(eq(organizations.verificationStatus, 'approved'));
+  if (q.verified) where.push(structureVerifiee(EXEMPLE.lab()));
+  if (q.acceptsOrders) where.push(eq(organizations.verificationStatus, 'approved'));
   if (q.q) {
     const term = `%${likeEscape(q.q)}%`;
     where.push(or(ilike(organizations.name, term), ilike(labProfiles.description, term))!);
@@ -126,7 +134,7 @@ export async function directory(db: Db, q: { city?: string | undefined; workType
     .from(labProfiles)
     .innerJoin(organizations, eq(organizations.id, labProfiles.organizationId))
     .where(cond)
-    .orderBy(sql`case when ${organizations.verificationStatus} = 'approved' then 0 else 1 end`, desc(labProfiles.updatedAt))
+    .orderBy(sql`case when ${structureVerifiee(EXEMPLE.lab())} then 0 else 1 end`, desc(labProfiles.updatedAt))
     .limit(PAGE_SIZE)
     .offset((q.page - 1) * PAGE_SIZE);
   const photos = await photosFor(db, rows.map((r) => r.organizationId));
@@ -143,14 +151,14 @@ export async function labBySlug(db: Db, slug: string) {
   if (!row) throw AppError.notFound('Laboratoire introuvable.');
   const photos = await photosFor(db, [row.organizationId]);
   // Coordonnées directes affichées seulement pour un laboratoire vérifié
-  const verified = row.verificationStatus === 'approved';
+  const verified = preuve(row.isExample, row.verificationStatus === 'approved');
   return { ...publicLab(row, photos.get(row.organizationId)), phone: verified ? row.phone : null, website: verified ? row.website : null };
 }
 
 export async function getMyProfile(db: Db, userId: string, orgId: string) {
   const org = await assertManageLab(db, userId, orgId);
   const [p] = await db.select().from(labProfiles).where(eq(labProfiles.organizationId, orgId));
-  const photos = await photosFor(db, [orgId]);
+  const photos = await photosFor(db, [orgId], true);
   return {
     organization: { id: org.id, name: org.name, city: org.city, verificationStatus: org.verificationStatus, rejectionReason: org.rejectionReason },
     profile: p ?? null,
@@ -519,7 +527,7 @@ export async function staffListOrders(db: Db, q: StaffOrdersQuery) {
       labId: organizations.id,
       labName: organizations.name,
       labCity: organizations.city,
-      labVerified: organizations.verificationStatus,
+      labVerified: structureVerifiee(EXEMPLE.organization()),
       dentistFirst: users.firstName,
       dentistLast: users.lastName,
     })
@@ -542,7 +550,7 @@ export async function staffListOrders(db: Db, q: StaffOrdersQuery) {
       dueDate: r.dueDate,
       createdAt: r.createdAt,
       updatedAt: r.updatedAt,
-      lab: { id: r.labId, name: r.labName, city: r.labCity, verified: r.labVerified === 'approved' },
+      lab: { id: r.labId, name: r.labName, city: r.labCity, verified: r.labVerified },
       dentistName: `Dr ${r.dentistFirst} ${r.dentistLast}`,
     })),
     total: n,

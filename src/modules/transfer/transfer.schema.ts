@@ -72,6 +72,8 @@ export const searchTransferQuery = z.object({
   sort: z.enum(['relevance', 'recent', 'price_asc', 'price_desc']).optional(),
   page: z.coerce.number().int().min(1).max(500).default(1),
   perPage: z.coerce.number().int().min(1).max(48).default(24),
+  /** « false » : pas d'encart « À la une » ; toutes les annonces visibles sont dans `items` (pages ville, métier, type). */
+  featured: z.enum(['true', 'false']).optional(),
 });
 
 export const accessRequestSchema = z.strictObject({

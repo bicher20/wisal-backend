@@ -138,10 +138,8 @@ orphelines (sans clé étrangère possible) : lignes de la **corbeille** (`conte
 (append-only) et les **paiements** (pièces comptables) ne sont jamais touchés ; le nombre d'orphelins retirés est consigné
 dans l'entrée `demo.examples_purged` (`meta.orphans`).
 
-## Illustrations des exemples
-Générées localement par `scripts/demo-client/images.ts` (sharp, aplats aux couleurs de la charte : marine, sarcelle foncé,
-neutres ; aucune photo d'un autre site). **Sans tampon « EXEMPLE » dans l'image** depuis la refonte visuelle du 20/12/2026
-(choix de Marouane) : le badge « Exemple » en pastille du site et de l'admin suffit ; un tampon incrusté doublait ce
-marquage et gênait le favori des cartes. Pour régénérer les images d'une base locale : `npm run seed:demo -- --supprimer`
-puis `npm run seed:demo`.
+## Images des exemples
+Aucune fiche d'exemple (annonce, produit, professionnel, laboratoire, inspiration) n'a d'image depuis le 27/12/2026 : un dessin
+n'est pas une photo. Le site écrit « Photo à venir ». Pour montrer de vraies photos en démonstration : les ajouter dans l'admin,
+avec les droits d'usage. Seules les couvertures d'articles d'exemple restent des dessins (`scripts/demo-client/images.ts`).
 

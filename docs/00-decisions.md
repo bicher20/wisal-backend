@@ -1627,6 +1627,18 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
   n'est pas confirmé : virement). Pas d'accord candidat par candidat : le candidat choisit lui-même « Visible dans la CVthèque », lit que ses coordonnées s'ouvrent au déblocage, et voit qui l'a
   débloqué. Exception assumée à « un accord par partenaire », validation juridique confirmée par Marouane. Le nombre se change dans Admin → Paramètres → Crédits ; un nombre déjà enregistré là reste prioritaire.
 
+## Confiance : photo, illustration, exemple — 27/12/2026 (lot UX confiance, migration 0067)
+
+- **Origine de chaque image** de catalogue (annonces, équipement, fournitures, professionnels, laboratoires, inspirations) : photo, photo d'un partenaire, capture, document, illustration. Le site ne montre et
+  ne compte que les deux premières ; sinon « Photo à venir ». L'API la fixe à l'envoi, l'équipe la corrige (`PATCH /api/admin/images/<type>/<id>`, trace au journal). Les dessins des exemples sont repris en
+  illustrations, et le chargement des exemples n'en crée plus. Publier demande une vraie photo.
+- **Exemple** : le contenu, son compte ou sa structure. Une seule règle (`modules/confiance/confiance.ts`) : jamais « vérifié », « contrôlé » ni « sponsorisé », et hors du filtre « vérifiés ». L'admin montre la décision réelle.
+- **« Sponsorisé »** : payé en ligne ou saisi comme payé par l'équipe (virement) ; une commande non payée ne le donne pas.
+- **Un seul compte** : l'accueil, le total d'une liste et les annonces visibles suivent la même condition. Le total comprend l'encart « À la une » (`featuredTotal`) ; `featured=false` : une page sans encart reçoit tout.
+  Cession, Emploi et les pages ville, type et métier perdaient ces annonces : exclues de la liste sans être montrées.
+- **Une mise en avant avant les résultats**, les autres après. **Carte** : sans fournisseur, ou sans réponse en 12 s, pas de colonne ; quartier et ville en texte.
+- **E-mails** : un exemple n'est pas annoncé comme une nouveauté (lettre mensuelle, réactivation) ; une alerte le dit « Exemple ».
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.

@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import multer from 'multer';
 import { isExistenceProbe } from '../../shared/middlewares/probe.js';
-import { and, asc, desc, eq, gte, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../../db/client.js';
 import { campusEvents, listings } from '../../db/schema.js';
@@ -96,7 +96,7 @@ careerRouter.get('/jobs', validate({ query: searchJobsQuery }), async (req, res)
       sort: q.sort === 'salary_desc' ? 'price_desc' : 'recent',
       page: q.page,
       perPage: q.perPage,
-    }).then(withJobTags),
+    }, { withFeatured: q.featured !== 'false' }).then(withJobTags),
   );
 });
 
@@ -321,8 +321,7 @@ export const campusRouter = Router();
 
 campusRouter.get('/events', validate({ query: z.object({ city: z.string().trim().max(80).optional(), past: z.enum(['true', 'false']).default('false') }) }), async (req, res) => {
   const q = req.validatedQuery as { city?: string; past: 'true' | 'false' };
-  const now = new Date();
-  const upcoming = or(gte(campusEvents.startsAt, now), and(sql`${campusEvents.endsAt} is not null`, gte(campusEvents.endsAt, now)));
+  const upcoming = svc.evenementAVenir();
   const rows = await db
     .select()
     .from(campusEvents)

@@ -7,6 +7,7 @@ import { sql } from 'drizzle-orm';
 import { type AnyPgColumn, check, index, integer, jsonb, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid, boolean } from 'drizzle-orm/pg-core';
 // Import direct du fichier principal : les tables partagées y sont définies
 import { leads, organizations, users } from '../schema.js';
+import { photoOrigine } from '../origine.js';
 
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 const updatedAt = () =>
@@ -79,6 +80,8 @@ export const proPhotos = pgTable(
     width: integer('width').notNull(),
     height: integer('height').notNull(),
     position: integer('position').notNull().default(0),
+    /** Origine de l'image : voir src/db/origine.ts. */
+    origine: photoOrigine('origine').notNull().default('photo'),
     createdAt: createdAt(),
   },
   (t) => [index('pro_photos_profile_idx').on(t.profileId, t.position)],
@@ -194,6 +197,8 @@ export const inspirations = pgTable(
     storageKey: text('storage_key'),
     width: integer('width'),
     height: integer('height'),
+    /** Origine de l'image : voir src/db/origine.ts. */
+    origine: photoOrigine('origine').notNull().default('photo'),
     status: inspirationStatus('status').notNull().default('draft'),
     position: integer('position').notNull().default(0),
     createdById: uuid('created_by_id'),

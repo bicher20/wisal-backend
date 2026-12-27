@@ -41,7 +41,7 @@ export function readingMinutes(blocks: unknown): number {
 
 const cover = (key: string | null) => (key ? { large: storage.publicUrl(`${key}-lg.webp`), small: storage.publicUrl(`${key}-sm.webp`) } : null);
 // Wisal Media est publié en français (les autres langues du CMS servent aux pages légales pour l'instant)
-const isPublished = and(inArray(cmsPages.type, ['article', 'guide']), eq(cmsPages.status, 'published'), eq(cmsPages.locale, 'fr'));
+export const isPublished = and(inArray(cmsPages.type, ['article', 'guide']), eq(cmsPages.status, 'published'), eq(cmsPages.locale, 'fr'));
 
 const cardColumns = {
   id: cmsPages.id,

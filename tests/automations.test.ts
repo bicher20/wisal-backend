@@ -802,7 +802,7 @@ describe('reactivation — campagne de réactivation des comptes inactifs', () =
     await db.insert(candidateProfiles).values({ userId: cand.id, headline: 'H', profession: 'Assistant(e) dentaire', experienceLevel: 'x', city: 'Rabat' });
     await db.insert(tagLinks).values({ tagId: tag!.id, target: 'candidate', candidateId: cand.id });
     const recruiter = await mkUser({ lastLoginAt: new Date() });
-    const job = await mkListing(recruiter.id, { rubric: 'career', status: 'published', publishedAt: ago(10 * D), city: 'Rabat' });
+    const job = await mkListing(recruiter.id, { rubric: 'career', status: 'published', publishedAt: ago(10 * D), expiresAt: new Date(Date.now() + 5 * D), city: 'Rabat' });
     await db.insert(tagLinks).values({ tagId: tag!.id, target: 'listing', listingId: job.id });
     const recent = await mkUser({ lastLoginAt: ago(60 * D) });
     const demo = await mkUser({ lastLoginAt: ago(200 * D), isExample: true });

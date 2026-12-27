@@ -66,7 +66,6 @@ export const SITE_SUITE_DEFS: ContentDef[] = [
   text('form.publication.consequence_moi', 'forms', 'Publication d’une annonce : « Annonce à votre nom : elle reste à vous si vous quittez une struc… »', 'Annonce à votre nom : elle reste à vous si vous quittez une structure.', { max: 120 }),
   text('form.publication.consequence_structure', 'forms', 'Publication d’une annonce : « Annonce de {structure} : si vous quittez {structure}, l’annonce y… »', 'Annonce de {structure} : si vous quittez {structure}, l’annonce y reste.', { max: 120, vars: ['structure'] }),
   text('form.publication.en_mon_nom', 'forms', 'Publication d’une annonce : « En mon nom »', 'En mon nom', { max: 120 }),
-  text('site.cession.photo_d_illustration_du_cabinet_v', 'fiches', 'Cession : « Photo d’illustration du cabinet {numero} »', 'Photo d’illustration du cabinet {numero}', { max: 120, vars: ['numero'] }),
   text('site.cession.photos_du_cabinet', 'fiches', 'Cession : « Photos du cabinet ({n}) »', 'Photos du cabinet ({n})', { max: 120, vars: ['n'] }),
   text('site.commun.deconnexion_autres_texte', 'fiches', 'Commun au site : « Votre session était déjà finie : les autres n’ont pas pu être fer… »', 'Votre session était déjà finie : les autres n’ont pas pu être fermées et sont peut-être encore ouvertes. Reconnectez-vous, puis choisissez de nouveau « Se déconnecter de tous les appareils ».', { max: 390, multiline: true }),
   text('site.commun.deconnexion_autres_titre', 'fiches', 'Commun au site : « Cet appareil est déconnecté »', 'Cet appareil est déconnecté', { max: 120 }),

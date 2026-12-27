@@ -4,6 +4,7 @@
  */
 import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
+import { EXEMPLE, structureVerifiee } from '../confiance/confiance.js';
 import { documents, leadEvents, leads, memberships, organizations, projectEvents, projectForwards, projectQuotes, projectRequests, proProfiles, users, type Lead } from '../../db/schema.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { audit } from '../audit/audit.service.js';
@@ -144,7 +145,7 @@ export async function quotesFor(db: DbOrTx, requestIds: string[]) {
       profileSlug: proProfiles.slug,
       proName: organizations.name,
       organizationId: organizations.id,
-      verified: sql<boolean>`${organizations.verificationStatus} = 'approved'`,
+      verified: structureVerifiee(EXEMPLE.organization()),
       quoteId: projectQuotes.id,
       amountMad: projectQuotes.amountMad,
       delayWeeks: projectQuotes.delayWeeks,
