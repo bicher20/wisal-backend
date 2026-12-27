@@ -27,18 +27,18 @@ export const FONCTIONS = {
   },
   // ---- Projet de cabinet (27/12/2026)
   projets: {
-    exige: false,
+    exige: true,
     route: '/api/cabinet-projects',
     site: /\/api\/cabinet-projects/,
   },
   // ---- Proposition retenue par le client : sur le site, puis lue par l'équipe dans la fiche du CRM
   choix: {
-    exige: false,
+    exige: true,
     route: '/api/projects/mine/{id}/choose',
     site: /\/api\/projects\/mine\/\$\{\w+\}\/choose/,
   },
   choixEquipe: {
-    exige: false,
+    exige: true,
     route: '/api/projects/mine/{id}/choose',
     admin: /Retenue par le client/,
   },
