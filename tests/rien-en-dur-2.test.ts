@@ -122,6 +122,12 @@ describe('listes et textes du lot 2', () => {
 
   it('chaque clé déclarée a un défaut non vide et des variables présentes dans le défaut', () => {
     for (const d of CONTENT_DEFS) {
+      // Vide exprès : rien n'est inventé, le site n'affiche rien tant que l'équipe ne l'a pas remplie
+      if (d.optional) {
+        expect(d.default, d.key).toHaveLength(0);
+        expect(d.help, d.key).toBeTruthy();
+        continue;
+      }
       if (d.kind === 'text') {
         expect(d.default.length, d.key).toBeGreaterThan(0);
         for (const v of d.vars ?? []) expect(d.default, d.key).toContain(`{${v}}`);

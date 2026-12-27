@@ -1,6 +1,7 @@
 import type { DbOrTx } from '../../db/client.js';
 import { escapeHtml } from '../../shared/email/design/components.js';
 import { textOf } from '../content/content.service.js';
+import { cmiConfig } from '../payments/cmi.js';
 import { getSetting, type SettingValue } from '../settings/settings.service.js';
 
 /**
@@ -130,6 +131,23 @@ export async function publicSiteInfo(db: DbOrTx) {
         ? { number: phoneDigits(whatsapp.number), floating: whatsapp.enabled, messages: whatsapp.messages, include: whatsapp.include, exclude: whatsapp.exclude, paymentButton: whatsapp.paymentButton }
         : null,
     termsVersion,
+  };
+}
+
+/** Réglages montrés sur la page « Tarifs » du site, et son étiquette de cache. */
+export const PRICING_KEYS = new Set(['credits.welcome', 'credits.costs', 'credits.packs', 'promotions.offers']);
+export const PRICING_TAG = 'site-tarifs';
+
+/**
+ * Tarifs publics (GET /api/site/pricing) : lus dans les réglages, jamais recopiés dans le site. `cardPayment` dit si la carte est vraiment
+ * ouverte ; sinon le règlement passe par l'équipe (virement). Prix en MAD TTC ; 0 : prix sur demande.
+ */
+export async function publicPricing(db: DbOrTx) {
+  const [welcomeCredits, costs, packs, offers] = await Promise.all([getSetting(db, 'credits.welcome'), getSetting(db, 'credits.costs'), getSetting(db, 'credits.packs'), getSetting(db, 'promotions.offers')]);
+  return {
+    cardPayment: cmiConfig().configured,
+    credits: { welcome: welcomeCredits, perCv: costs.cvUnlock, packs: packs.map((p) => ({ key: p.key, label: p.label, credits: p.credits, priceMad: p.priceMad })) },
+    featured: offers.map((o) => ({ key: o.key, label: o.label, days: o.days, priceMad: o.priceMad })),
   };
 }
 

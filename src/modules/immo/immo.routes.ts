@@ -13,6 +13,7 @@ import { guestContactEmailLimiter, guestContactIpLimiter, guestReportIpLimiter }
 import { memoireBornee } from '../../shared/middlewares/reception.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
+import { IMMO_PUBLISHERS } from '../account/publication.js';
 import { toGeoFilters } from '../geo/geo.schema.js';
 import * as svc from '../listings/listings.service.js';
 import { deleteListing, republishListing } from '../listings/listings.delete.js';
@@ -32,9 +33,6 @@ import {
 export const immoRouter = Router();
 const idParams = z.object({ id: z.uuid() });
 const upload = multer({ storage: memoireBornee(), limits: { fileSize: MAX_IMAGE_BYTES, files: 10, fields: 5 } });
-
-/** Comptes autorisés à publier une annonce Immo. */
-const PUBLISHER_TYPES = new Set(['practitioner', 'agency', 'owner']);
 
 async function loadEditable(id: string, userId: string) {
   const l = await svc.getListingOr404(db, id, userId);
@@ -138,7 +136,7 @@ immoRouter.get('/my-listings', requireAuth, async (req, res) => {
 
 immoRouter.post('/my-listings', requireAuth, validate({ body: createImmoSchema }), async (req, res) => {
   const [me] = await db.query.users.findMany({ where: (u, { eq }) => eq(u.id, req.auth!.userId), columns: { accountType: true, kind: true } });
-  if (!me || (me.kind !== 'staff' && !PUBLISHER_TYPES.has(me.accountType))) {
+  if (!me || (me.kind !== 'staff' && !IMMO_PUBLISHERS.has(me.accountType))) {
     throw AppError.forbidden('Seuls les praticiens, agences, propriétaires et l’équipe Wisal publient des annonces Immo.');
   }
   const l = await svc.createListing(db, 'immo', req.auth!.userId, req.body);

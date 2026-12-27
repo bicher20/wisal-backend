@@ -605,6 +605,12 @@ async function relevantPage(db: Db, q: string, filters: SQL[], f: { page: number
   return rows[0]!;
 }
 
+/**
+ * L'annonce était publique et sa durée est simplement finie : le site peut le dire. Tout le reste (retirée, refusée, jamais publiée, en
+ * attente d'une décision, et toute cession) répond comme une annonce qui n'a jamais existé.
+ */
+const endedPublicly = (l: Listing) => (l.rubric === 'immo' || l.rubric === 'career') && !!l.publishedAt && !!l.expiresAt && l.expiresAt <= new Date() && (l.status === 'expired' || l.status === 'published');
+
 /** Détail public par slug (ou aperçu pour l'annonceur et l'équipe si non publiée). */
 /** `countView: false` : simple vérification d'existence (proxy 404 du site), sans compter de vue. */
 export async function getListingBySlug(db: Db, rubric: Rubric, slug: string, viewerId?: string, opts: { countView?: boolean } = {}) {
@@ -619,7 +625,7 @@ export async function getListingBySlug(db: Db, rubric: Rubric, slug: string, vie
   const live = l.status === 'published' && l.expiresAt && l.expiresAt > new Date();
   let canEdit = false;
   if (viewerId) canEdit = await assertCanEdit(l, viewerId).then(() => true, (err: unknown) => { if (err instanceof AppError) return false; throw err; });
-  if (!live && !canEdit) throw AppError.notFound('Annonce introuvable.');
+  if (!live && !canEdit) throw endedPublicly(l) ? new AppError(404, 'LISTING_ENDED', 'Cette annonce n’est plus en ligne.') : AppError.notFound('Annonce introuvable.');
   if (live && !canEdit && opts.countView !== false) await db.update(listings).set({ viewsCount: sql`${listings.viewsCount} + 1`, ...KEEP_UPDATED_AT }).where(eq(listings.id, l.id));
   const photos = (await photosFor(db, [l.id])).get(l.id) ?? [];
   return {

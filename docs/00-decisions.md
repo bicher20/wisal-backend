@@ -1627,6 +1627,20 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
   n'est pas confirmé : virement). Pas d'accord candidat par candidat : le candidat choisit lui-même « Visible dans la CVthèque », lit que ses coordonnées s'ouvrent au déblocage, et voit qui l'a
   débloqué. Exception assumée à « un accord par partenaire », validation juridique confirmée par Marouane. Le nombre se change dans Admin → Paramètres → Crédits ; un nombre déjà enregistré là reste prioritaire.
 
+## Navigation, tarifs et éditeur identifiable — 27/12/2026 (audit UX, migration 0067)
+
+- **Un seul menu** : « Rubriques », rangé par besoin, avec les descriptions. Une rubrique de l'ancienne liste « Plus » qu'un menu modifié par l'équipe ne range nulle part reste dans ce panneau.
+- **« Publier une annonce »** demande d'abord le type (`/publier`). `GET /api/account/usages` dit ce que le compte peut publier, avec les mêmes règles que les routes (`publication.ts`), et ce qu'il utilise :
+  le menu de l'espace montre d'abord ces entrées, le reste sous « Autres services ». Ce n'est pas un contrôle d'accès.
+- **Tarifs** (`/tarifs`) : `GET /api/site/pricing` lit les réglages ; aucun montant dans le site. API muette : la page le dit, sans montant. « Gratuit pour les praticiens » disparaît : ouvrir un CV
+  coûte un crédit. On écrit « Compte et demandes gratuits ».
+- **Qui sommes-nous** : page du CMS publiée par la migration, modifiable aussitôt. L'éditeur vient des réglages, comme dans les mentions légales. Lien avec l'éditeur, équipe, partenaires, chiffres et
+  témoignages : vides (`optional` dans le registre), donc invisibles, jusqu'à ce que l'équipe les remplisse dans Libellés et listes. Rien n'est inventé.
+- **Annonce absente** : l'API répond `LISTING_ENDED` (toujours 404) seulement pour une annonce immobilière ou d'emploi qui était en ligne et dont la durée est finie. Retirée, refusée, retenue, cession ou
+  inconnue : même réponse, mot pour mot.
+- **Bouton WhatsApp** : jamais dans un formulaire, un parcours ou l'espace, quel que soit le réglage ; ailleurs, il s'efface devant toute commande.
+- **Personnalisations** : la migration ne touche ni un menu ni un accueil modifiés par l'équipe.
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.
