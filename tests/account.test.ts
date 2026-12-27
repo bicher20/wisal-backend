@@ -69,7 +69,7 @@ describe('protection des données', () => {
     expect(res.headers['content-disposition']).toContain('mes-donnees-wisal.json');
     expect(res.body.profile.email).toBe('dr.amal@example.ma');
     expect(res.body.profile).not.toHaveProperty('passwordHash');
-    expect(res.body.credits.balance).toBe(5);
+    expect(res.body.credits.balance).toBe(10);
   });
 
   it('suppression : anonymisation, annonces archivées, accès coupé, email réutilisable', async () => {

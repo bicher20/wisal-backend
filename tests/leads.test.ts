@@ -209,13 +209,13 @@ describe('réglages', () => {
     const admin = await staffAgent('sara@wisal.ma', 'super_admin');
     const bad = await admin.a.put('/api/admin/settings/credits.welcome').set('X-CSRF-Token', admin.csrf).send({ value: -3 });
     expect(bad.status).toBe(400);
-    const ok = await admin.a.put('/api/admin/settings/credits.welcome').set('X-CSRF-Token', admin.csrf).send({ value: 10 });
-    expect(ok.body.value).toBe(10);
+    const ok = await admin.a.put('/api/admin/settings/credits.welcome').set('X-CSRF-Token', admin.csrf).send({ value: 12 });
+    expect(ok.body.value).toBe(12);
     const denied = await sales.a.put('/api/admin/settings/credits.welcome').set('X-CSRF-Token', sales.csrf).send({ value: 1 });
     expect(denied.status).toBe(403);
     // Le réglage s'applique immédiatement aux nouvelles inscriptions
     const nouveau = await registeredAgent({ email: 'nouveau@example.ma' });
-    expect((await nouveau.get('/api/auth/me')).body.credits).toBe(10);
+    expect((await nouveau.get('/api/auth/me')).body.credits).toBe(12);
   });
 });
 

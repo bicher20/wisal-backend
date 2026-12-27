@@ -104,7 +104,7 @@ Source : `06-questionnaire.md`. Règle : une case « Ta réponse » vide = ma re
 - A1 : types de comptes = ceux du questionnaire + ceux observés chez les leaders (fournisseur, laboratoire, organisme de formation préparés pour les phases suivantes).
 - A1 / G7 — autorisations : Marouane propose OpenFGA. Décision : couche d'autorisation unique `can(user, action, ressource)` dans le backend ; phase 1 en RBAC avec rôles et permissions **éditables dans l'admin** + contrôles de propriété ; interface compatible OpenFGA pour basculer quand arrivent les équipes multi-utilisateurs (agences avec plusieurs agents, partenaires). Évite un service de plus à exploiter au lancement. (À confirmer par Marouane.)
 - A6 : vérification des agences sans bloquer : l'agence s'inscrit et prépare ses annonces tout de suite ; file « À vérifier » dans l'admin avec boutons **Approuver / Refuser** ; une fois l'agence approuvée, ses annonces suivantes sont publiées directement (modération a posteriori).
-- A11 : **5 crédits** à l'inscription.
+- A11 : ~~5 crédits~~ **10 crédits** à l'inscription (27/12/2026, voir plus bas).
 - A12 : parrainage **3 crédits pour le parrain, 2 pour le filleul**.
 
 ### Immo
@@ -1622,6 +1622,10 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
 - **Formation** : sans la preuve que la personne a lu à qui vont ses coordonnées (ancien site), l'inscription reste valable mais l'organisme ne voit que le nom.
 - **Compte suspendu** (recruteur, responsable de formation) : plus aucun e-mail qui nomme un candidat ou un inscrit. La candidature reste enregistrée.
 - **Gestes rejoués** : signalement déjà traité, étape ou responsable inchangés : la première décision reste, rien n'est ajouté à l'historique.
+
+- **CVthèque (décision de Marouane, 27/12/2026)** : **10 crédits offerts** à l'inscription, 1 crédit par CV. Au-delà, le recruteur achète un pack ou contacte l'équipe Wisal (carte coupée tant que CMI
+  n'est pas confirmé : virement). Pas d'accord candidat par candidat : le candidat choisit lui-même « Visible dans la CVthèque », lit que ses coordonnées s'ouvrent au déblocage, et voit qui l'a
+  débloqué. Exception assumée à « un accord par partenaire », validation juridique confirmée par Marouane. Le nombre se change dans Admin → Paramètres → Crédits ; un nombre déjà enregistré là reste prioritaire.
 
 ## Liens et ressources du projet
 

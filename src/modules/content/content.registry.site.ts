@@ -284,6 +284,7 @@ export const SITE_DEFS: ContentDef[] = [
   text('espace.emploi.note_privee', 'espace', 'Emploi (candidat et recruteur) : « Note privée »', 'Note privée', { max: 120, path: '/espace/career' }),
   text('espace.emploi.nouvelles_candidatures_1', 'espace', 'Emploi (candidat et recruteur) : «  · {n} nouvelle candidature »', ' · {n} nouvelle candidature', { max: 120, vars: ['n'], path: '/espace/career' }),
   text('espace.emploi.nouvelles_candidatures_n', 'espace', 'Emploi (candidat et recruteur) : «  · {n} nouvelles candidatures »', ' · {n} nouvelles candidatures', { max: 120, vars: ['n'], path: '/espace/career' }),
+  text('espace.emploi.credits_epuises', 'espace', 'Emploi (recruteur) : crédits insuffisants pour débloquer un CV', 'Il vous manque des crédits pour débloquer ce profil. Prenez un pack, ou contactez l’équipe Wisal.', { max: 200, path: '/espace/career' }),
   text('espace.emploi.obtenir_des_credits', 'espace', 'Emploi (candidat et recruteur) : « Obtenir des crédits »', 'Obtenir des crédits', { max: 120, path: '/espace/career' }),
   text('espace.emploi.offre', 'espace', 'Emploi (candidat et recruteur) : « Offre »', 'Offre', { max: 120, path: '/espace/career' }),
   text('espace.emploi.offre_archivee', 'espace', 'Emploi (candidat et recruteur) : « Offre archivée »', 'Offre archivée', { max: 120, path: '/espace/career' }),

@@ -365,7 +365,7 @@ describe('Paiement par carte (CMI)', () => {
     const [u] = await db.select().from(users).where(eq(users.email, 'dr.amal@example.ma'));
     const purchases = await db.select().from(creditTransactions).where(eq(creditTransactions.userId, u!.id));
     expect(purchases.filter((t) => t.reason === 'purchase')).toHaveLength(1);
-    expect((await dr.get('/api/credits')).body.balance).toBe(25);
+    expect((await dr.get('/api/credits')).body.balance).toBe(30);
 
     const [p] = await db.select().from(payments).where(eq(payments.reference, buy.body.reference));
     expect((await sales.post(`/api/admin/payments/${p!.id}/refund`, { note: 'Remboursé dans l’espace CMI' })).status).toBe(403);

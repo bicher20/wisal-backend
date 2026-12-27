@@ -47,7 +47,8 @@ export const SETTINGS = {
   },
   /** Career : relance du recruteur quand une candidature reste sans réponse (jours). */
   'career.applicationReminderDays': { schema: z.number().int().min(1).max(30), default: 3 },
-  'credits.welcome': { schema: z.number().int().min(0).max(1000), default: 5 },
+  /** Crédits offerts à l'inscription (décision du 27/12/2026 : 10). Au-delà : achat d'un pack ou demande à l'équipe. */
+  'credits.welcome': { schema: z.number().int().min(0).max(1000), default: 10 },
   'credits.referral.sponsor': { schema: z.number().int().min(0).max(1000), default: 3 },
   'credits.referral.referee': { schema: z.number().int().min(0).max(1000), default: 2 },
   /** Double authentification obligatoire pour l'équipe Wisal (espace admin). */

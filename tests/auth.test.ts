@@ -101,7 +101,7 @@ describe('confirmation par code', () => {
     const me = await get('/api/auth/me');
     expect(me.status).toBe(200);
     expect(me.body.status).toBe('active');
-    expect(me.body.credits).toBe(5);
+    expect(me.body.credits).toBe(10);
     expect(me.body.organizations[0].role).toBe('owner');
     expect(me.body.passwordHash).toBeUndefined();
   });
@@ -115,12 +115,12 @@ describe('confirmation par code', () => {
     expect(again.status).toBe(400);
   });
 
-  it('crédite le parrain (3) et le filleul (5 + 2)', async () => {
+  it('crédite le parrain (3) et le filleul (10 + 2)', async () => {
     const sponsor = await registeredAgent();
     const code = (await sponsor.get('/api/auth/me')).body.referralCode;
     const referee = await registeredAgent({ email: 'dr.karim@example.ma', referralCode: code });
-    expect((await referee.get('/api/auth/me')).body.credits).toBe(7);
-    expect((await sponsor.get('/api/auth/me')).body.credits).toBe(8);
+    expect((await referee.get('/api/auth/me')).body.credits).toBe(12);
+    expect((await sponsor.get('/api/auth/me')).body.credits).toBe(13);
   });
 
   it('impose un délai avant de renvoyer un code', async () => {
