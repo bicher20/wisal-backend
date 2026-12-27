@@ -429,14 +429,15 @@ export async function cityPages(db: Db) {
 
 /** Données du plan du site (le front génère sitemap.xml) : URL relatives et date de dernière modification. */
 export async function sitemapEntries(db: Db) {
-  const pages = await db.select({ type: cmsPages.type, slug: cmsPages.slug, locale: cmsPages.locale, updatedAt: cmsPages.updatedAt, seo: cmsPages.seo }).from(cmsPages).where(eq(cmsPages.status, 'published'));
+  const pages = await db.select({ type: cmsPages.type, slug: cmsPages.slug, locale: cmsPages.locale, updatedAt: cmsPages.updatedAt, seo: cmsPages.seo }).from(cmsPages).where(eq(cmsPages.status, 'published')).orderBy(cmsPages.type, cmsPages.slug, cmsPages.locale);
   // Pages légales à la racine (/mentions-legales, /confidentialite…) ; autres langues que le français préfixées (/ar/…)
   // Articles et guides : adresses de Wisal Media (/media/…, /media/guides/…)
   const prefix: Record<string, string> = { page: '', faq: '/faq/', city: '/villes/', legal: '/' };
   const lang = (l: string) => (l === 'fr' ? '' : `/${l}`);
   const pagePath = (type: string, slug: string) => (type === 'article' || type === 'guide' ? articlePath(type, slug) : `${prefix[type]}${slug}`);
-  const live = await db.select({ rubric: listings.rubric, slug: listings.slug, updatedAt: listings.updatedAt }).from(listings).where(and(eq(listings.status, 'published'), sql`${listings.expiresAt} > now()`));
-  const prods = await db.select({ slug: products.slug, updatedAt: products.updatedAt }).from(products).where(eq(products.status, 'published'));
+  // Ordre fixe : sans lui, une annonce modifiée changeait de place, et le plan du site trahissait un changement invisible au public
+  const live = await db.select({ rubric: listings.rubric, slug: listings.slug, updatedAt: listings.updatedAt }).from(listings).where(and(eq(listings.status, 'published'), sql`${listings.expiresAt} > now()`)).orderBy(listings.rubric, listings.slug);
+  const prods = await db.select({ slug: products.slug, updatedAt: products.updatedAt }).from(products).where(eq(products.status, 'published')).orderBy(products.slug);
   const cities = (await cityPages(db)).filter((c) => c.indexable);
   const citySlug = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-');
   return [

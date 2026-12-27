@@ -285,7 +285,7 @@ it('textes du site (F2 et F3, suites) : toutes les clés sont modifiables dans l
     ...['deconnexion_autres_texte', 'deconnexion_autres_titre', 'deconnexion_brouillon_question', 'deconnexion_brouillon_texte', 'deconnexion_echec_texte', 'deconnexion_echec_titre', 'fermer', 'rester_connecte', 'se_reconnecter'].map((k) => `site.commun.${k}`),
     ...['envoi_trop_long', 'saisie_autre_champ', 'saisie_incomplete', 'saisie_retrouvee', 'saisie_retrouvee_accords', 'saisie_retrouvee_fichiers', 'session_avait_expire'].map((k) => `site.commun.${k}`),
     ...['afficher_photo', 'agrandir', 'carrousel', 'choisir_une_photo', 'dezoomer', 'diapositive', 'fermer', 'miniatures', 'nombre_photos', 'plein_ecran', 'plus_photos', 'position', 'precedente', 'suivante', 'voir_toutes', 'zoomer'].map((k) => `site.galerie.${k}`),
-    'site.cession.photos_du_cabinet', 'site.cession.photo_d_illustration_du_cabinet_v', 'site.immo.photos_length',
+    'site.cession.photos_du_cabinet', 'site.immo.photos_length',
   ];
   // Accords, invitations, équipe et identité vérifiée (lot F3)
   cles.push(

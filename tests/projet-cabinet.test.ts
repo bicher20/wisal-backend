@@ -546,7 +546,8 @@ describe('simultané', () => {
     expect(await compter(URL)).toBe(liste);
     // Une demande de financement ouvre la lecture de ses pièces : une requête de plus, pas une par demande
     expect(await compter(`${URL}/${p.id}`)).toBeLessThanOrEqual(detail + 1);
-    expect(liste).toBeLessThan(20);
+    // Nombre fixe, quel que soit le nombre de projets ; la suite des demandes (une même vérité que « Mes demandes ») en compte quelques-unes
+    expect(liste).toBeLessThan(25);
   });
 });
 

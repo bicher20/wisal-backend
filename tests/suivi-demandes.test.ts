@@ -362,7 +362,7 @@ describe('responsable prévenu, historique lisible', () => {
     expect(f.projectRequest).toMatchObject({ id: s.id, status: 'in_progress', quotes: [{ proName: 'Atelier A', amountMad: 280000, message: 'Devis complet, plans et suivi.', chosen: true }], documents: [{ filename: 'plan.pdf' }] });
     expect(f.projectRequest.quotes[0].documentId).toBeTruthy();
     expect(f.projectRequest.forwards.map((x: { status: string; declineReason: string | null }) => [x.status, x.declineReason])).toEqual(expect.arrayContaining([['quoted', null], ['declined', 'Planning complet']]));
-    expect(f.cabinetProject).toEqual({ id: cabinet!.id, name: 'Mon cabinet', kind: 'creation', city: 'Fès', steps: expect.arrayContaining([{ key: 'preparation', state: 'done' }, { key: 'design', state: 'waiting' }]) });
+    expect(f.cabinetProject).toEqual({ id: cabinet!.id, name: 'Mon cabinet', kind: 'creation', city: 'Fès', steps: expect.arrayContaining([{ key: 'preparation', state: 'done' }, { key: 'design', state: 'waiting', inProgress: true }]) });
 
     const junior = await staffAgent('junior@wisal.ma', 'staff');
     await s.karim.post(`/api/admin/crm/leads/${s.leadId}/assign`, { assigneeId: junior.id }).expect(200);
