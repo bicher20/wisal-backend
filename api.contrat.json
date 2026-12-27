@@ -15015,6 +15015,105 @@
            "type": "array",
            "items": {}
           },
+          "journey": {
+           "type": "object",
+           "properties": {
+            "step": {
+             "type": "string"
+            },
+            "stepLabel": {
+             "type": "string"
+            },
+            "steps": {
+             "type": "array",
+             "items": {
+              "type": "object",
+              "properties": {
+               "key": {
+                "type": "string"
+               },
+               "state": {
+                "type": "string",
+                "enum": [
+                 "done",
+                 "waiting",
+                 "next"
+                ]
+               },
+               "at": {
+                "anyOf": [
+                 {
+                  "type": "string",
+                  "format": "date-time"
+                 },
+                 {
+                  "type": "null"
+                 }
+                ]
+               },
+               "names": {
+                "type": "array",
+                "items": {
+                 "type": "string"
+                }
+               },
+               "label": {
+                "type": "string"
+               },
+               "description": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "key",
+               "state",
+               "at",
+               "names",
+               "label",
+               "description"
+              ]
+             }
+            },
+            "presentedTo": {
+             "type": "array",
+             "items": {
+              "type": "string"
+             }
+            },
+            "retained": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "cancelledBy": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "callbackBy": {
+             "anyOf": [
+              {
+               "type": "string",
+               "format": "date-time"
+              },
+              {
+               "type": "null"
+              }
+             ]
+            }
+           },
+           "required": [
+            "step",
+            "stepLabel",
+            "steps",
+            "presentedTo",
+            "retained",
+            "cancelledBy",
+            "callbackBy"
+           ]
+          },
           "message": {
            "type": [
             "string",
@@ -15498,6 +15597,7 @@
           "guest",
           "contact",
           "labels",
+          "journey",
           "message",
           "data",
           "partnerConsentAt",
@@ -38379,10 +38479,22 @@
          "properties": {
           "reference": {
            "type": "string"
+          },
+          "callbackBy": {
+           "anyOf": [
+            {
+             "type": "string",
+             "format": "date-time"
+            },
+            {
+             "type": "null"
+            }
+           ]
           }
          },
          "required": [
-          "reference"
+          "reference",
+          "callbackBy"
          ]
         }
        }
@@ -41927,11 +42039,23 @@
           },
           "reference": {
            "type": "string"
+          },
+          "callbackBy": {
+           "anyOf": [
+            {
+             "type": "string",
+             "format": "date-time"
+            },
+            {
+             "type": "null"
+            }
+           ]
           }
          },
          "required": [
           "id",
-          "reference"
+          "reference",
+          "callbackBy"
          ]
         }
        }
@@ -41991,6 +42115,23 @@
               "type": "string",
               "format": "date-time"
              },
+             "step": {
+              "type": "string"
+             },
+             "stepLabel": {
+              "type": "string"
+             },
+             "callbackBy": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "date-time"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
              "consentAsked": {
               "type": "boolean"
              }
@@ -42004,6 +42145,9 @@
              "title",
              "status",
              "createdAt",
+             "step",
+             "stepLabel",
+             "callbackBy",
              "consentAsked"
             ]
            }
@@ -42075,6 +42219,116 @@
           "createdAt": {
            "type": "string",
            "format": "date-time"
+          },
+          "journey": {
+           "type": "object",
+           "properties": {
+            "step": {
+             "type": "string"
+            },
+            "stepLabel": {
+             "type": "string"
+            },
+            "steps": {
+             "type": "array",
+             "items": {
+              "type": "object",
+              "properties": {
+               "key": {
+                "type": "string"
+               },
+               "state": {
+                "type": "string",
+                "enum": [
+                 "done",
+                 "waiting",
+                 "next"
+                ]
+               },
+               "at": {
+                "anyOf": [
+                 {
+                  "type": "string",
+                  "format": "date-time"
+                 },
+                 {
+                  "type": "null"
+                 }
+                ]
+               },
+               "names": {
+                "type": "array",
+                "items": {
+                 "type": "string"
+                }
+               },
+               "label": {
+                "type": "string"
+               },
+               "description": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "key",
+               "state",
+               "at",
+               "names",
+               "label",
+               "description"
+              ]
+             }
+            },
+            "presentedTo": {
+             "type": "array",
+             "items": {
+              "type": "string"
+             }
+            },
+            "retained": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "cancelledBy": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "callbackBy": {
+             "anyOf": [
+              {
+               "type": "string",
+               "format": "date-time"
+              },
+              {
+               "type": "null"
+              }
+             ]
+            }
+           },
+           "required": [
+            "step",
+            "stepLabel",
+            "steps",
+            "presentedTo",
+            "retained",
+            "cancelledBy",
+            "callbackBy"
+           ]
+          },
+          "projectRequestId": {
+           "anyOf": [
+            {
+             "type": "string",
+             "format": "uuid"
+            },
+            {
+             "type": "null"
+            }
+           ]
           },
           "city": {
            "type": [
@@ -42224,6 +42478,8 @@
           "title",
           "status",
           "createdAt",
+          "journey",
+          "projectRequestId",
           "city",
           "message",
           "firstContactAt",
@@ -43717,11 +43973,23 @@
           },
           "reference": {
            "type": "string"
+          },
+          "callbackBy": {
+           "anyOf": [
+            {
+             "type": "string",
+             "format": "date-time"
+            },
+            {
+             "type": "null"
+            }
+           ]
           }
          },
          "required": [
           "id",
-          "reference"
+          "reference",
+          "callbackBy"
          ]
         }
        }
@@ -43808,6 +44076,12 @@
               "type": "string",
               "format": "date-time"
              },
+             "step": {
+              "type": "string"
+             },
+             "stepLabel": {
+              "type": "string"
+             },
              "cabinetProjectId": {
               "anyOf": [
                {
@@ -43833,6 +44107,8 @@
              "city",
              "status",
              "createdAt",
+             "step",
+             "stepLabel",
              "cabinetProjectId",
              "forwardsCount",
              "quotesCount"
@@ -43903,6 +44179,105 @@
           "createdAt": {
            "type": "string",
            "format": "date-time"
+          },
+          "journey": {
+           "type": "object",
+           "properties": {
+            "step": {
+             "type": "string"
+            },
+            "stepLabel": {
+             "type": "string"
+            },
+            "steps": {
+             "type": "array",
+             "items": {
+              "type": "object",
+              "properties": {
+               "key": {
+                "type": "string"
+               },
+               "state": {
+                "type": "string",
+                "enum": [
+                 "done",
+                 "waiting",
+                 "next"
+                ]
+               },
+               "at": {
+                "anyOf": [
+                 {
+                  "type": "string",
+                  "format": "date-time"
+                 },
+                 {
+                  "type": "null"
+                 }
+                ]
+               },
+               "names": {
+                "type": "array",
+                "items": {
+                 "type": "string"
+                }
+               },
+               "label": {
+                "type": "string"
+               },
+               "description": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "key",
+               "state",
+               "at",
+               "names",
+               "label",
+               "description"
+              ]
+             }
+            },
+            "presentedTo": {
+             "type": "array",
+             "items": {
+              "type": "string"
+             }
+            },
+            "retained": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "cancelledBy": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "callbackBy": {
+             "anyOf": [
+              {
+               "type": "string",
+               "format": "date-time"
+              },
+              {
+               "type": "null"
+              }
+             ]
+            }
+           },
+           "required": [
+            "step",
+            "stepLabel",
+            "steps",
+            "presentedTo",
+            "retained",
+            "cancelledBy",
+            "callbackBy"
+           ]
           },
           "message": {
            "type": [
@@ -44090,6 +44465,7 @@
           "city",
           "status",
           "createdAt",
+          "journey",
           "message",
           "timeline",
           "quotes",
@@ -44209,6 +44585,105 @@
            "type": "string",
            "format": "date-time"
           },
+          "journey": {
+           "type": "object",
+           "properties": {
+            "step": {
+             "type": "string"
+            },
+            "stepLabel": {
+             "type": "string"
+            },
+            "steps": {
+             "type": "array",
+             "items": {
+              "type": "object",
+              "properties": {
+               "key": {
+                "type": "string"
+               },
+               "state": {
+                "type": "string",
+                "enum": [
+                 "done",
+                 "waiting",
+                 "next"
+                ]
+               },
+               "at": {
+                "anyOf": [
+                 {
+                  "type": "string",
+                  "format": "date-time"
+                 },
+                 {
+                  "type": "null"
+                 }
+                ]
+               },
+               "names": {
+                "type": "array",
+                "items": {
+                 "type": "string"
+                }
+               },
+               "label": {
+                "type": "string"
+               },
+               "description": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "key",
+               "state",
+               "at",
+               "names",
+               "label",
+               "description"
+              ]
+             }
+            },
+            "presentedTo": {
+             "type": "array",
+             "items": {
+              "type": "string"
+             }
+            },
+            "retained": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "cancelledBy": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "callbackBy": {
+             "anyOf": [
+              {
+               "type": "string",
+               "format": "date-time"
+              },
+              {
+               "type": "null"
+              }
+             ]
+            }
+           },
+           "required": [
+            "step",
+            "stepLabel",
+            "steps",
+            "presentedTo",
+            "retained",
+            "cancelledBy",
+            "callbackBy"
+           ]
+          },
           "message": {
            "type": [
             "string",
@@ -44395,6 +44870,7 @@
           "city",
           "status",
           "createdAt",
+          "journey",
           "message",
           "timeline",
           "quotes",

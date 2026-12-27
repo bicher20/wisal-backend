@@ -37,7 +37,7 @@ describe('E1 : accord coché par un visiteur à l’adresse d’un compte exista
     const visitor = await agent();
     devOutbox.length = 0;
     const res = await visitor.post('/api/leads', { ...demande(coche), ...visiteur, partnerConsent: true });
-    expect([res.status, Object.keys(res.body).sort()]).toEqual([201, ['id', 'reference']]);
+    expect([res.status, Object.keys(res.body).sort()]).toEqual([201, ['callbackBy', 'id', 'reference']]);
     expect(await db.select().from(leadConsents)).toHaveLength(0);
     const [lead] = await db.select().from(leads);
     expect(lead!.partnerConsentAt).toBeNull();
