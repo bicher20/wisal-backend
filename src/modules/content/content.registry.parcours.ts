@@ -109,7 +109,7 @@ export const PARCOURS_DEFS: ContentDef[] = [
   text('form.projet.suite_3_email', 'forms', 'Demande d’aménagement ou de devis : « Leurs propositions vous arrivent par e-mail. Avec un compte,… »', 'Leurs propositions vous arrivent par e-mail. Avec un compte, vous les comparez au même endroit.', { max: 150, multiline: true, path: '/design/projet' }),
   text('form.projet.suite_3_espace', 'forms', 'Demande d’aménagement ou de devis : « Vous êtes prévenu à chaque proposition et vous les comparez … »', 'Vous êtes prévenu à chaque proposition et vous les comparez dans votre espace.', { max: 120, path: '/design/projet' }),
   text('form.projet.suivre_et_joindre', 'forms', 'Demande d’aménagement ou de devis : « Suivre ma demande et joindre des plans »', 'Suivre ma demande et joindre des plans', { max: 120, path: '/design/projet' }),
-  text('menu.besoins', 'navigation', 'Menu ordinateur : « Par besoin »', 'Par besoin', { max: 20, path: '/' }),
+  text('menu.besoins', 'navigation', 'Menu ordinateur : bouton qui ouvre les rubriques, rangées par besoin', 'Rubriques', { max: 20, path: '/' }),
   text('menu.rubriques', 'navigation', 'Menu ordinateur : « Toutes les rubriques »', 'Toutes les rubriques', { max: 30, path: '/' }),
   text('site.commun.illustration', 'fiches', 'Mention sur une image d’ambiance créée par IA : « Illustration »', 'Illustration', { max: 40 }),
   text('espace.apercu.autres_actions', 'espace', 'Aperçu de l’espace : « Voir les {n} autres »', 'Voir les {n} autres', { max: 60, vars: ['n'], path: '/espace' }),

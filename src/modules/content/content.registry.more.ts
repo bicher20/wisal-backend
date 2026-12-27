@@ -109,7 +109,7 @@ export const MORE_DEFS: ContentDef[] = [
   text('vide.career.titre', E, 'Emploi, aucune offre : titre', 'Aucune offre ne correspond à ces critères pour l’instant', { max: 120, path: '/career' }),
   text('vide.career.texte', E, 'Emploi, aucune offre : texte', 'Créez une alerte : vous recevrez un email dès qu’une offre correspondante est publiée. Votre profil candidat permet aussi aux recruteurs de vous trouver.', { max: 300, multiline: true, path: '/career' }),
   text('career.recruteur_titre', S, 'Emploi : encadré recruteurs, titre', 'Vous recrutez ?', { max: 60, path: '/career' }),
-  text('career.recruteur_texte', S, 'Emploi : encadré recruteurs, texte', 'Publiez votre offre gratuitement, recevez les candidatures avec CV et consultez la CVthèque.', { max: 300, multiline: true, path: '/career' }),
+  text('career.recruteur_texte', S, 'Emploi : encadré recruteurs, texte', 'Publiez votre offre et recevez les candidatures avec CV, gratuitement.', { max: 300, multiline: true, path: '/career' }),
   text('career.recruteur_bouton', S, 'Emploi : encadré recruteurs, bouton', 'Publier une offre', { max: 40, path: '/career' }),
   text('career.candidat_titre', S, 'Emploi : encadré candidats, titre', 'Vous cherchez un poste ?', { max: 60, path: '/career' }),
   text('career.candidat_profil', S, 'Emploi : encadré candidats, 1er point', 'Profil visible seulement par les recruteurs choisis', { max: 120, path: '/career' }),

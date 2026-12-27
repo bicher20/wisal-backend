@@ -23,6 +23,7 @@ import { escape } from '../../shared/email/templates.js';
 import { likeEscape } from '../search/search.sql.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { logger } from '../../shared/utils/logger.js';
+import { RECRUITER_TYPES } from '../account/publication.js';
 import { audit } from '../audit/audit.service.js';
 import { check, enqueueTuples, orgRef, userRef } from '../authz/authz.service.js';
 import { renderMail } from '../emails/emails.templates.js';
@@ -37,9 +38,6 @@ import { APPLICATION_STATUSES, type campusEventPatch, PROFESSIONS, type ProfileI
 
 type AppStatus = keyof typeof APPLICATION_STATUSES;
 type Profile = typeof candidateProfiles.$inferSelect;
-
-/** Comptes qui publient des offres et consultent la CVthèque (structures qui recrutent). */
-export const RECRUITER_TYPES = new Set(['practitioner', 'lab', 'supplier', 'training_org']);
 
 const listingRef = (id: string) => `listing:${id}`;
 

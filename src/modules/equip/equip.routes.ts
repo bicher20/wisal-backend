@@ -9,6 +9,7 @@ import { guestContactEmailLimiter, guestContactIpLimiter } from '../../shared/mi
 import { memoireBornee } from '../../shared/middlewares/reception.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
+import { RESALE_PUBLISHERS } from '../account/publication.js';
 import { check, peut, PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { MAX_IMAGE_BYTES } from '../uploads/images.js';
 import { importCatalog, templateCsv } from './equip.import.js';
@@ -93,7 +94,7 @@ equipRouter.get('/my-resales', requireAuth, async (req, res) => {
 
 equipRouter.post('/my-resales', requireAuth, validate({ body: resaleSchema }), async (req, res) => {
   const [me] = await db.query.users.findMany({ where: (u, { eq }) => eq(u.id, req.auth!.userId), columns: { accountType: true } });
-  if (me?.accountType !== 'practitioner') throw AppError.forbidden('La revente de matériel est réservée aux praticiens.');
+  if (!me || !RESALE_PUBLISHERS.has(me.accountType)) throw AppError.forbidden('La revente de matériel est réservée aux praticiens.');
   const { yearOfPurchase, ...rest } = req.body as z.infer<typeof resaleSchema>;
   const p = await svc.createProduct(
     db,

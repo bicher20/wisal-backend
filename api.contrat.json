@@ -2880,6 +2880,25 @@
     }
    }
   },
+  "/api/account/usages": {
+   "get": {
+    "operationId": "get_api_account_usages",
+    "tags": [
+     "account"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
   "/api/account/verification": {
    "post": {
     "operationId": "post_api_account_verification",
@@ -46427,6 +46446,21 @@
   "/api/site/info": {
    "get": {
     "operationId": "get_api_site_info",
+    "tags": [
+     "site"
+    ],
+    "security": [],
+    "x-wisal-acces": "public",
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/site/pricing": {
+   "get": {
+    "operationId": "get_api_site_pricing",
     "tags": [
      "site"
     ],

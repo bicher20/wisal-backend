@@ -14,10 +14,17 @@ import { clearAuthCookies } from '../auth/cookies.js';
 import { publicUser } from '../auth/auth.service.js';
 import * as invitations from '../organizations/organizations.invitations.js';
 import * as svc from './account.service.js';
+import { accountUsages } from './usages.js';
 
 export const accountRouter = Router();
 accountRouter.use(requireAuth);
 const idParams = z.object({ id: z.uuid() });
+
+/** Menu de l'espace et choix du type d'annonce : ce que le compte utilise et peut publier. */
+accountRouter.get('/usages', async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  res.json(await accountUsages(db, req.auth!.userId));
+});
 
 accountRouter.patch('/profile', validate({ body: auMoinsUnChamp(z.strictObject({ firstName: nameEdit, lastName: nameEdit, phone: moroccanPhone }).partial()) }), async (req, res) => {
   res.json(publicUser(await svc.updateProfile(db, req.auth!.userId, req.body)));

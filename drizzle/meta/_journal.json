@@ -484,6 +484,13 @@
       "when": 1798368824986,
       "tag": "0068_origine_images",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1798368969951,
+      "tag": "0069_ux_navigation",
+      "breakpoints": true
     }
   ]
 }

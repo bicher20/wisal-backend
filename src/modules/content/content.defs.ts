@@ -11,6 +11,8 @@ export type Base = {
   path?: string;
   /** faux : texte utilisé seulement par l'API (erreurs, PDF), non servi au site par /api/content/dictionary */
   public?: boolean;
+  /** Vide au départ, exprès : le site n'affiche rien tant que l'équipe ne l'a pas remplie (équipe, partenaires, témoignages…). */
+  optional?: boolean;
 };
 export type TextDef = Base & { kind: 'text'; default: string; max: number; multiline?: boolean; vars?: string[] };
 export type ListDef = Base & {
@@ -52,7 +54,7 @@ export const fromRecord = (r: Record<string, string>): ListItemDefault[] => Obje
 export const withHints = (r: Record<string, [string, string?]>): ListItemDefault[] =>
   Object.entries(r).map(([value, [label, description]]) => (description ? { value, label, description } : { value, label }));
 
-export const text = (key: string, group: GroupKey, label: string, def: string, opts: Partial<Pick<TextDef, 'max' | 'multiline' | 'vars' | 'help' | 'path' | 'public'>> = {}): TextDef => ({
+export const text = (key: string, group: GroupKey, label: string, def: string, opts: Partial<Pick<TextDef, 'max' | 'multiline' | 'vars' | 'help' | 'path' | 'public' | 'optional'>> = {}): TextDef => ({
   kind: 'text',
   key,
   group,
@@ -61,7 +63,7 @@ export const text = (key: string, group: GroupKey, label: string, def: string, o
   max: opts.max ?? 300,
   ...opts,
 });
-export const list = (key: string, group: GroupKey, label: string, mode: ListDef['mode'], def: ListItemDefault[], opts: Partial<Pick<ListDef, 'withDescription' | 'help' | 'path' | 'maxItems' | 'valuePattern' | 'public'>> = {}): ListDef => ({
+export const list = (key: string, group: GroupKey, label: string, mode: ListDef['mode'], def: ListItemDefault[], opts: Partial<Pick<ListDef, 'withDescription' | 'help' | 'path' | 'maxItems' | 'valuePattern' | 'public' | 'optional'>> = {}): ListDef => ({
   kind: 'list',
   key,
   group,

@@ -368,6 +368,7 @@ export const ERROR_MESSAGES: GeneratedError[] = [
   {"key":"erreur.410069cf4b","codes":["LISTING_LINKED"],"message":"Cette annonce a reçu {liens} : elle ne peut pas être supprimée, pour garder l’historique des personnes concernées. Vous pouvez la retirer : elle disparaît du site.","vars":["liens"],"modules":["listings"]},
   {"key":"erreur.1a5ecea832","codes":["LISTING_ON_HOLD"],"message":"Cette annonce attend une décision de l’équipe Wisal : attribuez-la d’abord à la structure ou à la personne.","vars":[],"modules":["listings"]},
   {"key":"erreur.15f8e3df9c","codes":["ALREADY_DECIDED"],"message":"Cette annonce n’est pas en attente de modération.","vars":[],"modules":["listings"]},
+  {"key":"erreur.68c7d18a6d","codes":["LISTING_ENDED"],"message":"Cette annonce n’est plus en ligne.","vars":[],"modules":["listings"]},
   {"key":"erreur.31932885f8","codes":["INVALID_STATUS"],"message":"Cette annonce ne peut pas être soumise.","vars":[],"modules":["listings"]},
   {"key":"erreur.9ce5e86712","codes":["COURSE_LINKED"],"message":"Cette formation a reçu {liens} : elle ne peut pas être supprimée, pour garder l’historique des personnes concernées. Vous pouvez l’archiver : elle disparaît du site.","vars":["liens"],"modules":["listings"]},
   {"key":"erreur.098befe5f8","codes":["FORBIDDEN"],"message":"Contact via l’équipe Wisal uniquement pour cette annonce.","vars":[],"modules":["listings"]},

@@ -10,6 +10,7 @@ import { valuationLimiter } from '../../shared/middlewares/rateLimit.js';
 import { memoireBornee } from '../../shared/middlewares/reception.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
+import { TRANSFER_PUBLISHERS } from '../account/publication.js';
 import { PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { deleteDocument, getDocument, listDocuments, MAX_DOCUMENT_BYTES, signedLink, storeDocument } from '../documents/documents.service.js';
 import * as listingsSvc from '../listings/listings.service.js';
@@ -35,7 +36,6 @@ export const transferRouter = Router();
 const idParams = z.object({ id: z.uuid() });
 const photoUpload = multer({ storage: memoireBornee(), limits: { fileSize: MAX_IMAGE_BYTES, files: 10, fields: 5 } });
 const docUpload = multer({ storage: memoireBornee(), limits: { fileSize: MAX_DOCUMENT_BYTES, files: 1, fields: 5 } });
-const PUBLISHER_TYPES = new Set(['practitioner', 'buyer']);
 
 async function loadEditable(id: string, userId: string) {
   const l = await listingsSvc.getListingOr404(db, id, userId);
@@ -132,7 +132,7 @@ transferRouter.get('/my-listings', requireAuth, async (req, res) => {
 
 transferRouter.post('/my-listings', requireAuth, validate({ body: createTransferSchema }), async (req, res) => {
   const [me] = await db.query.users.findMany({ where: (u, { eq }) => eq(u.id, req.auth!.userId), columns: { accountType: true, kind: true } });
-  if (!me || (me.kind !== 'staff' && !PUBLISHER_TYPES.has(me.accountType))) throw AppError.forbidden('Réservé aux praticiens (cession) et aux repreneurs (recherche).');
+  if (!me || (me.kind !== 'staff' && !TRANSFER_PUBLISHERS.has(me.accountType))) throw AppError.forbidden('Réservé aux praticiens (cession) et aux repreneurs (recherche).');
   if (me.kind !== 'staff' && (req.body.transaction === 'wanted') !== (me.accountType === 'buyer')) {
     throw AppError.badRequest('INVALID_TRANSACTION', 'Un praticien publie une cession, un repreneur publie une recherche.');
   }
