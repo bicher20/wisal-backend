@@ -64,6 +64,12 @@ export async function categoryTree(db: Db, includeInactive = false) {
   return roots.map((r) => ({ ...r, children: rows.filter((c) => c.parentId === r.id) }));
 }
 
+/** Même arbre pour le public : sans le coefficient de prix, qui donnerait la marge de Wisal et le prix d'achat de chaque produit. */
+export async function publicCategoryTree(db: Db) {
+  const sansCoefficient = <T extends { coefficient: number | null }>({ coefficient: _c, ...c }: T) => c;
+  return (await categoryTree(db)).map((r) => ({ ...sansCoefficient(r), children: r.children.map(sansCoefficient) }));
+}
+
 /** Catégories du catalogue : termes de la taxonomie (schéma `equip.category`, #50) ; même contrat qu'avant la fusion. */
 export async function upsertCategory(db: Db, input: { parentId: string | null; slug: string; name: string; description?: string | undefined; position: number; coefficient: number | null; active: boolean }, actorId: string, id?: string) {
   if (input.parentId) {

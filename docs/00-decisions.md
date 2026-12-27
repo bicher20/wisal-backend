@@ -1633,6 +1633,13 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
 - **Étape « Démarches et autorisations »** : présente pour les quatre types de projet (l'écarter d'office dirait qu'il n'y a aucune démarche). Son contenu **n'est pas publié** : il attend la validation d'un professionnel
   compétent au Maroc, puis se publie dans Admin → Paramètres → Projets de cabinet. D'ici là, l'écran le dit et renvoie aux organismes compétents.
 - **Une seule entrée** : « Mon projet de cabinet » ouvre la page publique pour un visiteur ; connecté, la création, le projet en cours, ou la liste s'il y en a plusieurs. Un brouillon par type de projet et par compte.
+- **CVthèque, règles tenues partout** : un candidat suspendu ou en cours de suppression est introuvable aussi par son adresse directe, et ne peut plus être débloqué. Débit, ouverture, journal et avis au
+  candidat se font ensemble ou pas du tout. Compte supprimé : le titre de son profil quitte l'historique des crédits des recruteurs (le débit reste) ; la nuit reprend les comptes déjà supprimés.
+- **Coefficient de prix des catégories d'équipement** : réservé à l'équipe. `GET /api/equip/meta` le donnait à tout visiteur, donc la marge.
+- **Fiches d'annonce** (immobilier, cession, emploi) : `Cache-Control: private, no-store`, car l'annonceur y lit plus que le public.
+- **Carte coupée** : `canPay` est faux aussi pour une commande ou une inscription déjà en attente.
+- **Alertes de recherche et relances de candidatures** : une tâche lancée deux fois en même temps n'écrit qu'une fois.
+- **Garde-fous** : `cession-prix-independance` (rien ne change quand le prix masqué change), `routes-publiques-sensibles` (toute route publique du contrat), `accords-tous-chemins` (tout ce qu'un tiers lit ou reçoit).
 
 ## Liens et ressources du projet
 

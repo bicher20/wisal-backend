@@ -94,6 +94,8 @@ async function sendAlert(db: Db, row: { a: typeof savedSearches.$inferSelect; em
       ...(await renderMail(db, 'search_alert', { firstName: row.firstName, total: result.total, plural: result.total > 1 ? '1' : '', alertName: row.a.name, itemsHtml: items, link: manage })),
       tag: 'search_alert',
       userId: row.a.userId,
+      // Tâche reprise ou lancée deux fois : la même période n'est envoyée qu'une fois
+      cle: `alerte:${row.a.id}:${row.a.lastNotifiedAt.getTime()}`,
     });
   }
   await db.update(savedSearches).set({ lastNotifiedAt: now }).where(eq(savedSearches.id, row.a.id));
