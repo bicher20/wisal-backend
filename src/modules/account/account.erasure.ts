@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNotNull, isNull, ne, not, notInArray, or, sql } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client.js';
-import { accessRequests, auditLogs, cabinetProjects, documents, idempotencyKeys, jobApplications, labProfilePhotos, leadConsents, leads, listingPhotos, listings, memberships, notifications, productPhotos, products, proPhotos, proProfiles, staffNotifications, users } from '../../db/schema.js';
+import { accessRequests, auditLogs, cabinetProjects, creditTransactions, documents, idempotencyKeys, jobApplications, labProfilePhotos, leadConsents, leads, listingPhotos, listings, memberships, notifications, productPhotos, products, proPhotos, proProfiles, staffNotifications, users } from '../../db/schema.js';
 import { storage } from '../../shared/storage/storage.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
@@ -96,6 +96,8 @@ export async function eraseAccountData(tx: DbOrTx, userId: string, actorId: stri
   await tx.delete(cabinetProjects).where(eq(cabinetProjects.ownerId, userId));
   await eraseApplications(tx, userId);
   await tx.delete(idempotencyKeys).where(eq(idempotencyKeys.userId, userId));
+  // Titre de son profil, recopié dans l'historique des crédits de chaque recruteur qui l'a débloqué
+  await tx.update(creditTransactions).set({ note: null }).where(and(eq(creditTransactions.referenceId, `cv_unlock:${userId}`), isNotNull(creditTransactions.note)));
   // Accords encore valables : retirés avec le compte, la preuve reste avec la demande
   // Même chemin que le retrait par le client : l'équipe est chargée de prévenir chaque partenaire déjà servi (E5)
   const shared = await tx.select().from(leads).where(and(eq(leads.requesterId, userId), sql`exists (select 1 from ${leadConsents} where ${leadConsents.leadId} = ${leads.id} and ${leadConsents.withdrawnAt} is null)`)).orderBy(leads.id).for('update');
@@ -166,6 +168,7 @@ export async function resumeErasures(db: Db): Promise<{ files: number; accounts:
         isNotNull(users.deletionRequestedAt),
         or(
           sql`exists (select 1 from job_applications a where a.candidate_id = ${users.id})`,
+          sql`exists (select 1 from credit_transactions t where t.reference_id = 'cv_unlock:' || ${users.id} and t.note is not null)`,
           sql`exists (select 1 from leads l where l.requester_id = ${users.id} and num_nonnulls(l.guest_name, l.guest_email, l.guest_phone) > 0)`,
           sql`exists (select 1 from ${documents} where ${dossierOwner} = "users"."id")`,
           sql`exists (select 1 from listings a join listing_photos p on p.listing_id = a.id where a.owner_id = ${users.id} and a.held_at is null and not ${aDecider('a')})`,

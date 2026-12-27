@@ -27,7 +27,7 @@ import { audit } from '../audit/audit.service.js';
 import { check, enqueueTuples, orgRef, userRef } from '../authz/authz.service.js';
 import { renderMail } from '../emails/emails.templates.js';
 import { listLabels, refreshContentCache } from '../content/content.service.js';
-import { getBalance, spendCredits } from '../credits/credits.service.js';
+import { getBalance, spendCredits, spentOn } from '../credits/credits.service.js';
 import { deleteDocument, getDocument, signedLink, storeDocument } from '../documents/documents.service.js';
 import { getListingOr404, KEEP_UPDATED_AT } from '../listings/listings.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
@@ -386,6 +386,13 @@ async function isApplicantOf(db: Db, candidateId: string, recruiterId: string): 
   return false;
 }
 
+/** Compte présent dans la CVthèque : actif, sans suppression demandée. Même règle pour la liste, la fiche ouverte par son adresse et le déblocage. */
+const activeCandidate = () => and(eq(users.status, 'active'), isNull(users.deletionRequestedAt))!;
+async function inCvLibrary(db: DbOrTx, candidateId: string) {
+  const [u] = await db.select({ id: users.id }).from(users).where(and(eq(users.id, candidateId), activeCandidate()));
+  return Boolean(u);
+}
+
 async function isUnlocked(db: DbOrTx, recruiterId: string, candidateId: string) {
   const [u] = await db.select({ id: cvUnlocks.id }).from(cvUnlocks).where(and(eq(cvUnlocks.recruiterId, recruiterId), eq(cvUnlocks.candidateId, candidateId)));
   return Boolean(u);
@@ -397,7 +404,7 @@ export async function searchCandidates(
   f: { profession?: string | undefined; city?: string | undefined; experienceLevel?: string | undefined; contractType?: string | undefined; specialty?: string | undefined; student?: 'true' | 'false' | undefined; q?: string | undefined; tag?: string[] | undefined; page: number; perPage: number },
 ) {
   await assertRecruiter(db, recruiterId);
-  const where: SQL[] = [eq(candidateProfiles.visibility, 'searchable'), eq(users.status, 'active'), ne(candidateProfiles.userId, recruiterId)];
+  const where: SQL[] = [eq(candidateProfiles.visibility, 'searchable'), activeCandidate(), ne(candidateProfiles.userId, recruiterId)];
   if (f.profession) where.push(eq(candidateProfiles.profession, f.profession));
   if (f.city) where.push(or(sql`lower(${candidateProfiles.city}) = ${f.city.toLowerCase()}`, sql`${candidateProfiles.mobilityCities} @> ${JSON.stringify([f.city])}::jsonb`)!);
   if (f.experienceLevel) where.push(eq(candidateProfiles.experienceLevel, f.experienceLevel));
@@ -449,7 +456,7 @@ export async function candidateForRecruiter(db: Db, recruiterId: string, candida
   if (p.visibility === 'hidden' && !unlocked) throw AppError.notFound('Profil introuvable.');
   const applicant = !unlocked && (await isApplicantOf(db, candidateId, recruiterId));
   if (!unlocked && !applicant) {
-    if (p.visibility !== 'searchable') throw AppError.notFound('Profil introuvable.');
+    if (p.visibility !== 'searchable' || !(await inCvLibrary(db, candidateId))) throw AppError.notFound('Profil introuvable.');
     return { access: 'anonymous' as const, profile: { ...anonymousProfile(p), tags: await tagsOfOne(db, 'candidate', p.userId) }, unlockCost: (await getSetting(db, 'credits.costs')).cvUnlock };
   }
   const u = await getUser(db, candidateId);
@@ -462,40 +469,33 @@ export async function candidateForRecruiter(db: Db, recruiterId: string, candida
 }
 
 /**
- * Débloque un profil de la CVthèque. Idempotent et sans double débit :
- * - déjà débloqué → aucun débit ;
- * - débit protégé par l'unicité de la référence dans le grand livre (deux clics simultanés = un seul débit) ;
- * - le déblocage est conservé (accès permanent).
+ * Débloque un profil de la CVthèque. Débit, déblocage, journal et avis au candidat : tout ou rien, dans une transaction. Les deux comptes sont
+ * verrouillés : deux clics simultanés font un seul débit et une seule trace, et un candidat qui se retire au même instant n'est jamais vendu.
+ * Déjà débloqué : rien n'est débité. Le déblocage est conservé (accès permanent).
  */
 export async function unlockCandidate(db: Db, recruiterId: string, candidateId: string, ip?: string) {
   const recruiter = await assertRecruiter(db, recruiterId);
   if (recruiterId === candidateId) throw AppError.badRequest('SELF_UNLOCK', 'Vous ne pouvez pas débloquer votre propre profil.');
-  const p = await getProfile(db, candidateId);
-  if (!p || p.visibility !== 'searchable') throw AppError.notFound('Profil introuvable.');
-  if (await isUnlocked(db, recruiterId, candidateId)) return { charged: 0, balance: await getBalance(db, recruiterId), ...(await candidateForRecruiter(db, recruiterId, candidateId)) };
-
-  const cost = (await getSetting(db, 'credits.costs')).cvUnlock;
-  let charged = 0;
-  if (cost > 0) {
-    try {
-      await spendCredits(db, { userId: recruiterId, amount: cost, referenceId: `cv_unlock:${candidateId}`, note: textOf('api.credits.note_cv', { profil: p.headline }) });
-      charged = cost;
-    } catch (err) {
-      // Débit déjà passé (double clic) : on enregistre simplement le déblocage
-      if (!(err instanceof AppError && err.code === 'ALREADY_SPENT')) throw err;
-    }
-  }
-  const [membership] = await db
-    .select({ organizationId: memberships.organizationId })
-    .from(memberships)
-    .where(eq(memberships.userId, recruiterId))
-    .limit(1);
-  await db
-    .insert(cvUnlocks)
-    .values({ recruiterId, candidateId, organizationId: membership?.organizationId ?? null, creditsSpent: charged })
-    .onConflictDoNothing();
-  await audit(db, { actorId: recruiterId, action: 'career.cv_unlocked', targetType: 'user', targetId: candidateId, ip, meta: { charged, recruiterType: recruiter.accountType } });
-  await notify(db, { userId: candidateId, type: 'career.cv_unlocked', ...(await notifText(db, 'emploi_profil_consulte')), link: '/espace/career/profil' });
+  const charged = await db.transaction(async (tx) => {
+    await tx.select({ id: users.id }).from(users).where(inArray(users.id, [recruiterId, candidateId])).orderBy(users.id).for('update');
+    const [p] = await tx.select().from(candidateProfiles).where(eq(candidateProfiles.userId, candidateId)).for('share');
+    if (!p || p.visibility !== 'searchable' || !(await inCvLibrary(tx, candidateId))) throw AppError.notFound('Profil introuvable.');
+    if (await isUnlocked(tx, recruiterId, candidateId)) return 0;
+    const referenceId = `cv_unlock:${candidateId}`;
+    // Payé avant cette version, puis arrêt avant l'ouverture : le débit déjà fait compte, même si le solde est vide depuis
+    const paid = await spentOn(tx, recruiterId, referenceId);
+    const cost = paid ?? (await getSetting(tx, 'credits.costs')).cvUnlock;
+    if (paid === null && cost > 0) await spendCredits(tx, { userId: recruiterId, amount: cost, referenceId, note: textOf('api.credits.note_cv', { profil: p.headline }) });
+    const [membership] = await tx
+      .select({ organizationId: memberships.organizationId })
+      .from(memberships)
+      .where(eq(memberships.userId, recruiterId))
+      .limit(1);
+    await tx.insert(cvUnlocks).values({ recruiterId, candidateId, organizationId: membership?.organizationId ?? null, creditsSpent: cost });
+    await audit(tx, { actorId: recruiterId, action: 'career.cv_unlocked', targetType: 'user', targetId: candidateId, ip, meta: { charged: cost, recruiterType: recruiter.accountType } });
+    await notify(tx, { userId: candidateId, type: 'career.cv_unlocked', ...(await notifText(tx, 'emploi_profil_consulte')), link: '/espace/career/profil' });
+    return paid === null ? cost : 0;
+  });
   return { charged, balance: await getBalance(db, recruiterId), ...(await candidateForRecruiter(db, recruiterId, candidateId)) };
 }
 
@@ -628,8 +628,15 @@ export async function runApplicationReminders(db: Db): Promise<number> {
   let sent = 0;
   for (const [email, o] of byOwner) {
     try {
-      await remindOwner(db, email, o);
-      sent++;
+      // Candidatures tenues jusqu'à la marque : une tâche lancée deux fois attend, puis n'a plus rien à envoyer. Envoi en échec : rien n'est marqué
+      const told = await db.transaction(async (tx) => {
+        const open = await tx.select({ id: jobApplications.id }).from(jobApplications).where(and(inArray(jobApplications.id, o.appIds), isNull(jobApplications.reminderSentAt))).orderBy(jobApplications.id).for('update');
+        if (open.length !== o.appIds.length) return false;
+        await remindOwner(db, email, o);
+        await tx.update(jobApplications).set({ reminderSentAt: new Date() }).where(inArray(jobApplications.id, o.appIds));
+        return true;
+      });
+      if (told) sent++;
     } catch (err) {
       logger.error({ err, listingIds: [...o.jobs.keys()] }, 'Relance de candidatures non envoyée');
     }
@@ -647,7 +654,6 @@ async function remindOwner(db: Db, email: string, o: PendingReminders) {
     tag: 'career_application_reminder',
     userId: o.ownerId,
   });
-  await db.update(jobApplications).set({ reminderSentAt: new Date() }).where(inArray(jobApplications.id, o.appIds));
 }
 
 // ------------------------------------------------------------------ Campus
