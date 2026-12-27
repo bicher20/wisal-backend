@@ -2,7 +2,7 @@
 //   VERSION_A=… VERSION_B=… node mesures/comparer.mjs        deux dossiers de l'API, dépendances installées et construites
 // MESURES_ROUTES : motif sur le nom des routes (« texte|Suggestions »). MESURES_DUREE_S : durée de chaque passage à 20 utilisateurs (45).
 // MESURES_PAR_ROUTE : demandes par adresse et par passage, seul (10). Même schéma de base exigé.
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { arrondi, centileSur, ouvrirBase, publier, SORTIE, tableau, verifierBaseMesures } from './commun.mjs';
@@ -36,7 +36,11 @@ try {
     const bruts = path.join(racine, String(numero));
     pile = creerPile({ bruts, journaux: path.join(SORTIE, 'journaux', `${numero + 1}-${version}`), urls, dossier: dossiers[version] });
     await pile.demarrer();
-    Object.assign(process.env, { API: urls.api, WORKER_LOG: pile.journalWorker, E2E_STATE: path.join(racine, 'etat'), E2E_SHOTS: path.join(racine, 'captures') });
+    // Les outils lisent ce chemin une seule fois : il reste le même, et mène au journal du passage en cours
+    const journal = path.join(racine, 'worker.log');
+    rmSync(journal, { force: true });
+    symlinkSync(pile.journalWorker, journal);
+    Object.assign(process.env, { API: urls.api, WORKER_LOG: journal, E2E_STATE: path.join(racine, 'etat'), E2E_SHOTS: path.join(racine, 'captures') });
     let sessions = {};
     if (liste.some((x) => x.equipe)) sessions = { equipe: (await (await import('../parcours/donnees.mjs')).creerEquipe(pile)).api };
     const chauffe = hasard(1);
