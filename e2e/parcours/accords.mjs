@@ -33,7 +33,7 @@ export const FONCTIONS = {
   },
   // ---- Étape « en cours » ou « bloquée », dite par la personne
   etats: {
-    exige: false,
+    exige: true,
     route: '/api/cabinet-projects/model',
     site: /\bblockMotive\b/,
   },
