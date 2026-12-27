@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { redis } from '../../shared/jobs/redis.js';
 import { logger } from '../../shared/utils/logger.js';
 import { AppError } from '../../shared/utils/AppError.js';
@@ -45,7 +45,7 @@ export async function addCredits(
  * Dépense de crédits, sans jamais passer en négatif : la ligne du compte est verrouillée pendant
  * le contrôle du solde (deux dépenses simultanées ne peuvent pas dépasser le solde).
  */
-export async function spendCredits(db: Db, input: { userId: string; amount: number; referenceId: string; note?: string }): Promise<number> {
+export async function spendCredits(db: DbOrTx, input: { userId: string; amount: number; referenceId: string; note?: string }): Promise<number> {
   return db.transaction(async (tx) => {
     await tx.execute(sql`select id from users where id = ${input.userId} for update`);
     const balance = await getBalance(tx, input.userId);
@@ -54,6 +54,12 @@ export async function spendCredits(db: Db, input: { userId: string; amount: numb
     if (!inserted) throw AppError.conflict('ALREADY_SPENT', 'Déjà débloqué.');
     return balance - input.amount;
   });
+}
+
+/** Crédits déjà dépensés pour cette référence ; null si aucun débit n'a eu lieu. */
+export async function spentOn(db: DbOrTx, userId: string, referenceId: string): Promise<number | null> {
+  const [t] = await db.select({ amount: creditTransactions.amount }).from(creditTransactions).where(and(eq(creditTransactions.userId, userId), eq(creditTransactions.reason, 'spend'), eq(creditTransactions.referenceId, referenceId)));
+  return t ? -t.amount : null;
 }
 
 /**

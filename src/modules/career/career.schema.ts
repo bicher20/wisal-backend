@@ -129,6 +129,8 @@ export const searchJobsQuery = z.object({
   sort: z.enum(['recent', 'salary_desc']).default('recent'),
   page: z.coerce.number().int().min(1).max(500).default(1),
   perPage: z.coerce.number().int().min(1).max(48).default(20),
+  /** « false » : pas d'encart « À la une » ; toutes les annonces visibles sont dans `items` (pages ville, métier, type). */
+  featured: z.enum(['true', 'false']).optional(),
 });
 
 export const profileSchema = z.strictObject({

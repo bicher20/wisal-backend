@@ -92,7 +92,7 @@ catalogue sont ignorés). Chaque événement se coupe dans **Admin → Statistiq
 | `annonce_soumise` | annonce / offre / formation / revente / fiche pro envoyée à la publication | rubrique |
 | `alerte_creee` | alerte de recherche | rubrique |
 | `projet_cree` | projet de cabinet créé | type, étapes gardées |
-| `projet_etape` | étape marquée par le praticien (seulement si la marque change) | étape, marque (`done`, `skipped`, `rouverte`) |
+| `projet_etape` | étape marquée par le praticien (seulement si la marque change) | étape, marque (`in_progress`, `blocked` sans la raison, `done`, `skipped`, `rouverte`) |
 | `projet_demande_rattachee` | demande ou commande rattachée à un projet, dès le formulaire ou ensuite | étape |
 | `newsletter` | inscription à la lettre | — |
 

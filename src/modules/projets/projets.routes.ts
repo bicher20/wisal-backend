@@ -13,6 +13,10 @@ import * as svc from './projets.service.js';
  * montant, note ni pièce ; toute écriture, et tout projet d'autrui : 404.
  */
 export const cabinetProjectsRouter = Router();
+/** Étapes de chaque type de projet : public, la création commence sans compte. */
+cabinetProjectsRouter.get('/model', (_req, res) => {
+  res.set('Cache-Control', 'public, max-age=300').json(svc.projectModel());
+});
 cabinetProjectsRouter.use(requireAuth, (_req, res, next) => {
   res.set('Cache-Control', 'private, no-store');
   next();
@@ -33,6 +37,10 @@ cabinetProjectsRouter.patch('/:id', validate({ params: s.idParams, body: s.patch
 });
 cabinetProjectsRouter.delete('/:id', validate({ params: s.idParams }), async (req, res) => {
   await svc.deleteProject(db, req.auth!.userId, String(req.params.id));
+  gone(res);
+});
+cabinetProjectsRouter.post('/:id/visits', validate({ params: s.idParams }), async (req, res) => {
+  await svc.recordVisit(db, req.auth!.userId, String(req.params.id));
   gone(res);
 });
 cabinetProjectsRouter.get('/:id/candidates', validate({ params: s.idParams }), async (req, res) => {

@@ -6,6 +6,7 @@ import { storage } from '../../shared/storage/storage.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
+import { fillShared, refreshContentCache } from '../content/content.service.js';
 import { mediaFor, retenirMedias, uploadAsset } from '../mediatheque/mediatheque.service.js';
 import { articlePath, listCategories as mediaCategories } from '../media/media.service.js';
 import { nouvelleAdresse, pageDeplacee } from './cms.adresses.js';
@@ -191,8 +192,9 @@ export async function discardDraft(db: Db, id: string, actorId: string, base?: B
 /** Aperçu du brouillon enregistré (page /apercu du site, session du rédacteur) : brouillon, ou version en ligne s'il n'y en a pas. */
 export async function draftPreview(db: Db, id: string) {
   const p = await getPageForAdmin(db, id);
+  await refreshContentCache(db);
   const d: Draft = { ...snapshot(p), ...((p.draft as Partial<Draft> | null) ?? {}) };
-  return { slug: d.slug, type: p.type, title: d.title, blocks: d.blocks, isDraft: Boolean(p.draft), media: await mediaFor(db, d.blocks, d.coverKey, d.seo) };
+  return { slug: d.slug, type: p.type, title: d.title, blocks: withPromise(d.blocks), isDraft: Boolean(p.draft), media: await mediaFor(db, d.blocks, d.coverKey, d.seo) };
 }
 
 export async function setPublication(db: Db, id: string, action: 'publish' | 'schedule' | 'unpublish' | 'archive', publishAt: Date | undefined, actorId: string) {
@@ -270,6 +272,10 @@ function publicPage(p: Page) {
   };
 }
 
+/** Délai de rappel cité dans un bloc (`{rappel}`) : le réglage, jamais une durée recopiée. */
+const withPromise = (v: unknown): unknown =>
+  typeof v === 'string' ? fillShared(v) : Array.isArray(v) ? v.map(withPromise) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, withPromise(x)])) : v;
+
 /**
  * Page publique dans une langue.
  * Règle de repli : si la langue demandée n'existe pas (ou n'est pas publiée) et que `fallback` est vrai, on renvoie la version
@@ -286,11 +292,12 @@ export async function getPublishedPage(db: Db, type: Page['type'], slug: string,
     throw vers ? pageDeplacee(vers) : AppError.notFound('Page introuvable.');
   }
   // Textes légaux : jetons {{societe.*}} / {{contact.*}} remplacés par les réglages (ICE, IF vides = ligne retirée)
+  await refreshContentCache(db);
   const legal = p.type === 'legal' ? await legalTokensFor(db, p.locale === 'ar' ? 'ar' : 'fr') : null;
-  const blocks = legal ? (p.blocks as { type: string; html?: unknown }[]).map((b) => (b.type === 'rich_text' && typeof b.html === 'string' ? { ...b, html: resolveLegalHtml(b.html, legal) } : b)) : null;
+  const blocks = legal ? (p.blocks as { type: string; html?: unknown }[]).map((b) => (b.type === 'rich_text' && typeof b.html === 'string' ? { ...b, html: resolveLegalHtml(b.html, legal) } : b)) : withPromise(p.blocks);
   return {
     ...publicPage(p),
-    ...(blocks ? { blocks } : {}),
+    blocks,
     // Texte alternatif, point focal, version et adresses des images et vidéos citées (médiathèque)
     media: await mediaFor(db, p.blocks, p.coverKey, p.seo),
     availableLocales: visible.map((r) => r.locale).sort(),
@@ -422,14 +429,15 @@ export async function cityPages(db: Db) {
 
 /** Données du plan du site (le front génère sitemap.xml) : URL relatives et date de dernière modification. */
 export async function sitemapEntries(db: Db) {
-  const pages = await db.select({ type: cmsPages.type, slug: cmsPages.slug, locale: cmsPages.locale, updatedAt: cmsPages.updatedAt, seo: cmsPages.seo }).from(cmsPages).where(eq(cmsPages.status, 'published'));
+  const pages = await db.select({ type: cmsPages.type, slug: cmsPages.slug, locale: cmsPages.locale, updatedAt: cmsPages.updatedAt, seo: cmsPages.seo }).from(cmsPages).where(eq(cmsPages.status, 'published')).orderBy(cmsPages.type, cmsPages.slug, cmsPages.locale);
   // Pages légales à la racine (/mentions-legales, /confidentialite…) ; autres langues que le français préfixées (/ar/…)
   // Articles et guides : adresses de Wisal Media (/media/…, /media/guides/…)
   const prefix: Record<string, string> = { page: '', faq: '/faq/', city: '/villes/', legal: '/' };
   const lang = (l: string) => (l === 'fr' ? '' : `/${l}`);
   const pagePath = (type: string, slug: string) => (type === 'article' || type === 'guide' ? articlePath(type, slug) : `${prefix[type]}${slug}`);
-  const live = await db.select({ rubric: listings.rubric, slug: listings.slug, updatedAt: listings.updatedAt }).from(listings).where(and(eq(listings.status, 'published'), sql`${listings.expiresAt} > now()`));
-  const prods = await db.select({ slug: products.slug, updatedAt: products.updatedAt }).from(products).where(eq(products.status, 'published'));
+  // Ordre fixe : sans lui, une annonce modifiée changeait de place, et le plan du site trahissait un changement invisible au public
+  const live = await db.select({ rubric: listings.rubric, slug: listings.slug, updatedAt: listings.updatedAt }).from(listings).where(and(eq(listings.status, 'published'), sql`${listings.expiresAt} > now()`)).orderBy(listings.rubric, listings.slug);
+  const prods = await db.select({ slug: products.slug, updatedAt: products.updatedAt }).from(products).where(eq(products.status, 'published')).orderBy(products.slug);
   const cities = (await cityPages(db)).filter((c) => c.indexable);
   const citySlug = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-');
   return [

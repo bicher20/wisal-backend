@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import multer from 'multer';
 import { isExistenceProbe } from '../../shared/middlewares/probe.js';
-import { and, asc, desc, eq, gte, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../../db/client.js';
 import { campusEvents, listings } from '../../db/schema.js';
@@ -42,6 +42,7 @@ import {
   SPECIALTIES,
   updateJobSchema,
 } from './career.schema.js';
+import { promisedCallback } from '../leads/leads.parcours.js';
 import * as svc from './career.service.js';
 import { jobsForCandidate, matchingCandidates } from './career.matching.js';
 import { listLabels, refreshContentCache } from '../content/content.service.js';
@@ -96,7 +97,7 @@ careerRouter.get('/jobs', validate({ query: searchJobsQuery }), async (req, res)
       sort: q.sort === 'salary_desc' ? 'price_desc' : 'recent',
       page: q.page,
       perPage: q.perPage,
-    }).then(withJobTags),
+    }, { withFeatured: q.featured !== 'false' }).then(withJobTags),
   );
 });
 
@@ -116,6 +117,8 @@ careerRouter.get('/jobs/for-me', requireAuth, validate({ query: z.object({ limit
 });
 
 careerRouter.get('/jobs/:slug', optionalAuth, validate({ params: z.object({ slug: z.string().regex(/^[a-z0-9-]{3,120}$/) }) }), async (req, res) => {
+  // L'annonceur y lit plus que le public (prix masqué, adresse) : jamais gardé par un cache
+  res.set('Cache-Control', 'private, no-store');
   const job = await listingsSvc.getListingBySlug(db, 'career', String(req.params.slug), req.auth?.userId, { countView: !isExistenceProbe(req) });
   // Date de fin de l'offre : JobPosting.validThrough (Google retire l'offre des résultats à cette date)
   const [row] = await db.select({ expiresAt: listings.expiresAt }).from(listings).where(eq(listings.id, job.id));
@@ -313,7 +316,7 @@ careerRouter.post('/assist', requireAuth, authLimiter, validate({ body: assistSc
     city = l.city;
   }
   const lead = await createLead(db, req.auth!.userId, { rubric: 'career', type: 'recrutement_accompagne', message: req.body.message, city, data, source: {}, partnerConsent: false, cabinetProjectId: req.body.cabinetProjectId });
-  res.status(201).json({ reference: lead.reference });
+  res.status(201).json({ reference: lead.reference, callbackBy: await promisedCallback(db, lead) });
 });
 
 // ------------------------------------------------------------ Campus (public)
@@ -321,8 +324,7 @@ export const campusRouter = Router();
 
 campusRouter.get('/events', validate({ query: z.object({ city: z.string().trim().max(80).optional(), past: z.enum(['true', 'false']).default('false') }) }), async (req, res) => {
   const q = req.validatedQuery as { city?: string; past: 'true' | 'false' };
-  const now = new Date();
-  const upcoming = or(gte(campusEvents.startsAt, now), and(sql`${campusEvents.endsAt} is not null`, gte(campusEvents.endsAt, now)));
+  const upcoming = svc.evenementAVenir();
   const rows = await db
     .select()
     .from(campusEvents)

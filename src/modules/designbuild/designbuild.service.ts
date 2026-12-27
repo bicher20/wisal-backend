@@ -36,9 +36,12 @@ import { enqueueTuples, orgRef, PLATFORM, userRef } from '../authz/authz.service
 import { acceptedOrganizations, ensurePartner, grantMine, organizationOffer, requestConsents, shownName, withdrawOrganization } from '../consents/consents.service.js';
 import { createLead, type GuestContact } from '../leads/leads.service.js';
 import { closingReason, mailAlert, moveLead, tellOwner, type TeamAlert } from '../leads/leads.suivi.js';
+import { journeyFor, journeys, promisedCallback } from '../leads/leads.parcours.js';
 import { addEvent, amountText, announceStatus, isClosed, lockProject, notifyCancelled, projectForLead, quotesFor } from './designbuild.lien.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
+import { EXEMPLE, preuve, structureVerifiee } from '../confiance/confiance.js';
+import { estVraiePhoto, vraiesPhotos, type Origine } from '../uploads/origine.js';
 import { imageOptions, processImage } from '../uploads/images.js';
 import { BUILD_TRADES, DESIGN_SERVICES, type CreateProjectInput } from './designbuild.schema.js';
 import { fmt } from '../../shared/utils/message.js';
@@ -57,25 +60,31 @@ const photoUrls = (key: string) => ({ large: storage.publicUrl(`${key}-lg.webp`)
 
 // ================================================================ Fiches professionnelles (public)
 
-async function photosFor(db: DbOrTx, profileIds: string[]) {
-  const map = new Map<string, { id: string; caption: string | null; large: string; small: string; width: number; height: number }[]>();
+type ProPhoto = { id: string; caption: string | null; large: string; small: string; width: number; height: number; origine: Origine };
+
+/** Vraies photos seulement ; `toutes` : le professionnel et l'équipe voient aussi les autres images, avec leur origine. */
+async function photosFor(db: DbOrTx, profileIds: string[], toutes = false) {
+  const map = new Map<string, ProPhoto[]>();
   if (profileIds.length === 0) return map;
-  const rows = await db.select().from(proPhotos).where(inArray(proPhotos.profileId, profileIds)).orderBy(asc(proPhotos.position), asc(proPhotos.createdAt));
+  const rows = await db.select().from(proPhotos).where(and(inArray(proPhotos.profileId, profileIds), toutes ? undefined : vraiesPhotos(proPhotos.origine))).orderBy(asc(proPhotos.position), asc(proPhotos.createdAt));
   for (const r of rows) {
     const list = map.get(r.profileId) ?? [];
-    list.push({ id: r.id, caption: r.caption, ...photoUrls(r.storageKey), width: r.width, height: r.height });
+    list.push({ id: r.id, caption: r.caption, ...photoUrls(r.storageKey), width: r.width, height: r.height, origine: r.origine });
     map.set(r.profileId, list);
   }
   return map;
 }
 
-function publicProfile(p: Profile, org: { name: string; verificationStatus: string }, photos: { id: string; caption: string | null; large: string; small: string; width: number; height: number }[]) {
+/** Fiche et structure, avec la qualité d'exemple (celle de la fiche ou de la structure). */
+const ligne = { p: proProfiles, name: organizations.name, verificationStatus: organizations.verificationStatus, exemple: EXEMPLE.pro() };
+
+function publicProfile(p: Profile, org: { name: string; verificationStatus: string; exemple: boolean }, photos: ProPhoto[]) {
   return {
     id: p.id,
     slug: p.slug,
     name: org.name,
-    verified: org.verificationStatus === 'approved',
-    isExample: p.isExample,
+    verified: preuve(org.exemple, org.verificationStatus === 'approved'),
+    isExample: org.exemple,
     rubrics: p.rubrics,
     headline: p.headline,
     services: p.services,
@@ -90,15 +99,16 @@ function publicProfile(p: Profile, org: { name: string; verificationStatus: stri
   };
 }
 
+export const proVisible = (rubric?: Rubric): SQL => and(eq(proProfiles.status, 'published'), rubric ? arrayContains(proProfiles.rubrics, [rubric]) : undefined)!;
+
 export async function searchPros(
   db: Db,
   f: { rubric?: Rubric | undefined; city?: string | undefined; service?: string | undefined; verified?: 'true' | undefined; q?: string | undefined; page: number; perPage: number },
 ) {
-  const where: SQL[] = [eq(proProfiles.status, 'published')];
-  if (f.rubric) where.push(arrayContains(proProfiles.rubrics, [f.rubric]));
+  const where: SQL[] = [proVisible(f.rubric)];
   if (f.city) where.push(sql`exists (select 1 from unnest(${proProfiles.cities}) c where lower(c) = lower(${f.city}))`);
   if (f.service) where.push(arrayContains(proProfiles.services, [f.service]));
-  if (f.verified) where.push(eq(organizations.verificationStatus, 'approved'));
+  if (f.verified) where.push(structureVerifiee(EXEMPLE.pro()));
   if (f.q) {
     const like = `%${likeEscape(f.q)}%`;
     where.push(or(ilike(organizations.name, like), ilike(proProfiles.headline, like), ilike(proProfiles.description, like))!);
@@ -106,12 +116,12 @@ export async function searchPros(
   const cond = and(...where);
   const [{ total }] = (await db.select({ total: count() }).from(proProfiles).innerJoin(organizations, eq(organizations.id, proProfiles.organizationId)).where(cond)) as [{ total: number }];
   const rows = await db
-    .select({ p: proProfiles, name: organizations.name, verificationStatus: organizations.verificationStatus })
+    .select(ligne)
     .from(proProfiles)
     .innerJoin(organizations, eq(organizations.id, proProfiles.organizationId))
     .where(cond)
     // Vérifiés d'abord, puis les fiches les plus récemment publiées
-    .orderBy(sql`(${organizations.verificationStatus} = 'approved') desc`, desc(proProfiles.publishedAt))
+    .orderBy(sql`${structureVerifiee(EXEMPLE.pro())} desc`, desc(proProfiles.publishedAt))
     .limit(f.perPage)
     .offset((f.page - 1) * f.perPage);
   const photos = await photosFor(db, rows.map((r) => r.p.id));
@@ -126,7 +136,7 @@ export async function searchPros(
 
 export async function getPublicPro(db: Db, slug: string) {
   const [row] = await db
-    .select({ p: proProfiles, name: organizations.name, verificationStatus: organizations.verificationStatus, city: organizations.city })
+    .select({ ...ligne, city: organizations.city })
     .from(proProfiles)
     .innerJoin(organizations, eq(organizations.id, proProfiles.organizationId))
     .where(and(eq(proProfiles.slug, slug), eq(proProfiles.status, 'published')));
@@ -166,7 +176,7 @@ export async function myProfiles(db: Db, userId: string) {
     .innerJoin(memberships, and(eq(memberships.organizationId, proProfiles.organizationId), eq(memberships.userId, userId)))
     .innerJoin(organizations, eq(organizations.id, proProfiles.organizationId))
     .orderBy(desc(proProfiles.createdAt));
-  const photos = await photosFor(db, rows.map((r) => r.p.id));
+  const photos = await photosFor(db, rows.map((r) => r.p.id), true);
   return rows.map((r) => ({
     ...r.p,
     organizationName: r.name,
@@ -353,7 +363,7 @@ export async function createProject(db: Db, who: string | GuestContact, input: C
       project = req;
     },
   });
-  return { id: project!.id, reference: lead.reference, leadId: lead.id };
+  return { id: project!.id, reference: lead.reference, leadId: lead.id, callbackBy: await promisedCallback(db, lead) };
 }
 
 /** Demande + lead associé ; le demandeur (compte) est celui du lead. */
@@ -376,8 +386,12 @@ export async function listMyProjects(db: Db, userId: string) {
     .where(eq(leads.requesterId, userId))
     .orderBy(desc(projectRequests.createdAt));
   const quotes = await quotesFor(db, rows.map((r) => r.r.id));
+  const suites = await journeys(db, rows.map((r) => r.r.leadId));
   return rows.map(({ r, reference, cabinetProjectId }) => ({
     id: r.id,
+    /** Étape de la suite commune (`statut.demande`). */
+    step: suites.get(r.leadId)!.step,
+    stepLabel: suites.get(r.leadId)!.stepLabel,
     reference,
     /** Projet de cabinet auquel elle est rattachée. */
     cabinetProjectId,
@@ -410,6 +424,7 @@ export async function getMyProject(db: Db, userId: string, requestId: string) {
     rubric: row.r.rubric,
     city: row.r.city,
     status: row.r.status,
+    journey: await journeyFor(db, row.r.leadId),
     details: row.r.details,
     message: row.message,
     listingId: row.r.listingId,
@@ -912,7 +927,7 @@ export async function adminListProfiles(db: Db, status: string | undefined, page
     .limit(perPage)
     .offset((page - 1) * perPage);
   const [{ total }] = (await db.select({ total: count() }).from(proProfiles).where(cond)) as [{ total: number }];
-  const photos = await photosFor(db, rows.map((r) => r.p.id));
+  const photos = await photosFor(db, rows.map((r) => r.p.id), true);
   return { items: rows.map((r) => ({ ...r.p, organizationName: r.name, verified: r.verificationStatus === 'approved', photos: photos.get(r.p.id) ?? [] })), total, page, perPage };
 }
 
@@ -948,7 +963,8 @@ function publicInspiration(i: typeof inspirations.$inferSelect) {
     description: i.description,
     tags: i.tags,
     profileId: i.profileId,
-    image: i.storageKey ? photoUrls(i.storageKey) : null,
+    /** Vraie photo seulement ; sinon null, et le site écrit « Photo à venir ». */
+    image: i.storageKey && estVraiePhoto(i.origine) ? photoUrls(i.storageKey) : null,
     width: i.width,
     height: i.height,
     publishedAt: i.publishedAt,
@@ -979,7 +995,7 @@ export async function getInspiration(db: Db, slug: string) {
 
 export async function adminListInspirations(db: Db) {
   const rows = await db.select().from(inspirations).orderBy(asc(inspirations.position), desc(inspirations.createdAt)).limit(500);
-  return rows.map((i) => ({ ...publicInspiration(i), status: i.status, position: i.position }));
+  return rows.map((i) => ({ ...publicInspiration(i), image: i.storageKey ? photoUrls(i.storageKey) : null, origine: i.origine, status: i.status, position: i.position }));
 }
 
 export async function createInspiration(db: Db, staffId: string, input: { rubric: Rubric; title: string; description: string; tags: string[]; profileId?: string | undefined; position: number }) {
@@ -1020,7 +1036,7 @@ export async function setInspirationImage(db: Db, staffId: string, id: string, b
     await storage.delete('public', `${cur.storageKey}-lg.webp`);
     await storage.delete('public', `${cur.storageKey}-sm.webp`);
   }
-  const [row] = await db.update(inspirations).set({ storageKey: key, width: img.width, height: img.height }).where(eq(inspirations.id, id)).returning();
+  const [row] = await db.update(inspirations).set({ storageKey: key, width: img.width, height: img.height, origine: 'photo' }).where(eq(inspirations.id, id)).returning();
   await audit(db, { actorId: staffId, action: 'inspiration.image', targetType: 'inspiration', targetId: id });
   return publicInspiration(row!);
 }

@@ -8,9 +8,10 @@ import { PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { invalidateProviderState } from '../geo/geo.usage.js';
 import { checkQuotaThresholds } from '../emails/emails.service.js';
 import { assertRetentionReady, dryRunRetention } from '../privacy/retention.service.js';
+import { CONTENT_SITE_TAG, refreshContentCache } from '../content/content.service.js';
 import { getSetting, setSetting, SETTINGS, type SettingKey } from './settings.service.js';
 import { requestSiteRevalidation } from '../../shared/revalidate.js';
-import { SITE_INFO_KEYS, SITE_INFO_TAGS } from '../site/site.service.js';
+import { PRICING_KEYS, PRICING_TAG, SITE_INFO_KEYS, SITE_INFO_TAGS } from '../site/site.service.js';
 
 /** Réglages de la plateforme, modifiables par les super admins de l'équipe Wisal. */
 export const adminSettingsRouter = Router();
@@ -57,6 +58,12 @@ adminSettingsRouter.put('/:key', validate({ params: keyParams, body: z.strictObj
   if (key === 'emails.quota') await checkQuotaThresholds(db); // plafond abaissé sous la consommation (admin-18)
   // Identité, contact, WhatsApp, version des CGU : le site (pied de page, bouton, pages légales) se met à jour aussitôt
   if (SITE_INFO_KEYS.has(key)) await requestSiteRevalidation(SITE_INFO_TAGS);
+  if (PRICING_KEYS.has(key)) await requestSiteRevalidation([PRICING_TAG]);
+  // Délai de rappel : tous les textes qui le citent (dictionnaire et pages du CMS) changent aussitôt
+  if (key === 'leads.responseHours') {
+    await refreshContentCache(db, true);
+    await requestSiteRevalidation([CONTENT_SITE_TAG, 'cms-page']);
+  }
   await audit(db, { actorId: req.auth!.userId, action: 'settings.updated', targetType: 'setting', targetId: key, meta: { value }, ip: req.ip });
   res.json({ key, value });
 });

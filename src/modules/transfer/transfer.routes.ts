@@ -10,12 +10,14 @@ import { valuationLimiter } from '../../shared/middlewares/rateLimit.js';
 import { memoireBornee } from '../../shared/middlewares/reception.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
+import { TRANSFER_PUBLISHERS } from '../account/publication.js';
 import { PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { deleteDocument, getDocument, listDocuments, MAX_DOCUMENT_BYTES, signedLink, storeDocument } from '../documents/documents.service.js';
 import * as listingsSvc from '../listings/listings.service.js';
 import { deleteListing, republishListing } from '../listings/listings.delete.js';
 import { MAX_IMAGE_BYTES } from '../uploads/images.js';
 import { getSetting } from '../settings/settings.service.js';
+import { promisedCallback } from '../leads/leads.parcours.js';
 import { NDA_TEXT, NDA_VERSION } from './transfer.nda.js';
 import {
   accessRequestSchema,
@@ -35,7 +37,6 @@ export const transferRouter = Router();
 const idParams = z.object({ id: z.uuid() });
 const photoUpload = multer({ storage: memoireBornee(), limits: { fileSize: MAX_IMAGE_BYTES, files: 10, fields: 5 } });
 const docUpload = multer({ storage: memoireBornee(), limits: { fileSize: MAX_DOCUMENT_BYTES, files: 1, fields: 5 } });
-const PUBLISHER_TYPES = new Set(['practitioner', 'buyer']);
 
 async function loadEditable(id: string, userId: string) {
   const l = await listingsSvc.getListingOr404(db, id, userId);
@@ -70,12 +71,14 @@ transferRouter.post('/valuation', valuationLimiter, validate({ body: valuationSc
 });
 
 transferRouter.get('/listings', validate({ query: searchTransferQuery }), async (req, res) => {
-  const q = req.validatedQuery as z.infer<typeof searchTransferQuery>;
+  const { featured, ...q } = req.validatedQuery as z.infer<typeof searchTransferQuery>;
   res.set('Cache-Control', 'public, max-age=60');
-  res.json(await listingsSvc.searchListings(db, 'transfer', q));
+  res.json(await listingsSvc.searchListings(db, 'transfer', q, { withFeatured: featured !== 'false' }));
 });
 
 transferRouter.get('/listings/:slug', optionalAuth, validate({ params: z.object({ slug: z.string().regex(/^[a-z0-9-]{3,120}$/) }) }), async (req, res) => {
+  // L'annonceur y lit plus que le public (prix masqué, adresse) : jamais gardé par un cache
+  res.set('Cache-Control', 'private, no-store');
   res.json(await listingsSvc.getListingBySlug(db, 'transfer', String(req.params.slug), req.auth?.userId, { countView: !isExistenceProbe(req) }));
 });
 
@@ -102,7 +105,7 @@ transferRouter.post('/listings/:id/access', requireAuth, validate({ params: idPa
 
 transferRouter.post('/listings/:id/finance', requireAuth, validate({ params: idParams, body: financeDealSchema }), async (req, res) => {
   const lead = await svc.financeDeal(db, String(req.params.id), req.auth!.userId, req.body);
-  res.status(201).json({ reference: lead.reference });
+  res.status(201).json({ reference: lead.reference, callbackBy: await promisedCallback(db, lead) });
 });
 
 transferRouter.get('/listings/:id/documents', requireAuth, validate({ params: idParams }), async (req, res) => {
@@ -130,7 +133,7 @@ transferRouter.get('/my-listings', requireAuth, async (req, res) => {
 
 transferRouter.post('/my-listings', requireAuth, validate({ body: createTransferSchema }), async (req, res) => {
   const [me] = await db.query.users.findMany({ where: (u, { eq }) => eq(u.id, req.auth!.userId), columns: { accountType: true, kind: true } });
-  if (!me || (me.kind !== 'staff' && !PUBLISHER_TYPES.has(me.accountType))) throw AppError.forbidden('Réservé aux praticiens (cession) et aux repreneurs (recherche).');
+  if (!me || (me.kind !== 'staff' && !TRANSFER_PUBLISHERS.has(me.accountType))) throw AppError.forbidden('Réservé aux praticiens (cession) et aux repreneurs (recherche).');
   if (me.kind !== 'staff' && (req.body.transaction === 'wanted') !== (me.accountType === 'buyer')) {
     throw AppError.badRequest('INVALID_TRANSACTION', 'Un praticien publie une cession, un repreneur publie une recherche.');
   }

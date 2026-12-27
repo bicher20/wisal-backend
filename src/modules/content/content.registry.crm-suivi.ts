@@ -32,5 +32,6 @@ export const CRM_SUIVI_DEFS: ContentDef[] = [
   h('historique.crm.priorite_normale', 'CRM : priorité normale', 'Priorité normale.'),
   h('historique.crm.semaines', 'CRM : délai d’un devis', '{nombre} semaine(s)', ['nombre']),
   h('historique.crm.non_indique', 'CRM : montant ou délai absent d’un devis', 'non indiqué'),
+  text('api.demande.duree_annees', 'api', 'Mes demandes : durée d’un financement en années', '{duree} ({mois} mois)', { max: 60, public: false, vars: ['duree', 'mois'], path: '/espace/demandes' }),
   text('api.demande.duree_mois', 'api', 'Mes demandes : durée d’un financement', '{nombre} mois', { max: 60, public: false, vars: ['nombre'], path: '/espace/demandes' }),
 ];

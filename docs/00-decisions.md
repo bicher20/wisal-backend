@@ -1627,6 +1627,57 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
   n'est pas confirmé : virement). Pas d'accord candidat par candidat : le candidat choisit lui-même « Visible dans la CVthèque », lit que ses coordonnées s'ouvrent au déblocage, et voit qui l'a
   débloqué. Exception assumée à « un accord par partenaire », validation juridique confirmée par Marouane. Le nombre se change dans Admin → Paramètres → Crédits ; un nombre déjà enregistré là reste prioritaire.
 
+- **Projet de cabinet, assistant de progression (27/12/2026)** : l'étape suit le plus récent entre ce que dit la personne (en cours, bloqué, terminé, pas concerné) et ce que disent ses demandes : une réponse reçue
+  n'est jamais cachée par une marque plus ancienne. La raison d'un blocage est lue par l'équipe Wisal seulement si une demande est liée au projet, et la personne le lit avant de l'écrire ; un membre de sa structure n'en voit rien.
+  Budget en quatre natures jamais additionnées. Aucune durée ni délai annoncés.
+- **Étape « Démarches et autorisations »** : présente pour les quatre types de projet (l'écarter d'office dirait qu'il n'y a aucune démarche). Son contenu **n'est pas publié** : il attend la validation d'un professionnel
+  compétent au Maroc, puis se publie dans Admin → Paramètres → Projets de cabinet. D'ici là, l'écran le dit et renvoie aux organismes compétents.
+- **Une seule entrée** : « Mon projet de cabinet » ouvre la page publique pour un visiteur ; connecté, la création, le projet en cours, ou la liste s'il y en a plusieurs. Un brouillon par type de projet et par compte.
+- **CVthèque, règles tenues partout** : un candidat suspendu ou en cours de suppression est introuvable aussi par son adresse directe, et ne peut plus être débloqué. Débit, ouverture, journal et avis au
+  candidat se font ensemble ou pas du tout. Compte supprimé : le titre de son profil quitte l'historique des crédits des recruteurs (le débit reste) ; la nuit reprend les comptes déjà supprimés.
+- **Coefficient de prix des catégories d'équipement** : réservé à l'équipe. `GET /api/equip/meta` le donnait à tout visiteur, donc la marge.
+- **Fiches d'annonce** (immobilier, cession, emploi) : `Cache-Control: private, no-store`, car l'annonceur y lit plus que le public.
+- **Carte coupée** : `canPay` est faux aussi pour une commande ou une inscription déjà en attente.
+- **Alertes de recherche et relances de candidatures** : une tâche lancée deux fois en même temps n'écrit qu'une fois.
+- **Garde-fous** : `cession-prix-independance` (rien ne change quand le prix masqué change), `routes-publiques-sensibles` (toute route publique du contrat), `accords-tous-chemins` (tout ce qu'un tiers lit ou reçoit).
+## Confiance : photo, illustration, exemple — 27/12/2026 (lot UX confiance, migration 0068)
+
+- **Origine de chaque image** de catalogue (annonces, équipement, fournitures, professionnels, laboratoires, inspirations) : photo, photo d'un partenaire, capture, document, illustration. Le site ne montre et
+  ne compte que les deux premières ; sinon « Photo à venir ». L'API la fixe à l'envoi, l'équipe la corrige (`PATCH /api/admin/images/<type>/<id>`, trace au journal). Les dessins des exemples sont repris en
+  illustrations, et le chargement des exemples n'en crée plus. Publier demande une vraie photo.
+- **Exemple** : le contenu, son compte ou sa structure. Une seule règle (`modules/confiance/confiance.ts`) : jamais « vérifié », « contrôlé » ni « sponsorisé », et hors du filtre « vérifiés ». L'admin montre la décision réelle.
+- **« Sponsorisé »** : payé en ligne ou saisi comme payé par l'équipe (virement) ; une commande non payée ne le donne pas.
+- **Un seul compte** : l'accueil, le total d'une liste et les annonces visibles suivent la même condition. Le total comprend l'encart « À la une » (`featuredTotal`) ; `featured=false` : une page sans encart reçoit tout.
+  Cession, Emploi et les pages ville, type et métier perdaient ces annonces : exclues de la liste sans être montrées.
+- **Une mise en avant avant les résultats**, les autres après. **Carte** : sans fournisseur, ou sans réponse en 12 s, pas de colonne ; quartier et ville en texte.
+- **E-mails** : un exemple n'est pas annoncé comme une nouveauté (lettre mensuelle, réactivation) ; une alerte le dit « Exemple ».
+## Navigation, tarifs et éditeur identifiable — 27/12/2026 (audit UX, migration 0070)
+
+- **Un seul menu** : « Rubriques », rangé par besoin, avec les descriptions. Une rubrique de l'ancienne liste « Plus » qu'un menu modifié par l'équipe ne range nulle part reste dans ce panneau.
+- **« Publier une annonce »** demande d'abord le type (`/publier`). `GET /api/account/usages` dit ce que le compte peut publier, avec les mêmes règles que les routes (`publication.ts`), et ce qu'il utilise :
+  le menu de l'espace montre d'abord ces entrées, le reste sous « Autres services ». Ce n'est pas un contrôle d'accès.
+- **Tarifs** (`/tarifs`) : `GET /api/site/pricing` lit les réglages ; aucun montant dans le site. API muette : la page le dit, sans montant. « Gratuit pour les praticiens » disparaît : ouvrir un CV
+  coûte un crédit. On écrit « Compte et demandes gratuits ».
+- **Qui sommes-nous** : page du CMS publiée par la migration, modifiable aussitôt. L'éditeur vient des réglages, comme dans les mentions légales. Lien avec l'éditeur, équipe, partenaires, chiffres et
+  témoignages : vides (`optional` dans le registre), donc invisibles, jusqu'à ce que l'équipe les remplisse dans Libellés et listes. Rien n'est inventé.
+- **Annonce absente** : l'API répond `LISTING_ENDED` (toujours 404) seulement pour une annonce immobilière ou d'emploi qui était en ligne et dont la durée est finie. Retirée, refusée, retenue, cession ou
+  inconnue : même réponse, mot pour mot.
+- **Bouton WhatsApp** : jamais dans un formulaire, un parcours ou l'espace, quel que soit le réglage ; ailleurs, il s'efface devant toute commande.
+- **Personnalisations** : la migration ne touche ni un menu ni un accueil modifiés par l'équipe.
+## Demandes : une seule suite, un seul délai, rien d'exigé trop tôt — 27/12/2026 (lot demandes, migration 0069)
+
+- **Une seule suite** pour le client et pour l'équipe : reçue, prise en charge par Wisal, accord demandé, transmise avec accord, réponse reçue, clôturée ou annulée. Une seule table de mots, `statut.demande`
+  (Libellés et listes > Statuts). `journey` dans `GET /api/leads/mine/:id`, `GET /api/projects/mine/:id` et `GET /api/admin/crm/leads/:id` : même calcul (`leads.parcours.ts`), donc même vérité des deux côtés.
+- **Chaque étape faite est un évènement enregistré**, avec sa date et les noms. Déplacer une carte ne transmet rien. « Transmise » vient d'un envoi noté par l'équipe, ou de l'accord et de la présentation au même
+  professionnel (au plus tard des deux). Retiré ensuite, un accord n'efface pas ce qui a déjà été transmis. `status` (cinq valeurs) reste pour les sites d'avant.
+- **« Présenter » n'est pas « transmettre »** : un professionnel sollicité lit la ville et le besoin, sans coordonnées. Les textes et l'historique le disent ainsi ; « transmise » est réservé à l'accord nommé.
+- **Un seul délai de rappel** : `leads.responseHours` (Paramètres → CRM). Les textes le citent par `{rappel}` et `{rappel_court}`, remplis par l'API, y compris dans les blocs des pages ; `callbackBy` donne la date
+  limite d'une demande. Par défaut : 2 h, 7 j/7 de 9 h à 19 h, hors jours fériés, comme décidé le 21/12/2026 ; la mesure suivait encore lundi-vendredi 9 h-18 h. Un réglage déjà enregistré reste. Un texte
+  réécrit par l'équipe reste aussi. API injoignable : le site ne promet aucun délai. Le délai d'alerte interne par rubrique (`leads.slaMinutes`) ne change pas.
+- **Financement** : aucun montant par défaut. Le simulateur n'envoie que ce que la personne a réglé ; la demande dit ce qui est repris. Durées en années, les mois en complément ; les calculs restent en mois.
+- **Aménagement et travaux** : surface et fauteuils demandés seulement quand le local est choisi. Règle unique dans l'API (`SIZE_RULES`), donnée au site par `GET /api/pros/meta`.
+- **Deux personnes sur la même fiche** : l'attribution et le rappel acceptent ce qui était affiché (`seenAssigneeId`, `seenAt`) ; changé entre-temps : 409, rien n'est écrasé.
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.

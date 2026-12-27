@@ -1,3 +1,4 @@
+import { promisedCallback } from '../leads/leads.parcours.js';
 import { termLabels } from '../taxonomy/taxonomy.cache.js';
 import { textOf } from '../content/content.service.js';
 import { listLabels, refreshContentCache } from '../content/content.service.js';
@@ -13,6 +14,7 @@ import { guestContactEmailLimiter, guestContactIpLimiter, guestReportIpLimiter }
 import { memoireBornee } from '../../shared/middlewares/reception.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
+import { IMMO_PUBLISHERS } from '../account/publication.js';
 import { toGeoFilters } from '../geo/geo.schema.js';
 import * as svc from '../listings/listings.service.js';
 import { deleteListing, republishListing } from '../listings/listings.delete.js';
@@ -33,9 +35,6 @@ export const immoRouter = Router();
 const idParams = z.object({ id: z.uuid() });
 const upload = multer({ storage: memoireBornee(), limits: { fileSize: MAX_IMAGE_BYTES, files: 10, fields: 5 } });
 
-/** Comptes autorisés à publier une annonce Immo. */
-const PUBLISHER_TYPES = new Set(['practitioner', 'agency', 'owner']);
-
 async function loadEditable(id: string, userId: string) {
   const l = await svc.getListingOr404(db, id, userId);
   if (l.rubric !== 'immo') throw AppError.notFound('Annonce introuvable.');
@@ -53,9 +52,9 @@ immoRouter.get('/listings', validate({ query: searchImmoQuery }), async (req, re
   const q = req.validatedQuery as z.infer<typeof searchImmoQuery>;
   const detailsFlags = [q.elevator ? 'elevator' : null, q.parking ? 'parking' : null].filter(Boolean) as string[];
   res.set('Cache-Control', 'public, max-age=60');
-  const { seed, nearLat, nearLng, radiusM, neighborhood, neighborhoodId, bbox, polygon, ...rest } = q;
+  const { seed, featured, nearLat, nearLng, radiusM, neighborhood, neighborhoodId, bbox, polygon, ...rest } = q;
   const geo = toGeoFilters({ nearLat, nearLng, radiusM, neighborhood, neighborhoodId, bbox, polygon });
-  res.json(await svc.searchListings(db, 'immo', { ...rest, detailsFlags, geo }, { seed }));
+  res.json(await svc.searchListings(db, 'immo', { ...rest, detailsFlags, geo }, { seed, withFeatured: featured !== 'false' }));
 });
 
 immoRouter.get('/barometer', async (_req, res) => {
@@ -72,6 +71,8 @@ immoRouter.get('/barometer', async (_req, res) => {
 });
 
 immoRouter.get('/listings/:slug', optionalAuth, validate({ params: z.object({ slug: z.string().regex(/^[a-z0-9-]{3,120}$/) }) }), async (req, res) => {
+  // L'annonceur y lit plus que le public (prix masqué, adresse) : jamais gardé par un cache
+  res.set('Cache-Control', 'private, no-store');
   res.json(await svc.getListingBySlug(db, 'immo', String(req.params.slug), req.auth?.userId, { countView: !isExistenceProbe(req) }));
 });
 
@@ -101,18 +102,18 @@ immoRouter.post(
   async (req, res) => {
     if (req.auth) {
       const lead = await svc.contactListing(db, String(req.params.id), req.auth.userId, req.body);
-      res.status(201).json({ reference: lead.reference, lead: { id: lead.id, reference: lead.reference } });
+      res.status(201).json({ reference: lead.reference, callbackBy: await promisedCallback(db, lead), lead: { id: lead.id, reference: lead.reference } });
       return;
     }
     const { name, email, phone, website, ...input } = req.body as z.infer<typeof guestContactListingSchema>;
     if (website) {
       // Robot : même réponse qu'un succès, rien n'est créé
       const reference = `WSL-${new Date().getFullYear()}-${randomBytes(3).toString('hex').toUpperCase()}`;
-      res.status(202).json({ reference, lead: { id: randomUUID(), reference } });
+      res.status(202).json({ reference, callbackBy: await promisedCallback(db, { createdAt: new Date() }), lead: { id: randomUUID(), reference } });
       return;
     }
     const lead = await svc.contactListing(db, String(req.params.id), { name, email, phone }, input);
-    res.status(201).json({ reference: lead.reference, lead: { id: lead.id, reference: lead.reference } });
+    res.status(201).json({ reference: lead.reference, callbackBy: await promisedCallback(db, lead), lead: { id: lead.id, reference: lead.reference } });
   },
 );
 
@@ -138,7 +139,7 @@ immoRouter.get('/my-listings', requireAuth, async (req, res) => {
 
 immoRouter.post('/my-listings', requireAuth, validate({ body: createImmoSchema }), async (req, res) => {
   const [me] = await db.query.users.findMany({ where: (u, { eq }) => eq(u.id, req.auth!.userId), columns: { accountType: true, kind: true } });
-  if (!me || (me.kind !== 'staff' && !PUBLISHER_TYPES.has(me.accountType))) {
+  if (!me || (me.kind !== 'staff' && !IMMO_PUBLISHERS.has(me.accountType))) {
     throw AppError.forbidden('Seuls les praticiens, agences, propriétaires et l’équipe Wisal publient des annonces Immo.');
   }
   const l = await svc.createListing(db, 'immo', req.auth!.userId, req.body);

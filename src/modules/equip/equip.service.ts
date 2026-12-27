@@ -13,6 +13,8 @@ import { createLead, type GuestContact } from '../leads/leads.service.js';
 import { CONDITIONS, PRICE_MODES } from './equip.schema.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
+import { EXEMPLE, preuve } from '../confiance/confiance.js';
+import { estVraiePhoto, vraiesPhotos, type Origine } from '../uploads/origine.js';
 import { imageOptions, processImage } from '../uploads/images.js';
 import { fmt } from '../../shared/utils/message.js';
 import { createCatalogCategory, resolveCatalogSlug, updateCatalogCategory } from '../taxonomy/catalog.js';
@@ -64,6 +66,12 @@ export async function categoryTree(db: Db, includeInactive = false) {
   return roots.map((r) => ({ ...r, children: rows.filter((c) => c.parentId === r.id) }));
 }
 
+/** Même arbre pour le public : sans le coefficient de prix, qui donnerait la marge de Wisal et le prix d'achat de chaque produit. */
+export async function publicCategoryTree(db: Db) {
+  const sansCoefficient = <T extends { coefficient: number | null }>({ coefficient: _c, ...c }: T) => c;
+  return (await categoryTree(db)).map((r) => ({ ...sansCoefficient(r), children: r.children.map(sansCoefficient) }));
+}
+
 /** Catégories du catalogue : termes de la taxonomie (schéma `equip.category`, #50) ; même contrat qu'avant la fusion. */
 export async function upsertCategory(db: Db, input: { parentId: string | null; slug: string; name: string; description?: string | undefined; position: number; coefficient: number | null; active: boolean }, actorId: string, id?: string) {
   if (input.parentId) {
@@ -81,17 +89,28 @@ export async function upsertCategory(db: Db, input: { parentId: string | null; s
 
 // ------------------------------------------------------------------ Produits
 
-async function photosFor(db: DbOrTx, ids: string[]) {
-  const map = new Map<string, { id: string; large: string; small: string }[]>();
+type Photo = { id: string; large: string; small: string; width: number; height: number };
+
+/** Toutes les images de chaque produit, avec leur origine : pour le vendeur et l'équipe seulement. */
+async function imagesFor(db: DbOrTx, ids: string[]) {
+  const map = new Map<string, (Photo & { origine: Origine })[]>();
   if (ids.length === 0) return map;
   const rows = await db.select().from(productPhotos).where(inArray(productPhotos.productId, ids)).orderBy(asc(productPhotos.position));
   for (const r of rows) {
     const list = map.get(r.productId) ?? [];
-    list.push({ id: r.id, large: storage.publicUrl(`${r.storageKey}-lg.webp`), small: storage.publicUrl(`${r.storageKey}-sm.webp`) });
+    list.push({ id: r.id, large: storage.publicUrl(`${r.storageKey}-lg.webp`), small: storage.publicUrl(`${r.storageKey}-sm.webp`), width: r.width, height: r.height, origine: r.origine });
     map.set(r.productId, list);
   }
   return map;
 }
+
+const publiques = (images: (Photo & { origine: Origine })[] = []): Photo[] => images.filter((i) => estVraiePhoto(i.origine)).map(({ origine: _o, ...p }) => p);
+/** Photos montrées sur le site : les vraies seulement (src/modules/uploads/origine.ts). */
+const photosFor = async (db: DbOrTx, ids: string[]) => new Map([...(await imagesFor(db, ids))].map(([id, images]) => [id, publiques(images)]));
+
+/** Produit et sa qualité d'exemple (le sien ou celle du compte vendeur). */
+const ligne = { p: products, exemple: EXEMPLE.product() };
+type Ligne = { p: Product; exemple: boolean };
 
 type CategoryRef = { slug: string; name: string };
 
@@ -102,10 +121,10 @@ async function categoriesFor(db: DbOrTx, ids: string[]): Promise<Map<string, Cat
   return new Map(rows.map((r) => [r.id, { slug: r.slug, name: r.name }]));
 }
 
-function card(p: Product, ctx: PricingCtx, photos: { small: string }[] = [], categories?: Map<string, CategoryRef>) {
+function card({ p, exemple }: Ligne, ctx: PricingCtx, photos: { small: string }[] = [], categories?: Map<string, CategoryRef>) {
   return {
     id: p.id,
-    isExample: p.isExample,
+    isExample: exemple,
     slug: p.slug,
     name: p.name,
     brand: p.brand,
@@ -116,7 +135,8 @@ function card(p: Product, ctx: PricingCtx, photos: { small: string }[] = [], cat
     priceMode: p.priceMode,
     price: displayPrice(p, ctx),
     sellerType: p.sellerType,
-    verifiedByWisal: p.verifiedByWisal,
+    /** « Occasion contrôlée par Wisal » : jamais vrai pour un exemple. */
+    verifiedByWisal: preuve(exemple, p.verifiedByWisal),
     featured: p.featured,
     photo: photos[0]?.small ?? null,
   };
@@ -126,7 +146,7 @@ function card(p: Product, ctx: PricingCtx, photos: { small: string }[] = [], cat
  * Produit visible au public : publié, et le catalogue All Medical Dental seulement si l'équipe Wisal l'a activé.
  * Condition unique de la liste, des similaires, du comparateur et du devis (la fiche applique la même règle).
  */
-async function publicProducts(db: DbOrTx): Promise<SQL> {
+export async function publicProducts(db: DbOrTx): Promise<SQL> {
   const amd = await getSetting(db, 'equip.allMedicalDental');
   return and(eq(products.status, 'published'), amd.enabled ? undefined : ne(products.source, 'all_medical_dental'))!;
 }
@@ -134,11 +154,11 @@ async function publicProducts(db: DbOrTx): Promise<SQL> {
 /** Cartes des produits encore visibles au public parmi `ids` (projet de cabinet) : un produit retiré n'est pas rendu. */
 export async function productCards(db: DbOrTx, ids: string[]) {
   if (!ids.length) return [];
-  const rows = await db.select().from(products).where(and(inArray(products.id, ids), await publicProducts(db)));
+  const rows = await db.select(ligne).from(products).where(and(inArray(products.id, ids), await publicProducts(db)));
   if (!rows.length) return [];
   const ctx = await pricingCtx(db);
-  const photos = await photosFor(db, rows.map((r) => r.id));
-  return rows.map((r) => card(r, ctx, photos.get(r.id)));
+  const photos = await photosFor(db, rows.map((r) => r.p.id));
+  return rows.map((r) => card(r, ctx, photos.get(r.p.id)));
 }
 
 export async function searchCatalog(
@@ -170,40 +190,42 @@ export async function searchCatalog(
     f.sort === 'price_asc' ? [sql`${price} asc nulls last`] : f.sort === 'price_desc' ? [sql`${price} desc nulls last`] : f.sort === 'recent' ? [desc(products.createdAt)] : [desc(products.featured), desc(products.createdAt)];
   const [{ total }] = (await db.select({ total: count() }).from(products).where(and(...where))) as [{ total: number }];
   // Identifiant en dernier critère : un produit n'apparaît jamais sur deux pages
-  const rows = await db.select().from(products).where(and(...where)).orderBy(...order, asc(products.id)).limit(f.perPage).offset((f.page - 1) * f.perPage);
-  const photos = await photosFor(db, rows.map((p) => p.id));
-  const cats = await categoriesFor(db, rows.map((p) => p.categoryId));
-  return { items: rows.map((p) => card(p, ctx, photos.get(p.id), cats)), total, page: f.page, perPage: f.perPage, pages: Math.ceil(total / f.perPage), brands };
+  const rows = await db.select(ligne).from(products).where(and(...where)).orderBy(...order, asc(products.id)).limit(f.perPage).offset((f.page - 1) * f.perPage);
+  const photos = await photosFor(db, rows.map((r) => r.p.id));
+  const cats = await categoriesFor(db, rows.map((r) => r.p.categoryId));
+  return { items: rows.map((r) => card(r, ctx, photos.get(r.p.id), cats)), total, page: f.page, perPage: f.perPage, pages: Math.ceil(total / f.perPage), brands };
 }
 
 export async function getProduct(db: Db, slug: string, viewer?: { id: string; canManage: boolean; canReview?: boolean }) {
-  const [p] = await db.select().from(products).where(eq(products.slug, slug));
+  const [row] = await db.select(ligne).from(products).where(eq(products.slug, slug));
+  const p = row?.p;
   // Modération : la revente d'un praticien qui lui a été soumise ; ni brouillon, ni revente retirée, ni produit Wisal
   const review = p?.sellerType === 'practitioner' && viewer?.canReview === true && (p.status === 'pending_review' || p.status === 'rejected');
   const visible = p && (p.status === 'published' || viewer?.canManage || review || (viewer && p.sellerId === viewer.id));
-  if (!p || !visible) throw AppError.notFound('Produit introuvable.');
+  if (!row || !p || !visible) throw AppError.notFound('Produit introuvable.');
   if (p.status === 'published' && p.source === 'all_medical_dental' && !(await getSetting(db, 'equip.allMedicalDental')).enabled) throw AppError.notFound('Produit introuvable.');
   const ctx = await pricingCtx(db);
   const [cat] = await db.select().from(equipCategories).where(eq(equipCategories.id, p.categoryId));
   const parent = cat?.parentId ? (await db.select().from(equipCategories).where(eq(equipCategories.id, cat.parentId)))[0] : undefined;
-  const photos = (await photosFor(db, [p.id])).get(p.id) ?? [];
+  const images = (await imagesFor(db, [p.id])).get(p.id) ?? [];
+  const photos = publiques(images);
   const related = await db
-    .select()
+    .select(ligne)
     .from(products)
     .where(and(eq(products.categoryId, p.categoryId), await publicProducts(db), ne(products.id, p.id)))
     .limit(4);
-  const relPhotos = await photosFor(db, related.map((r) => r.id));
+  const relPhotos = await photosFor(db, related.map((r) => r.p.id));
   const cats = new Map<string, CategoryRef>(cat ? [[cat.id, { slug: cat.slug, name: cat.name }]] : []);
   return {
-    ...card(p, ctx, photos, cats),
+    ...card(row, ctx, photos, cats),
     description: p.description,
     specs: p.specs,
     warrantyMonths: p.warrantyMonths,
     services: p.services,
     photos,
     breadcrumb: [parent, cat].filter(Boolean).map((c) => ({ slug: c!.slug, name: c!.name })),
-    related: related.map((r) => card(r, ctx, relPhotos.get(r.id), cats)),
-    ...(viewer?.canManage || review ? { status: p.status, updatedAt: p.updatedAt } : {}),
+    related: related.map((r) => card(r, ctx, relPhotos.get(r.p.id), cats)),
+    ...(viewer?.canManage || review ? { photoItems: images, status: p.status, updatedAt: p.updatedAt } : {}),
     ...(viewer?.canManage ? { basePrice: p.basePrice, coefficient: p.coefficient, sku: p.sku, source: p.source } : {}),
   };
 }
@@ -323,7 +345,7 @@ export async function addProductPhotos(db: Db, product: Product, files: Buffer[]
     const key = `products/${product.id}/${randomUUID()}`;
     await storage.put('public', `${key}-lg.webp`, img.large, 'image/webp');
     await storage.put('public', `${key}-sm.webp`, img.small, 'image/webp');
-    rows.push({ productId: product.id, storageKey: key, width: img.width, height: img.height, position: n + i });
+    rows.push({ productId: product.id, storageKey: key, width: img.width, height: img.height, position: n + i, origine: product.source === 'all_medical_dental' ? 'partenaire' : 'photo' });
   }
   return db.transaction(async (tx) => {
     await reviewResalePhotos(tx, product.id, sellerId);
@@ -332,12 +354,12 @@ export async function addProductPhotos(db: Db, product: Product, files: Buffer[]
 }
 
 export async function myResales(db: Db, sellerId: string) {
-  const rows = await db.select().from(products).where(eq(products.sellerId, sellerId)).orderBy(desc(products.updatedAt));
+  const rows = await db.select(ligne).from(products).where(eq(products.sellerId, sellerId)).orderBy(desc(products.updatedAt));
   const ctx = await pricingCtx(db);
-  const photos = await photosFor(db, rows.map((r) => r.id));
-  const cats = await categoriesFor(db, rows.map((r) => r.categoryId));
-  return rows.map((p) => ({
-    ...card(p, ctx, photos.get(p.id), cats),
+  const photos = await photosFor(db, rows.map((r) => r.p.id));
+  const cats = await categoriesFor(db, rows.map((r) => r.p.categoryId));
+  return rows.map(({ p, exemple }) => ({
+    ...card({ p, exemple }, ctx, photos.get(p.id), cats),
     status: p.status,
     rejectionReason: p.rejectionReason,
     photosCount: photos.get(p.id)?.length ?? 0,
@@ -349,7 +371,7 @@ export async function myResales(db: Db, sellerId: string) {
 
 /** Détail d'une revente pour son vendeur (formulaire de modification). */
 export async function resaleDetail(db: Db, p: Product) {
-  const photos = (await photosFor(db, [p.id])).get(p.id) ?? [];
+  const photos = (await imagesFor(db, [p.id])).get(p.id) ?? [];
   const specs = (p.specs ?? {}) as Record<string, string>;
   // rien-en-dur: nom de la caractéristique enregistrée avec l'annonce (donnée affichée telle quelle)
   const year = Number(specs['Année d’achat']);
@@ -418,7 +440,7 @@ export async function reorderProductPhotos(db: Db, p: Product, ids: string[]) {
 
 export async function submitResale(db: Db, product: Product, actorId: string) {
   if (!['draft', 'rejected'].includes(product.status)) throw AppError.conflict('INVALID_STATUS', 'Ce produit ne peut pas être soumis.');
-  const [{ n }] = (await db.select({ n: count() }).from(productPhotos).where(eq(productPhotos.productId, product.id))) as [{ n: number }];
+  const [{ n }] = (await db.select({ n: count() }).from(productPhotos).where(and(eq(productPhotos.productId, product.id), vraiesPhotos(productPhotos.origine)))) as [{ n: number }];
   if (n < 2) throw AppError.badRequest('PHOTO_REQUIRED', 'Ajoutez au moins 2 photos pour la vérification par l’équipe Wisal.');
   const [p] = await db.update(products).set({ status: 'pending_review' }).where(eq(products.id, product.id)).returning();
   await audit(db, { actorId, action: 'equip.resale_submitted', targetType: 'product', targetId: product.id });
@@ -462,7 +484,7 @@ export async function adminListProducts(db: Db, f: { soumises?: boolean; status?
   if (f.q) where.push(or(ilike(products.name, `%${likeEscape(f.q)}%`), ilike(products.sku, `%${likeEscape(f.q)}%`)));
   const ctx = await pricingCtx(db);
   const rows = await db
-    .select({ p: products, sellerName: sql<string | null>`${users.firstName} || ' ' || ${users.lastName}` })
+    .select({ ...ligne, sellerName: sql<string | null>`${users.firstName} || ' ' || ${users.lastName}` })
     .from(products)
     .leftJoin(users, eq(users.id, products.sellerId))
     .where(and(...where))
@@ -470,6 +492,6 @@ export async function adminListProducts(db: Db, f: { soumises?: boolean; status?
     .limit(f.limit)
     .offset(f.offset);
   const photos = await photosFor(db, rows.map((r) => r.p.id));
-  return rows.map((r) => ({ ...card(r.p, ctx, photos.get(r.p.id)), sku: r.p.sku, status: r.p.status, basePrice: r.p.basePrice, coefficient: r.p.coefficient, source: r.p.source, sellerName: r.sellerName, sellerType: r.p.sellerType, sellerId: r.p.sellerId }));
+  return rows.map((r) => ({ ...card(r, ctx, photos.get(r.p.id)), sku: r.p.sku, status: r.p.status, basePrice: r.p.basePrice, coefficient: r.p.coefficient, source: r.p.source, sellerName: r.sellerName, sellerType: r.p.sellerType, sellerId: r.p.sellerId, /** Équipe : la décision enregistrée, même sur un exemple (`isExample` à côté). */ verifiedByWisal: r.p.verifiedByWisal }));
 }
 

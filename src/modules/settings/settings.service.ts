@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import type { DbOrTx } from '../../db/client.js';
 import { settings } from '../../db/schema.js';
+import { KINDS, type Kind } from '../projets/projets.constants.js';
 
 /**
  * Réglages modifiables par l'équipe Wisal. Chaque clé a un schéma et une valeur par défaut :
@@ -128,6 +129,38 @@ export const SETTINGS = {
       student: ['Pièce d’identité', 'Attestation de scolarité ou diplôme', 'Devis de l’équipement ou du projet'],
     } as Record<'installed' | 'installing' | 'student', string[]>,
   },
+  /**
+   * Étape « Démarches et autorisations » d'un projet de cabinet. NON PUBLIÉE par défaut : rien n'est montré tant qu'un professionnel n'a pas
+   * relu la liste. Un point publié exige son organisme, son lien officiel et sa date de vérification ; `reviewedBy` reste interne.
+   */
+  'projects.formalities': {
+    schema: z
+      .strictObject({
+        published: z.boolean(),
+        reviewedBy: z.string().trim().max(160),
+        items: z
+          .array(
+            z.strictObject({
+              title: z.string().trim().min(3).max(160),
+              description: z.string().trim().max(600),
+              authority: z.string().trim().max(160),
+              url: z.union([z.literal(''), z.url({ protocol: /^https$/, message: 'Adresse complète, qui commence par https://' }).max(300)]),
+              verifiedAt: z.union([z.literal(''), z.iso.date()]),
+              kinds: z.array(z.enum(KINDS)).max(KINDS.length),
+              published: z.boolean(),
+            }),
+          )
+          .max(60),
+      })
+      .superRefine((v, ctx) => {
+        v.items.forEach((x, i) => {
+          if (x.published && !(x.authority && x.url && x.verifiedAt && x.kinds.length)) ctx.addIssue({ code: 'custom', path: ['items', i, 'published'], message: 'Un point publié doit avoir son organisme, son lien officiel, sa date de vérification et au moins un type de projet.' });
+        });
+        if (v.published && !v.reviewedBy) ctx.addIssue({ code: 'custom', path: ['reviewedBy'], message: 'Indiquez le professionnel qui a validé la liste avant de la publier.' });
+        if (v.published && !v.items.some((x) => x.published)) ctx.addIssue({ code: 'custom', path: ['published'], message: 'Publiez au moins un point avant de publier la liste.' });
+      }),
+    default: { published: false, reviewedBy: '', items: [] } as { published: boolean; reviewedBy: string; items: { title: string; description: string; authority: string; url: string; verifiedAt: string; kinds: Kind[]; published: boolean }[] },
+  },
   /** Prix Equip : coefficient global appliqué au prix de base (marge/remise), arrondi. */
   'equip.pricing': {
     schema: z.object({ globalCoefficient: z.number().min(0.1).max(10), roundTo: z.number().int().min(1).max(10_000) }),
@@ -173,10 +206,9 @@ export const SETTINGS = {
     } as { days: Partial<Record<'1' | '2' | '3' | '4' | '5' | '6' | '7', [number, number]>>; holidays: string[]; timeZone: string },
   },
   /**
-   * Délai de première réponse (décision du 22/12/2026) : heures ouvrées qui servent à MESURER la promesse « Réponse sous
-   * 2 h ouvrées » de l'accueil, et objectif en minutes ouvrées. Distinctes des heures du SLA (`leads.businessHours`,
-   * samedi matin compris) : par défaut du lundi au vendredi, 9 h à 18 h, heure du Maroc ; soirs, week-ends et jours
-   * fériés ne comptent pas. Changer ce réglage recalcule tous les délais (rien n'est figé en base).
+   * Délai de rappel promis : horaires, jours fériés et objectif en minutes. SEULE source (décision du 27/12/2026) des textes qui l'annoncent
+   * (`{rappel}`, voir leads.promesse.ts), de la date limite donnée pour une demande, et de la mesure (leads.response.ts). Distinct du délai
+   * d'alerte interne par rubrique (`leads.slaMinutes`, `leads.businessHours`). Changer ce réglage change les textes et recalcule les mesures.
    */
   'leads.responseHours': {
     schema: z.object({
@@ -195,7 +227,8 @@ export const SETTINGS = {
       targetMinutes: z.number().int().min(5).max(10_080),
     }),
     default: {
-      days: { '1': [9, 18], '2': [9, 18], '3': [9, 18], '4': [9, 18], '5': [9, 18] },
+      // Décision du 21/12/2026 : l'équipe rappelle sous 2 h, 7 j/7, de 9 h à 19 h. La promesse affichée et sa mesure ont les mêmes horaires
+      days: { '1': [9, 19], '2': [9, 19], '3': [9, 19], '4': [9, 19], '5': [9, 19], '6': [9, 19], '7': [9, 19] },
       holidays: [
         '2027-01-01', '2027-01-11', '2027-01-14', '2027-05-01', '2027-07-30', '2027-08-14',
         '2027-08-20', '2027-08-21', '2027-11-06', '2027-11-18',

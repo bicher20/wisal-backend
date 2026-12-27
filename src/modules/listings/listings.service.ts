@@ -22,6 +22,8 @@ import { revalidateListings } from './listings.revalidate.js';
 import { listingDeletability } from './listings.delete.js';
 import { assertNotHeld, assertStillThere, holdOf, notHeld, visibleTo } from './listings.hold.js';
 import { defaultSeed, pickFeatured, type PromotionKind } from '../promotions/promotions.service.js';
+import { EXEMPLE, preuve } from '../confiance/confiance.js';
+import { estVraiePhoto, vraiesPhotos, type Origine } from '../uploads/origine.js';
 import { fmt } from '../../shared/utils/message.js';
 import { fusionnerDetails } from '../../shared/validation/effacable.js';
 import { containsText, nearCandidates, SEUIL_PROCHE, textMatch, tsQuery, wholeWords } from '../search/search.sql.js';
@@ -219,7 +221,7 @@ export async function submitListing(db: Db, listing: Listing, actorId: string, o
   if (!['draft', 'rejected'].includes(listing.status)) throw AppError.conflict('INVALID_STATUS', 'Cette annonce ne peut pas être soumise.');
   // Les offres d'emploi (Career) se publient sans photo
   if (opts.requirePhoto !== false) {
-    const [{ n }] = (await db.select({ n: count() }).from(listingPhotos).where(eq(listingPhotos.listingId, listing.id))) as [{ n: number }];
+    const [{ n }] = (await db.select({ n: count() }).from(listingPhotos).where(and(eq(listingPhotos.listingId, listing.id), vraiesPhotos(listingPhotos.origine)))) as [{ n: number }];
     if (n < 1) throw AppError.badRequest('PHOTO_REQUIRED', 'Ajoutez au moins une photo avant de publier.');
   }
   const trusted = await isTrusted(db, listing);
@@ -362,25 +364,37 @@ export async function reorderPhotos(db: Db, listing: Listing, ids: string[], own
 
 export type PublicPhoto = { id: string; large: string; small: string; width: number; height: number; variants: PublicVariant[] };
 
-export async function photosFor(db: DbOrTx, ids: string[]) {
-  if (ids.length === 0) return new Map<string, PublicPhoto[]>();
+/** Toutes les images de chaque annonce, avec leur origine : pour l'annonceur et l'équipe seulement. */
+async function imagesFor(db: DbOrTx, ids: string[]) {
+  const map = new Map<string, (PublicPhoto & { origine: Origine })[]>();
+  if (ids.length === 0) return map;
   const rows = await db.select().from(listingPhotos).where(inArray(listingPhotos.listingId, ids)).orderBy(asc(listingPhotos.position));
-  const map = new Map<string, PublicPhoto[]>();
   for (const r of rows) {
     const list = map.get(r.listingId) ?? [];
     // `variants` (22/12/2026) : champ additif, vide pour les photos antérieures (large et small inchangés)
     const variants = publicVariants(r.storageKey, r.variants, r.width, (k) => storage.publicUrl(k));
-    list.push({ id: r.id, large: storage.publicUrl(`${r.storageKey}-lg.webp`), small: storage.publicUrl(`${r.storageKey}-sm.webp`), width: r.width, height: r.height, variants });
+    list.push({ id: r.id, large: storage.publicUrl(`${r.storageKey}-lg.webp`), small: storage.publicUrl(`${r.storageKey}-sm.webp`), width: r.width, height: r.height, variants, origine: r.origine });
     map.set(r.listingId, list);
   }
   return map;
+}
+
+const publiques = (images: (PublicPhoto & { origine: Origine })[] = []): PublicPhoto[] => images.filter((i) => estVraiePhoto(i.origine)).map(({ origine: _o, ...p }) => p);
+
+/** Photos montrées et comptées sur le site : les vraies seulement (src/modules/uploads/origine.ts). */
+export async function photosFor(db: DbOrTx, ids: string[]) {
+  return new Map([...(await imagesFor(db, ids))].map(([id, images]) => [id, publiques(images)]));
 }
 
 // ------------------------------------------------------------------ Lecture publique
 
 export const isLive = () => and(eq(listings.status, 'published'), sql`${listings.expiresAt} > now()`);
 
-export function publicCard(l: Listing & { orgName?: string | null; orgVerified?: string | null }, photos: { small: string; variants?: PublicVariant[] }[] = []) {
+/** Colonnes d'une carte publique ; `from(listings)` avec la structure jointe. L'exemple se lit aussi sur le compte et la structure. */
+export const carteColonnes = { l: listings, orgName: organizations.name, orgVerified: organizations.verificationStatus, exemple: EXEMPLE.listing() };
+export type LigneCarte = { l: Listing; orgName: string | null; orgVerified: string | null; exemple: boolean };
+
+export function publicCard({ l, orgName, orgVerified, exemple }: LigneCarte, photos: { small: string; variants?: PublicVariant[] }[] = []) {
   // Cession : annonce anonyme (jamais le nom de la structure), prix affiché seulement si le cédant l'a choisi
   const anonymous = l.rubric === 'transfer';
   const d = l.details as { priceVisible?: boolean; salaryVisible?: boolean; salaryMax?: number; salaryPeriod?: string; experienceLevel?: string; schedule?: string; startDate?: string };
@@ -400,10 +414,11 @@ export function publicCard(l: Listing & { orgName?: string | null; orgVerified?:
     surfaceM2: l.surfaceM2,
     /** Vrai seulement dans l'encart « À la une » de la recherche (voir searchListings). */
     featured: false as boolean,
-    verified: l.orgVerified === 'approved',
+    /** Structure examinée et validée par l'équipe ; jamais vrai pour un exemple. */
+    verified: preuve(exemple, orgVerified === 'approved'),
     /** Donnée d'exemple (démo) : badge « Exemple » sur le site. */
-    isExample: l.isExample,
-    publisher: anonymous ? null : (l.orgName ?? null),
+    isExample: exemple,
+    publisher: anonymous ? null : orgName,
     publishedAt: l.publishedAt,
     photo: photos[0]?.small ?? null,
     /** Variantes de largeur de la première photo (champ additif du 22/12/2026) ; vide : le site garde `photo`. */
@@ -512,8 +527,10 @@ export type FeaturedCard = ReturnType<typeof publicCard> & { featuredKind: Promo
  * Recherche publique.
  * - `items` : résultats organiques, strictement triés selon `sort` (aucune annonce épinglée).
  * - `featured` (page 1 seulement) : encart « À la une » séparé, jusqu'à `promotions.maxFeatured` annonces
- *   qui respectent tous les filtres ; elles sont exclues des résultats organiques, du total et de la pagination.
- * - `withFeatured: false` (alertes) : résultats organiques seuls.
+ *   qui respectent tous les filtres ; elles ne sont pas répétées dans `items`.
+ * - `total` : toutes les annonces visibles avec ces critères, encart compris (même nombre que l'accueil, 27/12/2026).
+ *   `featuredTotal` : combien sont dans l'encart ; `pages` compte celles de `items`.
+ * - `withFeatured: false` (alertes, pages sans encart) : toutes les annonces dans `items`.
  */
 export async function searchListings(db: Db, rubric: Rubric, f: SearchFilters, opts: { withFeatured?: boolean; seed?: string | undefined } = {}) {
   const filters = await filterConditions(db, rubric, f);
@@ -540,7 +557,7 @@ export async function searchListings(db: Db, rubric: Rubric, f: SearchFilters, o
 
   const select = () =>
     db
-      .select({ l: listings, orgName: organizations.name, orgVerified: organizations.verificationStatus })
+      .select(carteColonnes)
       .from(listings)
       .leftJoin(organizations, eq(organizations.id, listings.organizationId));
   const { rows, total } = await (async () => {
@@ -562,15 +579,15 @@ export async function searchListings(db: Db, rubric: Rubric, f: SearchFilters, o
   const showFeatured = withFeatured && f.page === 1 && picked.length > 0;
   const featuredRows = showFeatured ? await select().where(inArray(listings.id, featuredIds)) : [];
   const photos = await photosFor(db, [...rows.map((r) => r.l.id), ...featuredRows.map((r) => r.l.id)]);
-  const card = (r: (typeof rows)[number]) => publicCard({ ...r.l, orgName: r.orgName, orgVerified: r.orgVerified }, photos.get(r.l.id));
+  const card = (r: (typeof rows)[number]) => publicCard(r, photos.get(r.l.id));
   const featured: FeaturedCard[] = picked.flatMap((p) => {
     const r = featuredRows.find((x) => x.l.id === p.listingId);
     return r ? [{ ...card(r), featured: true, featuredKind: p.kind, promotionId: p.id }] : [];
   });
   return {
-    ...(withFeatured ? { featured } : {}),
+    ...(withFeatured ? { featured, featuredTotal: featuredIds.length } : {}),
     items: rows.map(card),
-    total,
+    total: total + featuredIds.length,
     page: f.page,
     perPage: f.perPage,
     pages: Math.ceil(total / f.perPage),
@@ -605,11 +622,17 @@ async function relevantPage(db: Db, q: string, filters: SQL[], f: { page: number
   return rows[0]!;
 }
 
+/**
+ * L'annonce était publique et sa durée est simplement finie : le site peut le dire. Tout le reste (retirée, refusée, jamais publiée, en
+ * attente d'une décision, et toute cession) répond comme une annonce qui n'a jamais existé.
+ */
+const endedPublicly = (l: Listing) => (l.rubric === 'immo' || l.rubric === 'career') && !!l.publishedAt && !!l.expiresAt && l.expiresAt <= new Date() && (l.status === 'expired' || l.status === 'published');
+
 /** Détail public par slug (ou aperçu pour l'annonceur et l'équipe si non publiée). */
 /** `countView: false` : simple vérification d'existence (proxy 404 du site), sans compter de vue. */
 export async function getListingBySlug(db: Db, rubric: Rubric, slug: string, viewerId?: string, opts: { countView?: boolean } = {}) {
   const [row] = await db
-    .select({ l: listings, orgName: organizations.name, orgVerified: organizations.verificationStatus })
+    .select(carteColonnes)
     .from(listings)
     .leftJoin(organizations, eq(organizations.id, listings.organizationId))
     .where(and(eq(listings.slug, slug), eq(listings.rubric, rubric)));
@@ -619,11 +642,12 @@ export async function getListingBySlug(db: Db, rubric: Rubric, slug: string, vie
   const live = l.status === 'published' && l.expiresAt && l.expiresAt > new Date();
   let canEdit = false;
   if (viewerId) canEdit = await assertCanEdit(l, viewerId).then(() => true, (err: unknown) => { if (err instanceof AppError) return false; throw err; });
-  if (!live && !canEdit) throw AppError.notFound('Annonce introuvable.');
+  if (!live && !canEdit) throw endedPublicly(l) ? new AppError(404, 'LISTING_ENDED', 'Cette annonce n’est plus en ligne.') : AppError.notFound('Annonce introuvable.');
   if (live && !canEdit && opts.countView !== false) await db.update(listings).set({ viewsCount: sql`${listings.viewsCount} + 1`, ...KEEP_UPDATED_AT }).where(eq(listings.id, l.id));
-  const photos = (await photosFor(db, [l.id])).get(l.id) ?? [];
+  const images = (await imagesFor(db, [l.id])).get(l.id) ?? [];
+  const photos = publiques(images);
   return {
-    ...publicCard({ ...l, orgName: row.orgName, orgVerified: row.orgVerified }, photos),
+    ...publicCard(row, photos),
     description: l.description,
     details: canEdit ? l.details : publicDetails(l),
     lat: l.rubric === 'transfer' ? null : roundCoord(l.lat),
@@ -631,21 +655,22 @@ export async function getListingBySlug(db: Db, rubric: Rubric, slug: string, vie
     contactMode: l.rubric === 'transfer' ? ('wisal' as const) : l.contactMode,
     photos,
     // Prix réel pour l'annonceur (une cession peut masquer son prix au public)
-    ...(canEdit ? { ownerPrice: l.price, status: l.status, rejectionReason: l.rejectionReason, addressPrivate: l.addressPrivate, viewsCount: l.viewsCount, contactsCount: l.contactsCount, expiresAt: l.expiresAt } : {}),
+    ...(canEdit ? { photoItems: images, ownerPrice: l.price, status: l.status, rejectionReason: l.rejectionReason, addressPrivate: l.addressPrivate, viewsCount: l.viewsCount, contactsCount: l.contactsCount, expiresAt: l.expiresAt } : {}),
   };
 }
 
 export async function myListings(db: Db, ownerId: string, rubric?: Rubric) {
   const rows = await db
-    .select()
+    .select(carteColonnes)
     .from(listings)
+    .leftJoin(organizations, eq(organizations.id, listings.organizationId))
     .where(and(eq(listings.ownerId, ownerId), notHeld, rubric ? eq(listings.rubric, rubric) : undefined))
     .orderBy(desc(listings.updatedAt));
-  const photos = await photosFor(db, rows.map((r) => r.id));
+  const photos = await photosFor(db, rows.map((r) => r.l.id));
   // Suppression définitive possible seulement sans candidature, demande de dossier, commande ni paiement liés
-  const deletion = await listingDeletability(db, rows.map((r) => r.id));
-  return rows.map((l) => ({
-    ...publicCard(l, photos.get(l.id)),
+  const deletion = await listingDeletability(db, rows.map((r) => r.l.id));
+  return rows.map(({ l, ...r }) => ({
+    ...publicCard({ l, ...r }, photos.get(l.id)),
     status: l.status,
     rejectionReason: l.rejectionReason,
     viewsCount: l.viewsCount,
@@ -719,13 +744,14 @@ export async function toggleFavorite(db: Db, userId: string, listingId: string, 
 
 export async function listFavorites(db: Db, userId: string) {
   const rows = await db
-    .select({ l: listings })
+    .select(carteColonnes)
     .from(favorites)
     .innerJoin(listings, eq(listings.id, favorites.listingId))
+    .leftJoin(organizations, eq(organizations.id, listings.organizationId))
     .where(and(eq(favorites.userId, userId), notHeld))
     .orderBy(desc(favorites.createdAt));
   const photos = await photosFor(db, rows.map((r) => r.l.id));
-  return rows.map((r) => ({ ...publicCard(r.l, photos.get(r.l.id)), available: r.l.status === 'published' }));
+  return rows.map((r) => ({ ...publicCard(r, photos.get(r.l.id)), available: r.l.status === 'published' }));
 }
 
 /**

@@ -362,7 +362,7 @@ describe('responsable prévenu, historique lisible', () => {
     expect(f.projectRequest).toMatchObject({ id: s.id, status: 'in_progress', quotes: [{ proName: 'Atelier A', amountMad: 280000, message: 'Devis complet, plans et suivi.', chosen: true }], documents: [{ filename: 'plan.pdf' }] });
     expect(f.projectRequest.quotes[0].documentId).toBeTruthy();
     expect(f.projectRequest.forwards.map((x: { status: string; declineReason: string | null }) => [x.status, x.declineReason])).toEqual(expect.arrayContaining([['quoted', null], ['declined', 'Planning complet']]));
-    expect(f.cabinetProject).toEqual({ id: cabinet!.id, name: 'Mon cabinet', kind: 'creation', city: 'Fès', steps: expect.arrayContaining([{ key: 'preparation', state: 'done' }, { key: 'design', state: 'waiting' }]) });
+    expect(f.cabinetProject).toEqual({ id: cabinet!.id, name: 'Mon cabinet', kind: 'creation', city: 'Fès', steps: expect.arrayContaining([{ key: 'preparation', state: 'done' }, { key: 'design', state: 'waiting', inProgress: true }]) });
 
     const junior = await staffAgent('junior@wisal.ma', 'staff');
     await s.karim.post(`/api/admin/crm/leads/${s.leadId}/assign`, { assigneeId: junior.id }).expect(200);
@@ -388,7 +388,8 @@ describe('statut montré au praticien', () => {
     const s = await scene();
     await db.update(leads).set({ stageId: (await db.select().from(leadStages).where(eq(leadStages.key, 'transferred')))[0]!.id });
     const statut = async () => (await s.dr.get('/api/leads/mine')).body.items[0].status;
-    expect(await statut()).toBe('received');
+    // Présentée par l'équipe, accord attendu : prise en charge, rien de transmis
+    expect(await statut()).toBe('in_progress');
     await acceptPros(s.id);
     expect(await statut()).toBe('transferred');
   });
@@ -396,7 +397,7 @@ describe('statut montré au praticien', () => {
   it('financement : les réponses du formulaire sont lisibles dans le détail', async () => {
     const dr = await registeredAgent();
     const { id } = (await dr.post('/api/finance/requests', { object: 'equipment', type: 'leasing', amount: 300000, durationMonths: 60, personalContribution: 50000, situation: 'installed' }).expect(201)).body;
-    expect((await dr.get(`/api/leads/mine/${id}`)).body.data).toMatchObject({ montant: 300000, objet: 'Équipement', financement: 'Leasing (crédit-bail)', duree: '60 mois', situation: 'Déjà installé', personalContribution: 50000 });
+    expect((await dr.get(`/api/leads/mine/${id}`)).body.data).toMatchObject({ montant: 300000, objet: 'Équipement', financement: 'Leasing (crédit-bail)', duree: '5 ans (60 mois)', situation: 'Déjà installé', personalContribution: 50000 });
   });
 });
 

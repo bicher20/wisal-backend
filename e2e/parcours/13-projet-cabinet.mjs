@@ -1,6 +1,6 @@
 // Parcours 13, Projet de cabinet, sur téléphone : un visiteur commence sans compte, s'inscrit sans nom de structure et retrouve sa saisie ; une annonce
 // et une demande d'aménagement préremplie rejoignent son projet ; il règle puis rouvre une étape. Un autre compte n'en voit rien.
-import { logMark, otpFor, SITE } from '../e2e-env.mjs';
+import { API, logMark, otpFor, SITE } from '../e2e-env.mjs';
 import { envoyerProjet, FORMULAIRE } from './amenagement.mjs';
 import { adresse, annonceImmo, compte, motDePasse } from './donnees.mjs';
 import { aller, appuyer, attendreChemin, attendreEtat, attendreTexte, choisir, cliquer, element, saisir, saisirCode, trouver, verifierLargeur } from './navigateur.mjs';
@@ -15,9 +15,17 @@ const attendreEtape = (page, etape, etat, ...textes) =>
     return li?.dataset.etat === e && ts.every((t) => li.innerText.includes(t));
   }, etape, etat, textes);
 
-export async function parcours({ navigateur, equipe, etape }) {
+/** Le projet, lu par l'API avec la session de la page. */
+const lireProjet = (page, id) => page.evaluate((u) => fetch(u, { credentials: 'include' }).then((r) => r.json()), `${API}/api/cabinet-projects/${id}`);
+
+export async function parcours({ navigateur, equipe, etape, accords }) {
   const annonce = await annonceImmo(equipe);
   const page = await navigateur.page({ telephone: true });
+  // Sur téléphone, les étapes sont repliées : l'ouvrir si elle ne l'est pas
+  const ouvrir = async (id) => {
+    await element(page, `#etape-${id} h3 button`);
+    if (!(await page.$eval(`#etape-${id} h3 button`, (b) => b.getAttribute('aria-expanded') === 'true'))) await cliquer(page, `#etape-${id} h3 button`);
+  };
   await aller(page, `${SITE}/mon-projet`);
   await verifierLargeur(page);
   await appuyer(page, 'Je crée mon cabinet', { debut: true });
@@ -48,8 +56,7 @@ export async function parcours({ navigateur, equipe, etape }) {
   const id = new URL(page.url()).pathname.split('/').pop(), chezMoi = `${SITE}/espace/projets/${id}`;
   // Nom composé avec la ville, surface et fauteuils : la saisie faite sans compte
   await attendreTexte(page, PROJET);
-  await trouver(page, 'dd', '110 m²');
-  await trouver(page, 'dd', '2', { dans: ['dl div', 'Fauteuils'] });
+  await attendreEtat(page, 'surface et fauteuils saisis sans compte', () => /Surface\s+110 m²/.test(document.body.innerText) && /Fauteuils\s+2\b/.test(document.body.innerText));
   await verifierLargeur(page);
   etape('inscription sans nom de structure, saisie reprise, projet enregistré');
 
@@ -57,10 +64,11 @@ export async function parcours({ navigateur, equipe, etape }) {
   await appuyer(page, 'Ajouter à mon projet', { envoie: 'POST /api/cabinet-projects/*/items' });
   await attendreTexte(page, 'Dans mon projet');
   await aller(page, chezMoi);
+  await ouvrir('local');
   await attendreEtape(page, 'local', 'active', annonce.title);
   etape('annonce ajoutée au projet depuis sa fiche');
 
-  await cliquer(page, '#etape-design h3 button');
+  await ouvrir('design');
   await appuyer(page, 'Décrire mon aménagement', { sur: '#etape-design a' });
   await attendreChemin(page, '/design/projet');
   await attendreEtat(page, 'ville, surface et projet repris', (f, projet) => {
@@ -75,20 +83,43 @@ export async function parcours({ navigateur, equipe, etape }) {
   etape('demande d’aménagement préremplie et envoyée depuis le projet');
 
   await aller(page, chezMoi);
+  await ouvrir('design');
   await attendreEtape(page, 'design', 'waiting', 'En cours', reference);
   await trouver(page, 'li a', `Demande ${reference} envoyée`, { dans: ['section', 'Historique'] });
   etape('étape « En cours », demande et historique dans le projet');
 
-  const marquer = () => appuyer(page, 'Déjà réglé', { sur: '#etape-local [role="group"] button', envoie: 'PUT /api/cabinet-projects/*/steps/*' });
-  await marquer();
-  await attendreEtape(page, 'local', 'done', 'Réglé');
-  await marquer();
-  await attendreEtape(page, 'local', 'active', 'Commencé');
+  // Mots du site d'avant le 27/12/2026 acceptés aussi : un seul bouton y réglait puis rouvrait l'étape
+  const dire = (id, mots) => appuyer(page, mots, { sur: `#etape-${id} [role="group"] button`, envoie: 'PUT /api/cabinet-projects/*/steps/*' });
+  await ouvrir('local');
+  await dire('local', ['Terminé', 'Déjà réglé']);
+  await attendreEtape(page, 'local', 'done');
+  await ouvrir('local');
+  await dire('local', ['En cours', 'Déjà réglé']);
+  await attendreEtape(page, 'local', 'active');
   // Relu depuis l'API : l'état affiché est bien celui qui est enregistré
   await aller(page, chezMoi);
+  await ouvrir('local');
   await attendreEtape(page, 'local', 'active', annonce.title);
   await verifierLargeur(page);
   etape('étape marquée réglée, puis rouverte');
+
+  if (accords.etats.api && accords.etats.site) {
+    await ouvrir('team');
+    await appuyer(page, 'Bloqué', { sur: '#etape-team [role="group"] button' });
+    await saisir(page, '#etape-team input[name="blockReason"]', 'Budget à revoir');
+    await verifierLargeur(page);
+    await appuyer(page, 'Marquer comme bloqué', { envoie: 'PUT /api/cabinet-projects/*/steps/*' });
+    await attendreEtape(page, 'team', 'blocked', 'Bloqué');
+    const { nextActions } = await lireProjet(page, id);
+    if (!nextActions.some((a) => a.step === 'team' && a.key.startsWith('debloquer_'))) throw new Error(`Aucune aide pour lever le blocage : ${nextActions.map((a) => a.key)}`);
+    // Relu : la raison est enregistrée ; une étape dite « en cours » la lève
+    await aller(page, chezMoi);
+    await ouvrir('team');
+    await attendreEtape(page, 'team', 'blocked', 'Budget à revoir');
+    await dire('team', 'En cours');
+    await attendreEtape(page, 'team', 'active');
+    etape('étape bloquée avec sa raison, aide proposée, puis en cours');
+  }
 
   const voisin = await compte('voisin');
   const ailleurs = await navigateur.page({ cookies: voisin.api.cookies() });

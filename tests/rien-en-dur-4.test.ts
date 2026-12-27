@@ -192,7 +192,7 @@ describe('rien en dur, lot 4 : historiques au dictionnaire', () => {
     expect(by.received).toMatchObject({ note: null, messageKey: 'historique.projet.recue' });
     expect(by.forwarded).toMatchObject({ note: null, messageKey: 'historique.projet.transmise_plusieurs', messageVars: { nombre: 4 } });
     expect(by.in_progress).toMatchObject({ note: 'Note libre de l’équipe.', messageKey: null });
-    expect(historyText(by.forwarded!)).toBe('Votre demande a été transmise à 4 professionnels sélectionnés.');
+    expect(historyText(by.forwarded!)).toBe('Votre projet a été présenté à 4 professionnels. Ils ne voient vos coordonnées qu’avec votre accord.');
     // Commandes : même reprise
     expect(file).toContain('supply_order_events');
     expect(supplyOrderEvents.messageKey.name).toBe('message_key');

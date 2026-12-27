@@ -105,6 +105,8 @@ export const searchImmoFields = z.object({
   sort: z.enum(['relevance', 'recent', 'price_asc', 'price_desc', 'surface_desc', 'distance']).optional(),
   page: z.coerce.number().int().min(1).max(500).default(1),
   perPage: z.coerce.number().int().min(1).max(48).default(24),
+  /** « false » : pas d'encart « À la une » ; toutes les annonces visibles sont dans `items` (pages ville, métier, type). */
+  featured: z.enum(['true', 'false']).optional(),
   /** Graine de rotation de l'encart « À la une » (par défaut : change chaque minute). */
   seed: z.string().trim().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
   // Recherche géographique (PostGIS) : rayon, quartier, zone de la carte, polygone dessiné

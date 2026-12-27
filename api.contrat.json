@@ -2880,6 +2880,25 @@
     }
    }
   },
+  "/api/account/usages": {
+   "get": {
+    "operationId": "get_api_account_usages",
+    "tags": [
+     "account"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
   "/api/account/verification": {
    "post": {
     "operationId": "post_api_account_verification",
@@ -15015,6 +15034,105 @@
            "type": "array",
            "items": {}
           },
+          "journey": {
+           "type": "object",
+           "properties": {
+            "step": {
+             "type": "string"
+            },
+            "stepLabel": {
+             "type": "string"
+            },
+            "steps": {
+             "type": "array",
+             "items": {
+              "type": "object",
+              "properties": {
+               "key": {
+                "type": "string"
+               },
+               "state": {
+                "type": "string",
+                "enum": [
+                 "done",
+                 "waiting",
+                 "next"
+                ]
+               },
+               "at": {
+                "anyOf": [
+                 {
+                  "type": "string",
+                  "format": "date-time"
+                 },
+                 {
+                  "type": "null"
+                 }
+                ]
+               },
+               "names": {
+                "type": "array",
+                "items": {
+                 "type": "string"
+                }
+               },
+               "label": {
+                "type": "string"
+               },
+               "description": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "key",
+               "state",
+               "at",
+               "names",
+               "label",
+               "description"
+              ]
+             }
+            },
+            "presentedTo": {
+             "type": "array",
+             "items": {
+              "type": "string"
+             }
+            },
+            "retained": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "cancelledBy": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "callbackBy": {
+             "anyOf": [
+              {
+               "type": "string",
+               "format": "date-time"
+              },
+              {
+               "type": "null"
+              }
+             ]
+            }
+           },
+           "required": [
+            "step",
+            "stepLabel",
+            "steps",
+            "presentedTo",
+            "retained",
+            "cancelledBy",
+            "callbackBy"
+           ]
+          },
           "message": {
            "type": [
             "string",
@@ -15498,6 +15616,7 @@
           "guest",
           "contact",
           "labels",
+          "journey",
           "message",
           "data",
           "partnerConsentAt",
@@ -15675,6 +15794,17 @@
             "type": "null"
            }
           ]
+         },
+         "seenAssigneeId": {
+          "anyOf": [
+           {
+            "type": "string",
+            "format": "uuid"
+           },
+           {
+            "type": "null"
+           }
+          ]
          }
         },
         "required": [
@@ -15833,6 +15963,17 @@
            {
             "type": "string",
             "maxLength": 500
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "seenAt": {
+          "anyOf": [
+           {
+            "type": "string",
+            "format": "date-time"
            },
            {
             "type": "null"
@@ -20283,6 +20424,366 @@
     }
    }
   },
+  "/api/admin/images/inspiration/{id}": {
+   "patch": {
+    "operationId": "patch_api_admin_images_inspiration_id",
+    "tags": [
+     "admin/images"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "equipe",
+    "x-wisal-droits": [
+     "can_edit_content"
+    ],
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "origine": {
+          "type": "string",
+          "enum": [
+           "photo",
+           "partenaire",
+           "capture",
+           "document",
+           "illustration"
+          ]
+         }
+        },
+        "required": [
+         "origine"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/admin/images/listing/{id}": {
+   "patch": {
+    "operationId": "patch_api_admin_images_listing_id",
+    "tags": [
+     "admin/images"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "equipe",
+    "x-wisal-droits": [
+     "can_manage_content"
+    ],
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "origine": {
+          "type": "string",
+          "enum": [
+           "photo",
+           "partenaire",
+           "capture",
+           "document",
+           "illustration"
+          ]
+         }
+        },
+        "required": [
+         "origine"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/admin/images/organization/{id}": {
+   "patch": {
+    "operationId": "patch_api_admin_images_organization_id",
+    "tags": [
+     "admin/images"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "equipe",
+    "x-wisal-droits": [
+     "can_supervise_lab"
+    ],
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "origine": {
+          "type": "string",
+          "enum": [
+           "photo",
+           "partenaire",
+           "capture",
+           "document",
+           "illustration"
+          ]
+         }
+        },
+        "required": [
+         "origine"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/admin/images/pro_profile/{id}": {
+   "patch": {
+    "operationId": "patch_api_admin_images_pro_profile_id",
+    "tags": [
+     "admin/images"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "equipe",
+    "x-wisal-droits": [
+     "can_manage_content"
+    ],
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "origine": {
+          "type": "string",
+          "enum": [
+           "photo",
+           "partenaire",
+           "capture",
+           "document",
+           "illustration"
+          ]
+         }
+        },
+        "required": [
+         "origine"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/admin/images/product/{id}": {
+   "patch": {
+    "operationId": "patch_api_admin_images_product_id",
+    "tags": [
+     "admin/images"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "equipe",
+    "x-wisal-droits": [
+     "can_access_admin"
+    ],
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "origine": {
+          "type": "string",
+          "enum": [
+           "photo",
+           "partenaire",
+           "capture",
+           "document",
+           "illustration"
+          ]
+         }
+        },
+        "required": [
+         "origine"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/admin/images/supply_product/{id}": {
+   "patch": {
+    "operationId": "patch_api_admin_images_supply_product_id",
+    "tags": [
+     "admin/images"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "equipe",
+    "x-wisal-droits": [
+     "can_manage_catalog"
+    ],
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "origine": {
+          "type": "string",
+          "enum": [
+           "photo",
+           "partenaire",
+           "capture",
+           "document",
+           "illustration"
+          ]
+         }
+        },
+        "required": [
+         "origine"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
   "/api/admin/journal": {
    "get": {
     "operationId": "get_api_admin_journal",
@@ -23978,6 +24479,7 @@
         "transfer.feeFormulas",
         "finance.indicativeRates",
         "finance.documentsChecklist",
+        "projects.formalities",
         "equip.pricing",
         "equip.allMedicalDental",
         "leads.duplicateWindowHours",
@@ -31133,7 +31635,7 @@
          },
          "steps": {
           "default": [],
-          "maxItems": 8,
+          "maxItems": 9,
           "type": "array",
           "items": {
            "type": "object",
@@ -31145,6 +31647,7 @@
               "local",
               "finance",
               "design",
+              "formalities",
               "build",
               "equip",
               "team",
@@ -31156,6 +31659,8 @@
               {
                "type": "string",
                "enum": [
+                "in_progress",
+                "blocked",
                 "done",
                 "skipped"
                ]
@@ -31203,6 +31708,7 @@
                 "local",
                 "finance",
                 "design",
+                "formalities",
                 "build",
                 "equip",
                 "team",
@@ -31281,6 +31787,21 @@
       }
      }
     },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/cabinet-projects/model": {
+   "get": {
+    "operationId": "get_api_cabinet_projects_model",
+    "tags": [
+     "cabinet-projects"
+    ],
+    "security": [],
+    "x-wisal-acces": "public",
     "responses": {
      "default": {
       "description": "Réponse sans schéma vérifié"
@@ -31561,6 +32082,7 @@
              "local",
              "finance",
              "design",
+             "formalities",
              "build",
              "equip",
              "team",
@@ -31849,6 +32371,7 @@
         "local",
         "finance",
         "design",
+        "formalities",
         "build",
         "equip",
         "team",
@@ -31869,9 +32392,39 @@
            {
             "type": "string",
             "enum": [
+             "in_progress",
+             "blocked",
              "done",
              "skipped"
             ]
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "blockMotive": {
+          "anyOf": [
+           {
+            "type": "string",
+            "enum": [
+             "answer",
+             "document",
+             "budget",
+             "decision",
+             "other"
+            ]
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "blockReason": {
+          "anyOf": [
+           {
+            "type": "string",
+            "maxLength": 200
            },
            {
             "type": "null"
@@ -31899,6 +32452,18 @@
             "type": "null"
            }
           ]
+         },
+         "plannedMad": {
+          "anyOf": [
+           {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000000
+           },
+           {
+            "type": "null"
+           }
+          ]
          }
         },
         "additionalProperties": false
@@ -31906,6 +32471,37 @@
       }
      }
     },
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/cabinet-projects/{id}/visits": {
+   "post": {
+    "operationId": "post_api_cabinet_projects_id_visits",
+    "tags": [
+     "cabinet-projects"
+    ],
+    "security": [
+     {
+      "session": []
+     }
+    ],
+    "x-wisal-acces": "compte",
+    "x-wisal-csrf": true,
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
     "responses": {
      "default": {
       "description": "Réponse sans schéma vérifié"
@@ -32527,6 +33123,18 @@
        "minimum": 1,
        "maximum": 48
       }
+     },
+     {
+      "name": "featured",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "true",
+        "false"
+       ]
+      }
      }
     ],
     "responses": {
@@ -32735,6 +33343,9 @@
           "pages": {
            "type": "number"
           },
+          "featuredTotal": {
+           "type": "number"
+          },
           "featured": {
            "type": "array",
            "items": {
@@ -32933,6 +33544,7 @@
           "total",
           "page",
           "pages",
+          "featuredTotal",
           "featured",
           "perPage"
          ]
@@ -33276,6 +33888,70 @@
             "salaryPeriod",
             "startDate"
            ]
+          },
+          "photoItems": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "id": {
+              "type": "string",
+              "format": "uuid"
+             },
+             "large": {
+              "type": "string"
+             },
+             "small": {
+              "type": "string"
+             },
+             "width": {
+              "type": [
+               "number",
+               "null"
+              ]
+             },
+             "height": {
+              "type": [
+               "number",
+               "null"
+              ]
+             },
+             "variants": {
+              "type": "array",
+              "items": {
+               "type": "object",
+               "properties": {
+                "w": {
+                 "type": "number"
+                },
+                "url": {
+                 "type": "string"
+                },
+                "type": {
+                 "type": "string"
+                }
+               },
+               "required": [
+                "w",
+                "url",
+                "type"
+               ]
+              }
+             },
+             "origine": {
+              "type": "string"
+             }
+            },
+            "required": [
+             "id",
+             "large",
+             "small",
+             "width",
+             "height",
+             "variants",
+             "origine"
+            ]
+           }
           },
           "description": {
            "type": "string"
@@ -37746,6 +38422,18 @@
       }
      },
      {
+      "name": "featured",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "true",
+        "false"
+       ]
+      }
+     },
+     {
       "name": "seed",
       "in": "query",
       "required": false,
@@ -37983,6 +38671,9 @@
           "pages": {
            "type": "number"
           },
+          "featuredTotal": {
+           "type": "number"
+          },
           "featured": {
            "type": "array",
            "items": {
@@ -38138,6 +38829,7 @@
           "total",
           "page",
           "pages",
+          "featuredTotal",
           "featured",
           "perPage"
          ]
@@ -38357,10 +39049,22 @@
          "properties": {
           "reference": {
            "type": "string"
+          },
+          "callbackBy": {
+           "anyOf": [
+            {
+             "type": "string",
+             "format": "date-time"
+            },
+            {
+             "type": "null"
+            }
+           ]
           }
          },
          "required": [
-          "reference"
+          "reference",
+          "callbackBy"
          ]
         }
        }
@@ -38668,6 +39372,70 @@
             "number",
             "null"
            ]
+          },
+          "photoItems": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "id": {
+              "type": "string",
+              "format": "uuid"
+             },
+             "large": {
+              "type": "string"
+             },
+             "small": {
+              "type": "string"
+             },
+             "width": {
+              "type": [
+               "number",
+               "null"
+              ]
+             },
+             "height": {
+              "type": [
+               "number",
+               "null"
+              ]
+             },
+             "variants": {
+              "type": "array",
+              "items": {
+               "type": "object",
+               "properties": {
+                "w": {
+                 "type": "number"
+                },
+                "url": {
+                 "type": "string"
+                },
+                "type": {
+                 "type": "string"
+                }
+               },
+               "required": [
+                "w",
+                "url",
+                "type"
+               ]
+              }
+             },
+             "origine": {
+              "type": "string"
+             }
+            },
+            "required": [
+             "id",
+             "large",
+             "small",
+             "width",
+             "height",
+             "variants",
+             "origine"
+            ]
+           }
           },
           "description": {
            "type": "string"
@@ -40085,6 +40853,17 @@
       }
      },
      {
+      "name": "acceptsOrders",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "true"
+       ]
+      }
+     },
+     {
       "name": "q",
       "in": "query",
       "required": false,
@@ -40140,6 +40919,9 @@
              "isExample": {
               "type": "boolean"
              },
+             "acceptsOrders": {
+              "type": "boolean"
+             },
              "description": {
               "type": [
                "string",
@@ -40187,6 +40969,7 @@
              "city",
              "verified",
              "isExample",
+             "acceptsOrders",
              "description",
              "workTypes",
              "materials",
@@ -41905,11 +42688,23 @@
           },
           "reference": {
            "type": "string"
+          },
+          "callbackBy": {
+           "anyOf": [
+            {
+             "type": "string",
+             "format": "date-time"
+            },
+            {
+             "type": "null"
+            }
+           ]
           }
          },
          "required": [
           "id",
-          "reference"
+          "reference",
+          "callbackBy"
          ]
         }
        }
@@ -41969,6 +42764,23 @@
               "type": "string",
               "format": "date-time"
              },
+             "step": {
+              "type": "string"
+             },
+             "stepLabel": {
+              "type": "string"
+             },
+             "callbackBy": {
+              "anyOf": [
+               {
+                "type": "string",
+                "format": "date-time"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
              "consentAsked": {
               "type": "boolean"
              }
@@ -41982,6 +42794,9 @@
              "title",
              "status",
              "createdAt",
+             "step",
+             "stepLabel",
+             "callbackBy",
              "consentAsked"
             ]
            }
@@ -42053,6 +42868,116 @@
           "createdAt": {
            "type": "string",
            "format": "date-time"
+          },
+          "journey": {
+           "type": "object",
+           "properties": {
+            "step": {
+             "type": "string"
+            },
+            "stepLabel": {
+             "type": "string"
+            },
+            "steps": {
+             "type": "array",
+             "items": {
+              "type": "object",
+              "properties": {
+               "key": {
+                "type": "string"
+               },
+               "state": {
+                "type": "string",
+                "enum": [
+                 "done",
+                 "waiting",
+                 "next"
+                ]
+               },
+               "at": {
+                "anyOf": [
+                 {
+                  "type": "string",
+                  "format": "date-time"
+                 },
+                 {
+                  "type": "null"
+                 }
+                ]
+               },
+               "names": {
+                "type": "array",
+                "items": {
+                 "type": "string"
+                }
+               },
+               "label": {
+                "type": "string"
+               },
+               "description": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "key",
+               "state",
+               "at",
+               "names",
+               "label",
+               "description"
+              ]
+             }
+            },
+            "presentedTo": {
+             "type": "array",
+             "items": {
+              "type": "string"
+             }
+            },
+            "retained": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "cancelledBy": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "callbackBy": {
+             "anyOf": [
+              {
+               "type": "string",
+               "format": "date-time"
+              },
+              {
+               "type": "null"
+              }
+             ]
+            }
+           },
+           "required": [
+            "step",
+            "stepLabel",
+            "steps",
+            "presentedTo",
+            "retained",
+            "cancelledBy",
+            "callbackBy"
+           ]
+          },
+          "projectRequestId": {
+           "anyOf": [
+            {
+             "type": "string",
+             "format": "uuid"
+            },
+            {
+             "type": "null"
+            }
+           ]
           },
           "city": {
            "type": [
@@ -42202,6 +43127,8 @@
           "title",
           "status",
           "createdAt",
+          "journey",
+          "projectRequestId",
           "city",
           "message",
           "firstContactAt",
@@ -42999,8 +43926,6 @@
                }
               },
               "required": [
-               "surfaceM2",
-               "chairs",
                "timeline",
                "premises"
               ],
@@ -43173,7 +44098,6 @@
                }
               },
               "required": [
-               "surfaceM2",
                "timeline",
                "premises",
                "trades"
@@ -43352,8 +44276,6 @@
                }
               },
               "required": [
-               "surfaceM2",
-               "chairs",
                "timeline",
                "premises"
               ],
@@ -43545,7 +44467,6 @@
                }
               },
               "required": [
-               "surfaceM2",
                "timeline",
                "premises",
                "trades"
@@ -43701,11 +44622,23 @@
           },
           "reference": {
            "type": "string"
+          },
+          "callbackBy": {
+           "anyOf": [
+            {
+             "type": "string",
+             "format": "date-time"
+            },
+            {
+             "type": "null"
+            }
+           ]
           }
          },
          "required": [
           "id",
-          "reference"
+          "reference",
+          "callbackBy"
          ]
         }
        }
@@ -43792,6 +44725,12 @@
               "type": "string",
               "format": "date-time"
              },
+             "step": {
+              "type": "string"
+             },
+             "stepLabel": {
+              "type": "string"
+             },
              "cabinetProjectId": {
               "anyOf": [
                {
@@ -43817,6 +44756,8 @@
              "city",
              "status",
              "createdAt",
+             "step",
+             "stepLabel",
              "cabinetProjectId",
              "forwardsCount",
              "quotesCount"
@@ -43887,6 +44828,105 @@
           "createdAt": {
            "type": "string",
            "format": "date-time"
+          },
+          "journey": {
+           "type": "object",
+           "properties": {
+            "step": {
+             "type": "string"
+            },
+            "stepLabel": {
+             "type": "string"
+            },
+            "steps": {
+             "type": "array",
+             "items": {
+              "type": "object",
+              "properties": {
+               "key": {
+                "type": "string"
+               },
+               "state": {
+                "type": "string",
+                "enum": [
+                 "done",
+                 "waiting",
+                 "next"
+                ]
+               },
+               "at": {
+                "anyOf": [
+                 {
+                  "type": "string",
+                  "format": "date-time"
+                 },
+                 {
+                  "type": "null"
+                 }
+                ]
+               },
+               "names": {
+                "type": "array",
+                "items": {
+                 "type": "string"
+                }
+               },
+               "label": {
+                "type": "string"
+               },
+               "description": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "key",
+               "state",
+               "at",
+               "names",
+               "label",
+               "description"
+              ]
+             }
+            },
+            "presentedTo": {
+             "type": "array",
+             "items": {
+              "type": "string"
+             }
+            },
+            "retained": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "cancelledBy": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "callbackBy": {
+             "anyOf": [
+              {
+               "type": "string",
+               "format": "date-time"
+              },
+              {
+               "type": "null"
+              }
+             ]
+            }
+           },
+           "required": [
+            "step",
+            "stepLabel",
+            "steps",
+            "presentedTo",
+            "retained",
+            "cancelledBy",
+            "callbackBy"
+           ]
           },
           "message": {
            "type": [
@@ -44074,6 +45114,7 @@
           "city",
           "status",
           "createdAt",
+          "journey",
           "message",
           "timeline",
           "quotes",
@@ -44193,6 +45234,105 @@
            "type": "string",
            "format": "date-time"
           },
+          "journey": {
+           "type": "object",
+           "properties": {
+            "step": {
+             "type": "string"
+            },
+            "stepLabel": {
+             "type": "string"
+            },
+            "steps": {
+             "type": "array",
+             "items": {
+              "type": "object",
+              "properties": {
+               "key": {
+                "type": "string"
+               },
+               "state": {
+                "type": "string",
+                "enum": [
+                 "done",
+                 "waiting",
+                 "next"
+                ]
+               },
+               "at": {
+                "anyOf": [
+                 {
+                  "type": "string",
+                  "format": "date-time"
+                 },
+                 {
+                  "type": "null"
+                 }
+                ]
+               },
+               "names": {
+                "type": "array",
+                "items": {
+                 "type": "string"
+                }
+               },
+               "label": {
+                "type": "string"
+               },
+               "description": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "key",
+               "state",
+               "at",
+               "names",
+               "label",
+               "description"
+              ]
+             }
+            },
+            "presentedTo": {
+             "type": "array",
+             "items": {
+              "type": "string"
+             }
+            },
+            "retained": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "cancelledBy": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "callbackBy": {
+             "anyOf": [
+              {
+               "type": "string",
+               "format": "date-time"
+              },
+              {
+               "type": "null"
+              }
+             ]
+            }
+           },
+           "required": [
+            "step",
+            "stepLabel",
+            "steps",
+            "presentedTo",
+            "retained",
+            "cancelledBy",
+            "callbackBy"
+           ]
+          },
           "message": {
            "type": [
             "string",
@@ -44379,6 +45519,7 @@
           "city",
           "status",
           "createdAt",
+          "journey",
           "message",
           "timeline",
           "quotes",
@@ -45797,6 +46938,21 @@
   "/api/site/info": {
    "get": {
     "operationId": "get_api_site_info",
+    "tags": [
+     "site"
+    ],
+    "security": [],
+    "x-wisal-acces": "public",
+    "responses": {
+     "default": {
+      "description": "Réponse sans schéma vérifié"
+     }
+    }
+   }
+  },
+  "/api/site/pricing": {
+   "get": {
+    "operationId": "get_api_site_pricing",
     "tags": [
      "site"
     ],
@@ -48188,6 +49344,18 @@
        "minimum": 1,
        "maximum": 48
       }
+     },
+     {
+      "name": "featured",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "true",
+        "false"
+       ]
+      }
      }
     ],
     "responses": {
@@ -48382,6 +49550,9 @@
           "pages": {
            "type": "number"
           },
+          "featuredTotal": {
+           "type": "number"
+          },
           "featured": {
            "type": "array",
            "items": {
@@ -48566,6 +49737,7 @@
           "total",
           "page",
           "pages",
+          "featuredTotal",
           "featured",
           "perPage"
          ]
@@ -48995,6 +50167,70 @@
             "chairs",
             "yearsActive"
            ]
+          },
+          "photoItems": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "id": {
+              "type": "string",
+              "format": "uuid"
+             },
+             "large": {
+              "type": "string"
+             },
+             "small": {
+              "type": "string"
+             },
+             "width": {
+              "type": [
+               "number",
+               "null"
+              ]
+             },
+             "height": {
+              "type": [
+               "number",
+               "null"
+              ]
+             },
+             "variants": {
+              "type": "array",
+              "items": {
+               "type": "object",
+               "properties": {
+                "w": {
+                 "type": "number"
+                },
+                "url": {
+                 "type": "string"
+                },
+                "type": {
+                 "type": "string"
+                }
+               },
+               "required": [
+                "w",
+                "url",
+                "type"
+               ]
+              }
+             },
+             "origine": {
+              "type": "string"
+             }
+            },
+            "required": [
+             "id",
+             "large",
+             "small",
+             "width",
+             "height",
+             "variants",
+             "origine"
+            ]
+           }
           },
           "description": {
            "type": "string"

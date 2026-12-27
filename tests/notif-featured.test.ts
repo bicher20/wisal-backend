@@ -190,7 +190,7 @@ async function owner() {
 }
 
 describe('à la une', () => {
-  it('encart séparé qui respecte les filtres ; tri organique honnête ; exclus du total et de la pagination', async () => {
+  it('encart séparé qui respecte les filtres ; tri organique honnête ; compté dans le total, jamais répété dans les résultats', async () => {
     const sales = await staffAgent('karim@wisal.ma', 'sales');
     const o = await owner();
     const cheapCasa = await makeListing(o.id, { price: 5000 });
@@ -206,7 +206,7 @@ describe('à la une', () => {
     expect(casa.body.featured[0]).toMatchObject({ featured: true, featuredKind: 'sponsored', promotionId: expect.any(String) });
     // Tri par prix strict, l'annonce à la une n'est pas mêlée aux résultats
     expect(casa.body.items.map((i: { id: string }) => i.id)[0]).toBe(cheapCasa.id);
-    expect(casa.body.total).toBe(5); // 6 annonces à Casablanca, moins l'annonce à la une
+    expect(casa.body).toMatchObject({ total: 6, featuredTotal: 1 }); // 6 annonces à Casablanca, dont celle de l'encart
     expect(casa.body.pages).toBe(3);
     const all = [];
     for (let p = 1; p <= 3; p++) all.push(...(await sales.get(`/api/immo/listings?city=Casablanca&sort=price_asc&perPage=2&page=${p}`)).body.items);

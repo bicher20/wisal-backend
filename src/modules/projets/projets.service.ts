@@ -4,25 +4,27 @@ import { cabinetProjectEvents, cabinetProjectItems, cabinetProjects, cabinetProj
 import { apresValidation } from '../../shared/envoi-contexte.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { fmt } from '../../shared/utils/message.js';
-import { listLabels, textOf } from '../content/content.service.js';
+import { textOf } from '../content/content.service.js';
 import { notHeld } from '../listings/listings.hold.js';
 import { listFavorites } from '../listings/listings.service.js';
 import { lockMembers } from '../organizations/organizations.members.js';
 import { LOCK_PERSON } from '../organizations/organizations.practice.js';
 import { trackServerEventInScope } from '../stats/stats.collect.js';
 import { attachLead, keepItem, lockProject, logProject, projectNotFound, type ProjectRow } from './projets.attach.js';
-import { ITEM_STEPS, MAX_OPEN_PROJECTS, RUBRIC_STEP, STEPS, USEFUL, type Kind, type Mark, type ProjectStatus, type RefKind, type Step } from './projets.constants.js';
+import { BLOCK_MOTIVES, ITEM_STEPS, KINDS, MAX_OPEN_PROJECTS, ORDER, RUBRIC_STEP, STEPS, USEFUL, usefulSteps, type BlockMotive, type Kind, type Mark, type ProjectStatus, type RefKind, type Step } from './projets.constants.js';
 import { cardKey, cardsFor, freeLeads, loadProjects, readable, type Loaded, type LoadedItem, type LoadedLead } from './projets.load.js';
 import type { CreateProject, ItemInput, PatchProject, StepInput } from './projets.schema.js';
-import { nextActions, progressOf, projectPage } from './projets.steps.js';
+import { budgetOf } from './projets.budget.js';
+import { nextActions, progressOf, projectPage, waitingFor } from './projets.steps.js';
 
 // ------------------------------------------------------------------ Lecture
 
-// @dictionnaire statut.demande
-const LEAD_STATUSES: Record<string, string> = { received: 'Reçue', in_progress: 'En cours', answered: 'Offre envoyée', transferred: 'Transmise au partenaire', closed: 'Clôturée' };
+/** Étapes utiles de chaque type, dans l'ordre conseillé, et motifs de blocage : la seule définition, lue par le site. */
+export const projectModel = () => ({ kinds: KINDS.map((kind) => ({ kind, steps: usefulSteps(kind) })), blockMotives: [...BLOCK_MOTIVES] });
 
 function summary({ p, facts, states, leads: ls, items }: Loaded) {
   const owner = p.role === 'owner';
+  const actions = owner ? nextActions(facts, states) : [];
   return {
     id: p.id,
     name: p.name,
@@ -32,7 +34,9 @@ function summary({ p, facts, states, leads: ls, items }: Loaded) {
     role: p.role,
     steps: states,
     progress: progressOf(states),
-    nextAction: owner ? (nextActions(facts, states)[0] ?? null) : null,
+    nextAction: actions[0] ?? null,
+    /** Rien à faire : ce qui est attendu, et depuis quand. */
+    waiting: owner ? waitingFor(facts, states, actions) : null,
     openingDate: owner ? p.openingDate : null,
     // Membre : dernier mouvement parmi ce qu'il voit, sinon une démarche de cession ou de financement se devinerait
     updatedAt: owner ? p.updatedAt : new Date(Math.max(...[p, ...ls, ...items].map((x) => x.createdAt.getTime()))),
@@ -47,7 +51,9 @@ const leadView = (l: LoadedLead, owner: boolean, projectId = l.projectId) => ({
   title: owner ? l.title : null,
   step: l.step,
   status: l.status,
-  statusLabel: listLabels('statut.demande', LEAD_STATUSES)[l.status] ?? l.status,
+  /** Étape de la suite commune (`statut.demande`) et son libellé ; `status` : ancienne forme. */
+  journeyStep: l.journeyStep,
+  statusLabel: l.statusLabel,
   closed: l.closed,
   ...(l.inProgress ? { inProgress: true as const } : {}),
   createdAt: l.createdAt,
@@ -65,10 +71,13 @@ const iso = (d: Date) => d.toISOString().slice(0, 10);
 const REQUEST_EVENTS: Record<string, string> = { forwarded: 'demande_transmise', quote_received: 'devis_recu', quote_chosen: 'devis_choisi', in_progress: 'demande_en_cours', completed: 'demande_terminee', cancelled: 'demande_annulee' };
 const MAX_TIMELINE = 50;
 
-type TimelineEntry = { at: Date; key: string; step: Step | null; vars: Record<string, string | number>; href: string | null };
+type TimelineEntry = { at: Date; key: string; step: Step | null; vars: Record<string, string | number>; href: string | null; /** Geste de la personne elle-même : absent de « Depuis votre dernière visite ». */ mine: boolean };
+/** Deux lectures à moins de 30 minutes d'écart sont la même visite. */
+const VISIT_GAP = 30 * 60_000;
+const visitStart = (p: Pick<ProjectRow, 'lastVisitAt' | 'previousVisitAt'>) => (p.lastVisitAt && Date.now() - p.lastVisitAt.getTime() > VISIT_GAP ? p.lastVisitAt : p.previousVisitAt);
 
 /** Pièces, professionnels acceptés, dates et historique : pour le propriétaire seulement. */
-async function ownerDetail(db: DbOrTx, { p, rows, leads: ls }: Loaded) {
+async function ownerDetail(db: DbOrTx, { p, rows, states, formalities, items, leads: ls }: Loaded) {
   const byId = new Map(ls.map((l) => [l.id, l]));
   const byRequest = new Map(ls.flatMap((l) => (l.requestId ? [[l.requestId, l] as const] : [])));
   const requestIds = [...byRequest.keys()];
@@ -78,31 +87,45 @@ async function ownerDetail(db: DbOrTx, { p, rows, leads: ls }: Loaded) {
 
   const docs = contexts.length ? await db.select({ id: documents.id, filename: documents.filename, contextId: documents.contextId, createdAt: documents.createdAt }).from(documents).where(or(...contexts)).orderBy(desc(documents.createdAt)).limit(100) : [];
   const accepted = ls.length ? await db.select({ leadId: leadConsents.leadId, name: leadConsents.partnerName, consentAt: leadConsents.grantedAt }).from(leadConsents).where(and(inArray(leadConsents.leadId, [...byId.keys()]), isNull(leadConsents.withdrawnAt))).orderBy(asc(leadConsents.grantedAt)) : [];
-  const valid = requestIds.length ? await db.select({ requestId: projectForwards.requestId, until: projectQuotes.validUntil }).from(projectQuotes).innerJoin(projectForwards, eq(projectForwards.id, projectQuotes.forwardId)).where(and(inArray(projectForwards.requestId, requestIds), sql`${projectQuotes.validUntil} is not null`)) : [];
-  const followed = requestIds.length ? await db.select({ type: projectEvents.type, requestId: projectEvents.requestId, at: projectEvents.createdAt }).from(projectEvents).where(and(inArray(projectEvents.requestId, requestIds), inArray(projectEvents.type, Object.keys(REQUEST_EVENTS)))).orderBy(desc(projectEvents.createdAt)).limit(MAX_TIMELINE) : [];
+  const quotes = requestIds.length ? await db.select({ requestId: projectForwards.requestId, forwardId: projectForwards.id, amountMad: projectQuotes.amountMad, until: projectQuotes.validUntil }).from(projectQuotes).innerJoin(projectForwards, eq(projectForwards.id, projectQuotes.forwardId)).where(inArray(projectForwards.requestId, requestIds)) : [];
+  const followed = requestIds.length ? await db.select({ type: projectEvents.type, requestId: projectEvents.requestId, actorId: projectEvents.actorId, at: projectEvents.createdAt }).from(projectEvents).where(and(inArray(projectEvents.requestId, requestIds), inArray(projectEvents.type, Object.keys(REQUEST_EVENTS)))).orderBy(desc(projectEvents.createdAt)).limit(MAX_TIMELINE) : [];
   const own = await db.select().from(cabinetProjectEvents).where(eq(cabinetProjectEvents.projectId, p.id)).orderBy(desc(cabinetProjectEvents.createdAt)).limit(MAX_TIMELINE);
 
-  const ofLead = (l: LoadedLead, at: Date, key: string): TimelineEntry => ({ at, key, step: l.step, vars: { reference: l.reference }, href: l.href });
+  const ofLead = (l: LoadedLead, at: Date, key: string, mine = false): TimelineEntry => ({ at, key, step: l.step, vars: { reference: l.reference }, href: l.href, mine });
   const timeline: TimelineEntry[] = [
     ...own.flatMap((e): TimelineEntry[] => {
-      if (e.type !== 'demande_rattachee') return [{ at: e.createdAt, key: e.type, step: e.step as Step | null, vars: {}, href: null }];
+      if (e.type !== 'demande_rattachee') return [{ at: e.createdAt, key: e.type, step: e.step as Step | null, vars: {}, href: null, mine: e.actorId === p.ownerId }];
       const l = byId.get((e.meta as { leadId?: string }).leadId ?? '');
       // Demande supprimée ou détachée : rien. Rattachée dès le formulaire : « demande envoyée » suffit
-      return l && l.createdAt.getTime() !== e.createdAt.getTime() ? [ofLead(l, e.createdAt, e.type)] : [];
+      return l && l.createdAt.getTime() !== e.createdAt.getTime() ? [ofLead(l, e.createdAt, e.type, true)] : [];
     }),
     ...ls.flatMap((l) => [
-      ofLead(l, l.createdAt, 'demande_envoyee'),
+      ofLead(l, l.createdAt, 'demande_envoyee', true),
+      // Un devis a déjà sa ligne, par l'évènement de la demande
+      ...(l.status === 'answered' && !l.quotes && l.answeredAt ? [ofLead(l, l.answeredAt, 'offre_recue')] : []),
+      ...(l.consentAsked && !l.closed && l.consentAskedAt ? [ofLead(l, l.consentAskedAt, 'accord_demande')] : []),
       ...(l.firstContactAt ? [ofLead(l, l.firstContactAt, 'demande_prise_en_charge')] : []),
       ...(l.closedAt && !l.requestId ? [ofLead(l, l.closedAt, 'demande_cloturee')] : []),
     ]),
-    ...followed.map((e) => ofLead(byRequest.get(e.requestId)!, e.at, REQUEST_EVENTS[e.type]!)),
+    ...followed.map((e) => ofLead(byRequest.get(e.requestId)!, e.at, REQUEST_EVENTS[e.type]!, e.actorId === p.ownerId)),
   ];
   const dates = [
     ...(p.openingDate ? [{ date: p.openingDate, key: 'ouverture', step: 'opening' as Step | null, vars: {} as Record<string, string | number> }] : []),
     ...rows.flatMap((r) => (r.dueDate ? [{ date: r.dueDate, key: 'echeance', step: r.step as Step, vars: {} }] : [])),
-    ...valid.map((v) => ({ date: iso(v.until!), key: 'devis_valable', step: byRequest.get(v.requestId)!.step, vars: { reference: byRequest.get(v.requestId)!.reference } })),
+    ...quotes.filter((v) => v.until).map((v) => ({ date: iso(v.until!), key: 'devis_valable', step: byRequest.get(v.requestId)!.step, vars: { reference: byRequest.get(v.requestId)!.reference } })),
   ];
+  timeline.sort((a, b) => b.at.getTime() - a.at.getTime());
+  const since = visitStart(p);
+  const news = since ? timeline.filter((t) => !t.mine && t.at > since) : [];
+  const [linked] = await db.select({ id: leads.id }).from(leads).where(eq(leads.cabinetProjectId, p.id)).limit(1);
+  const shown = ({ mine: _m, ...t }: TimelineEntry) => t;
   return {
+    /** `null` : première visite. */
+    sinceLastVisit: since ? { at: since, total: news.length, items: news.slice(0, 10).map(shown) } : null,
+    budget: budgetOf(p, states, new Map(rows.map((r) => [r.step, r.plannedMad])), ls, items, quotes),
+    formalities: { published: formalities !== null, items: formalities ?? [] },
+    /** Vrai dès qu'une demande est liée : la fiche du CRM montre alors les étapes, et la raison d'un blocage. */
+    teamSees: !!linked,
     // Ouverture depuis la page de la demande, qui relit le droit et donne un lien court : jamais d'adresse signée ici
     documents: docs.map(({ contextId, ...d }) => {
       const l = byId.get(contextId) ?? byRequest.get(contextId)!;
@@ -110,12 +133,27 @@ async function ownerDetail(db: DbOrTx, { p, rows, leads: ls }: Loaded) {
     }),
     partners: accepted.map((c) => ({ ...c, step: byId.get(c.leadId)!.step })),
     dates: dates.sort((a, b) => a.date.localeCompare(b.date)),
-    timeline: timeline.sort((a, b) => b.at.getTime() - a.at.getTime()).slice(0, MAX_TIMELINE),
+    timeline: timeline.slice(0, MAX_TIMELINE).map(shown),
   };
 }
 
 export async function listProjects(db: Db, userId: string) {
   return (await loadProjects(db, await readable(db, userId))).map(summary);
+}
+
+/** Ce que la personne a dit de l'étape, les pièces que ses dossiers demandent, et la date du dernier changement (le sien ou celui d'une démarche). */
+function ownerStep({ rows, leads: ls, items }: Loaded, step: Step) {
+  const row = rows.find((r) => r.step === step);
+  const here = ls.filter((l) => l.step === step);
+  const moves = [row?.updatedAt, ...here.flatMap((l) => [l.createdAt, l.firstContactAt, l.answeredAt, l.closedAt]), ...items.filter((i) => i.step === step).map((i) => i.createdAt)].flatMap((d) => d?.getTime() ?? []);
+  return {
+    blockMotive: (row?.blockMotive ?? null) as BlockMotive | null,
+    blockReason: row?.blockReason ?? null,
+    plannedMad: row?.plannedMad ?? null,
+    updatedAt: moves.length ? new Date(Math.max(...moves)) : null,
+    // Les fichiers ne disent pas à quelle pièce ils répondent : « à compléter » seulement quand rien n'est déposé
+    requiredDocuments: here.flatMap((l) => (l.expected && !l.closed ? [{ leadId: l.id, reference: l.reference, href: l.href, items: l.expected, sent: l.sent ?? 0, toComplete: l.sent === 0 }] : [])),
+  };
 }
 
 export async function getProject(db: DbOrTx, userId: string, id: string) {
@@ -137,20 +175,35 @@ export async function getProject(db: DbOrTx, userId: string, id: string) {
         mark: (row?.mark ?? null) as Mark | null,
         dueDate: owner ? (row?.dueDate ?? null) : null,
         note: owner ? (row?.note ?? null) : null,
+        ...(owner ? ownerStep(loaded, s.key) : {}),
         leads: ls.filter((l) => l.step === s.key).map((l) => leadView(l, owner)),
         items: items.filter((i) => i.step === s.key).map(itemView),
       };
     }),
     nextActions: owner ? nextActions(facts, states) : [],
-    ...(owner ? await ownerDetail(db, loaded) : { documents: [], partners: [], dates: [], timeline: [] }),
+    ...(owner ? await ownerDetail(db, loaded) : { documents: [], partners: [], dates: [], timeline: [], sinceLastVisit: null, budget: null, formalities: null, teamSees: false }),
   };
 }
 
-/** Projet lié à une demande, pour la fiche du CRM : étapes et états, sans montant, note ni pièce. Accès contrôlé par l'appelant. */
+/**
+ * Projet lié à une demande, pour la fiche du CRM : les mêmes états que l'espace client, sans montant, note ni pièce. La raison d'un blocage
+ * n'est rendue que si une demande est liée au projet, comme il est dit à la personne. Accès contrôlé par l'appelant.
+ */
 export async function projectForStaff(db: DbOrTx, id: string) {
   const [p] = await db.select().from(cabinetProjects).where(eq(cabinetProjects.id, id));
   const [loaded] = p ? await loadProjects(db, [{ ...p, role: 'owner', sharedName: null }]) : [];
-  return loaded ? { id: loaded.p.id, name: loaded.p.name, kind: loaded.p.kind as Kind, city: loaded.p.city, steps: loaded.states.map(({ key, state }) => ({ key, state })) } : null;
+  if (!loaded) return null;
+  const block = (step: Step) => {
+    const row = loaded.leads.length ? loaded.rows.find((r) => r.step === step) : undefined;
+    return { blockMotive: (row?.blockMotive ?? null) as BlockMotive | null, blockReason: row?.blockReason ?? null };
+  };
+  return {
+    id: loaded.p.id,
+    name: loaded.p.name,
+    kind: loaded.p.kind as Kind,
+    city: loaded.p.city,
+    steps: loaded.states.map(({ key, state, inProgress, reply }) => ({ key, state, ...(inProgress ? { inProgress } : {}), ...(reply ? { reply } : {}), ...(state === 'blocked' ? block(key) : {}) })),
+  };
 }
 
 /** Démarches et éléments du propriétaire, pas encore dans ce projet : `ItemInput` prêts à envoyer, sauf les demandes. */
@@ -234,14 +287,14 @@ export async function createProject(db: Db, userId: string, input: CreateProject
   const id = await db.transaction(async (tx) => {
     await assertRoom(tx, userId);
     const [p] = await tx.insert(cabinetProjects).values({ ...fields, ownerId: userId, name: name || defaultName(input.kind, input.city ?? null) }).returning();
-    const rows = [...marks].flatMap(([step, mark]) => (mark ? [{ projectId: p!.id, step, mark }] : []));
+    const rows = [...marks].flatMap(([step, mark]) => (mark ? [{ projectId: p!.id, step, mark, markedAt: new Date() }] : []));
     if (rows.length) await tx.insert(cabinetProjectSteps).values(rows);
     await logProject(tx, p!.id, 'projet_cree', { actorId: userId });
     for (const i of items) await addOne(tx, p!, i);
     return p!.id;
   });
   // Avec une clé d'envoi, compté une fois l'écriture validée
-  await apresValidation(db, async () => trackServerEventInScope('projet_cree', { type: input.kind, etapes: STEPS.filter((s) => marks.get(s) !== 'skipped').join(',') }));
+  await apresValidation(db, async () => trackServerEventInScope('projet_cree', { type: input.kind, etapes: ORDER[input.kind].filter((s) => marks.get(s) !== 'skipped').join(',') }));
   return getProject(db, userId, id);
 }
 
@@ -252,7 +305,7 @@ export async function createProject(db: Db, userId: string, input: CreateProject
 async function changeKind(tx: DbOrTx, p: ProjectRow, kind: Kind): Promise<void> {
   const before = USEFUL[p.kind as Kind];
   const reopen = USEFUL[kind].filter((s) => !before.includes(s));
-  if (reopen.length) await tx.update(cabinetProjectSteps).set({ mark: null }).where(and(eq(cabinetProjectSteps.projectId, p.id), inArray(cabinetProjectSteps.step, reopen), eq(cabinetProjectSteps.mark, 'skipped')));
+  if (reopen.length) await tx.update(cabinetProjectSteps).set({ mark: null, markedAt: null }).where(and(eq(cabinetProjectSteps.projectId, p.id), inArray(cabinetProjectSteps.step, reopen), eq(cabinetProjectSteps.mark, 'skipped')));
   const used = new Set<string | undefined>([
     ...(await tx.select({ rubric: leads.rubric }).from(leads).where(eq(leads.cabinetProjectId, p.id))).map((l) => RUBRIC_STEP[l.rubric]),
     ...(await tx.select({ step: cabinetProjectItems.step }).from(cabinetProjectItems).where(eq(cabinetProjectItems.projectId, p.id))).map((i) => i.step),
@@ -261,8 +314,8 @@ async function changeKind(tx: DbOrTx, p: ProjectRow, kind: Kind): Promise<void> 
   if (drop.length)
     await tx
       .insert(cabinetProjectSteps)
-      .values(drop.map((step) => ({ projectId: p.id, step, mark: 'skipped' })))
-      .onConflictDoUpdate({ target: [cabinetProjectSteps.projectId, cabinetProjectSteps.step], set: { mark: sql`coalesce(${cabinetProjectSteps.mark}, 'skipped')` } });
+      .values(drop.map((step) => ({ projectId: p.id, step, mark: 'skipped', markedAt: new Date() })))
+      .onConflictDoUpdate({ target: [cabinetProjectSteps.projectId, cabinetProjectSteps.step], set: { mark: sql`coalesce(${cabinetProjectSteps.mark}, 'skipped')`, markedAt: sql`coalesce(${cabinetProjectSteps.markedAt}, now())` } });
 }
 
 const STATUS_EVENTS: Record<ProjectStatus, string> = { active: 'projet_repris', paused: 'projet_en_pause', completed: 'projet_termine', archived: 'projet_archive' };
@@ -293,19 +346,57 @@ export async function deleteProject(db: Db, userId: string, id: string): Promise
   if (!gone) throw projectNotFound();
 }
 
+const MARK_EVENTS: Record<Mark, string> = { in_progress: 'etape_en_cours', blocked: 'etape_bloquee', done: 'etape_reglee', skipped: 'etape_ecartee' };
+
 export async function setStep(db: Db, userId: string, id: string, step: Step, input: StepInput) {
   const changed = await db.transaction(async (tx) => {
     const p = assertWritable(await lockProject(tx, userId, id));
     const [row] = await tx.select().from(cabinetProjectSteps).where(and(eq(cabinetProjectSteps.projectId, p.id), eq(cabinetProjectSteps.step, step)));
-    const next = { mark: input.mark === undefined ? (row?.mark ?? null) : input.mark, dueDate: input.dueDate === undefined ? (row?.dueDate ?? null) : input.dueDate, note: input.note === undefined ? (row?.note ?? null) : input.note || null };
+    const keep = <T>(sent: T | undefined, had: T | undefined) => (sent === undefined ? (had ?? null) : sent);
+    const mark = keep(input.mark, row?.mark as Mark | null | undefined);
+    if (mark !== 'blocked' && (input.blockMotive || input.blockReason)) throw AppError.badRequest('NOT_BLOCKED', 'Une raison de blocage se donne seulement pour une étape bloquée.');
+    const next = {
+      mark,
+      // Dire de nouveau la même chose compte : la personne répond à ce qui est arrivé depuis
+      markedAt: input.mark === undefined ? (row?.markedAt ?? null) : input.mark && new Date(),
+      // Débloquée : la raison est effacée, elle ne reste ni dans le CRM ni dans l'historique
+      blockMotive: mark === 'blocked' ? keep(input.blockMotive, row?.blockMotive as BlockMotive | null | undefined) : null,
+      blockReason: mark === 'blocked' ? keep(input.blockReason, row?.blockReason) || null : null,
+      dueDate: keep(input.dueDate, row?.dueDate),
+      note: keep(input.note, row?.note) || null,
+      plannedMad: keep(input.plannedMad, row?.plannedMad),
+    };
     await tx.insert(cabinetProjectSteps).values({ projectId: p.id, step, ...next }).onConflictDoUpdate({ target: [cabinetProjectSteps.projectId, cabinetProjectSteps.step], set: { ...next, updatedAt: new Date() } });
     const marked = next.mark !== (row?.mark ?? null);
-    if (marked) await logProject(tx, p.id, next.mark === 'done' ? 'etape_reglee' : next.mark === 'skipped' ? 'etape_ecartee' : 'etape_rouverte', { actorId: userId, step });
-    else await tx.update(cabinetProjects).set({ updatedAt: new Date() }).where(eq(cabinetProjects.id, p.id));
+    const events = [
+      ...(marked ? [next.mark ? MARK_EVENTS[next.mark] : 'etape_rouverte'] : []),
+      ...(next.dueDate !== (row?.dueDate ?? null) ? ['etape_datee'] : []),
+      ...(next.plannedMad !== (row?.plannedMad ?? null) ? ['etape_montant'] : []),
+    ];
+    for (const type of events) await logProject(tx, p.id, type, { actorId: userId, step });
+    if (!events.length) await tx.update(cabinetProjects).set({ updatedAt: new Date() }).where(eq(cabinetProjects.id, p.id));
     return marked;
   });
   if (changed) trackStep(step, input.mark ?? null);
   return getProject(db, userId, id);
+}
+
+/**
+ * Visite du propriétaire : appelée par la page une fois affichée, jamais par une lecture. Moins de 30 minutes après la précédente, c'est la
+ * même visite : le point de comparaison ne bouge pas. En une seule instruction : deux onglets ouverts ensemble ne comptent qu'une visite.
+ */
+export async function recordVisit(db: Db, userId: string, id: string): Promise<void> {
+  const [seen] = await db
+    .update(cabinetProjects)
+    .set({
+      previousVisitAt: sql`case when ${cabinetProjects.lastVisitAt} < now() - make_interval(secs => ${VISIT_GAP / 1000}) then ${cabinetProjects.lastVisitAt} else ${cabinetProjects.previousVisitAt} end`,
+      lastVisitAt: sql`now()`,
+      // Regarder un projet ne le fait pas avancer
+      updatedAt: sql`${cabinetProjects.updatedAt}`,
+    })
+    .where(and(eq(cabinetProjects.id, id), eq(cabinetProjects.ownerId, userId)))
+    .returning({ id: cabinetProjects.id });
+  if (!seen) throw projectNotFound();
 }
 
 export async function addItem(db: Db, userId: string, id: string, input: ItemInput) {

@@ -12,9 +12,7 @@
  * Garde-fous : refusé si NODE_ENV n'est pas « development » ou « test », et si la base n'est pas locale.
  * Le worker doit tourner pour que les droits OpenFGA (outbox) des offres soient appliqués.
  */
-import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import sharp from 'sharp';
 import { and, eq, inArray, like, sql } from 'drizzle-orm';
 import { env } from '../src/config/env.js';
 import { db, pool } from '../src/db/client.js';
@@ -28,7 +26,6 @@ import {
   memberships,
   organizations,
   taxonomyTerms,
-  supplyProductImages,
   supplyProducts,
   supplyShippingCities,
   supplyVariants,
@@ -39,8 +36,6 @@ import { createJobSchema } from '../src/modules/career/career.schema.js';
 import { cleanHtml } from '../src/modules/cms/cms.schema.js';
 import { createPage, setPublication } from '../src/modules/cms/cms.service.js';
 import { createListing } from '../src/modules/listings/listings.service.js';
-import { processImage } from '../src/modules/uploads/images.js';
-import { storage } from '../src/shared/storage/storage.js';
 import { generateReferralCode, generateToken } from '../src/shared/utils/crypto.js';
 
 // ------------------------------------------------------------------ garde-fous
@@ -99,7 +94,7 @@ async function account(local: string, firstName: string, lastName: string, accou
   if (!u) {
     [u] = await db
       .insert(users)
-      .values({ email, passwordHash: password, firstName, lastName, phone: '+212600000000', accountType, status: 'active', emailVerifiedAt: new Date(), referralCode: generateReferralCode(), termsAcceptedAt: new Date(), termsVersion: 'fictif' })
+      .values({ email, passwordHash: password, firstName, lastName, phone: '+212600000000', accountType, status: 'active', emailVerifiedAt: new Date(), referralCode: generateReferralCode(), termsAcceptedAt: new Date(), isExample: true, termsVersion: 'fictif' })
       .returning();
   }
   let orgId: string | null = null;
@@ -107,7 +102,7 @@ async function account(local: string, firstName: string, lastName: string, accou
     const [m] = await db.select({ id: memberships.organizationId }).from(memberships).where(eq(memberships.userId, u!.id)).limit(1);
     if (m) orgId = m.id;
     else {
-      const [o] = await db.insert(organizations).values({ type: org.type, name: `${org.name} ${TAG}`, city: org.city, verificationStatus: 'approved', verifiedAt: new Date() }).returning({ id: organizations.id });
+      const [o] = await db.insert(organizations).values({ type: org.type, name: `${org.name} ${TAG}`, city: org.city, verificationStatus: 'approved', verifiedAt: new Date(), isExample: true }).returning({ id: organizations.id });
       await db.insert(memberships).values({ userId: u!.id, organizationId: o!.id, role: 'owner' });
       orgId = o!.id;
     }
@@ -271,14 +266,8 @@ else {
     { slug: 'fictif-adhesif-universel', name: 'Adhésif universel, flacon 5 ml', cat: resto.id, price: 41000, stock: 0 },
   ];
   for (const [i, it] of ITEMS.entries()) {
-    const [p] = await db.insert(supplyProducts).values({ slug: it.slug, name: `${it.name} ${TAG}`, brand: 'Marque fictive', categoryId: it.cat, description: cleanHtml(`<p>Produit fictif de démonstration.</p>`), status: 'active', featured: i === 0 } as never).returning({ id: supplyProducts.id });
+    const [p] = await db.insert(supplyProducts).values({ slug: it.slug, name: `${it.name} ${TAG}`, brand: 'Marque fictive', categoryId: it.cat, description: cleanHtml(`<p>Produit fictif de démonstration.</p>`), status: 'active', featured: i === 0, isExample: true } as never).returning({ id: supplyProducts.id });
     await db.insert(supplyVariants).values({ productId: p!.id, sku: `FICTIF-${i + 1}`, label: 'Unité', priceCents: it.price, stock: it.stock, position: 0 } as never);
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="900"><rect width="900" height="900" fill="#ECE7DF"/><rect x="250" y="220" width="400" height="460" rx="24" fill="#C2410C" opacity="0.85"/><rect x="300" y="300" width="300" height="80" rx="10" fill="#fff"/></svg>`;
-    const img = await processImage(await sharp(Buffer.from(svg)).png().toBuffer());
-    const key = `supply/${p!.id}/${randomUUID()}`;
-    await storage.put('public', `${key}-lg.webp`, img.large, 'image/webp');
-    await storage.put('public', `${key}-sm.webp`, img.small, 'image/webp');
-    await db.insert(supplyProductImages).values({ productId: p!.id, storageKey: key, width: img.width, height: img.height, position: 0 });
   }
   const [{ n: cities }] = (await db.select({ n: sql<number>`count(*)::int` }).from(supplyShippingCities)) as [{ n: number }];
   if (cities === 0) await db.insert(supplyShippingCities).values([{ city: 'Casablanca', feeCents: 3000 }, { city: 'Rabat', feeCents: 4000 }, { city: 'Marrakech', feeCents: 5000 }] as never);

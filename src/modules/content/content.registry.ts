@@ -1,5 +1,6 @@
 import { APPLICATION_STATUSES, BENEFITS, EXPERIENCE_LEVELS, SALARY_PERIODS, SCHEDULES } from '../career/career.constants.js';
 import { ORDER_STATUSES as LAB_ORDER_STATUSES } from '../lab/lab.constants.js';
+import { LEAD_STEPS } from '../leads/leads.constants.js';
 import { REVENUE_RANGES } from '../transfer/transfer.constants.js';
 import { ERROR_MESSAGES } from './errors.generated.js';
 
@@ -34,6 +35,10 @@ import { JURIDIQUE_DEFS } from './content.registry.juridique.js';
 import { PROJETS_DEFS } from './content.registry.projets.js';
 import { PARCOURS_DEFS } from './content.registry.parcours.js';
 import { CRM_SUIVI_DEFS } from './content.registry.crm-suivi.js';
+import { UX_PROJET_DEFS } from './content.registry.ux-projet.js';
+import { UX_CONFIANCE_DEFS } from './content.registry.ux-confiance.js';
+import { UX_NAVIGATION_DEFS } from './content.registry.ux-navigation.js';
+import { UX_DEMANDES_DEFS } from './content.registry.ux-demandes.js';
 
 /** Les 12 rubriques : mêmes libellés que le site (src/lib/rubrics.ts), adresses et clés techniques inchangées. */
 const RUBRICS_DEFAULT = withHints({
@@ -68,7 +73,7 @@ export const CONTENT_DEFS: ContentDef[] = [
   }),
 
   // ------------------------------------------------------------ Statuts (machine à états dans le code, libellés ici)
-  list('statut.demande', 'statuses', 'Mes demandes : statut d’une demande', 'labels', fromRecord({ received: 'Reçue', in_progress: 'En cours', answered: 'Offre envoyée', transferred: 'Transmise au partenaire', closed: 'Clôturée' }), { path: '/espace/demandes' }),
+  list('statut.demande', 'statuses', 'Étapes d’une demande : espace client, notifications et CRM', 'labels', withHints(Object.fromEntries(Object.entries(LEAD_STEPS).map(([k, [label, hint]]) => [k, [label, hint]]))), { withDescription: true, path: '/espace/demandes', help: 'Une seule liste pour le client et pour l’équipe. La description dit ce que l’étape veut dire tant qu’elle n’a pas eu lieu.' }),
   list(
     'statut.annonce',
     'statuses',
@@ -100,7 +105,7 @@ export const CONTENT_DEFS: ContentDef[] = [
     'statuses',
     'Aménagement et travaux : statut d’un projet',
     'labels',
-    fromRecord({ received: 'Reçue par Wisal', forwarded: 'Transmise aux professionnels', quoted: 'Devis reçu', in_progress: 'En cours', completed: 'Terminé', cancelled: 'Annulé' }),
+    fromRecord({ received: 'Reçue', forwarded: 'Présentée aux professionnels', quoted: 'Réponse reçue', in_progress: 'En cours', completed: 'Clôturée', cancelled: 'Annulée' }),
   ),
   list('statut.transmission', 'statuses', 'Aménagement et travaux : demande reçue par un professionnel', 'labels', fromRecord({ sent: 'Nouvelle', viewed: 'À traiter', quoted: 'Devis envoyé', declined: 'Déclinée' })),
   list('statut.profil_pro', 'statuses', 'Aménagement et travaux : statut de la fiche professionnelle', 'labels', fromRecord({ draft: 'Brouillon', pending: 'En vérification', published: 'En ligne', rejected: 'À corriger', suspended: 'Suspendu' })),
@@ -224,7 +229,7 @@ CONTENT_DEFS.push(...CATEGORY_PAGE_DEFS);
 CONTENT_DEFS.push(...MATCHING_DEFS);
 
 // Identité de l'éditeur, contact, WhatsApp et paiement sur demande (21/12/2026)
-CONTENT_DEFS.push(...JURIDIQUE_DEFS, ...PROJETS_DEFS, ...PARCOURS_DEFS, ...CRM_SUIVI_DEFS);
+CONTENT_DEFS.push(...JURIDIQUE_DEFS, ...PROJETS_DEFS, ...PARCOURS_DEFS, ...CRM_SUIVI_DEFS, ...UX_PROJET_DEFS, ...UX_CONFIANCE_DEFS, ...UX_NAVIGATION_DEFS, ...UX_DEMANDES_DEFS);
 
 export const CONTENT_INDEX = new Map(CONTENT_DEFS.map((d) => [d.key, d]));
 /** Message par défaut (gabarit) → clé du dictionnaire. */

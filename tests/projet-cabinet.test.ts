@@ -53,8 +53,8 @@ describe('cycle complet', () => {
     const vendeur = await account('vendeur@example.ma');
     const local = await makeListing(vendeur.id, { city: 'Marrakech', title: 'Plateau Guéliz' });
     const p = await creer(dr, { items: [{ kind: 'listing', refId: local.id }, { kind: 'simulation', data: { amountMad: 500_000, months: 84, purpose: 'equipment', mode: 'credit', monthlyMad: 7_200 } }] });
-    expect(p).toMatchObject({ name: 'Mon cabinet à Marrakech', status: 'active', role: 'owner', progress: { done: 1, total: 8 }, sharedWith: null });
-    expect(p.steps.map((s) => [s.key, s.state])).toEqual([['preparation', 'done'], ['local', 'active'], ['finance', 'active'], ['design', 'todo'], ['build', 'todo'], ['equip', 'todo'], ['team', 'todo'], ['opening', 'todo']]);
+    expect(p).toMatchObject({ name: 'Mon cabinet à Marrakech', status: 'active', role: 'owner', progress: { done: 1, total: 9 }, sharedWith: null });
+    expect(p.steps.map((s) => [s.key, s.state])).toEqual([['preparation', 'done'], ['local', 'active'], ['finance', 'active'], ['design', 'todo'], ['formalities', 'todo'], ['build', 'todo'], ['equip', 'todo'], ['team', 'todo'], ['opening', 'todo']]);
     expect(etape(p, 'local').items[0]).toMatchObject({ kind: 'listing', refId: local.id, title: 'Plateau Guéliz', subtitle: 'Marrakech', href: `/immo/annonce/${local.slug}`, available: true });
 
     // Demandes envoyées depuis le projet
@@ -70,10 +70,10 @@ describe('cycle complet', () => {
     const patch = await dr.send('patch', `${URL}/${p.id}`, { city: 'Rabat', openingDate: '2027-09-01' });
     expect(patch.body).toMatchObject({ name: 'Mon cabinet à Rabat', openingDate: '2027-09-01' });
     const d = await lire(dr, p.id);
-    expect(d.steps.map((s: Etape) => s.state)).toEqual(['done', 'waiting', 'waiting', 'answered', 'todo', 'done', 'todo', 'todo']);
-    expect(etape(d, 'design').leads[0]).toMatchObject({ rubric: 'design', status: 'received', statusLabel: 'Reçue', closed: false, href: `/espace/projets/demandes/${brief.body.id}`, quotes: { total: 1, chosen: false } });
+    expect(d.steps.map((s: Etape) => s.state)).toEqual(['done', 'waiting', 'waiting', 'answered', 'todo', 'todo', 'done', 'todo', 'todo']);
+    expect(etape(d, 'design').leads[0]).toMatchObject({ rubric: 'design', status: 'answered', journeyStep: 'answered', statusLabel: 'Réponse reçue', closed: false, href: `/espace/projets/demandes/${brief.body.id}`, quotes: { total: 1, chosen: false } });
     expect(etape(d, 'equip')).toMatchObject({ mark: 'done', dueDate: '2027-02-01', note: 'Déjà commandé' });
-    expect(d.nextActions.map((a: { key: string }) => a.key)).toEqual(['comparer_devis', 'demander_devis_travaux', 'preparer_recrutement']);
+    expect(d.nextActions.map((a: { key: string }) => a.key)).toEqual(['comparer_devis', 'deposer_pieces', 'suivre_demarches']);
     expect(d.nextAction).toEqual(d.nextActions[0]);
     expect(d.documents).toMatchObject([{ filename: 'plan.pdf', step: 'design', href: `/espace/projets/demandes/${brief.body.id}` }]);
     expect(d.dates.map((x: { date: string; key: string }) => [x.date, x.key])).toEqual([['2027-02-01', 'echeance'], ['2027-03-01', 'devis_valable'], ['2027-09-01', 'ouverture']]);
@@ -242,7 +242,7 @@ describe('rattacher', () => {
     const [l] = await demandes();
     const [part] = await db.select().from(partners);
     await db.insert(leadEvents).values({ leadId: l!.id, type: 'note', meta: { kind: 'consent_requested', partnerId: part!.id } });
-    expect((await lire(dr, p.id)).nextAction).toEqual({ key: 'repondre_accord', step: 'finance', href: `/espace/demandes/${l!.id}`, vars: {} });
+    expect((await lire(dr, p.id)).nextAction).toEqual({ key: 'repondre_accord', step: 'finance', href: `/espace/demandes/${l!.id}`, vars: {}, reason: 'repondre_accord', since: expect.any(String) });
     const demandee = async () => (await dr.get('/api/leads/mine')).body.items[0].consentAsked;
     expect(await demandee()).toBe(true);
     expect((await dr.post(`/api/leads/mine/${l!.id}/consents`, partnerConsents[0])).status).toBe(204);
@@ -294,7 +294,7 @@ it('chantier : en cours, puis terminé (à marquer réglé) ou annulé (à repro
 it('offre d’emploi à soi : brouillon ou en vérification, elle n’est pas retirée ; archivée, si', async () => {
   const dr = await account('dr@example.ma');
   const offre = await makeListing(dr.id, { rubric: 'career', status: 'draft', title: 'Assistante dentaire' });
-  const p = await creer(dr, { items: [{ kind: 'job_offer', refId: offre.id }], steps: ['local', 'finance', 'design', 'build', 'equip'].map((step) => ({ step, mark: 'skipped' })) });
+  const p = await creer(dr, { items: [{ kind: 'job_offer', refId: offre.id }], steps: ['local', 'finance', 'design', 'formalities', 'build', 'equip'].map((step) => ({ step, mark: 'skipped' })) });
   for (const [status, available] of [['draft', true], ['pending_review', true], ['published', true], ['archived', false]] as const) {
     await db.update(listings).set({ status }).where(eq(listings.id, offre.id));
     const d = await lire(dr, p.id);
@@ -446,14 +446,15 @@ describe('confidentialité', () => {
     const d = (await membre.get(`${URL}/${p.id}`)).body;
     expect(d).toMatchObject({ role: 'member', city: 'Marrakech', chairs: null, budgetMad: null, openingDate: null, nextAction: null, nextActions: [], documents: [], partners: [], dates: [], timeline: [] });
     expect(etape(d, 'finance')).toEqual({ key: 'finance', state: 'todo', hidden: true, mark: null, dueDate: null, note: null, leads: [], items: [] });
+    expect(etape(d, 'formalities')).toEqual({ key: 'formalities', state: 'todo', hidden: true, mark: null, dueDate: null, note: null, leads: [], items: [] });
     // La demande de cession ne fait pas même changer l'état
     expect(etape(d, 'local')).toMatchObject({ state: 'active', leads: [], items: [{ title: 'Plateau Guéliz' }] });
     const [demande] = etape(d, 'design').leads as unknown as Record<string, unknown>[];
-    expect(demande).toMatchObject({ rubric: 'design', status: 'received', title: null });
+    expect(demande).toMatchObject({ rubric: 'design', status: 'answered', title: null });
     expect(demande).not.toHaveProperty('quotes');
     expect(etape(d, 'equip').items).toHaveLength(1);
     const liste = (await membre.get(URL)).body.items;
-    expect(liste).toMatchObject([{ id: p.id, role: 'member', progress: { done: 1, total: 8 }, nextAction: null }]);
+    expect(liste).toMatchObject([{ id: p.id, role: 'member', progress: { done: 1, total: 9 }, nextAction: null }]);
     for (const x of [d, liste]) expect(JSON.stringify(x)).not.toMatch(new RegExp(`${SECRET}|456789|Cession|Banque|privée|Partenaire Test|transfer`));
 
     for (const r of [await membre.send('patch', `${URL}/${p.id}`, { name: 'Pris' }), await put(membre, `${URL}/${p.id}/share`, { organizationId: null }), await membre.get(`${URL}/${p.id}/candidates`), await membre.post('/api/finance/requests', finance({ cabinetProjectId: p.id }))]) expect(r.status).toBe(404);
@@ -545,7 +546,8 @@ describe('simultané', () => {
     expect(await compter(URL)).toBe(liste);
     // Une demande de financement ouvre la lecture de ses pièces : une requête de plus, pas une par demande
     expect(await compter(`${URL}/${p.id}`)).toBeLessThanOrEqual(detail + 1);
-    expect(liste).toBeLessThan(20);
+    // Nombre fixe, quel que soit le nombre de projets ; la suite des demandes (une même vérité que « Mes demandes ») en compte quelques-unes
+    expect(liste).toBeLessThan(25);
   });
 });
 
@@ -572,7 +574,7 @@ describe('compte et statistiques', () => {
     const projet = vues.mock.calls.filter(([n]) => n.startsWith('projet_'));
     vues.mockRestore();
     expect(projet).toEqual([
-      ['projet_cree', { type: 'equipment', etapes: 'preparation,finance,equip' }],
+      ['projet_cree', { type: 'equipment', etapes: 'preparation,finance,equip,formalities' }],
       ['projet_etape', { etape: 'finance', marque: 'done' }],
       ['projet_etape', { etape: 'finance', marque: 'rouverte' }],
       ['projet_demande_rattachee', { etape: 'finance' }],

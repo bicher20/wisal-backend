@@ -78,7 +78,7 @@ describe('Contenus → E-mails automatiques', () => {
     const list = await ed.get('/api/admin/cms/email-templates').expect(200);
     const ack = list.body.items.find((i: { key: string }) => i.key === 'lead_ack');
     expect(ack).toMatchObject({ group: 'leads', hasButton: true, custom: null, default: { subject: 'Votre demande {{reference}} est bien reçue', buttonLabel: 'Suivre ma demande' } });
-    expect(ack.vars.map((v: { name: string }) => v.name)).toEqual(['firstName', 'reference', 'rubric', 'link']);
+    expect(ack.vars.map((v: { name: string }) => v.name)).toEqual(['firstName', 'reference', 'rubric', 'link', 'callback']);
     expect(list.body.groups.academy).toBe('Formation');
     expect(list.body.items.find((i: { key: string }) => i.key === 'verify_email').vars.find((v: { name: string }) => v.name === 'code').required).toBe(true);
     const m = await renderMail(db, 'search_alert', { firstName: 'Salma', total: 2, plural: '1', alertName: 'Casa', itemsHtml: '<li>a</li><li>b</li>', link: 'https://wisal.ma/espace/alertes' });
@@ -163,7 +163,7 @@ describe('notifications (dictionnaire « Notifications »)', () => {
     await dr.post('/api/leads', { rubric: 'immo', type: 'contact_annonce' }).expect(201);
     const [n1] = await db.select().from(notifications).where(eq(notifications.type, 'lead.received'));
     expect(n1!.title).toBe('Demande bien reçue');
-    expect(n1!.body).toMatch(/^Référence WSL-.*\. Un conseiller Wisal vous contacte rapidement\.$/);
+    expect(n1!.body).toMatch(/^Référence WSL-.*\. Un conseiller Wisal vous rappelle sous 2 h \(7 j\/7 de 9 h à 19 h, hors jours fériés\)\.$/);
     const ed = await staffAgent('redaction@wisal.ma', 'editor');
     expect(CONTENT_INDEX.get('notif.demande_recue.texte')?.group).toBe('notifications');
     const bad = await put(ed, '/api/admin/dictionary/entries/notif.demande_recue.texte', { value: { fr: 'Merci, nous vous rappelons.' } });

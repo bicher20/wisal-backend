@@ -16,6 +16,7 @@ import { createLead } from '../leads/leads.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { cancelPendingPayments, createPayment, isCardPaymentAvailable } from '../payments/payments.service.js';
 import { notifyRefundDue } from '../payments/payments.refunds.js';
+import { EXEMPLE, preuve } from '../confiance/confiance.js';
 import { getSetting } from '../settings/settings.service.js';
 import { stillActsFor } from '../organizations/organizations.members.js';
 import * as mails from './academy.emails.js';
@@ -320,7 +321,7 @@ export async function cancelSession(db: Db, userId: string, sessionId: string, r
 
 const PUBLIC_COURSE = {
   id: academyCourses.id,
-  isExample: academyCourses.isExample,
+  isExample: EXEMPLE.course(),
   slug: academyCourses.slug,
   title: academyCourses.title,
   summary: academyCourses.summary,
@@ -334,6 +335,9 @@ const PUBLIC_COURSE = {
   elearningPrice: academyCourses.elearningPrice,
   publishedAt: academyCourses.publishedAt,
 };
+
+/** Formation au catalogue, sans autre critère : publiée, avec une session à venir ou en e-learning (même règle que la recherche). */
+export const coursVisible = (): SQL => and(eq(academyCourses.status, 'published'), sql`(exists (select 1 from academy_sessions s where s.course_id = ${academyCourses.id} and s.status = 'scheduled' and s.starts_at > now()) or ${academyCourses.format} = 'elearning')`)!;
 
 /**
  * Recherche : formations publiées ayant au moins une session à venir correspondant aux filtres,
@@ -373,7 +377,8 @@ export async function searchCourses(db: Db, q: CatalogQuery) {
     .select({
       ...PUBLIC_COURSE,
       organizationName: organizations.name,
-      organizationVerified: sql<boolean>`coalesce(${organizations.verificationStatus} = 'approved', true)`,
+      // Sans organisme : formation proposée par Wisal elle-même
+      organizationVerified: sql<boolean>`(${academyCourses.organizationId} is null or ${organizations.verificationStatus} = 'approved')`,
       nextStartsAt: nextStart,
       minPrice,
       upcomingSessions: sql<number>`(select count(*)::int from academy_sessions s where ${sessWhere})`,
@@ -387,7 +392,7 @@ export async function searchCourses(db: Db, q: CatalogQuery) {
     .offset((q.page - 1) * q.perPage);
   const n = total?.n ?? 0;
   return {
-    items: rows.map((r) => ({ ...r, organizationName: r.organizationName ?? 'Wisal', nextStartsAt: r.nextStartsAt ? new Date(r.nextStartsAt).toISOString() : null })),
+    items: rows.map((r) => ({ ...r, organizationVerified: preuve(r.isExample, r.organizationVerified), organizationName: r.organizationName ?? 'Wisal', nextStartsAt: r.nextStartsAt ? new Date(r.nextStartsAt).toISOString() : null })),
     total: n,
     page: q.page,
     perPage: q.perPage,
@@ -411,7 +416,7 @@ export async function upcomingCities(db: Db): Promise<string[]> {
  */
 export async function getCourse(db: Db, slug: string, viewerId?: string) {
   const [row] = await db
-    .select({ c: academyCourses, orgName: organizations.name, orgVerified: organizations.verificationStatus, orgCity: organizations.city })
+    .select({ c: academyCourses, exemple: EXEMPLE.course(), orgName: organizations.name, orgVerified: organizations.verificationStatus, orgCity: organizations.city })
     .from(academyCourses)
     .leftJoin(organizations, eq(organizations.id, academyCourses.organizationId))
     .where(eq(academyCourses.slug, slug));
@@ -434,7 +439,7 @@ export async function getCourse(db: Db, slug: string, viewerId?: string) {
 
   return {
     id: c.id,
-    isExample: c.isExample,
+    isExample: row.exemple,
     slug: c.slug,
     status: c.status,
     title: c.title,
@@ -453,7 +458,7 @@ export async function getCourse(db: Db, slug: string, viewerId?: string) {
     elearningUrl: manager || elearningReg?.status === 'confirmed' ? c.elearningUrl : null,
     publishedAt: c.publishedAt,
     updatedAt: c.updatedAt,
-    organization: c.organizationId ? { id: c.organizationId, name: row.orgName, city: row.orgCity, verified: row.orgVerified === 'approved' } : { id: null, name: 'Wisal', city: null, verified: true },
+    organization: c.organizationId ? { id: c.organizationId, name: row.orgName, city: row.orgCity, verified: preuve(row.exemple, row.orgVerified === 'approved') } : { id: null, name: 'Wisal', city: null, verified: !row.exemple },
     canManage: manager,
     /** Formations payantes réglées par carte sur Wisal (sinon directement auprès de l'organisateur). */
     cardPayment: await onlinePaymentFor(db, 1),
@@ -898,6 +903,8 @@ export async function myRegistrations(db: Db, userId: string) {
     .where(eq(academyRegistrations.userId, userId))
     .orderBy(desc(academyRegistrations.createdAt));
   const now = new Date();
+  // Paiement par carte coupé : aucun bouton qui mènerait à un refus
+  const carte = isCardPaymentAvailable();
   return rows.map(({ r, c, s, orgName }) => {
     const confirmed = r.status === 'confirmed';
     return {
@@ -906,7 +913,7 @@ export async function myRegistrations(db: Db, userId: string) {
       createdAt: r.createdAt,
       paidOnline: r.paidOnline,
       paymentDueAt: r.status === 'pending_payment' ? r.paymentDueAt : null,
-      canPay: r.status === 'pending_payment' && !!r.paymentDueAt && r.paymentDueAt > now && (s ? s.status === 'scheduled' && s.startsAt > now : c.status === 'published'),
+      canPay: carte && r.status === 'pending_payment' && !!r.paymentDueAt && r.paymentDueAt > now && (s ? s.status === 'scheduled' && s.startsAt > now : c.status === 'published'),
       priceMad: s ? s.price : (c.elearningPrice ?? 0),
       course: { id: c.id, slug: c.slug, title: c.title, format: c.format, organizationName: orgName ?? 'Wisal' },
       session: s ? { id: s.id, startsAt: s.startsAt, endsAt: s.endsAt, city: s.city, venue: s.venue, price: s.price, status: s.status, onlineUrl: confirmed ? s.onlineUrl : null } : null,

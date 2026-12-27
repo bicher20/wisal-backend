@@ -4,7 +4,7 @@ import { cabinetProjectField, partnerShareFields, professionalConsentSchema } fr
 import { isActiveCode, termCode } from '../taxonomy/taxonomy.cache.js';
 import { staffTagsInput, tagQueryParam } from '../tags/tags.schema.js';
 import { email, moroccanPhone } from '../auth/auth.schema.js';
-import { TIMELINES, PREMISES_STATUS, PRICE_UNITS } from './designbuild.constants.js';
+import { TIMELINES, PREMISES_STATUS, PRICE_UNITS, SIZE_RULES } from './designbuild.constants.js';
 // Constantes sans import (lues aussi par le dictionnaire : évite l'import circulaire content.registry ↔ schémas).
 export { TIMELINES, PREMISES_STATUS, PRICE_UNITS } from './designbuild.constants.js';
 
@@ -59,27 +59,34 @@ const source = z
 
 // ---------------------------------------------------------------- Demandes de projet
 
+/** Mesures obligatoires quand le local est choisi, facultatives tant qu'il est cherché (`SIZE_RULES`). */
+const sizeOf = (rubric: keyof typeof SIZE_RULES.required) => (v: { premises: string; surfaceM2?: number | undefined; chairs?: number | undefined }, ctx: z.RefinementCtx) => {
+  if ((SIZE_RULES.unknownPremises as readonly string[]).includes(v.premises)) return;
+  const missing = (field: 'surfaceM2' | 'chairs') => (SIZE_RULES.required[rubric] as readonly string[]).includes(field) && v[field] === undefined;
+  if (missing('surfaceM2')) ctx.addIssue({ code: 'custom', path: ['surfaceM2'], message: 'Indiquez la surface de votre local.' });
+  if (missing('chairs')) ctx.addIssue({ code: 'custom', path: ['chairs'], message: 'Indiquez le nombre de fauteuils.' });
+};
+const size = { surfaceM2: z.number().int().min(10).max(5000).optional(), chairs: z.number().int().min(1).max(50).optional() };
+
 /** Brief de conception (Design). */
 export const designDetailsSchema = z.strictObject({
-  surfaceM2: z.number().int().min(10).max(5000),
-  chairs: z.number().int().min(1).max(50),
+  ...size,
   budgetMad: z.number().int().min(0).max(100_000_000).optional(),
   timeline: z.enum(Object.keys(TIMELINES) as [keyof typeof TIMELINES]),
   premises: z.enum(Object.keys(PREMISES_STATUS) as [keyof typeof PREMISES_STATUS]),
   services: z.array(termCode('design.service', DESIGN_SERVICES)).max(10).default([]),
   needsRadiology: z.boolean().default(false),
-});
+}).superRefine(sizeOf('design'));
 
 /** Demande de devis travaux (Build). */
 export const buildDetailsSchema = z.strictObject({
-  surfaceM2: z.number().int().min(10).max(5000),
-  chairs: z.number().int().min(1).max(50).optional(),
+  ...size,
   budgetMad: z.number().int().min(0).max(100_000_000).optional(),
   timeline: z.enum(Object.keys(TIMELINES) as [keyof typeof TIMELINES]),
   premises: z.enum(Object.keys(PREMISES_STATUS) as [keyof typeof PREMISES_STATUS]),
   trades: z.array(termCode('build.trade', BUILD_TRADES)).min(1, 'Choisissez au moins un corps de métier.').max(10),
   hasPlans: z.boolean().default(false),
-});
+}).superRefine(sizeOf('build'));
 
 const projectCore = {
   message: z.string().trim().max(3000).optional(),

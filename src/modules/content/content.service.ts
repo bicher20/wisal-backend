@@ -7,6 +7,8 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
 import { fillMsg } from '../../shared/utils/message.js';
+import { promiseVars } from '../leads/leads.promesse.js';
+import { getSetting, SETTINGS, type SettingValue } from '../settings/settings.service.js';
 import { CONTENT_DEFS, CONTENT_INDEX, ERROR_KEY_BY_MESSAGE, GROUPS, type ContentDef, type ListDef, type TextDef } from './content.registry.js';
 
 export const CONTENT_LOCALES = ['fr', 'ar'] as const;
@@ -97,13 +99,18 @@ const getDef = (key: string) => {
 // ------------------------------------------------------------------ Cache mémoire (lecture par les /meta, e-mails…)
 
 let overrides = new Map<string, unknown>();
+/** Variables communes à tous les textes : délai de rappel promis, recalculé avec le réglage `leads.responseHours`. */
+let shared: Record<string, string> | undefined;
+let promise: SettingValue<'leads.responseHours'> = SETTINGS['leads.responseHours'].default;
 let loadedAt = 0;
 let loading: Promise<void> | undefined;
 const TTL_MS = 30_000;
 
 async function load(db: DbOrTx) {
   const rows = await db.select({ key: contentEntries.key, value: contentEntries.value }).from(contentEntries);
+  promise = await getSetting(db, 'leads.responseHours');
   overrides = new Map(rows.map((r) => [r.key, r.value]));
+  shared = undefined;
   loadedAt = Date.now();
 }
 
@@ -114,9 +121,26 @@ export async function refreshContentCache(db: DbOrTx, force = false): Promise<vo
   await loading;
 }
 
+/**
+ * Valeurs ajoutées par le code depuis l'enregistrement d'une liste aux valeurs fixées : elles prennent leur place, avec le texte par défaut. Les
+ * libellés choisis par l'équipe restent, au lieu d'être tous perdus parce qu'il en manque un.
+ */
+function withNewValues(def: ContentDef, saved: unknown): unknown {
+  const items = (saved as Partial<ListValue> | null)?.items;
+  if (def.kind !== 'list' || def.mode === 'free' || !Array.isArray(items)) return saved;
+  const missing = (defaultValue(def) as ListValue).items.filter((d) => !items.some((i) => i.value === d.value));
+  if (!missing.length) return saved;
+  const out = [...items];
+  for (const m of missing) {
+    const before = def.default.slice(0, def.default.findIndex((d) => d.value === m.value)).map((d) => d.value);
+    out.splice(Math.max(0, ...before.map((v) => out.findIndex((i) => i.value === v) + 1)), 0, m);
+  }
+  return { items: out };
+}
+
 /** Valeur courante (modifiée ou par défaut) d'une clé, lue dans le cache mémoire. */
 function current(def: ContentDef): TextValue | ListValue {
-  const o = overrides.get(def.key);
+  const o = withNewValues(def, overrides.get(def.key));
   if (o) {
     // Une valeur enregistrée devenue incompatible (clé changée dans le code) retombe sur le défaut, sans casser la page
     const r = (def.kind === 'text' ? textSchema(def) : listSchema(def)).safeParse(o);
@@ -126,7 +150,16 @@ function current(def: ContentDef): TextValue | ListValue {
   return defaultValue(def);
 }
 
-const pick = (l: Loc | undefined, locale: ContentLocale) => (l ? (locale === 'ar' && l.ar ? l.ar : l.fr) : undefined);
+/** `{rappel}` et `{rappel_court}` remplacés partout où un texte les cite ; les autres variables restent à l'appelant. */
+export function fillShared(s: string): string {
+  if (!/\{rappel(_court)?\}/.test(s)) return s;
+  // Les morceaux de la phrase ne se citent pas eux-mêmes : une variable commune y resterait telle quelle
+  shared ??= promiseVars(promise, (key, vars) => fillMsg(raw(key), vars ?? {}));
+  return fillMsg(s, shared);
+}
+const raw = (key: string) => (current(CONTENT_INDEX.get(key)!) as TextValue).fr;
+
+const pick = (l: Loc | undefined, locale: ContentLocale) => (l ? fillShared(locale === 'ar' && l.ar ? l.ar : l.fr) : undefined);
 
 /**
  * Libellés d'une liste sous forme { valeur: libellé }, pour les /meta des rubriques et les e-mails.
@@ -141,6 +174,14 @@ export function listLabels<T extends Record<string, string>>(key: string, base: 
   for (const i of items) if (i.value in base) out[i.value] = pick(i.label, locale) ?? base[i.value]!;
   for (const [k, v] of Object.entries(base)) if (!(k in out)) out[k] = v;
   return out as T;
+}
+
+/** Descriptions d'une liste sous forme { valeur: description } ; celles du code pour une valeur sans description enregistrée. */
+export function listDescriptions(key: string, base: Record<string, string>, locale: ContentLocale = 'fr'): Record<string, string> {
+  const def = CONTENT_INDEX.get(key);
+  if (!def || def.kind !== 'list') return base;
+  const items = (current(def) as ListValue).items;
+  return Object.fromEntries(Object.entries(base).map(([v, d]) => [v, pick(items.find((i) => i.value === v)?.description, locale) ?? d]));
 }
 
 /** Texte courant d'une clé « texte » (API : PDF, e-mails…), avec variables {x} remplacées ; défaut du code sinon. */
@@ -206,7 +247,7 @@ function adminView(def: ContentDef, row?: { value: unknown; version: number; upd
     group: def.group,
     groupLabel: GROUPS[def.group],
     label: def.label,
-    help: def.help ?? null,
+    help: def.help ?? (def.kind === 'text' && def.default.includes('{rappel') ? '{rappel} donne le délai et les horaires de rappel, {rappel_court} le délai seul. Ils viennent de Paramètres → CRM : gardez-les plutôt que d’écrire un délai.' : null),
     path: def.path ?? null,
     ...(def.kind === 'text'
       ? { max: def.max, multiline: def.multiline ?? false, vars: def.vars ?? [] }
@@ -280,7 +321,7 @@ export async function restoreEntryVersion(db: Db, key: string, version: number, 
   const [v] = await db.select().from(contentEntryVersions).where(and(eq(contentEntryVersions.key, key), eq(contentEntryVersions.version, version)));
   if (!v) throw AppError.notFound('Version introuvable.');
   // Une ancienne version incompatible avec la déclaration actuelle est refusée proprement
-  const value = v.value === null ? null : parseValue(def, v.value);
+  const value = v.value === null ? null : parseValue(def, withNewValues(def, v.value));
   await write(db, key, value, actorId, 'content.restored', { from: version });
   return adminGet(db, key);
 }

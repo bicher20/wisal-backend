@@ -14,6 +14,7 @@ import { PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { notifText, notify } from '../notifications/notifications.service.js';
 import { getSetting } from '../settings/settings.service.js';
 import { isCardPaymentAvailable } from '../payments/payments.service.js';
+import { promisedCallback } from '../leads/leads.parcours.js';
 import { adjustCredits, getBalance, ledger, withCreditRequestLock } from './credits.service.js';
 
 /** Côté utilisateur : solde, historique, packs disponibles et coûts. */
@@ -52,7 +53,7 @@ creditsRouter.post('/request', requireAuth, validate({ body: z.strictObject({ pa
     });
   });
   if (!lead) throw AppError.conflict('REQUEST_PENDING', 'Une demande de crédits est déjà en cours : l’équipe Wisal vous recontacte.');
-  res.status(201).json({ reference: lead.reference });
+  res.status(201).json({ reference: lead.reference, callbackBy: await promisedCallback(db, lead) });
 });
 
 /** Équipe Wisal : attribution ou retrait de crédits sur demande (téléphone, email, chat, virement reçu, geste commercial). */

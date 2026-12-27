@@ -32,6 +32,7 @@ import {
 } from '../../db/schema.js';
 import { releaseDocumentFiles, supprimerDocuments } from '../documents/documents.service.js';
 import { storage } from '../../shared/storage/storage.js';
+import { vraiesPhotos } from '../uploads/origine.js';
 import { cmsTags, requestSiteRevalidation } from '../../shared/revalidate.js';
 import { fusionnerDetails } from '../../shared/validation/effacable.js';
 import { likeEscape } from '../search/search.sql.js';
@@ -216,7 +217,7 @@ const listingSelect = {
   organizationName: organizations.name,
   /** Structure dont la personne est partie, pour une annonce en attente d'attribution. */
   heldOrganizationName: sql<string | null>`(select o.name from organizations o where o.id = ${listings.heldOrganizationId})`,
-  photos: sql<number>`(select count(*)::int from listing_photos p where p.listing_id = ${listings.id})`,
+  photos: sql<number>`(select count(*)::int from listing_photos p where p.listing_id = ${listings.id} and p.origine in ('photo', 'partenaire'))`,
   trashId: sql<string | null>`(select t.id from content_trash t where t.target_type = 'listing' and t.target_id = ${listings.id})`,
 };
 
@@ -258,7 +259,7 @@ export async function getListing(db: Db, id: string) {
   return {
     ...l,
     ...rest,
-    photoItems: photos.map((p) => ({ id: p.id, large: storage.publicUrl(`${p.storageKey}-lg.webp`), small: storage.publicUrl(`${p.storageKey}-sm.webp`), width: p.width, height: p.height })),
+    photoItems: photos.map((p) => ({ id: p.id, large: storage.publicUrl(`${p.storageKey}-lg.webp`), small: storage.publicUrl(`${p.storageKey}-sm.webp`), width: p.width, height: p.height, origine: p.origine })),
     trash: trash ? { id: trash.id, deletedAt: trash.deletedAt, purgeAfter: trash.purgeAfter, previousStatus: trash.previousStatus, reason: trash.reason } : null,
     impact: await listingImpact(db, id),
     tags: l.rubric === 'career' ? await tagsOfOne(db, 'listing', id) : [],
@@ -361,7 +362,7 @@ export async function setListingStatus(db: Db, id: string, action: ListingAction
   let values: Partial<Listing>;
   if (action === 'publish') {
     if (!PHOTO_OPTIONAL.has(rubric)) {
-      const [{ n }] = (await db.select({ n: count() }).from(listingPhotos).where(eq(listingPhotos.listingId, id))) as [{ n: number }];
+      const [{ n }] = (await db.select({ n: count() }).from(listingPhotos).where(and(eq(listingPhotos.listingId, id), vraiesPhotos(listingPhotos.origine)))) as [{ n: number }];
       if (n < 1) throw AppError.badRequest('PHOTO_REQUIRED', 'Ajoutez au moins une photo avant de publier.');
     }
     values = { ...publishValues(), moderatedById: actorId };

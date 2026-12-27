@@ -41,7 +41,7 @@ export const ATTENDUS = {
   '12-structure.mjs': { si: 'invitations', etapes: ['invitation envoyée depuis l’espace, en attente', 'lien refusé à un autre compte', 'lien ouvert sans compte connecté, connexion, invitation acceptée', 'nouveau membre vu par le responsable, plus rien en attente'] },
   '13-projet-cabinet.mjs': {
     si: 'projets',
-    etapes: ['sur téléphone : projet commencé sans compte', 'inscription sans nom de structure, saisie reprise, projet enregistré', 'annonce ajoutée au projet depuis sa fiche', 'demande d’aménagement préremplie et envoyée depuis le projet', 'étape « En cours », demande et historique dans le projet', 'étape marquée réglée, puis rouverte', 'projet introuvable pour un autre compte'],
+    etapes: ['sur téléphone : projet commencé sans compte', 'inscription sans nom de structure, saisie reprise, projet enregistré', 'annonce ajoutée au projet depuis sa fiche', 'demande d’aménagement préremplie et envoyée depuis le projet', 'étape « En cours », demande et historique dans le projet', 'étape marquée réglée, puis rouverte', { nom: 'étape bloquée avec sa raison, aide proposée, puis en cours', si: 'etats' }, 'projet introuvable pour un autre compte'],
   },
 };
 

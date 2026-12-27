@@ -4,7 +4,9 @@
  */
 import { mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { and, count, eq, gt, gte, inArray, isNull, lt, ne, sql } from 'drizzle-orm';
+import { and, count, eq, gt, gte, inArray, isNull, lt, ne, not, sql } from 'drizzle-orm';
+import { EXEMPLE } from '../confiance/confiance.js';
+import { isLive } from '../listings/listings.service.js';
 import { env } from '../../config/env.js';
 import type { Db } from '../../db/client.js';
 import {
@@ -453,18 +455,19 @@ export async function buildNewsletterDraft(db: Db, now = new Date(), maxItems = 
   const articles = await db
     .select({ type: cmsPages.type, slug: cmsPages.slug, title: cmsPages.title, excerpt: cmsPages.excerpt })
     .from(cmsPages)
-    .where(and(inArray(cmsPages.type, ['article', 'guide']), eq(cmsPages.status, 'published'), gte(cmsPages.publishedAt, from), lt(cmsPages.publishedAt, to), eq(cmsPages.locale, 'fr')))
+    .where(and(inArray(cmsPages.type, ['article', 'guide']), eq(cmsPages.status, 'published'), eq(cmsPages.isExample, false), gte(cmsPages.publishedAt, from), lt(cmsPages.publishedAt, to), eq(cmsPages.locale, 'fr')))
     .limit(maxItems);
   const byRubric = await db
     .select({ rubric: listings.rubric, n: sql<number>`count(*)::int` })
     .from(listings)
-    .where(and(eq(listings.status, 'published'), gte(listings.publishedAt, from), lt(listings.publishedAt, to)))
+    // Un exemple n'est pas une nouveauté à annoncer
+    .where(and(isLive(), not(EXEMPLE.listing()), gte(listings.publishedAt, from), lt(listings.publishedAt, to)))
     .groupBy(listings.rubric);
   const sessions = await db
     .select({ title: academyCourses.title, slug: academyCourses.slug, startsAt: academySessions.startsAt, city: academySessions.city })
     .from(academySessions)
     .innerJoin(academyCourses, eq(academyCourses.id, academySessions.courseId))
-    .where(and(eq(academySessions.status, 'scheduled'), eq(academyCourses.status, 'published'), gte(academySessions.startsAt, to), lt(academySessions.startsAt, new Date(to.getTime() + 45 * D))))
+    .where(and(eq(academySessions.status, 'scheduled'), eq(academyCourses.status, 'published'), not(EXEMPLE.course()), gte(academySessions.startsAt, to), lt(academySessions.startsAt, new Date(to.getTime() + 45 * D))))
     .orderBy(academySessions.startsAt)
     .limit(maxItems);
   const u = (p: string) => escape(`${env.WEB_URL}${p}`);

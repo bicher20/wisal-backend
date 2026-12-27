@@ -25,7 +25,9 @@ describe('Refonte visuelle : compteurs de la grille des rubriques', () => {
     const { a } = await agent();
     const r = await a.get('/api/seo/counts').expect(200);
     expect(r.headers['cache-control']).toContain('max-age=300');
-    expect(r.body.counts.immo).toBe(2);
+    // Même règle que la liste publique (27/12/2026) : sans date de fin, une annonce n'y est pas montrée non plus
+    expect(r.body.counts.immo).toBe(1);
+    expect((await a.get('/api/immo/listings')).body.total).toBe(1);
     expect(r.body.counts.career).toBe(1);
     expect(r.body.counts.transfer).toBe(0);
     // Toutes les valeurs sont des nombres (jamais de liste ni de donnée personnelle)

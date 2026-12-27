@@ -133,7 +133,7 @@ describe('recherche Immo tolérante (plein texte + trigrammes)', () => {
     expect(slugs(near)).toEqual([a.slug]);
     // Contrat de réponse inchangé
     const res = await pub.get('/api/immo/listings?q=plateau');
-    expect(Object.keys(res.body).sort()).toEqual(['featured', 'items', 'page', 'pages', 'perPage', 'total']);
+    expect(Object.keys(res.body).sort()).toEqual(['featured', 'featuredTotal', 'items', 'page', 'pages', 'perPage', 'total']);
     expect(res.body.items[0]).not.toHaveProperty('searchText');
     expect(res.body.items[0]).not.toHaveProperty('searchVector');
   });

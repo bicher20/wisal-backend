@@ -108,13 +108,14 @@ const followUpOf = (l: Lead) => ({ id: l.id, followUpAt: l.followUpAt, followUpN
 const when = (d: Date) => new Intl.DateTimeFormat('fr-FR', { dateStyle: 'long', timeStyle: 'short', timeZone: 'Africa/Casablanca' }).format(d);
 
 /** Rappel daté (« rappeler jeudi »). `at` nul : retiré. Note absente : inchangée. Nouvelle date : le responsable sera prévenu de nouveau. */
-export async function setFollowUp(db: Db, input: { leadId: string; at: Date | null; note?: string | null | undefined; actorId: string; assignedOnly?: boolean }) {
+export async function setFollowUp(db: Db, input: { leadId: string; at: Date | null; note?: string | null | undefined; seenAt?: Date | null | undefined; actorId: string; assignedOnly?: boolean }) {
   if (input.at && input.at <= new Date()) throw AppError.badRequest('FOLLOW_UP_PAST', 'Choisissez une date à venir pour ce rappel.');
   return db.transaction(async (tx) => {
     const lead = await openLead(tx, input);
     const note = input.at ? (input.note === undefined ? lead.followUpNote : input.note || null) : null;
     const moved = input.at?.getTime() !== lead.followUpAt?.getTime();
     if (!moved && note === lead.followUpNote) return followUpOf(lead);
+    if (input.seenAt !== undefined && input.seenAt?.getTime() !== lead.followUpAt?.getTime()) throw AppError.conflict('FOLLOW_UP_CHANGED', 'Le rappel de cette demande a changé depuis son affichage : rechargez la page.');
     const [saved] = await tx.update(leads).set({ followUpAt: input.at, followUpNote: note, ...(moved ? { followUpNotifiedAt: null } : {}) }).where(eq(leads.id, lead.id)).returning();
     await refreshContentCache(tx);
     const body = input.at ? [textOf('historique.crm.rappel', { date: when(input.at) }), note].filter(Boolean).join('\n') : textOf('historique.crm.rappel_retire');
@@ -182,15 +183,14 @@ export async function leadHistory(db: DbOrTx, lead: { id: string; requesterId: s
   });
 }
 
-/**
- * Transmission réelle : l'équipe a enregistré l'envoi à un partenaire accepté (activité « Transmis au partenaire », refusée sans accord), ou un
- * professionnel a reçu les coordonnées avec l'accord du client. Une carte déplacée n'en est pas une.
- */
-export const transmittedSql = sql<boolean>`(exists (select 1 from lead_events te where te.lead_id = ${leads.id} and te.type = 'transferred_to_partner')
-  or exists (select 1 from project_forwards tf join project_requests tp on tp.id = tf.request_id where tp.lead_id = ${leads.id} and tf.contact_shared))`;
-
-/** Demande d'aménagement ou de travaux close (annulée ou terminée). */
-export const requestClosedSql = sql<boolean>`exists (select 1 from project_requests cp where cp.lead_id = ${leads.id} and cp.status in ('cancelled', 'completed'))`;
+/** Durée d'un prêt en années, les mois en complément comme sur le site : « 5 ans (60 mois) », « 1 an 6 mois (18 mois) ». */
+export function loanDuration(months: number): string {
+  const mois = (n: number) => textOf('api.demande.duree_mois', { nombre: n });
+  const years = Math.floor(months / 12);
+  if (!years) return mois(months);
+  const rest = months % 12;
+  return textOf('api.demande.duree_annees', { duree: [textOf(years > 1 ? 'site.financement.duree_n_ans' : 'site.financement.duree_n_an', { n: years }), rest ? mois(rest) : ''].filter(Boolean).join(' '), mois: months });
+}
 
 /**
  * Financement : les réponses du formulaire (`object`, `amount`, `financingType`…) aussi sous les clés que la page de la demande affiche
@@ -202,7 +202,7 @@ export function financeDetail(data: Record<string, unknown>): Record<string, unk
     montant: typeof data.amount === 'number' ? data.amount : undefined,
     objet: label(termLabels('finance.object', FINANCE_OBJECTS), data.object),
     financement: label(listLabels('option.type_financement', FINANCE_TYPES), data.financingType),
-    duree: typeof data.durationMonths === 'number' ? textOf('api.demande.duree_mois', { nombre: data.durationMonths }) : undefined,
+    duree: typeof data.durationMonths === 'number' ? loanDuration(data.durationMonths) : undefined,
     situation: label(listLabels('option.situation_financement', SITUATIONS), data.situation),
   };
   return { ...data, ...Object.fromEntries(Object.entries(shown).filter(([, v]) => v !== undefined)) };
