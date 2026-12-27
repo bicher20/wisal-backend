@@ -898,6 +898,8 @@ export async function myRegistrations(db: Db, userId: string) {
     .where(eq(academyRegistrations.userId, userId))
     .orderBy(desc(academyRegistrations.createdAt));
   const now = new Date();
+  // Paiement par carte coupé : aucun bouton qui mènerait à un refus
+  const carte = isCardPaymentAvailable();
   return rows.map(({ r, c, s, orgName }) => {
     const confirmed = r.status === 'confirmed';
     return {
@@ -906,7 +908,7 @@ export async function myRegistrations(db: Db, userId: string) {
       createdAt: r.createdAt,
       paidOnline: r.paidOnline,
       paymentDueAt: r.status === 'pending_payment' ? r.paymentDueAt : null,
-      canPay: r.status === 'pending_payment' && !!r.paymentDueAt && r.paymentDueAt > now && (s ? s.status === 'scheduled' && s.startsAt > now : c.status === 'published'),
+      canPay: carte && r.status === 'pending_payment' && !!r.paymentDueAt && r.paymentDueAt > now && (s ? s.status === 'scheduled' && s.startsAt > now : c.status === 'published'),
       priceMad: s ? s.price : (c.elearningPrice ?? 0),
       course: { id: c.id, slug: c.slug, title: c.title, format: c.format, organizationName: orgName ?? 'Wisal' },
       session: s ? { id: s.id, startsAt: s.startsAt, endsAt: s.endsAt, city: s.city, venue: s.venue, price: s.price, status: s.status, onlineUrl: confirmed ? s.onlineUrl : null } : null,

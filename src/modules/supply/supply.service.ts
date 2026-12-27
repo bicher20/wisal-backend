@@ -616,7 +616,7 @@ export async function orderView(db: DbOrTx, order: Order) {
     cancelReason: order.cancelReason,
     history: events.map((e) => ({ status: e.status, note: historyText(e), at: e.createdAt })),
     canCancel: isCancellable(order),
-    canPay: isPayable(order),
+    canPay: isPayable(order) && isCardPaymentAvailable(),
   };
 }
 
