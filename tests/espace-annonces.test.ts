@@ -244,7 +244,7 @@ describe('demandes d’accès au dossier (écran du cédant)', () => {
     await seller.post(`/api/transfer/my-listings/${c.body.id}/submit`).expect(200);
     await mod.post(`/api/admin/moderation/listings/${c.body.id}/decision`, { decision: 'approve' }).expect(200);
     const buyer = await registeredAgent({ email: 'repreneur@example.ma', accountType: 'buyer', organizationName: undefined, firstName: 'Omar' });
-    const r = await buyer.post(`/api/transfer/listings/${c.body.id}/access`, { message: 'Chirurgien-dentiste, 8 ans d’expérience, projet d’installation à Rabat.', acceptNda: true, ndaVersion: NDA_VERSION });
+    const r = await buyer.post(`/api/transfer/listings/${c.body.id}/access`, { message: 'Chirurgien-dentiste, 8 ans d’expérience, projet d’installation à Rabat.', acceptNda: true, ndaVersion: NDA_VERSION, shareConsentVersion: (await buyer.get('/api/transfer/share-consent')).body.version });
     await flushOutbox();
     // Pas encore pré-qualifiée : invisible pour le cédant
     expect((await seller.get('/api/transfer/my-access-requests')).body.items).toHaveLength(0);

@@ -78,7 +78,11 @@ export const accessRequestSchema = z.strictObject({
   message: z.string().trim().min(20, 'Présentez votre projet en quelques lignes.').max(3000),
   acceptNda: z.literal(true, { message: 'Vous devez accepter l’engagement de confidentialité.' }),
   ndaVersion: z.string().max(40),
+  /** Accord facultatif pour que le cédant lise le nom et le message : version du texte lu (`GET /transfer/share-consent`). Absent : demande anonyme. */
+  shareConsentVersion: z.string().max(100).optional(),
 });
+
+export const shareConsentSchema = z.strictObject({ consentVersion: z.string().max(100) });
 
 export const valuationSchema = z.strictObject({
   annualRevenue: z.number().int().min(50_000).max(100_000_000),

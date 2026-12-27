@@ -695,14 +695,14 @@ export async function afterRegistration(db: Db, userId: string, c: AcademyCourse
   }
 }
 
-/** Administrateurs de l'organisme (pas l'équipe Wisal entière, prévenue par le lead). */
+/** Administrateurs actifs de l'organisme (pas l'équipe Wisal entière, prévenue par le lead). Compte suspendu : plus aucun nom d'inscrit. */
 export async function courseManagers(db: DbOrTx, c: Pick<AcademyCourse, 'organizationId'>) {
   if (!c.organizationId) return [];
   return db
     .select({ id: users.id, email: users.email, firstName: users.firstName })
     .from(memberships)
     .innerJoin(users, eq(users.id, memberships.userId))
-    .where(and(eq(memberships.organizationId, c.organizationId), inArray(memberships.role, ['owner', 'admin'])));
+    .where(and(eq(memberships.organizationId, c.organizationId), inArray(memberships.role, ['owner', 'admin']), eq(users.status, 'active')));
 }
 
 type Promoted = { registrationId: string; userId: string; courseId: string; sessionId: string; payBy: Date | null };
@@ -859,9 +859,10 @@ export async function sessionRegistrations(db: Db, userId: string, sessionId: st
     course: { id: c.id, title: c.title },
     session: s,
     items: rows.map((x) => {
-      // Coordonnées et message : seulement une fois l'inscription confirmée (nom seul en attente)
-      const confirmed = ['confirmed', 'attended', 'no_show'].includes(x.r.status);
-      return { id: x.r.id, status: x.r.status, message: confirmed ? x.r.message : null, createdAt: x.r.createdAt, promotedAt: x.r.promotedAt, paidOnline: x.r.paidOnline, paymentDueAt: x.r.paymentDueAt, firstName: x.firstName, lastName: x.lastName, email: confirmed ? x.email : null, phone: confirmed ? x.phone : null };
+      // Coordonnées et message : une fois l'inscription confirmée, et seulement avec la preuve que la personne a lu à qui ils vont (E6).
+      // Ancien site, sans cette preuve : inscription valable, nom seul ; l'équipe Wisal a les coordonnées dans la demande
+      const confirmed = ['confirmed', 'attended', 'no_show'].includes(x.r.status) && x.r.contactNoticeAt !== null;
+      return { id: x.r.id, status: x.r.status, message: confirmed ? x.r.message : null, createdAt: x.r.createdAt, promotedAt: x.r.promotedAt, paidOnline: x.r.paidOnline, paymentDueAt: x.r.paymentDueAt, contactShared: confirmed, firstName: x.firstName, lastName: x.lastName, email: confirmed ? x.email : null, phone: confirmed ? x.phone : null };
     }),
   };
 }

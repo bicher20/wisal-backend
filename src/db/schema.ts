@@ -684,6 +684,13 @@ export const accessRequests = pgTable(
     prequalifiedAt: timestamp('prequalified_at', { withTimezone: true }),
     /** Accès ouvert puis fermé : distingue une fermeture d'un refus, le statut restant « declined ». */
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    /**
+     * Accord du repreneur pour que ce cédant voie son nom et son message : date, version du texte affiché, retrait.
+     * Vide : demande antérieure au 27/12/2026 ou accord refusé, le cédant ne voit alors ni nom ni message.
+     */
+    shareConsentAt: timestamp('share_consent_at', { withTimezone: true }),
+    shareConsentVersion: text('share_consent_version'),
+    shareWithdrawnAt: timestamp('share_withdrawn_at', { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

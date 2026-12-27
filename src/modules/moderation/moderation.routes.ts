@@ -77,8 +77,13 @@ moderationRouter.get('/reports', validate({ query: z.object({ status: z.enum(['o
 });
 
 moderationRouter.post('/reports/:id', validate({ params: idParams, body: z.strictObject({ status: z.enum(['resolved', 'dismissed']) }) }), async (req, res) => {
-  const [r] = await db.update(reports).set({ status: req.body.status, resolvedById: req.auth!.userId }).where(eq(reports.id, String(req.params.id))).returning();
-  if (!r) throw AppError.notFound();
+  // Déjà traité (geste rejoué, autre modérateur) : la première décision reste, rien n'est réécrit
+  const [r] = await db.update(reports).set({ status: req.body.status, resolvedById: req.auth!.userId }).where(and(eq(reports.id, String(req.params.id)), eq(reports.status, 'open'))).returning();
+  if (!r) {
+    const [decided] = await db.select().from(reports).where(eq(reports.id, String(req.params.id)));
+    if (!decided) throw AppError.notFound();
+    return void res.json(decided);
+  }
   await audit(db, { actorId: req.auth!.userId, action: `report.${req.body.status}`, targetType: 'report', targetId: r.id });
   res.json(r);
 });

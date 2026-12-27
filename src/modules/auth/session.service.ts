@@ -17,6 +17,8 @@ type Ctx = { ip?: string | undefined; userAgent?: string | undefined };
 
 /** Un jeton tout juste remplacé reste accepté ce temps-là : la réponse a pu se perdre (délai, onglet fermé, coupure). */
 export const REFRESH_GRACE_SEC = 30;
+/** Attente avant de faire recommencer un renouvellement croisé : la réponse de l'autre onglet a le temps d'arriver au navigateur. */
+export const REFRESH_RETRY_MS = 500;
 /** Réponses perdues admises par connexion sur 24 h. Au-delà : un voleur suit peut-être la session à chaque renouvellement (B5, E1). */
 export const REFRESH_REPLAYS_PER_DAY = 3;
 
@@ -89,10 +91,28 @@ async function lockByToken(tx: DbOrTx, tokenHash: string) {
 const lockUser = async (tx: DbOrTx, userId: string) => (await tx.select({ id: users.id, kind: users.kind, status: users.status }).from(users).where(eq(users.id, userId)).for('no key update'))[0];
 
 /**
+ * Renouvellements croisés du site et de l'admin (deux origines, mêmes cookies, pas de verrou commun) : le second présente le jeton que le
+ * premier vient de remplacer. À ce premier essai, AUCUN jeton n'est rendu : la réponse demande de recommencer, et le navigateur renvoie alors
+ * ses cookies du moment, donc le jeton neuf (`renewedAlready`). Qui n'a que l'ancien (voleur, réponse perdue) le présente encore : il est
+ * compté et limité par `replayed`, comme avant.
+ */
+export class RefreshAgain extends Error {}
+
+/** Session ouverte par un renouvellement il y a moins de 30 s et toujours bonne : rien à renouveler, et aucun jeton n'est rendu. */
+export async function renewedAlready(db: Db, refreshToken: string, ctx: Ctx): Promise<boolean> {
+  const [s] = await db
+    .select({ createdAt: sessions.createdAt, userAgent: sessions.userAgent })
+    .from(sessions)
+    .innerJoin(users, eq(users.id, sessions.userId))
+    .where(and(eq(sessions.refreshTokenHash, hashToken(refreshToken)), isNull(sessions.revokedAt), eq(users.status, 'active')));
+  return Boolean(s && Date.now() - s.createdAt.getTime() <= REFRESH_GRACE_SEC * 1000 && s.userAgent === storedAgent(ctx));
+}
+
+/**
  * Rotation du jeton de renouvellement. Réutilisation d'un ancien jeton = vol probable :
  * toute la famille de sessions est révoquée. Seule exception : voir `replayed`.
  */
-export async function rotateSession(db: Db, refreshToken: string, ctx: Ctx): Promise<Tokens & { userId: string }> {
+export async function rotateSession(db: Db, refreshToken: string, ctx: Ctx, firstTry = false): Promise<Tokens & { userId: string }> {
   const tokenHash = hashToken(refreshToken);
   const expired = () => AppError.unauthorized('Session expirée. Reconnectez-vous.');
   // La transaction renvoie un résultat au lieu de lever : une révocation pour réutilisation doit être validée (commit)
@@ -102,7 +122,8 @@ export async function rotateSession(db: Db, refreshToken: string, ctx: Ctx): Pro
     const { session, user } = row;
 
     if (session.revokedAt) {
-      const again = await replayed(tx, session, user, refreshToken, ctx);
+      const again = await replayed(tx, session, user, refreshToken, ctx, firstTry);
+      if (again === 'retry') return { kind: 'retry' as const };
       if (again) return { kind: 'ok' as const, tokens: { ...again, userId: user.id } };
       await tx
         .update(sessions)
@@ -120,6 +141,7 @@ export async function rotateSession(db: Db, refreshToken: string, ctx: Ctx): Pro
       .where(eq(sessions.id, session.id));
     return { kind: 'ok' as const, tokens: { ...next, userId: user.id } };
   });
+  if (outcome.kind === 'retry') throw new RefreshAgain();
   if (outcome.kind !== 'ok') throw expired();
   return outcome.tokens;
 }
@@ -131,13 +153,14 @@ export async function rotateSession(db: Db, refreshToken: string, ctx: Ctx): Pro
  * Rejeux comptés dans le journal d'audit, par connexion et par renouvellement : plusieurs requêtes simultanées pour un même
  * renouvellement (admin actuel) n'en font qu'un.
  */
-async function replayed(tx: DbOrTx, session: typeof sessions.$inferSelect, user: { id: string; kind: 'customer' | 'staff'; status: string }, refreshToken: string, ctx: Ctx): Promise<Tokens | null> {
+async function replayed(tx: DbOrTx, session: typeof sessions.$inferSelect, user: { id: string; kind: 'customer' | 'staff'; status: string }, refreshToken: string, ctx: Ctx, firstTry: boolean): Promise<Tokens | 'retry' | null> {
   if (!session.replacedById || !session.revokedAt || user.status !== 'active') return null;
   if (Date.now() - session.revokedAt.getTime() > REFRESH_GRACE_SEC * 1000) return null;
   const [next] = await tx.select().from(sessions).where(eq(sessions.id, session.replacedById)).for('update');
   if (!next || next.revokedAt || next.expiresAt < new Date() || next.userAgent !== storedAgent(ctx)) return null;
   const token = successorToken(refreshToken, next.id);
   if (!safeEqual(hashToken(token), next.refreshTokenHash)) return null;
+  if (firstTry) return 'retry';
   const seen = await tx
     .selectDistinct({ id: sql<string>`${auditLogs.meta}->>'sessionId'` })
     .from(auditLogs)

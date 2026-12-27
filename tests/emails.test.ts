@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/db/client.js';
 import { auditLogs, emailDeliveries, emailSuppressions, emailTemplates, emailUsage, staffNotifications } from '../src/db/schema.js';
 import { env } from '../src/config/env.js';
-import { dayPeriod, handleResendEvent, monthPeriod, nextPeriodStart, purgeOldPayloads, quotaDecision, recordSent } from '../src/modules/emails/emails.service.js';
+import { checkQuotaThresholds, dayPeriod, handleResendEvent, monthPeriod, nextPeriodStart, purgeOldPayloads, quotaDecision, reserveSend } from '../src/modules/emails/emails.service.js';
 import { signSvix } from '../src/modules/emails/emails.webhook.js';
 import { unsubscribeToken } from '../src/modules/emails/emails.unsubscribe.js';
 import { setSetting } from '../src/modules/settings/settings.service.js';
@@ -20,6 +20,11 @@ const setUsage = async (day: number, month = day) => {
   for (const [kind, period, count] of [['day', dayPeriod(), day], ['month', monthPeriod(), month]] as const) {
     await db.insert(emailUsage).values({ kind, period, count }).onConflictDoUpdate({ target: [emailUsage.kind, emailUsage.period], set: { count } });
   }
+};
+/** Un envoi compté, comme le fait `deliverMail`. */
+const recordSent = async (d: typeof db) => {
+  await reserveSend(d, 'critical');
+  await checkQuotaThresholds(d);
 };
 const lastRow = async () => (await db.select().from(emailDeliveries)).sort((a, b) => +b.createdAt - +a.createdAt)[0]!;
 
@@ -87,9 +92,9 @@ describe('offre gratuite Resend : plafonds et priorités', () => {
   });
 
   it('plafonds réglables : un plafond relevé débloque les envois', async () => {
+    const admin = await staffAgent('sara@wisal.ma', 'super_admin');
     await setUsage(100, 100);
     expect((await quotaDecision(db, 'business')).defer).toBe(true);
-    const admin = await staffAgent('sara@wisal.ma', 'super_admin');
     await setSetting(db, 'emails.quota', { dailyCap: 1000, monthlyCap: 50000, engagementDeferPct: 80, marketingDeferPct: 50, alertPct: 80 }, admin.id);
     // Ancien format enregistré (lowDeferPct) : relu avec les valeurs par défaut des nouveaux champs
     await setSetting(db, 'emails.quota', { dailyCap: 1000, monthlyCap: 50000, lowDeferPct: 80, alertPct: 80 }, admin.id);

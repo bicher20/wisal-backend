@@ -5,6 +5,7 @@ import { bornerRequetes, db, pool } from './db/client.js';
 import { startCacheRefresh } from './modules/taxonomy/taxonomy.service.js';
 import { closeQueues, fermerProducteur } from './shared/jobs/queues.js';
 import { closeLeadsQueue } from './modules/leads/leads.jobs.js';
+import { logCmiState } from './modules/payments/cmi.js';
 import { closeVisuelsQueue } from './modules/visuels/visuels.jobs.js';
 import { redis } from './shared/jobs/redis.js';
 import { closeSiteQueue } from './shared/revalidate.js';
@@ -15,6 +16,7 @@ bornerRequetes();
 const pret = (err?: Error) => {
   // Express 5 remet ici l'échec d'écoute (port pris, HOST inconnu) au lieu de l'émettre
   if (err) throw err;
+  logCmiState();
   logger.info(`API Wisal démarrée sur ${env.HOST ? `${env.HOST}, ` : ''}le port ${env.PORT}`);
 };
 const server = env.HOST ? createApp().listen(env.PORT, env.HOST, pret) : createApp().listen(env.PORT, pret);

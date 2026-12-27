@@ -6,6 +6,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { env } from '../../config/env.js';
 import { safeEqual } from '../../shared/utils/crypto.js';
+import { logger } from '../../shared/utils/logger.js';
 
 /** Tri « naturel » insensible à la casse exigé par le CMI pour construire la chaîne à signer. */
 const chunks = (s: string) => s.toLowerCase().match(/\d+|\D+/g) ?? [];
@@ -87,10 +88,28 @@ export const stripAccents = (s: string) =>
     .trim()
     .slice(0, 60);
 
+type CmiEnv = Pick<typeof env, 'NODE_ENV' | 'CMI_ENABLED' | 'CMI_TEST_AUTORISE' | 'CMI_CLIENT_ID' | 'CMI_STORE_KEY' | 'API_PUBLIC_URL' | 'CMI_TEST_MODE' | 'CMI_GATEWAY_URL'>;
+
+/** Pourquoi le paiement par carte est fermé ; null : ouvert. La passerelle de test compte comme le mode test, même si CMI_TEST_MODE dit non. */
+export function cmiClosed(e: CmiEnv = env): 'off' | 'incomplete' | 'test_in_production' | null {
+  if (!e.CMI_ENABLED) return 'off';
+  if (!e.CMI_CLIENT_ID || !e.CMI_STORE_KEY || !e.API_PUBLIC_URL) return 'incomplete';
+  const test = e.CMI_TEST_MODE || new URL(e.CMI_GATEWAY_URL).hostname.startsWith('testpayment.');
+  return e.NODE_ENV === 'production' && test && !e.CMI_TEST_AUTORISE ? 'test_in_production' : null;
+}
+
+/** État dit une fois au démarrage de l'API : un paiement fermé par erreur de réglage doit se voir. */
+export function logCmiState(): void {
+  const closed = cmiClosed();
+  if (closed === 'incomplete') logger.error('Paiement par carte FERMÉ : CMI_ENABLED=true, mais CMI_CLIENT_ID, CMI_STORE_KEY ou API_PUBLIC_URL manque');
+  else if (closed === 'test_in_production') logger.error('Paiement par carte FERMÉ : le mode test du CMI est refusé en production (CMI_TEST_MODE=false et passerelle réelle exigés ; en recette seulement, CMI_TEST_AUTORISE=true)');
+  else if (closed === 'off') logger.info('Paiement par carte fermé : CMI_ENABLED n’est pas à « true »');
+  else logger.info({ test: env.CMI_TEST_MODE }, 'Paiement par carte ouvert (CMI)');
+}
+
 export function cmiConfig() {
-  const configured = Boolean(env.CMI_CLIENT_ID && env.CMI_STORE_KEY && env.API_PUBLIC_URL);
   return {
-    configured,
+    configured: cmiClosed() === null,
     clientId: env.CMI_CLIENT_ID ?? '',
     storeKey: env.CMI_STORE_KEY ?? '',
     gatewayUrl: env.CMI_GATEWAY_URL,

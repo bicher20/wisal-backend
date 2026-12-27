@@ -10,6 +10,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { db } from '../src/db/client.js';
 import { createOrg } from '../src/modules/admin-content/admin-accounts.service.js';
+import { resetLoginCodeLimitsForTests } from '../src/shared/middlewares/rateLimit.js';
 import { NDA_VERSION } from '../src/modules/transfer/transfer.nda.js';
 import { account, jpeg } from './annonces.helpers.js';
 import { remplir, routes, type Route } from './contrat-essais.js';
@@ -126,6 +127,8 @@ beforeAll(async () => {
 afterAll(() => rm('./storage-test', { recursive: true, force: true }));
 
 let n = 0;
+/** Des milliers d'appels par le même compte, compté par compte : la limite globale n'est pas l'objet de cet essai (rate-limit*.test.ts). */
+const sansLimite = async () => void (n % 200 === 0 && (await resetLoginCodeLimitsForTests()));
 const ip = () => `10.${(n >> 16) & 255}.${(n >> 8) & 255}.${n++ & 255}`;
 /** Réussit sans défaut avec l'identifiant d'un autre : gestes d'un client sur une fiche publiée, et réponses vides (« aucune candidature »). */
 const PERMIS = [
@@ -147,6 +150,7 @@ const PERMIS = [
 const image = jpeg();
 
 async function essayer(e: Etranger, r: Route, valeurs: string[], id: string) {
+  await sansLimite();
   let i = 0;
   const url = r.chemin.replace(/\{\w+\}/g, () => encodeURIComponent(valeurs[Math.min(i++, valeurs.length - 1)]!));
   const q = request(app)[r.methode](url).set('Cookie', e.cookie).set('X-CSRF-Token', e.csrf).set('X-Forwarded-For', ip());

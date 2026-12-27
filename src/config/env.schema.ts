@@ -61,6 +61,13 @@ export const envObjet = z.object({
   CLAMAV_PORT: z.coerce.number().int().default(3310),
   // Adresse publique de l API (rappels et retours de la banque CMI) — obligatoire pour activer le paiement par carte
   API_PUBLIC_URL: z.url().optional(),
+  /** Paiement par carte (CMI) : interrupteur, coupé par défaut. Les identifiants seuls n'ouvrent rien. */
+  CMI_ENABLED: z.stringbool().default(false),
+  /**
+   * Mode test du CMI avec NODE_ENV=production : refusé par défaut, une carte de test donnerait de vrais crédits et de vraies commandes.
+   * « true » en RECETTE seulement (elle tourne aussi avec NODE_ENV=production), jamais sur le vrai site.
+   */
+  CMI_TEST_AUTORISE: z.stringbool().default(false),
   // Paiement CMI : identifiants fournis par le CMI au client (contrat). Sans eux, le paiement par carte est désactivé.
   CMI_CLIENT_ID: z.string().optional().transform((v) => (v ? v : undefined)),
   CMI_STORE_KEY: z.string().optional().transform((v) => (v ? v : undefined)),
