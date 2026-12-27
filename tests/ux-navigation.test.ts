@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { PoolClient } from 'pg';
 import request from 'supertest';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { db, pool } from '../src/db/client.js';
 import { listings, users } from '../src/db/schema.js';
@@ -13,6 +13,8 @@ import { app, registeredAgent, resetDb, staffAgent } from './helpers.js';
 
 const mettre = (ed: Awaited<ReturnType<typeof staffAgent>>, url: string, value: unknown) => ed.a.put(url).set('X-CSRF-Token', ed.csrf).send({ value });
 const lire = (f: string) => readFile(path.resolve('drizzle', f), 'utf8');
+// Une annonce retenue laissée ici ferait refuser le retour arrière de la 0060 dans un autre fichier
+afterAll(resetDb);
 const compte = async (accountType: string, suite = '') => {
   const email = `${accountType}${suite}@exemple.test`;
   const a = await registeredAgent({ email });
