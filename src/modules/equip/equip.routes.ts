@@ -11,6 +11,7 @@ import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { check, peut, PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { MAX_IMAGE_BYTES } from '../uploads/images.js';
+import { promisedCallback } from '../leads/leads.parcours.js';
 import { importCatalog, templateCsv } from './equip.import.js';
 import {
   catalogQuery,
@@ -72,17 +73,17 @@ equipRouter.post(
   async (req, res) => {
     if (req.auth) {
       const lead = await svc.requestQuote(db, req.auth.userId, req.body);
-      res.status(201).json({ reference: lead.reference });
+      res.status(201).json({ reference: lead.reference, callbackBy: await promisedCallback(db, lead) });
       return;
     }
     const { name, email, phone, website, ...input } = req.body as z.infer<typeof guestQuoteSchema>;
     if (website) {
       // Robot : même réponse qu'un succès, rien n'est créé
-      res.status(202).json({ reference: `WSL-${new Date().getFullYear()}-${randomBytes(3).toString('hex').toUpperCase()}` });
+      res.status(202).json({ reference: `WSL-${new Date().getFullYear()}-${randomBytes(3).toString('hex').toUpperCase()}`, callbackBy: await promisedCallback(db, { createdAt: new Date() }) });
       return;
     }
     const lead = await svc.requestQuote(db, { name, email, phone }, input);
-    res.status(201).json({ reference: lead.reference });
+    res.status(201).json({ reference: lead.reference, callbackBy: await promisedCallback(db, lead) });
   },
 );
 

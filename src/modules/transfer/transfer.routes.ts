@@ -16,6 +16,7 @@ import * as listingsSvc from '../listings/listings.service.js';
 import { deleteListing, republishListing } from '../listings/listings.delete.js';
 import { MAX_IMAGE_BYTES } from '../uploads/images.js';
 import { getSetting } from '../settings/settings.service.js';
+import { promisedCallback } from '../leads/leads.parcours.js';
 import { NDA_TEXT, NDA_VERSION } from './transfer.nda.js';
 import {
   accessRequestSchema,
@@ -102,7 +103,7 @@ transferRouter.post('/listings/:id/access', requireAuth, validate({ params: idPa
 
 transferRouter.post('/listings/:id/finance', requireAuth, validate({ params: idParams, body: financeDealSchema }), async (req, res) => {
   const lead = await svc.financeDeal(db, String(req.params.id), req.auth!.userId, req.body);
-  res.status(201).json({ reference: lead.reference });
+  res.status(201).json({ reference: lead.reference, callbackBy: await promisedCallback(db, lead) });
 });
 
 transferRouter.get('/listings/:id/documents', requireAuth, validate({ params: idParams }), async (req, res) => {

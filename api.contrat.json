@@ -15675,6 +15675,17 @@
             "type": "null"
            }
           ]
+         },
+         "seenAssigneeId": {
+          "anyOf": [
+           {
+            "type": "string",
+            "format": "uuid"
+           },
+           {
+            "type": "null"
+           }
+          ]
          }
         },
         "required": [
@@ -15833,6 +15844,17 @@
            {
             "type": "string",
             "maxLength": 500
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "seenAt": {
+          "anyOf": [
+           {
+            "type": "string",
+            "format": "date-time"
            },
            {
             "type": "null"
@@ -42999,8 +43021,6 @@
                }
               },
               "required": [
-               "surfaceM2",
-               "chairs",
                "timeline",
                "premises"
               ],
@@ -43173,7 +43193,6 @@
                }
               },
               "required": [
-               "surfaceM2",
                "timeline",
                "premises",
                "trades"
@@ -43352,8 +43371,6 @@
                }
               },
               "required": [
-               "surfaceM2",
-               "chairs",
                "timeline",
                "premises"
               ],
@@ -43545,7 +43562,6 @@
                }
               },
               "required": [
-               "surfaceM2",
                "timeline",
                "premises",
                "trades"

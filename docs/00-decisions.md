@@ -1627,6 +1627,20 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
   n'est pas confirmé : virement). Pas d'accord candidat par candidat : le candidat choisit lui-même « Visible dans la CVthèque », lit que ses coordonnées s'ouvrent au déblocage, et voit qui l'a
   débloqué. Exception assumée à « un accord par partenaire », validation juridique confirmée par Marouane. Le nombre se change dans Admin → Paramètres → Crédits ; un nombre déjà enregistré là reste prioritaire.
 
+## Demandes : une seule suite, un seul délai, rien d'exigé trop tôt — 27/12/2026 (lot demandes, migration 0067)
+
+- **Une seule suite** pour le client et pour l'équipe : reçue, prise en charge par Wisal, accord demandé, transmise avec accord, réponse reçue, clôturée ou annulée. Une seule table de mots, `statut.demande`
+  (Libellés et listes > Statuts). `journey` dans `GET /api/leads/mine/:id`, `GET /api/projects/mine/:id` et `GET /api/admin/crm/leads/:id` : même calcul (`leads.parcours.ts`), donc même vérité des deux côtés.
+- **Chaque étape faite est un évènement enregistré**, avec sa date et les noms. Déplacer une carte ne transmet rien. « Transmise » vient d'un envoi noté par l'équipe, ou de l'accord et de la présentation au même
+  professionnel (au plus tard des deux). Retiré ensuite, un accord n'efface pas ce qui a déjà été transmis. `status` (cinq valeurs) reste pour les sites d'avant.
+- **« Présenter » n'est pas « transmettre »** : un professionnel sollicité lit la ville et le besoin, sans coordonnées. Les textes et l'historique le disent ainsi ; « transmise » est réservé à l'accord nommé.
+- **Un seul délai de rappel** : `leads.responseHours` (Paramètres → CRM). Les textes le citent par `{rappel}` et `{rappel_court}`, remplis par l'API, y compris dans les blocs des pages ; `callbackBy` donne la date
+  limite d'une demande. Par défaut : 2 h, 7 j/7 de 9 h à 19 h, hors jours fériés, comme décidé le 21/12/2026 ; la mesure suivait encore lundi-vendredi 9 h-18 h. Un réglage déjà enregistré reste. Un texte
+  réécrit par l'équipe reste aussi. API injoignable : le site ne promet aucun délai. Le délai d'alerte interne par rubrique (`leads.slaMinutes`) ne change pas.
+- **Financement** : aucun montant par défaut. Le simulateur n'envoie que ce que la personne a réglé ; la demande dit ce qui est repris. Durées en années, les mois en complément ; les calculs restent en mois.
+- **Aménagement et travaux** : surface et fauteuils demandés seulement quand le local est choisi. Règle unique dans l'API (`SIZE_RULES`), donnée au site par `GET /api/pros/meta`.
+- **Deux personnes sur la même fiche** : l'attribution et le rappel acceptent ce qui était affiché (`seenAssigneeId`, `seenAt`) ; changé entre-temps : 409, rien n'est écrasé.
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.

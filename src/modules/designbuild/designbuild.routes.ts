@@ -20,6 +20,8 @@ import { AppError } from '../../shared/utils/AppError.js';
 import { check, PLATFORM, requireRelation } from '../authz/authz.service.js';
 import { getDocument, MAX_DOCUMENT_BYTES, signedLink, storeDocument } from '../documents/documents.service.js';
 import { MAX_IMAGE_BYTES } from '../uploads/images.js';
+import { SIZE_RULES } from './designbuild.constants.js';
+import { promisedCallback } from '../leads/leads.parcours.js';
 import * as s from './designbuild.schema.js';
 import * as svc from './designbuild.service.js';
 import { grantSchema } from '../consents/consents.schema.js';
@@ -40,7 +42,7 @@ export const prosRouter = Router();
 
 prosRouter.get('/meta', async (_req, res) => {
   await refreshContentCache(db);
-  res.json({ designServices: termLabels('design.service', s.DESIGN_SERVICES), buildTrades: termLabels('build.trade', s.BUILD_TRADES), timelines: listLabels('option.delai_projet', s.TIMELINES), premises: listLabels('option.local_projet', s.PREMISES_STATUS), priceUnits: listLabels('option.unite_prix_pro', s.PRICE_UNITS) });
+  res.json({ designServices: termLabels('design.service', s.DESIGN_SERVICES), buildTrades: termLabels('build.trade', s.BUILD_TRADES), timelines: listLabels('option.delai_projet', s.TIMELINES), premises: listLabels('option.local_projet', s.PREMISES_STATUS), priceUnits: listLabels('option.unite_prix_pro', s.PRICE_UNITS), sizeRules: SIZE_RULES });
 });
 
 prosRouter.get('/', validate({ query: s.searchProsQuery }), async (req, res) => {
@@ -126,17 +128,17 @@ projectsRouter.post(
   async (req, res) => {
     if (req.auth) {
       const r = await svc.createProject(db, req.auth.userId, req.body);
-      res.status(201).json({ id: r.id, reference: r.reference });
+      res.status(201).json({ id: r.id, reference: r.reference, callbackBy: r.callbackBy });
       return;
     }
     const { name, email, phone, website, ...input } = req.body as z.infer<typeof s.guestCreateProjectSchema>;
     if (website) {
       const reference = `WSL-${new Date().getFullYear()}-${randomBytes(3).toString('hex').toUpperCase()}`;
-      res.status(202).json({ id: randomUUID(), reference });
+      res.status(202).json({ id: randomUUID(), reference, callbackBy: await promisedCallback(db, { createdAt: new Date() }) });
       return;
     }
     const r = await svc.createProject(db, { name, email, phone }, input as s.CreateProjectInput);
-    res.status(201).json({ id: r.id, reference: r.reference });
+    res.status(201).json({ id: r.id, reference: r.reference, callbackBy: r.callbackBy });
   },
 );
 

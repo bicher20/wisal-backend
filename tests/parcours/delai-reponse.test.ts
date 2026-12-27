@@ -1,6 +1,6 @@
 /**
  * Parcours : délai de première réponse d'un lead (promesse « Réponse sous 2 h ouvrées », décision du 22/12/2026).
- * - délai en minutes ouvrées : soir et week-end exclus (lundi-vendredi 9 h-18 h, Africa/Casablanca par défaut) ;
+ * - délai en minutes ouvrées : soir et week-end exclus (essai avec lundi-vendredi 9 h-18 h, Africa/Casablanca) ;
  * - seule la PREMIÈRE réponse compte, et seulement un appel, un e-mail ou un WhatsApp de l'équipe (pas une note, une
  *   transmission à un partenaire ni un changement d'étape) ;
  * - horaires réglables (`leads.responseHours`) : le délai est recalculé ;
@@ -16,6 +16,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../src/db/client.js';
 import { leadEvents, leads, leadStages } from '../../src/db/schema.js';
+import { SETTINGS, setSetting } from '../../src/modules/settings/settings.service.js';
 import { flushOutbox, partnerShare, registeredAgent, resetDb, staffAgent } from '../helpers.js';
 
 beforeEach(resetDb);
@@ -58,6 +59,10 @@ describe('parcours : délai de première réponse', () => {
   it('compte les minutes ouvrées : le soir et le week-end ne comptent pas', async () => {
     const responsable = await staffAgent('responsable.ventes@wisal.ma', 'sales');
     const praticien = await registeredAgent();
+    // Horaires de bureau : la règle par défaut (7 j/7, 9 h-19 h) n'a ni soir libre ni week-end
+    const { days, ...defaut_ } = SETTINGS['leads.responseHours'].default;
+    expect(days).toEqual({ '1': [9, 19], '2': [9, 19], '3': [9, 19], '4': [9, 19], '5': [9, 19], '6': [9, 19], '7': [9, 19] });
+    await setSetting(db, 'leads.responseHours', { ...defaut_, days: { '1': [9, 18], '2': [9, 18], '3': [9, 18], '4': [9, 18], '5': [9, 18] } }, responsable.id);
 
     // Lundi 10 h → appel à 11 h 30 : 90 min
     const journee = await leadCreeLe(praticien, await maroc('2026-11-23T10:00'));

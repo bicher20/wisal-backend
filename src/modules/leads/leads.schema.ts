@@ -110,10 +110,19 @@ export const stageChangeSchema = z.strictObject({
   note: z.string().trim().max(3000).optional(),
 });
 
-export const assignSchema = z.strictObject({ assigneeId: z.uuid().nullable() });
+export const assignSchema = z.strictObject({
+  assigneeId: z.uuid().nullable(),
+  /** Responsable affiché au moment du geste : 409 ASSIGNEE_CHANGED s'il a changé entre-temps. Facultatif. */
+  seenAssigneeId: z.uuid().nullable().optional(),
+});
 
 /** Rappel daté ; `at` nul le retire, note absente : inchangée. */
-export const followUpSchema = z.strictObject({ at: z.coerce.date().nullable(), note: z.string().trim().max(500).nullable().optional() });
+export const followUpSchema = z.strictObject({
+  at: z.coerce.date().nullable(),
+  note: z.string().trim().max(500).nullable().optional(),
+  /** Rappel affiché au moment du geste (nul : aucun) : 409 FOLLOW_UP_CHANGED s'il a changé entre-temps. Facultatif. */
+  seenAt: z.coerce.date().nullable().optional(),
+});
 /** Proposition retenue par un client sans compte ; `note` : comment il l'a dit (appel, e-mail…). */
 export const projectChoiceSchema = z.strictObject({ forwardId: z.uuid(), note: z.string().trim().min(3, 'Précisez comment le client a donné son choix.').max(1000) });
 export const prioritySchema = z.strictObject({ priority: z.union([z.literal(0), z.literal(1)]) });

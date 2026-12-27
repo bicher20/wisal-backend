@@ -28,6 +28,13 @@ describe('calculs', () => {
     expect(s.schedule.at(-1)?.remaining).toBe(18_000);
     expect(s.monthlyPayment).toBeLessThan(monthlyPayment(360_000, 7, 48));
   });
+  // Mêmes valeurs que l'essai du site (src/lib/finance/__tests__) : les deux calculs et leurs arrondis restent identiques
+  it('valeurs de référence partagées avec le site', () => {
+    expect(simulate({ type: 'credit', amount: 500_000, durationMonths: 84, annualRate: 6.5, downPayment: 0, residualPercent: 0 })).toMatchObject({ financed: 500_000, monthlyPayment: 7424.72, totalCost: 123676.33, totalPaid: 623676.33 });
+    expect(simulate({ type: 'leasing', amount: 300_000, durationMonths: 60, annualRate: 7.25, downPayment: 30_000, residualPercent: 5 })).toMatchObject({ financed: 270_000, monthlyPayment: 5190.88, residualValue: 13_500, totalCost: 54952.72, totalPaid: 324952.72 });
+    expect(simulate({ type: 'credit', amount: 800_000, durationMonths: 90, annualRate: 6.5, downPayment: 0, residualPercent: 0 })).toMatchObject({ monthlyPayment: 11254.49, totalPaid: 1012903.81 });
+    expect(capacity({ monthlyIncome: 40_000, monthlyCharges: 3_000, durationMonths: 120, annualRate: 6.5, maxDebtRatio: 0.4 })).toEqual({ maxMonthlyPayment: 13_000, maxLoan: 1_144_000, maxDebtRatio: 0.4, annualRate: 6.5 });
+  });
   it('capacité d’emprunt', () => {
     const c = capacity({ monthlyIncome: 40_000, monthlyCharges: 4_000, durationMonths: 84, annualRate: 6, maxDebtRatio: 0.4 });
     expect(c.maxMonthlyPayment).toBe(12_000);

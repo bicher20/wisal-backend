@@ -470,6 +470,13 @@
       "when": 1798325094403,
       "tag": "0066_navigation_par_besoin",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1798364461632,
+      "tag": "0067_delai_rappel_accueil",
+      "breakpoints": true
     }
   ]
 }

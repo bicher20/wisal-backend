@@ -71,7 +71,7 @@ describe('cycle complet', () => {
     expect(patch.body).toMatchObject({ name: 'Mon cabinet à Rabat', openingDate: '2027-09-01' });
     const d = await lire(dr, p.id);
     expect(d.steps.map((s: Etape) => s.state)).toEqual(['done', 'waiting', 'waiting', 'answered', 'todo', 'done', 'todo', 'todo']);
-    expect(etape(d, 'design').leads[0]).toMatchObject({ rubric: 'design', status: 'received', statusLabel: 'Reçue', closed: false, href: `/espace/projets/demandes/${brief.body.id}`, quotes: { total: 1, chosen: false } });
+    expect(etape(d, 'design').leads[0]).toMatchObject({ rubric: 'design', status: 'answered', journeyStep: 'answered', statusLabel: 'Réponse reçue', closed: false, href: `/espace/projets/demandes/${brief.body.id}`, quotes: { total: 1, chosen: false } });
     expect(etape(d, 'equip')).toMatchObject({ mark: 'done', dueDate: '2027-02-01', note: 'Déjà commandé' });
     expect(d.nextActions.map((a: { key: string }) => a.key)).toEqual(['comparer_devis', 'demander_devis_travaux', 'preparer_recrutement']);
     expect(d.nextAction).toEqual(d.nextActions[0]);
@@ -449,7 +449,7 @@ describe('confidentialité', () => {
     // La demande de cession ne fait pas même changer l'état
     expect(etape(d, 'local')).toMatchObject({ state: 'active', leads: [], items: [{ title: 'Plateau Guéliz' }] });
     const [demande] = etape(d, 'design').leads as unknown as Record<string, unknown>[];
-    expect(demande).toMatchObject({ rubric: 'design', status: 'received', title: null });
+    expect(demande).toMatchObject({ rubric: 'design', status: 'answered', title: null });
     expect(demande).not.toHaveProperty('quotes');
     expect(etape(d, 'equip').items).toHaveLength(1);
     const liste = (await membre.get(URL)).body.items;

@@ -9,6 +9,7 @@ import { memoireBornee } from '../../shared/middlewares/reception.js';
 import { validate } from '../../shared/middlewares/validate.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { deleteDocument, getDocument, listDocuments, MAX_DOCUMENT_BYTES, signedLink, storeDocument } from '../documents/documents.service.js';
+import { promisedCallback } from '../leads/leads.parcours.js';
 import { assertLeadDocAccess } from './finance.access.js';
 import { createLead } from '../leads/leads.service.js';
 import { getSetting } from '../settings/settings.service.js';
@@ -59,7 +60,7 @@ financeRouter.post('/requests', requireAuth, validate({ body: financeRequestSche
     partnerConsents: b.partnerConsents,
     cabinetProjectId: b.cabinetProjectId,
   });
-  res.status(201).json({ id: lead.id, reference: lead.reference });
+  res.status(201).json({ id: lead.id, reference: lead.reference, callbackBy: await promisedCallback(db, lead) });
 });
 
 financeRouter.post('/requests/:id/documents', requireAuth, validate({ params: z.object({ id: z.uuid() }) }), docUpload.single('file'), async (req, res) => {

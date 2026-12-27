@@ -6,6 +6,7 @@ import { storage } from '../../shared/storage/storage.js';
 import { AppError } from '../../shared/utils/AppError.js';
 import { logger } from '../../shared/utils/logger.js';
 import { audit } from '../audit/audit.service.js';
+import { fillShared, refreshContentCache } from '../content/content.service.js';
 import { mediaFor, retenirMedias, uploadAsset } from '../mediatheque/mediatheque.service.js';
 import { articlePath, listCategories as mediaCategories } from '../media/media.service.js';
 import { nouvelleAdresse, pageDeplacee } from './cms.adresses.js';
@@ -191,8 +192,9 @@ export async function discardDraft(db: Db, id: string, actorId: string, base?: B
 /** Aperçu du brouillon enregistré (page /apercu du site, session du rédacteur) : brouillon, ou version en ligne s'il n'y en a pas. */
 export async function draftPreview(db: Db, id: string) {
   const p = await getPageForAdmin(db, id);
+  await refreshContentCache(db);
   const d: Draft = { ...snapshot(p), ...((p.draft as Partial<Draft> | null) ?? {}) };
-  return { slug: d.slug, type: p.type, title: d.title, blocks: d.blocks, isDraft: Boolean(p.draft), media: await mediaFor(db, d.blocks, d.coverKey, d.seo) };
+  return { slug: d.slug, type: p.type, title: d.title, blocks: withPromise(d.blocks), isDraft: Boolean(p.draft), media: await mediaFor(db, d.blocks, d.coverKey, d.seo) };
 }
 
 export async function setPublication(db: Db, id: string, action: 'publish' | 'schedule' | 'unpublish' | 'archive', publishAt: Date | undefined, actorId: string) {
@@ -270,6 +272,10 @@ function publicPage(p: Page) {
   };
 }
 
+/** Délai de rappel cité dans un bloc (`{rappel}`) : le réglage, jamais une durée recopiée. */
+const withPromise = (v: unknown): unknown =>
+  typeof v === 'string' ? fillShared(v) : Array.isArray(v) ? v.map(withPromise) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, withPromise(x)])) : v;
+
 /**
  * Page publique dans une langue.
  * Règle de repli : si la langue demandée n'existe pas (ou n'est pas publiée) et que `fallback` est vrai, on renvoie la version
@@ -286,11 +292,12 @@ export async function getPublishedPage(db: Db, type: Page['type'], slug: string,
     throw vers ? pageDeplacee(vers) : AppError.notFound('Page introuvable.');
   }
   // Textes légaux : jetons {{societe.*}} / {{contact.*}} remplacés par les réglages (ICE, IF vides = ligne retirée)
+  await refreshContentCache(db);
   const legal = p.type === 'legal' ? await legalTokensFor(db, p.locale === 'ar' ? 'ar' : 'fr') : null;
-  const blocks = legal ? (p.blocks as { type: string; html?: unknown }[]).map((b) => (b.type === 'rich_text' && typeof b.html === 'string' ? { ...b, html: resolveLegalHtml(b.html, legal) } : b)) : null;
+  const blocks = legal ? (p.blocks as { type: string; html?: unknown }[]).map((b) => (b.type === 'rich_text' && typeof b.html === 'string' ? { ...b, html: resolveLegalHtml(b.html, legal) } : b)) : withPromise(p.blocks);
   return {
     ...publicPage(p),
-    ...(blocks ? { blocks } : {}),
+    blocks,
     // Texte alternatif, point focal, version et adresses des images et vidéos citées (médiathèque)
     media: await mediaFor(db, p.blocks, p.coverKey, p.seo),
     availableLocales: visible.map((r) => r.locale).sort(),

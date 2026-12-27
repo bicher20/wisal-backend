@@ -42,6 +42,7 @@ import {
   SPECIALTIES,
   updateJobSchema,
 } from './career.schema.js';
+import { promisedCallback } from '../leads/leads.parcours.js';
 import * as svc from './career.service.js';
 import { jobsForCandidate, matchingCandidates } from './career.matching.js';
 import { listLabels, refreshContentCache } from '../content/content.service.js';
@@ -313,7 +314,7 @@ careerRouter.post('/assist', requireAuth, authLimiter, validate({ body: assistSc
     city = l.city;
   }
   const lead = await createLead(db, req.auth!.userId, { rubric: 'career', type: 'recrutement_accompagne', message: req.body.message, city, data, source: {}, partnerConsent: false, cabinetProjectId: req.body.cabinetProjectId });
-  res.status(201).json({ reference: lead.reference });
+  res.status(201).json({ reference: lead.reference, callbackBy: await promisedCallback(db, lead) });
 });
 
 // ------------------------------------------------------------ Campus (public)

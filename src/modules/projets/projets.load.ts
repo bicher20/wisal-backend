@@ -8,8 +8,9 @@ import { cabinetProjectItems, cabinetProjects, cabinetProjectSteps, leads, leadS
 import { storage } from '../../shared/storage/storage.js';
 import { consentAskedSql } from '../consents/consents.service.js';
 import { productCards } from '../equip/equip.service.js';
-import { leadTitle, myStatus } from '../leads/leads.service.js';
-import { transmittedSql } from '../leads/leads.suivi.js';
+import type { LeadStep } from '../leads/leads.constants.js';
+import { journeys, legacyStatus } from '../leads/leads.parcours.js';
+import { leadTitle } from '../leads/leads.service.js';
 import { notHeld } from '../listings/listings.hold.js';
 import { isLive, photosFor, publicCard } from '../listings/listings.service.js';
 import type { ProjectRow } from './projets.attach.js';
@@ -45,7 +46,7 @@ export async function readable(db: DbOrTx, userId: string, id?: string): Promise
 
 // ------------------------------------------------------------------ Demandes rattachées
 
-export type LoadedLead = LeadFact & { projectId: string; reference: string; rubric: string; title: string; createdAt: Date; firstContactAt: Date | null; closedAt: Date | null; href: string };
+export type LoadedLead = LeadFact & { projectId: string; reference: string; rubric: string; title: string; journeyStep: LeadStep; statusLabel: string; createdAt: Date; firstContactAt: Date | null; closedAt: Date | null; href: string };
 
 const quotesOf = sql<number>`(select count(*)::int from ${projectQuotes} q join ${projectForwards} f on f.id = q.forward_id where f.request_id = ${projectRequests.id})`;
 
@@ -59,11 +60,9 @@ async function leadsWhere(db: DbOrTx, where: SQL | undefined): Promise<(LoadedLe
       rubric: leads.rubric,
       type: leads.type,
       data: leads.data,
-      stage: leadStages.key,
       kind: leadStages.kind,
       createdAt: leads.createdAt,
       firstContactAt: leads.firstContactAt,
-      transmitted: transmittedSql,
       closedAt: leads.closedAt,
       guest: sql<boolean>`${leads.guestEmail} is not null`,
       requestId: projectRequests.id,
@@ -78,10 +77,12 @@ async function leadsWhere(db: DbOrTx, where: SQL | undefined): Promise<(LoadedLe
     .leftJoin(cabinetProjects, eq(cabinetProjects.id, leads.cabinetProjectId))
     .where(and(inArray(leads.rubric, Object.keys(RUBRIC_STEP) as (typeof leads.$inferSelect)['rubric'][]), where))
     .orderBy(desc(leads.createdAt), asc(leads.id));
-  return rows.map(({ data, stage, kind, requestStatus, projectId, ...r }) => {
-    const status = myStatus({ kind, stage, firstContactAt: r.firstContactAt, transmitted: r.transmitted, requestClosed: requestStatus === 'cancelled' || requestStatus === 'completed' });
+  const suites = await journeys(db, rows.map((r) => r.id));
+  return rows.map(({ data, kind, requestStatus, projectId, ...r }) => {
+    const { step: journeyStep, stepLabel } = suites.get(r.id)!;
+    const status = legacyStatus(journeyStep);
     const closed = status === 'closed';
-    return { ...r, projectId: projectId ?? '', step: RUBRIC_STEP[r.rubric]!, title: leadTitle({ rubric: r.rubric, type: r.type, data }), status, closed, inProgress: !closed && (r.chosen || requestStatus === 'in_progress'), succeeded: closed && requestStatus !== 'cancelled' && (kind === 'won' || requestStatus === 'completed'), href: leadPage(r) };
+    return { ...r, projectId: projectId ?? '', step: RUBRIC_STEP[r.rubric]!, title: leadTitle({ rubric: r.rubric, type: r.type, data }), status, journeyStep, statusLabel: stepLabel, closed, inProgress: !closed && (r.chosen || requestStatus === 'in_progress'), succeeded: closed && requestStatus !== 'cancelled' && (kind === 'won' || requestStatus === 'completed'), href: leadPage(r) };
   });
 }
 

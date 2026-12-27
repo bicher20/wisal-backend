@@ -14,8 +14,8 @@ const h = (key: string, label: string, def: string, path: string, vars?: string[
 
 export const HISTORY_DEFS: ContentDef[] = [
   h('historique.projet.recue', 'Projet : demande reçue', 'Demande reçue par l’équipe Wisal.', PROJET),
-  h('historique.projet.transmise_un', 'Projet : demande transmise à un professionnel', 'Votre demande a été transmise à un professionnel sélectionné.', PROJET),
-  h('historique.projet.transmise_plusieurs', 'Projet : demande transmise à plusieurs professionnels', 'Votre demande a été transmise à {nombre} professionnels sélectionnés.', PROJET, ['nombre']),
+  h('historique.projet.transmise_un', 'Projet : demande transmise à un professionnel', 'Votre projet a été présenté à un professionnel. Il ne voit vos coordonnées qu’avec votre accord.', PROJET),
+  h('historique.projet.transmise_plusieurs', 'Projet : demande transmise à plusieurs professionnels', 'Votre projet a été présenté à {nombre} professionnels. Ils ne voient vos coordonnées qu’avec votre accord.', PROJET, ['nombre']),
   h('historique.projet.devis_recu', 'Projet : devis reçu', 'Un professionnel vous a envoyé un devis.', PROJET),
   h('historique.projet.en_cours', 'Projet : en cours de réalisation', 'Votre projet est en cours de réalisation.', PROJET),
   h('historique.projet.termine', 'Projet : terminé', 'Projet terminé.', PROJET),
