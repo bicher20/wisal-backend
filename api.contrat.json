@@ -40671,6 +40671,9 @@
              "isExample": {
               "type": "boolean"
              },
+             "acceptsOrders": {
+              "type": "boolean"
+             },
              "description": {
               "type": [
                "string",
@@ -40718,6 +40721,7 @@
              "city",
              "verified",
              "isExample",
+             "acceptsOrders",
              "description",
              "workTypes",
              "materials",

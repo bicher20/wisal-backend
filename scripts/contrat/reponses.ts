@@ -176,7 +176,7 @@ export const REPONSES: Record<string, Record<number, z.ZodType>> = {
   },
   'POST /api/academy/registrations/{id}/cancel': { 200: z.object({ id, status: s }) },
 
-  'GET /api/lab/labs': { 200: page(z.object({ id, slug: s, name: s, city: nul(s), verified: b, isExample: b, description: nul(s), workTypes: z.array(s), materials: z.array(s), citiesServed: z.array(s), turnaroundDays: nul(n), acceptsDigital: b, photo: nul(s) })) },
+  'GET /api/lab/labs': { 200: page(z.object({ id, slug: s, name: s, city: nul(s), verified: b, isExample: b, acceptsOrders: b, description: nul(s), workTypes: z.array(s), materials: z.array(s), citiesServed: z.array(s), turnaroundDays: nul(n), acceptsDigital: b, photo: nul(s) })) },
   'POST /api/lab/orders': { 201: z.object({ id, reference: s }) },
   'GET /api/lab/orders': { 200: page(bon.extend({ labName: nul(s), dentistName: nul(s), unreadMessages: n })) },
   'GET /api/lab/orders/{id}': {

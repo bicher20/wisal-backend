@@ -5,7 +5,9 @@
 import { sql, type SQL } from 'drizzle-orm';
 
 /** Contenu d'exemple en SQL : marqué lui-même, ou publié par un compte ou une structure d'exemple. */
+// rien-en-dur: condition SQL, jamais affichée
 const compte = (colonne: string) => `exists (select 1 from users ex_u where ex_u.id = ${colonne} and ex_u.is_example)`;
+// rien-en-dur: condition SQL, jamais affichée
 const structure = (colonne: string) => `exists (select 1 from organizations ex_o where ex_o.id = ${colonne} and ex_o.is_example)`;
 const regle = (...conditions: string[]) => (): SQL<boolean> => sql.raw(`(${conditions.join(' or ')})`) as SQL<boolean>;
 
