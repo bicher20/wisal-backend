@@ -116,6 +116,8 @@ careerRouter.get('/jobs/for-me', requireAuth, validate({ query: z.object({ limit
 });
 
 careerRouter.get('/jobs/:slug', optionalAuth, validate({ params: z.object({ slug: z.string().regex(/^[a-z0-9-]{3,120}$/) }) }), async (req, res) => {
+  // L'annonceur y lit plus que le public (prix masqué, adresse) : jamais gardé par un cache
+  res.set('Cache-Control', 'private, no-store');
   const job = await listingsSvc.getListingBySlug(db, 'career', String(req.params.slug), req.auth?.userId, { countView: !isExistenceProbe(req) });
   // Date de fin de l'offre : JobPosting.validThrough (Google retire l'offre des résultats à cette date)
   const [row] = await db.select({ expiresAt: listings.expiresAt }).from(listings).where(eq(listings.id, job.id));

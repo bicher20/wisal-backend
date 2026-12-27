@@ -1627,6 +1627,14 @@ Mesures avant correction : 50 000 annonces, 30 000 demandes, machine GitHub de 4
   n'est pas confirmé : virement). Pas d'accord candidat par candidat : le candidat choisit lui-même « Visible dans la CVthèque », lit que ses coordonnées s'ouvrent au déblocage, et voit qui l'a
   débloqué. Exception assumée à « un accord par partenaire », validation juridique confirmée par Marouane. Le nombre se change dans Admin → Paramètres → Crédits ; un nombre déjà enregistré là reste prioritaire.
 
+- **CVthèque, règles tenues partout** : un candidat suspendu ou en cours de suppression est introuvable aussi par son adresse directe, et ne peut plus être débloqué. Débit, ouverture, journal et avis au
+  candidat se font ensemble ou pas du tout. Compte supprimé : le titre de son profil quitte l'historique des crédits des recruteurs (le débit reste) ; la nuit reprend les comptes déjà supprimés.
+- **Coefficient de prix des catégories d'équipement** : réservé à l'équipe. `GET /api/equip/meta` le donnait à tout visiteur, donc la marge.
+- **Fiches d'annonce** (immobilier, cession, emploi) : `Cache-Control: private, no-store`, car l'annonceur y lit plus que le public.
+- **Carte coupée** : `canPay` est faux aussi pour une commande ou une inscription déjà en attente.
+- **Alertes de recherche et relances de candidatures** : une tâche lancée deux fois en même temps n'écrit qu'une fois.
+- **Garde-fous** : `cession-prix-independance` (rien ne change quand le prix masqué change), `routes-publiques-sensibles` (toute route publique du contrat), `accords-tous-chemins` (tout ce qu'un tiers lit ou reçoit).
+
 ## Liens et ressources du projet
 
 **Source de vérité :** le dossier `docs/` du dépôt [bicher20/wisal-backend](https://github.com/bicher20/wisal-backend), avec un fichier `AGENTS.md` dans chaque dépôt pour qu’une autre IA ou un autre développeur puisse reprendre le projet. Ce journal en est la version lisible ; en cas d’écart, le dépôt fait foi.

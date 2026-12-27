@@ -72,6 +72,8 @@ immoRouter.get('/barometer', async (_req, res) => {
 });
 
 immoRouter.get('/listings/:slug', optionalAuth, validate({ params: z.object({ slug: z.string().regex(/^[a-z0-9-]{3,120}$/) }) }), async (req, res) => {
+  // L'annonceur y lit plus que le public (prix masqué, adresse) : jamais gardé par un cache
+  res.set('Cache-Control', 'private, no-store');
   res.json(await svc.getListingBySlug(db, 'immo', String(req.params.slug), req.auth?.userId, { countView: !isExistenceProbe(req) }));
 });
 

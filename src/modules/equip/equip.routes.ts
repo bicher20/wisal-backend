@@ -39,7 +39,7 @@ export const equipRouter = Router();
 
 equipRouter.get('/meta', async (_req, res) => {
   await refreshContentCache(db);
-  res.json({ conditions: listLabels('option.etat_equipement', CONDITIONS), priceModes: listLabels('option.mode_prix_equipement', PRICE_MODES), services: listLabels('option.services_equipement', SERVICES), categories: await svc.categoryTree(db) });
+  res.json({ conditions: listLabels('option.etat_equipement', CONDITIONS), priceModes: listLabels('option.mode_prix_equipement', PRICE_MODES), services: listLabels('option.services_equipement', SERVICES), categories: await svc.publicCategoryTree(db) });
 });
 
 equipRouter.get('/products', validate({ query: catalogQuery }), async (req, res) => {
