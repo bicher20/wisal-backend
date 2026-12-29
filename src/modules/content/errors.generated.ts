@@ -167,6 +167,7 @@ export const ERROR_MESSAGES: GeneratedError[] = [
   {"key":"erreur.89dc3ccfaf","codes":["NO_FILE"],"message":"Aucun fichier reçu.","vars":[],"modules":["career","designbuild","equip","finance","lab","mediatheque","transfer"]},
   {"key":"erreur.a42fc412e8","codes":["NOT_FOUND"],"message":"Candidature introuvable.","vars":[],"modules":["career"]},
   {"key":"erreur.a64f07d8e2","codes":["NOT_FOUND"],"message":"Ce candidat n’a pas encore déposé de CV.","vars":[],"modules":["career"]},
+  {"key":"erreur.7fc7866384","codes":["EXAMPLE_PROFILE"],"message":"Ce profil est un exemple : il ne se débloque pas, et aucun crédit n’est pris.","vars":[],"modules":["career"]},
   {"key":"erreur.808be0222a","codes":["INVALID_STATUS"],"message":"Cette candidature ne peut plus être retirée.","vars":[],"modules":["career"]},
   {"key":"erreur.a79b0978fd","codes":["STATUS_CHANGED"],"message":"Cette candidature vient de changer d’étape : rechargez la page.","vars":[],"modules":["career"]},
   {"key":"erreur.3f7b09fe23","codes":["PROFILE_REQUIRED"],"message":"Complétez d’abord votre profil candidat.","vars":[],"modules":["career"]},
