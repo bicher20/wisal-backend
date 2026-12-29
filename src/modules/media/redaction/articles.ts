@@ -329,7 +329,7 @@ export const ARTICLES_REDIGES: ArticleRedige[] = [
     rubric: 'lab',
     city: 'Agadir',
     tags: ['agadir', 'laboratoire', 'prothèse'],
-    photo: { fichier: 'laboratoire', alt: 'Poste de travail d’un laboratoire de prothèse dentaire', credit: 'Mätzener, CC BY-SA 4.0', page: commons('Blick_durchs_Labor.jpg') },
+    photo: { fichier: 'laboratoire', alt: 'Articulateur dentaire, outil de réglage des prothèses', credit: 'Lordofhellfire, CC0', page: commons('Artex_CR.jpg') },
     corps: [
       p('Pour choisir un laboratoire de prothèse dentaire à Agadir, ne comparez pas d’abord les prix. Comparez <strong>le taux de reprises, le respect des délais et la qualité des échanges</strong>. Une couronne moins chère qui revient deux fois coûte un rendez-vous, un patient mécontent et votre temps.'),
       h('Sur place ou à distance'),

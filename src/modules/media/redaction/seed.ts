@@ -12,10 +12,13 @@ import { ARTICLES_REDIGES, type ArticleRedige } from './articles.js';
 
 const NOTE = 'Information générale, à jour à la date de publication. Elle ne remplace pas l’avis de l’Ordre, de l’administration ou d’un professionnel du droit ou du chiffre.';
 
+/** Espace insécable avant « : ; ? ! » » et après « « » : la ponctuation ne passe jamais seule à la ligne. */
+export const insecable = (t: string) => t.replace(/ (?=[:;?!»])/g, '\u00a0').replace(/« /g, '«\u00a0').replace(/(\d) (?=\d{3}|DH|%)/g, '$1\u00a0');
+
 /** Blocs d'un article, passés par la même validation (nettoyage du texte) que ceux saisis dans l'admin. */
 export const articleBlocks = (a: ArticleRedige) => [
-  blockSchema.parse({ type: 'rich_text', html: a.corps }),
-  blockSchema.parse({ type: 'faq', title: 'Questions fréquentes', items: a.faq }),
+  blockSchema.parse({ type: 'rich_text', html: insecable(a.corps) }),
+  blockSchema.parse({ type: 'faq', title: 'Questions fréquentes', items: a.faq.map((f) => ({ question: insecable(f.question), answer: insecable(f.answer) })) }),
   blockSchema.parse({ type: 'notice', label: 'À savoir', text: NOTE }),
   blockSchema.parse({ type: 'cta', ...a.cta }),
 ];
@@ -42,7 +45,7 @@ export async function seedArticles(db: Db, opts: { publish?: boolean; dossier?: 
       continue;
     }
     const photo = await uploadAsset(db, await readFile(path.join(dossier, `${a.photo.fichier}.jpg`)), 'image', { title: a.photo.alt, alt: a.photo.alt }, acteur.id, { droits: `${a.photo.credit}, ${a.photo.page}` });
-    const page = await createPage(db, { type: a.type, slug: a.slug, title: a.title, excerpt: a.excerpt, coverKey: photo.key, rubric: a.rubric, city: a.city, blocks: articleBlocks(a), seo: seoSchema.parse({ ...a.seo, noindex: false }) }, acteur.id);
+    const page = await createPage(db, { type: a.type, slug: a.slug, title: insecable(a.title), excerpt: insecable(a.excerpt), coverKey: photo.key, rubric: a.rubric, city: a.city, blocks: articleBlocks(a), seo: seoSchema.parse({ ...a.seo, noindex: false }) }, acteur.id);
     await setMeta(db, page.id, metaInput.parse({ categoryId: rubriques.get(a.category) ?? null, tags: a.tags, sources: articleSources(a), featured: a.featured ?? false }), acteur.id);
     // Sans auteur : le site affiche « Rédaction Wisal » au lieu du nom d'une personne qui n'a pas écrit l'article
     await db.update(cmsPages).set({ authorId: null }).where(eq(cmsPages.id, page.id));
