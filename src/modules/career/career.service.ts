@@ -369,6 +369,12 @@ export function anonymousProfile(p: Profile) {
   };
 }
 
+/** Profil de démonstration (compte d'exemple) : signalé comme tel, jamais vendu contre un crédit. */
+async function isExampleCandidate(db: DbOrTx, candidateId: string) {
+  const [u] = await db.select({ e: users.isExample }).from(users).where(eq(users.id, candidateId));
+  return u?.e ?? false;
+}
+
 function fullProfile(p: Profile) {
   return { ...anonymousProfile(p), summary: p.summary, experiences: p.experiences, education: p.education, school: p.school };
 }
@@ -415,7 +421,7 @@ export async function searchCandidates(
     where.push(or(sql`${candidateProfiles.headline} ilike ${like}`, sql`${candidateProfiles.skills}::text ilike ${like}`)!);
   }
   const rows = await db
-    .select({ p: candidateProfiles })
+    .select({ p: candidateProfiles, isExample: users.isExample })
     .from(candidateProfiles)
     .innerJoin(users, eq(users.id, candidateProfiles.userId))
     .where(and(...where))
@@ -434,7 +440,7 @@ export async function searchCandidates(
   const cost = (await getSetting(db, 'credits.costs')).cvUnlock;
   const tagMap = await tagsOf(db, 'candidate', ids);
   return {
-    items: rows.map((r) => ({ ...anonymousProfile(r.p), tags: tagMap.get(r.p.userId) ?? [], unlocked: unlocked.has(r.p.userId) })),
+    items: rows.map((r) => ({ ...anonymousProfile(r.p), isExample: r.isExample, tags: tagMap.get(r.p.userId) ?? [], unlocked: unlocked.has(r.p.userId) })),
     total,
     page: f.page,
     perPage: f.perPage,
@@ -455,7 +461,7 @@ export async function candidateForRecruiter(db: Db, recruiterId: string, candida
   const applicant = !unlocked && (await isApplicantOf(db, candidateId, recruiterId));
   if (!unlocked && !applicant) {
     if (p.visibility !== 'searchable' || !(await inCvLibrary(db, candidateId))) throw AppError.notFound('Profil introuvable.');
-    return { access: 'anonymous' as const, profile: { ...anonymousProfile(p), tags: await tagsOfOne(db, 'candidate', p.userId) }, unlockCost: (await getSetting(db, 'credits.costs')).cvUnlock };
+    return { access: 'anonymous' as const, profile: { ...anonymousProfile(p), isExample: await isExampleCandidate(db, candidateId), tags: await tagsOfOne(db, 'candidate', p.userId) }, unlockCost: (await getSetting(db, 'credits.costs')).cvUnlock };
   }
   const u = await getUser(db, candidateId);
   return {
@@ -479,6 +485,7 @@ export async function unlockCandidate(db: Db, recruiterId: string, candidateId: 
     const [p] = await tx.select().from(candidateProfiles).where(eq(candidateProfiles.userId, candidateId)).for('share');
     if (!p || p.visibility !== 'searchable' || !(await inCvLibrary(tx, candidateId))) throw AppError.notFound('Profil introuvable.');
     if (await isUnlocked(tx, recruiterId, candidateId)) return 0;
+    if (await isExampleCandidate(tx, candidateId)) throw AppError.badRequest('EXAMPLE_PROFILE', 'Ce profil est un exemple : il ne se débloque pas, et aucun crédit n’est pris.');
     const referenceId = `cv_unlock:${candidateId}`;
     // Payé avant cette version, puis arrêt avant l'ouverture : le débit déjà fait compte, même si le solde est vide depuis
     const paid = await spentOn(tx, recruiterId, referenceId);

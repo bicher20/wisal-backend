@@ -24,6 +24,7 @@ export const UX_DEMANDES_DEFS: ContentDef[] = [
   e('suivi.rappel_avant', 'Un conseiller vous rappelle avant le {date}.', ['date']),
   e('suivi.rappel_depasse', 'Vous deviez être rappelé avant le {date}. Vous attendez toujours ? Écrivez à l’équipe Wisal.', ['date'], 240),
   e('suivi.ecrire', 'Écrire à l’équipe Wisal'),
+  e('suivi.offre_equipe', 'L’équipe Wisal a noté une offre. Son détail n’est pas affiché ici.'),
   e('suivi.voir_projet', 'Voir les propositions'),
   e('suivi.historique', 'Historique'),
   e('suivi.fait_le', 'Le {date}', ['date']),
@@ -47,7 +48,7 @@ export const UX_DEMANDES_DEFS: ContentDef[] = [
   // ------------------------------------------------------------ Demande d'aménagement et de travaux
   p('form.projet.ensuite', 'Ce qui va se passer'),
   p('form.projet.ensuite_rappel', 'Un conseiller Wisal lit votre demande et vous rappelle {rappel}.', 200),
-  p('form.projet.ensuite_sans_coordonnees', 'Wisal présente votre projet à des professionnels : ils lisent la ville et votre besoin, pas vos coordonnées.', 200),
+  p('form.projet.ensuite_sans_coordonnees', 'Wisal présente votre projet à des professionnels : ils lisent la ville, la surface, les fauteuils, le budget et les prestations voulues, pas vos coordonnées.', 240),
   p('form.projet.ensuite_accord', 'Vous acceptez ceux que vous voulez, un par un. Sans votre accord, vos coordonnées, votre message et vos fichiers ne partent pas.', 240),
   p('form.projet.local_cherche', 'Local pas encore trouvé : laissez vide ce que vous ne savez pas encore.'),
   p('form.projet.local_choisi', 'Votre local est choisi : ces chiffres permettent aux professionnels de vous faire une proposition juste.', 200),

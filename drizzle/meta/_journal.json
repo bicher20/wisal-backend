@@ -498,6 +498,13 @@
       "when": 1798370075457,
       "tag": "0070_ux_navigation",
       "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
+      "when": 1798539522590,
+      "tag": "0071_qualifie_sans_contact",
+      "breakpoints": true
     }
   ]
 }

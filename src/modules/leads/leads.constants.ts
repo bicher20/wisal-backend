@@ -32,7 +32,7 @@ export const LEAD_STEPS = {
   in_progress: ['Prise en charge par Wisal', 'Un conseiller lit votre demande et prend contact avec vous.'],
   consent_requested: ['Accord demandé', 'Wisal vous dit à qui vos coordonnées seraient transmises. Vous acceptez ou non, nom par nom.'],
   transferred: ['Transmise avec accord', 'Seuls ceux que vous avez acceptés reçoivent vos coordonnées.'],
-  answered: ['Réponse reçue', 'Vous êtes prévenu dès qu’une réponse arrive.'],
+  answered: ['Réponse reçue', 'Les devis reçus s’affichent ici. Pour une offre suivie par l’équipe, votre conseiller vous en donne le détail.'],
   closed: ['Clôturée', 'La demande est terminée.'],
   cancelled: ['Annulée', 'La demande est arrêtée : plus rien n’est transmis.'],
 } as const satisfies Record<string, readonly [string, string]>;

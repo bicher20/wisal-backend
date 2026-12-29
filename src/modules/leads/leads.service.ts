@@ -27,6 +27,8 @@ import { trackServerEventInScope } from '../stats/stats.collect.js';
 import { closedRequest, isClosed, projectForLead, syncProject } from '../designbuild/designbuild.lien.js';
 import { projectForStaff } from '../projets/projets.service.js';
 import { journeyFor, journeys, legacyStatus, promisedCallback } from './leads.parcours.js';
+import { NO_CALLBACK_TYPES } from './leads.constants.js';
+import { callbackBy as promisedBy } from './leads.promesse.js';
 import { closingReason, financeDetail, followUpFilters, leadHistory, NO_FOLLOW_UP, recontactDate } from './leads.suivi.js';
 
 export { recontactDate } from './leads.suivi.js';
@@ -282,7 +284,10 @@ export async function createLead(db: Db, who: string | GuestContact, input: Lead
 
   const slaMinutes = (await getSetting(db, 'leads.slaMinutes'))[input.rubric] ?? 240;
   const hours = await getSetting(db, 'leads.businessHours');
-  const slaDueAt = addBusinessMinutes(new Date(), slaMinutes, hours);
+  const alertAt = addBusinessMinutes(new Date(), slaMinutes, hours);
+  // Jamais après l'heure promise au client : les deux écrans donnaient des heures différentes pour la même demande (27/12/2026)
+  const promisedAt = NO_CALLBACK_TYPES.includes(input.type) ? null : promisedBy(new Date(), await getSetting(db, 'leads.responseHours'));
+  const slaDueAt = promisedAt && promisedAt < alertAt ? promisedAt : alertAt;
 
   const repeatHours = opts.silentAck || opts.repeat === false ? 0 : await getSetting(db, 'leads.duplicateWindowHours');
 
