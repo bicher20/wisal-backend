@@ -397,7 +397,7 @@ export async function getProfile(db: Db, userId: string) {
     organizations: orgs,
     termsAcceptedAt: user.termsAcceptedAt,
     termsRequired: termsRequired(user, await getSetting(db, 'legal.termsVersion')),
-    ...(user.kind === 'staff' ? { staffPermissions: await staffPermissions(userId) } : {}),
+    ...(user.kind === 'staff' ? { staffPermissions: await staffPermissions(userId), mfaRequired: await getSetting(db, 'security.staffMfaRequired') } : {}),
   };
 }
 
