@@ -33,6 +33,8 @@ COPY --from=build /app/VERSION ./VERSION
 COPY package.json ./
 COPY drizzle ./drizzle
 COPY authz ./authz
+# Photos des articles rédigés (scripts/seed-articles.ts)
+COPY assets ./assets
 RUN mkdir -p /app/storage && chown -R node:node /app/storage
 USER node
 EXPOSE 4000

@@ -53,6 +53,8 @@ export const EXCEPTIONS_FICHIERS: Record<string, string> = {
   'automations/automations.service.ts': 'Écran Automatisations (équipe).',
   'cms/legal/fr.ts': 'Textes légaux définitifs (v1, validés par le client le 21/12/2026), chargés dans le CMS où ils sont éditables.',
   'cms/legal/ar.ts': 'Textes légaux définitifs en arabe (v1), chargés dans le CMS où ils sont éditables.',
+  'media/redaction/articles.ts': 'Articles rédigés (29/12/2026), chargés dans le CMS où ils sont éditables.',
+  'media/redaction/seed.ts': 'Note et crédit photo des articles rédigés, chargés dans le CMS avec eux.',
   'cms/cms.schema.ts': 'Attribut technique des liens (rel).',
   'taxonomy/taxonomy.registry.ts': 'Écran « Catégories » de l’admin (noms des listes, aides).',
   'taxonomy/taxonomy.cache.ts': 'Message de validation technique (Zod) d’une valeur hors taxonomie.',
